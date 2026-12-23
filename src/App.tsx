@@ -1867,10 +1867,10 @@ export default function App({ onLogout }: AppProps) {
       style={shellStyle}
       data-booted={booted}
       data-testid="app-shell"
-      onPointerDownCapture={compactFileBrowserSwipe.bind.onPointerDown}
-      onPointerMoveCapture={compactFileBrowserSwipe.bind.onPointerMove}
-      onPointerUpCapture={compactFileBrowserSwipe.bind.onPointerUp}
-      onPointerCancelCapture={compactFileBrowserSwipe.bind.onPointerCancel}
+      onTouchStartCapture={compactFileBrowserSwipe.bind.onTouchStart}
+      onTouchMoveCapture={compactFileBrowserSwipe.bind.onTouchMove}
+      onTouchEndCapture={compactFileBrowserSwipe.bind.onTouchEnd}
+      onTouchCancelCapture={compactFileBrowserSwipe.bind.onTouchCancel}
     >
       {/* Skip to main content link for keyboard navigation */}
       <a

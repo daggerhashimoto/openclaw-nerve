@@ -6,7 +6,6 @@ import App from './App';
 import { demoTiming } from './features/canvas/catalog';
 import { PreviewAction } from './features/canvas/PreviewAction';
 import { useKeyboardShortcuts, type ShortcutConfig } from '@/hooks/useKeyboardShortcuts';
-import { resetAgentHues } from '@/lib/agentColors';
 import { EMPTY_QUESTIONS_STATE, applyRequested, applyResolved, parseQuestionRecord } from '@/features/questions/questionModel';
 import { lifestyleRecord } from '@/features/questions/testFixtures';
 import { publishGatewayMethods } from '@/lib/gatewayMethods';
@@ -1564,12 +1563,17 @@ function mockViewport(compact: boolean) {
   });
 }
 
+/** One finger at a place, as a touch event lists it. */
+function fingers(identifier: number, clientX: number, clientY: number) {
+  return [{ identifier, clientX, clientY }];
+}
+
 /** A deliberate horizontal touch drag that starts inside the 24px edge strip and crosses the open threshold. */
-async function swipeFromLeftEdge(target: Element, pointerId: number) {
+async function swipeFromLeftEdge(target: Element, finger: number) {
   await act(async () => {
-    fireEvent.pointerDown(target, { pointerType: 'touch', pointerId, clientX: 8, clientY: 120 });
-    fireEvent.pointerMove(target, { pointerType: 'touch', pointerId, clientX: 92, clientY: 126 });
-    fireEvent.pointerUp(target, { pointerType: 'touch', pointerId, clientX: 92, clientY: 126 });
+    fireEvent.touchStart(target, { changedTouches: fingers(finger, 8, 120), touches: fingers(finger, 8, 120) });
+    fireEvent.touchMove(target, { changedTouches: fingers(finger, 92, 126), touches: fingers(finger, 92, 126) });
+    fireEvent.touchEnd(target, { changedTouches: fingers(finger, 92, 126), touches: [] });
   });
 }
 
@@ -1669,9 +1673,9 @@ describe('App kanban visibility gating', () => {
     render(<App />);
     const swipeOpen = () => act(async () => {
       const shell = screen.getByTestId('app-shell');
-      fireEvent.pointerDown(shell, { pointerType: 'touch', pointerId: 11, clientX: 8, clientY: 120 });
-      fireEvent.pointerMove(shell, { pointerType: 'touch', pointerId: 11, clientX: 92, clientY: 126 });
-      fireEvent.pointerUp(shell, { pointerType: 'touch', pointerId: 11, clientX: 92, clientY: 126 });
+      fireEvent.touchStart(shell, { changedTouches: fingers(11, 8, 120), touches: fingers(11, 8, 120) });
+      fireEvent.touchMove(shell, { changedTouches: fingers(11, 92, 126), touches: fingers(11, 92, 126) });
+      fireEvent.touchEnd(shell, { changedTouches: fingers(11, 92, 126), touches: [] });
     });
     await swipeOpen();
     fireEvent.click(await screen.findByRole('button', { name: 'Open from the search' }));
@@ -1702,18 +1706,8 @@ describe('App kanban visibility gating', () => {
 
     const swipeZone = screen.getByTestId('app-shell');
     await act(async () => {
-      fireEvent.pointerDown(swipeZone, {
-        pointerType: 'touch',
-        pointerId: 11,
-        clientX: 8,
-        clientY: 120,
-      });
-      fireEvent.pointerMove(swipeZone, {
-        pointerType: 'touch',
-        pointerId: 11,
-        clientX: 92,
-        clientY: 126,
-      });
+      fireEvent.touchStart(swipeZone, { changedTouches: fingers(11, 8, 120), touches: fingers(11, 8, 120) });
+      fireEvent.touchMove(swipeZone, { changedTouches: fingers(11, 92, 126), touches: fingers(11, 92, 126) });
     });
 
     expect(await screen.findByTestId('file-tree-panel')).toBeInTheDocument();
@@ -1739,24 +1733,9 @@ describe('App kanban visibility gating', () => {
 
     const swipeZone = screen.getByTestId('app-shell');
     await act(async () => {
-      fireEvent.pointerDown(swipeZone, {
-        pointerType: 'touch',
-        pointerId: 12,
-        clientX: 10,
-        clientY: 100,
-      });
-      fireEvent.pointerMove(swipeZone, {
-        pointerType: 'touch',
-        pointerId: 12,
-        clientX: 24,
-        clientY: 154,
-      });
-      fireEvent.pointerUp(swipeZone, {
-        pointerType: 'touch',
-        pointerId: 12,
-        clientX: 24,
-        clientY: 154,
-      });
+      fireEvent.touchStart(swipeZone, { changedTouches: fingers(12, 10, 100), touches: fingers(12, 10, 100) });
+      fireEvent.touchMove(swipeZone, { changedTouches: fingers(12, 24, 154), touches: fingers(12, 24, 154) });
+      fireEvent.touchEnd(swipeZone, { changedTouches: fingers(12, 24, 154), touches: [] });
     });
 
     expectFileBrowserDrawerClosed();
@@ -1765,43 +1744,20 @@ describe('App kanban visibility gating', () => {
   it('keeps a plain tap in the left-edge strip working: the control under the finger gets its click and the drawer stays closed', async () => {
     mockViewport(true);
 
-    // jsdom has no pointer capture. Record who asks for it, and apply the Pointer Events rule that the
-    // click ending a tap is dispatched to the capturing element when there is one.
-    const captures: Element[] = [];
-    const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
-    const hadCapture = 'setPointerCapture' in proto;
-    const hadRelease = 'releasePointerCapture' in proto;
-    Object.defineProperty(proto, 'setPointerCapture', {
-      configurable: true,
-      writable: true,
-      value(this: Element) { captures.push(this); },
+    render(<App />);
+    await act(async () => {});
+
+    const control = await screen.findByTestId('chatbox-command-trigger');
+    expect(screen.queryByTestId('command-palette-state')).toBeNull();
+
+    await act(async () => {
+      fireEvent.touchStart(control, { changedTouches: fingers(21, 8, 200), touches: fingers(21, 8, 200) });
+      fireEvent.touchEnd(control, { changedTouches: fingers(21, 8, 200), touches: [] });
     });
-    Object.defineProperty(proto, 'releasePointerCapture', {
-      configurable: true,
-      writable: true,
-      value() {},
-    });
+    fireEvent.click(control);
 
-    try {
-      render(<App />);
-      await act(async () => {});
-
-      const control = await screen.findByTestId('chatbox-command-trigger');
-      expect(screen.queryByTestId('command-palette-state')).toBeNull();
-
-      await act(async () => {
-        fireEvent.pointerDown(control, { pointerType: 'touch', pointerId: 21, clientX: 8, clientY: 200 });
-        fireEvent.pointerUp(control, { pointerType: 'touch', pointerId: 21, clientX: 8, clientY: 200 });
-      });
-      fireEvent.click(captures.at(-1) ?? control);
-
-      expect(captures).toEqual([]);
-      expect(await screen.findByTestId('command-palette-state')).toHaveTextContent('open');
-      expectFileBrowserDrawerClosed();
-    } finally {
-      if (!hadCapture) delete proto.setPointerCapture;
-      if (!hadRelease) delete proto.releasePointerCapture;
-    }
+    expect(await screen.findByTestId('command-palette-state')).toHaveTextContent('open');
+    expectFileBrowserDrawerClosed();
   });
 
   it('does not open a file browser from an edge swipe on a non-compact layout', async () => {
@@ -1944,7 +1900,6 @@ describe('App names the open chat', () => {
   beforeEach(() => {
     localStorage.clear();
     seedChatLanding();
-    resetAgentHues();
     settingsContext.kanbanVisible = true;
     settingsContext.commandPaletteButtonVisible = true;
     mockViewport(false);
@@ -1962,7 +1917,6 @@ describe('App names the open chat', () => {
     sessionContext.sessions = harnessSessions;
     sessionContext.agentName = harnessAgentName;
     sessionContext.currentSession = harnessCurrentSession;
-    resetAgentHues();
   });
 
   async function roomNames() {

@@ -146,8 +146,8 @@ export function PanelLead({ load, title, note, action, className }: PanelLeadPro
 }
 
 interface PanelPartProps extends Omit<ComponentProps<'section'>, 'title'> {
-  /** Its name, in the margin. */
-  name: ReactNode;
+  /** Its name, in the margin. Without one, give the section an `aria-label`. */
+  name?: ReactNode;
   /** What stands under the name in the margin: a date, words that act. */
   margin?: ReactNode;
 }
@@ -157,7 +157,7 @@ export function PanelPart({ name, margin, className, children, ...props }: Panel
   return (
     <section className={cn('panel-part', className)} {...props}>
       <div className="panel-margin">
-        <h3 className="type-card panel-part-name leading-[1.8667rem]">{name}</h3>
+        {name && <h3 className="type-card panel-part-name leading-[var(--part-name-line,1.8667rem)]">{name}</h3>}
         {margin}
       </div>
       <div className="min-w-0">{children}</div>
@@ -171,18 +171,21 @@ interface PanelTitleProps {
   title: ReactNode;
   /** One sentence on where it stands. */
   children?: ReactNode;
+  /** Or one line on what it is, in small type. */
+  note?: ReactNode;
   /** The one thing to do here, or a clock with Stop. */
   action?: ReactNode;
 }
 
 /** The head of an opened page. */
-export function PanelTitle({ agentKey, title, children, action }: PanelTitleProps) {
+export function PanelTitle({ agentKey, title, children, note, action }: PanelTitleProps) {
   return (
     <header className="panel-title">
       {agentKey}
       <div className="min-w-0 flex-1">
         <h2 className="type-heading text-balance [overflow-wrap:anywhere]">{title}</h2>
         {children && <p className="type-text mt-[0.2667rem] text-pretty">{children}</p>}
+        {note && <p className="type-small mt-[0.2rem] leading-[1.3rem] text-pretty">{note}</p>}
       </div>
       {action}
     </header>

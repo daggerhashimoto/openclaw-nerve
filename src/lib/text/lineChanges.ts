@@ -42,7 +42,10 @@ export interface LinePart {
 }
 
 export interface NoticeLine {
-  /** The number it has on disk, or had in the opened text when it was taken out. */
+  /**
+   * The number it gets when both changes are kept, or the one it has on disk when they clash. A line
+   * that was taken out has the number it had in the opened text.
+   */
   number: number;
   removed: boolean;
   parts: LinePart[];
@@ -132,6 +135,15 @@ function noticeLines(hunk: Hunk, opened: readonly string[], disk: readonly strin
   return lines;
 }
 
+/** Where the lines of one text stand in another that has them all, by their numbers. */
+function numbersIn(from: readonly string[], to: readonly string[]): (number: number) => number {
+  const hunks = hunksOf(from, to);
+  return (number) => {
+    const before = hunks.filter((hunk) => hunk.fromEnd < number).at(-1);
+    return before ? number - before.fromEnd + before.toEnd : number;
+  };
+}
+
 /**
  * What the notice says when a file changed while someone was typing: whether both changes can be kept,
  * and a few of the lines that changed on disk. Lines that both touched come first.
@@ -145,9 +157,11 @@ export function changeNotice(opened: string, mine: string, disk: string, limit =
   // An empty line tells nobody anything, unless there is nothing else.
   const telling = all.filter(({ line }) => line.parts.some((part) => part.text.trim() !== ''));
   const shown = (telling.length > 0 ? telling : all).sort((a, b) => Number(b.met) - Number(a.met)).slice(0, limit);
+  // Somebody who types counts the lines in the editor, where their own are in already
+  const numberOf = merge.clash ? (number: number) => number : numbersIn(now, words(merge.text));
   return {
     clash: merge.clash,
-    lines: shown.map(({ line }) => line).sort((a, b) => a.number - b.number),
+    lines: shown.map(({ line }) => (line.removed ? line : { ...line, number: numberOf(line.number) })).sort((a, b) => a.number - b.number),
     more: Math.max(0, (telling.length > 0 ? telling.length : all.length) - shown.length),
   };
 }

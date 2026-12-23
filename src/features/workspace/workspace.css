@@ -81,7 +81,6 @@
     }
     & .ws-new { background: var(--ws-wash); }
     & .ws-new:hover { background: var(--color-hover); }
-    & .ws-picker { margin-left: -.4rem; padding-inline: .4rem; min-height: var(--ws-hit); font-weight: 600; }
   }
   & .ws-filter {
     display: flex;
@@ -169,7 +168,7 @@
   }
 
   /* One strong line for each job, followed by its schedule and latest outcome. */
-  & .job-summary, & .skill-count {
+  & .job-summary {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -263,15 +262,13 @@
   & .quick-subject { font-size: .9rem; color: var(--ws-ink); }
   & .quick-owner { font-weight: 500; font-size: var(--ws-small); max-width: 28%; }
 
-  & .ws-reader, & .nerve-window textarea {
+  & .nerve-window textarea {
     padding: .85rem var(--ws-gap);
     font: 400 .86rem/1.62 var(--font-mono);
     color: var(--ws-ink);
     tab-size: 2;
     overflow-wrap: anywhere;
   }
-  & .ws-reader { min-height: 100%; }
-  & .ws-heading { color: var(--ws-accent); font-weight: 600; }
   & .ws-editor-bar {
     flex-wrap: wrap;
     padding: .45rem .55rem;
@@ -283,16 +280,6 @@
     & > div { margin-left: auto; }
     & button { min-height: var(--ws-hit); padding-inline: .58rem; }
   }
-  & .ws-skill { padding: .6rem var(--ws-gap); }
-  & .ws-skill + .ws-skill { border-top: 1px solid var(--ws-edge); }
-  & .skill-title {
-    padding: 0;
-    min-height: 1.5rem;
-    & > span:first-of-type { font: 600 .94rem/1.4 var(--ws-face); }
-    & > span:nth-of-type(2) { max-width: 38%; overflow-wrap: anywhere; }
-    & :is(a,button) { width: var(--ws-hit); height: var(--ws-hit); }
-  }
-  & .skill-body { padding: .15rem 0 0 calc(14px + .55rem); font-size: .86rem; line-height: 1.48; }
 }
 
 /* Share the end of a folder row between its count and desktop edit controls. */
@@ -368,7 +355,6 @@
     & .job-shortcuts { display: none; }
     & .memory-row > button:not(.memory-main) { opacity: 1; }
   }
-  .ws-file-menu [role=option] { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .workspace-pane :is(button, svg) { transition: none; }

@@ -296,6 +296,7 @@ describe('useDashboardData', () => {
 
   it('refreshes memories only for matching SSE agent scopes and forwards file.changed with its agent id', async () => {
     const onFileChanged = vi.fn();
+    const onOtherFileChanged = vi.fn();
 
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
@@ -311,7 +312,7 @@ describe('useDashboardData', () => {
       throw new Error(`Unexpected fetch: ${url}`);
     }) as typeof globalThis.fetch;
 
-    renderHook(() => useDashboardData({ agentId: 'alpha', onFileChanged }));
+    renderHook(() => useDashboardData({ agentId: 'alpha', onFileChanged, onOtherFileChanged }));
 
     await waitFor(() => {
       expect(globalThis.fetch).toHaveBeenCalledWith('/api/memories?agentId=alpha', expect.any(Object));
@@ -323,22 +324,25 @@ describe('useDashboardData', () => {
 
     act(() => {
       sseHandler?.({ event: 'memory.changed', data: { agentId: 'bravo' }, ts: Date.now() });
-      sseHandler?.({ event: 'file.changed', data: { path: 'memory/2026-03-19.md', agentId: 'bravo' }, ts: Date.now() });
+      sseHandler?.({ event: 'file.changed', data: { path: 'memory/2026-03-19.md', agentId: 'bravo' }, ts: 11 });
       sseHandler?.({ event: 'file.changed', data: { path: 'memory/2026-03-19.md' }, ts: Date.now() });
     });
 
     expect(fetchMock).not.toHaveBeenCalledWith('/api/memories?agentId=alpha', expect.any(Object));
     expect(onFileChanged).not.toHaveBeenCalled();
+    // The side panel may have a file of that agent open
+    expect(onOtherFileChanged.mock.calls).toEqual([['memory/2026-03-19.md', 'bravo', 11]]);
 
     act(() => {
       sseHandler?.({ event: 'memory.changed', data: { agentId: 'alpha' }, ts: Date.now() });
-      sseHandler?.({ event: 'file.changed', data: { path: 'memory/2026-03-19.md', agentId: 'alpha' }, ts: Date.now() });
+      sseHandler?.({ event: 'file.changed', data: { path: 'memory/2026-03-19.md', agentId: 'alpha' }, ts: 12 });
     });
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith('/api/memories?agentId=alpha', expect.any(Object));
     });
-    expect(onFileChanged).toHaveBeenCalledWith('memory/2026-03-19.md', 'alpha');
+    expect(onFileChanged).toHaveBeenCalledWith('memory/2026-03-19.md', 'alpha', 12);
+    expect(onOtherFileChanged).toHaveBeenCalledTimes(1);
   });
 
   it('reads usage only while its panel shows: as it opens, every minute, and not once it is closed', async () => {

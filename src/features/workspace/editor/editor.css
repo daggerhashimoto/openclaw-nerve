@@ -30,14 +30,18 @@
   .editor-place {
     flex: 1 1 0;
     min-width: 0;
-    color: var(--color-foreground);
   }
+  /* "3 lines changed". It gives way before a name does: "changed" then goes to a second line, which does not show. */
   .editor-word {
-    flex: none;
-    white-space: nowrap;
+    flex: 0 100000 auto;
+    height: calc(20 * var(--u));
+    margin-inline-start: auto;
+    overflow: hidden;
+    text-align: end;
   }
-  .editor-word[data-dirty] {
-    color: var(--color-live-text);
+  .editor-word > span {
+    display: inline-block;
+    white-space: pre;
   }
 
   /* === Text: where its columns begin, from the left edge of the panel === */
@@ -65,7 +69,6 @@
     padding: calc(11 * var(--u)) var(--panel-side) calc(12 * var(--u));
     border-top: 1px solid var(--editor-line);
     background-color: var(--editor-ground);
-    color: var(--editor-error);
   }
   .editor-trouble > .lamp {
     transform: translateY(calc(1 * var(--u)));
@@ -141,6 +144,13 @@
   }
 
   @container panel (width < 34.667rem) {
+    /* The longest file name needs the room more than the key does */
+    .editor-bar {
+      column-gap: calc(8 * var(--u));
+    }
+    .editor-bar .keycap {
+      display: none;
+    }
     .text-editor {
       --editor-numbers: calc(30 * var(--u));
       --editor-bar: calc(38 * var(--u));

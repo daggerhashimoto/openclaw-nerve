@@ -12,7 +12,7 @@ html[data-world="workbench"][data-theme="dark"] .workspace-pane {
 
   /* Underlined tabs like the Settings drawer. The narrowest rail uses icons. */
 
-  & :is(.ws-count, .memory-date, .job-last, .job-next, .ws-reader, textarea) {
+  & :is(.ws-count, .memory-date, .job-last, .job-next, textarea) {
     letter-spacing: normal;
     font-weight: 400;
   }
@@ -26,7 +26,6 @@ html[data-world="workbench"][data-theme="dark"] .workspace-pane {
       font: 500 var(--ws-ui)/1.3 var(--font-sans);
       &:hover { background: var(--color-raised); color: var(--ws-ink); }
     }
-    & .ws-picker { font-size: var(--ws-ui); font-weight: 500; }
   }
   & .ws-filter {
     padding-left: .4rem;
@@ -60,7 +59,7 @@ html[data-world="workbench"][data-theme="dark"] .workspace-pane {
     &:has(.memory-main[aria-expanded=true]) { background: var(--color-raised); box-shadow: none; }
   }
 
-  & .job-summary, & .skill-count {
+  & .job-summary {
     min-height: var(--row-unit);
     padding-block: .18rem;
     background: var(--color-card);
@@ -83,13 +82,8 @@ html[data-world="workbench"][data-theme="dark"] .workspace-pane {
 
   & .quick-section { padding-block: .2rem .4rem; }
   & .quick-heading { font-weight: 600; }
-  & .quick-heading svg, & .skill-title > svg { display: none; }
-  & .quick-subject, & .ws-reader, & .ws-empty { font-size: var(--ws-ui); }
-  & .ws-reader { padding-block: .5rem; line-height: 1.55; }
-  & .ws-heading { color: var(--ws-ink); }
-  & .ws-skill { padding-block: .4rem; }
-  & .skill-title > span:first-of-type { font-size: var(--ws-ui); }
-  & .skill-body { font-size: var(--ws-small); padding-inline-start: 0; }
+  & .quick-heading svg { display: none; }
+  & .quick-subject, & .ws-empty { font-size: var(--ws-ui); }
 
   @media (pointer: coarse), (width <= 900px) {
     & .ws-filter input { font-size: max(16px, var(--ws-ui)); }

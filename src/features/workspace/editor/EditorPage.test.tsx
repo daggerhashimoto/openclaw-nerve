@@ -20,7 +20,7 @@ const panel = (rest: Partial<PanelValue> = {}): PanelValue => ({
 /** The file changes on disk. */
 const others = new EventTarget();
 const onDisk = (text: string) => { others.dispatchEvent(new CustomEvent('write', { detail: text })); };
-function Page({ start = SOUL, json, ...rest }: { start?: string } & Partial<EditorPageProps>) {
+function Page({ start = SOUL, json, ...rest }: { start?: string; json?: boolean } & Partial<EditorPageProps>) {
   const [now, setNow] = useState(start);
   useEffect(() => {
     const read = (event: Event) => setNow((event as CustomEvent<string>).detail);
@@ -29,14 +29,14 @@ function Page({ start = SOUL, json, ...rest }: { start?: string } & Partial<Edit
   }, []);
   const edit = useTextEdit({
     kind: 'config-editor:soul', agentId: 'alpha', now, json,
-    write: async (text, onWritten) => {
+    write: async (text, _madeFrom, onWritten) => {
       write(text);
       onWritten(text);
       setNow(text);
       return { result: 'saved' };
     },
   });
-  return <EditorPage edit={edit} back="SOUL.md" onBack={onBack} label="Text of SOUL.md" json={json} {...rest} />;
+  return <EditorPage edit={edit} back="SOUL.md" onBack={onBack} label="Text of SOUL.md" {...rest} />;
 }
 const renderPage = (props: React.ComponentProps<typeof Page> = {}, value = panel()) =>
   render(<PanelContext.Provider value={value}><Page {...props} /></PanelContext.Provider>);

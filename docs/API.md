@@ -2092,7 +2092,7 @@ Reads a workspace file by key. For a local workspace, Nerve reads the file from 
 { "ok": true, "content": "# SOUL.md\n\nYou are...", "mtime": 1771355007542 }
 ```
 
-`mtime` is the version of the text. Send it as `expectedMtime` with [`PUT /api/workspace/:key`](#put-apiworkspacekey) or [`PUT /api/files/write`](#put-apifileswrite) (the Config tab uses the second) to save over that version and no later one. It is `null` when the gateway offered a text for a file that a local workspace does not have yet.
+`mtime` is the version of the text. Send it as `expectedMtime` with [`PUT /api/workspace/:key`](#put-apiworkspacekey) (as the Config tab does) or [`PUT /api/files/write`](#put-apifileswrite) to save over that version and no later one. It is `null` when the gateway offered a text for a file that a local workspace does not have yet.
 
 When the content came from the gateway, the response also contains `"remoteWorkspace": true`. It also contains `"readOnly": true` when a save of the file cannot happen: the workspace is not on the Nerve host and the connected gateway lists its methods without `agents.files.set`. When the gateway cannot hand out the file at all, see [Not available on this gateway](#not-available-on-this-gateway).
 

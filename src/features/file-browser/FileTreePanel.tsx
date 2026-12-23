@@ -59,6 +59,8 @@ export interface FileTreeChangeEvent {
   path: string;
   agentId: string;
   sequence: number;
+  /** When the server noticed it, in ms. */
+  ts?: number;
 }
 
 interface FileTreePanelProps {

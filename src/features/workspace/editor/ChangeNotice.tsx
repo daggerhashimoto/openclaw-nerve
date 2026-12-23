@@ -8,6 +8,7 @@
  */
 
 import './editor.css';
+import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Lamp } from '@/components/ui/Lamp';
 import { ToolButton } from '@/components/ui/ToolButton';
@@ -34,10 +35,12 @@ export interface ChangeNoticeProps {
   onKeepBoth?: () => void;
   onKeepMine?: () => void;
   onTakeNew?: () => void;
+  /** What else there is to say, under the first sentence. */
+  children?: ReactNode;
   className?: string;
 }
 
-export function ChangeNotice({ change, at, by, what = 'file', gone = false, unsure = false, onKeepBoth, onKeepMine, onTakeNew, className }: ChangeNoticeProps) {
+export function ChangeNotice({ change, at, by, what = 'file', gone = false, unsure = false, onKeepBoth, onKeepMine, onTakeNew, children, className }: ChangeNoticeProps) {
   const now = useMinute();
   const when = at === null ? '' : ` ${changedAt(at, now)}`;
   const lines = change?.lines ?? [];
@@ -57,6 +60,7 @@ export function ChangeNotice({ change, at, by, what = 'file', gone = false, unsu
       <Lamp state="operator" />
       <div>
         <p><strong>{headline}</strong>{rest && ` ${rest}`}</p>
+        {children}
         {!gone && lines.length > 0 && (
           <div className="change-lines">
             {lines.map((line) => (
@@ -70,11 +74,13 @@ export function ChangeNotice({ change, at, by, what = 'file', gone = false, unsu
             {change !== null && change.more > 0 && <p><span /><span className="change-more">and {moreWords(change.more)}</span></p>}
           </div>
         )}
-        <div className="change-ways">
-          {onKeepBoth && change && !change.clash && !gone && <Button size="row" variant="main" onClick={onKeepBoth}>Keep both</Button>}
-          {onKeepMine && <Button size="row" onClick={onKeepMine}>Keep mine</Button>}
-          {onTakeNew && <ToolButton label={theirs} word onClick={onTakeNew} />}
-        </div>
+        {(onKeepBoth || onKeepMine || onTakeNew) && (
+          <div className="change-ways">
+            {onKeepBoth && change && !change.clash && !gone && <Button size="row" variant="main" onClick={onKeepBoth}>Keep both</Button>}
+            {onKeepMine && <Button size="row" onClick={onKeepMine}>Keep mine</Button>}
+            {onTakeNew && <ToolButton label={theirs} word onClick={onTakeNew} />}
+          </div>
+        )}
       </div>
     </div>
   );

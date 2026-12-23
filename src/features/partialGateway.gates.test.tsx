@@ -126,13 +126,22 @@ describe('ask_user questions (question.list)', () => {
   });
 });
 
-describe('Skills tab (skills.status)', () => {
+describe('Skills (skills.status)', () => {
+  async function renderSkills() {
+    const { resetSkills, useSkills } = await import('@/features/workspace/hooks/useSkills');
+    const { SkillsPage } = await import('@/features/workspace/config/SkillsPage');
+    resetSkills();
+    function Page() {
+      return <SkillsPage agentName="Atlas" skills={useSkills('main')} onBack={() => {}} />;
+    }
+    render(<Page />);
+  }
+
   it.each(cases)('lists skills when the gateway %s', async (_label, methods) => {
     act(() => publishGatewayMethods(methods));
-    const { SkillsTab } = await import('@/features/workspace/tabs/SkillsTab');
-    render(<SkillsTab agentId="main" />);
+    await renderSkills();
     await waitFor(() => expect(fetched('/api/skills')).toBe(1));
-    expect(screen.queryByText('Not available on this gateway')).not.toBeInTheDocument();
+    expect(await screen.findByText('Atlas has no skills yet')).toBeInTheDocument();
   });
 
   it('says so after this host answers it has no skills to list (no CLI, no skills.status)', async () => {
@@ -140,9 +149,8 @@ describe('Skills tab (skills.status)', () => {
     fetchMock.mockImplementation(async (url: string) => (String(url).startsWith('/api/skills')
       ? Response.json({ skills: [], ok: false, code: 'gateway_unsupported', error: 'Not available on this gateway.', missing: 'openclaw-cli' })
       : { ok: true, status: 200, json: async () => ({ ok: true, result: { jobs: [] }, skills: [] }) }));
-    const { SkillsTab } = await import('@/features/workspace/tabs/SkillsTab');
-    render(<SkillsTab agentId="main" />);
-    expect(await screen.findByText('Not available on this gateway')).toBeInTheDocument();
+    await renderSkills();
+    expect(await screen.findByText('Skills are not available here')).toBeInTheDocument();
     expect(fetched('/api/skills')).toBe(1);
   });
 });

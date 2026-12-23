@@ -528,12 +528,16 @@ export default function App({ onLogout }: AppProps) {
     void saveFile(filePath, { overwrite: true, reportFailure: true });
   }, [saveFile]);
 
-  // Single file.changed handler, feeds both open files and tree refresh.
-  const onFileChanged = useCallback((path: string, targetAgentId: string) => {
-    handleFileChanged(path, targetAgentId);
-    const change = { path, agentId: targetAgentId, sequence: ++fileTreeChangeSequenceRef.current };
+  // The tree and the Config tab each pick what is theirs; the tab can show another agent's files.
+  const noteFileChange = useCallback((path: string, agentId: string, ts: number) => {
+    const change = { path, agentId, ts, sequence: ++fileTreeChangeSequenceRef.current };
     setFileChanges((prev) => [...prev, change].slice(-MAX_RECENT_FILE_CHANGES));
-  }, [handleFileChanged]);
+  }, []);
+  // Single file.changed handler, feeds both open files and tree refresh.
+  const onFileChanged = useCallback((path: string, targetAgentId: string, ts: number) => {
+    handleFileChanged(path, targetAgentId);
+    noteFileChange(path, targetAgentId, ts);
+  }, [handleFileChanged, noteFileChange]);
 
   // The event stream is back after a drop: file changes sent meanwhile are lost, so read the open tabs and the tree again.
   const [fileTreeResyncRequest, setFileTreeResyncRequest] = useState(0);
@@ -588,6 +592,7 @@ export default function App({ onLogout }: AppProps) {
   const { memories, memoriesLoading, memoriesFailed, memoriesError, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
     agentId: workspaceAgentId,
     onFileChanged,
+    onOtherFileChanged: noteFileChange,
     onServerEvent: handleServerEvent,
     onReconnect: onServerReconnect,
     enabled: !isCompactLayout || chatMounted || topBarDashboardNeeded,
@@ -1788,6 +1793,8 @@ export default function App({ onLogout }: AppProps) {
           } : undefined}
           focusRequest={workspaceFocusRequest}
           fileChanges={fileChanges}
+          fileResync={fileTreeResyncRequest}
+          onOpenPath={openWorkspacePath}
         />
       </Suspense>
     </PanelErrorBoundary>

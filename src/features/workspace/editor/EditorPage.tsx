@@ -38,11 +38,10 @@ export interface EditorPageProps {
   place?: string;
   /** Between Discard and Save, while nothing has changed: Memory's bin. */
   tools?: ReactNode;
-  json?: boolean;
   /** Where the cursor is at first, as an offset in the text. */
   startAt?: number;
-  /** Nothing can be saved here, for this reason. Typing goes on and is kept. */
-  refusal?: string | null;
+  /** Nothing can be saved here, for this reason, in full sentences. Typing goes on and is kept. */
+  refusal?: ReactNode;
   /** It can be read and not changed. */
   readOnly?: boolean;
   /** When it changed underneath, and who did it when that is known. */
@@ -55,7 +54,7 @@ export interface EditorPageProps {
 }
 
 export function EditorPage({
-  edit, back, onBack, label, place, tools, json, startAt, refusal, readOnly = false, changed, what, gone = false, ref,
+  edit, back, onBack, label, place, tools, startAt, refusal, readOnly = false, changed, what, gone = false, ref,
 }: EditorPageProps) {
   const { tell } = usePanel();
   const changing = useChanges();
@@ -68,7 +67,7 @@ export function EditorPage({
     goTo: (offset) => editor.current?.goTo(offset),
   }), []);
 
-  const { text, dirty, changes, notice, problem, failure, saving, justSaved } = edit;
+  const { text, dirty, known, changes, notice, problem, failure, saving, justSaved } = edit;
   const wait = notice !== null;
 
   const save = () => {
@@ -121,15 +120,17 @@ export function EditorPage({
   };
 
   const word = dirty ? linesChanged(changes.count) || 'Unsaved changes' : justSaved ? 'Saved' : '';
-  const ready = dirty && !wait && !problem && !refusal;
+  const ready = dirty && known && !wait && !problem && !refusal;
   const trouble = refusal ?? (failure !== null ? `Not saved. ${failure} Your text is still here.` : null);
 
   return (
     <div className="editor-page" data-owns-escape="" onKeyDown={onKeyDown}>
       <PanelBar className="editor-bar">
         <ToolButton icon={ChevronLeft} label={back} word={<span className="editor-name">{back}</span>} className="editor-back" data-panel-back="" onClick={onBack} />
-        <span className="type-mono editor-place">{place}</span>
-        <span className="type-small editor-word" role="status" data-dirty={dirty ? '' : undefined}>{word}</span>
+        {place && <span className="type-mono editor-place text-foreground">{place}</span>}
+        <span className={`type-small editor-word ${dirty ? 'text-live-text' : ''}`} role="status">
+          {word.split(/ (?=changed$)/).map((part, i) => <span key={part}>{i > 0 && ' '}{part}</span>)}
+        </span>
         {dirty && <ToolButton label="Discard" word onClick={() => drop(edit.discard, 'Your changes are discarded.')} />}
         {!dirty && tools}
         {!readOnly && (
@@ -141,7 +142,7 @@ export function EditorPage({
             title="Save (⌘S, or Ctrl+S)"
             busy={saving}
             {...changing}
-            {...(refusal ? { 'aria-disabled': true } : {})}
+            {...(refusal || !known ? { 'aria-disabled': true } : {})}
             onClick={save}
           >
             Save
@@ -171,7 +172,7 @@ export function EditorPage({
               value={text}
               onChange={edit.type}
               label={label}
-              json={json}
+              json={edit.json}
               readOnly={readOnly}
               changes={changes}
               startAt={startAt}
@@ -180,9 +181,9 @@ export function EditorPage({
         )}
       </PanelScroll>
       {trouble ? (
-        <p className="editor-trouble type-text" role="alert"><Lamp state="error" /><span>{trouble}</span></p>
+        <p className="editor-trouble type-text text-editor-error" role="alert"><Lamp state="error" /><span>{trouble}</span></p>
       ) : problem && (
-        <p className="editor-trouble type-text" role="status"><Lamp state="error" /><span>{jsonProblemInWords(problem)}</span></p>
+        <p className="editor-trouble type-text text-editor-error" role="status"><Lamp state="error" /><span>{jsonProblemInWords(problem)}</span></p>
       )}
     </div>
   );

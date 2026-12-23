@@ -46,6 +46,15 @@ const asked = (part: string, method?: string) => fetchMock.mock.calls.filter(([u
   String(url).startsWith(part) && (!method || (init as RequestInit | undefined)?.method === method)
 )).length;
 
+/** The page of SOUL.md in the Config tab. */
+async function renderSoul() {
+  const { ConfigTab } = await import('@/features/workspace/tabs/ConfigTab');
+  const { resetPages, setPageOf } = await import('@/features/workspace/panel/panelPages');
+  resetPages();
+  setPageOf('config', 'file:soul@ops');
+  render(<ConfigTab agentId="ops" />);
+}
+
 beforeEach(() => {
   routes = {};
   fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -136,7 +145,7 @@ describe('Create session without the create methods (review thread 6)', () => {
 describe('a workspace file the gateway can read but not write (review thread 3)', () => {
   it('reports a typed 501 on save as unavailable, keeps the file, and sets no error', async () => {
     routes['/api/workspace/soul?'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
-    routes['/api/files/write'] = () => Response.json({ ...UNSUPPORTED, remoteWorkspace: true }, { status: 501 });
+    routes['/api/workspace/soul'] = () => Response.json({ ...UNSUPPORTED, remoteWorkspace: true }, { status: 501 });
     const { useWorkspaceFile } = await import('@/features/workspace/hooks/useWorkspaceFile');
     const { result } = renderHook(() => useWorkspaceFile('ops'));
     await act(async () => { await result.current.load('soul'); });
@@ -154,20 +163,18 @@ describe('a workspace file the gateway can read but not write (review thread 3)'
     act(() => publishGatewayMethods(without('agents.files.set')));
     routes['/api/workspace/'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true, readOnly: true });
     routes['/api/files/tree'] = () => Response.json({ ok: true, entries: [] });
-    const { ConfigTab } = await import('@/features/workspace/tabs/ConfigTab');
-    render(<ConfigTab agentId="ops" />);
+    await renderSoul();
     expect(await screen.findByText('soul')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Edit file' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
   });
 
   it('offers Edit as before when the gateway lists agents.files.set', async () => {
     act(() => publishGatewayMethods(new Set(ALL)));
     routes['/api/workspace/'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
     routes['/api/files/tree'] = () => Response.json({ ok: true, entries: [] });
-    const { ConfigTab } = await import('@/features/workspace/tabs/ConfigTab');
-    render(<ConfigTab agentId="ops" />);
+    await renderSoul();
     expect(await screen.findByText('soul')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Edit file' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
   });
 });
 
@@ -248,15 +255,14 @@ describe('incremental review: answers that hold for one connection only', () => 
     act(() => publishGatewayMethods(without('agents.files.set')));
     routes['/api/workspace/'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
     routes['/api/files/tree'] = () => Response.json({ ok: true, entries: [] });
-    const { ConfigTab } = await import('@/features/workspace/tabs/ConfigTab');
-    render(<ConfigTab agentId="ops" />);
+    await renderSoul();
     expect(await screen.findByText('soul')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Edit file' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
   });
 
   it('forgets a refused save on the next connection, keeping the file (thread 14)', async () => {
     routes['/api/workspace/soul?'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
-    routes['/api/files/write'] = () => Response.json({ ...UNSUPPORTED, remoteWorkspace: true }, { status: 501 });
+    routes['/api/workspace/soul'] = () => Response.json({ ...UNSUPPORTED, remoteWorkspace: true }, { status: 501 });
     const { useWorkspaceFile } = await import('@/features/workspace/hooks/useWorkspaceFile');
     const { result } = renderHook(() => useWorkspaceFile('ops'));
     await act(async () => { await result.current.load('soul'); });

@@ -8,7 +8,6 @@ import { resetSidePanelState } from './sidePanelState';
 import { WorkspacePanel } from './WorkspacePanel';
 
 const configTabRenderLog: Array<{ agentId: string }> = [];
-const skillsTabRenderLog: string[] = [];
 const CRONS = {
   jobs: [] as Partial<CronJob>[], loaded: true, loadError: null as string | null, unavailable: false, fetchJobs: vi.fn(),
 };
@@ -26,10 +25,6 @@ vi.mock('./tabs', () => ({
   ConfigTab: ({ agentId, fileChanges }: { agentId: string; fileChanges?: Array<{ path: string }> }) => {
     configTabRenderLog.push({ agentId });
     return <div data-testid="config-tab" data-changed-path={fileChanges?.map((change) => change.path).join(',') ?? ''}>config:{agentId}</div>;
-  },
-  SkillsTab: ({ agentId }: { agentId: string }) => {
-    skillsTabRenderLog.push(agentId);
-    return <div data-testid="skills-tab">skills:{agentId}</div>;
   },
 }));
 
@@ -74,7 +69,6 @@ describe('WorkspacePanel', () => {
     gateway.connectionState = 'connected';
     gateway.lostAt = null;
     configTabRenderLog.length = 0;
-    skillsTabRenderLog.length = 0;
     mockUseCrons.mockReset();
     mockUseCrons.mockReturnValue(CRONS);
     kanbanVisible = true;
@@ -89,24 +83,13 @@ describe('WorkspacePanel', () => {
     expect(configTabRenderLog.every(({ agentId }) => agentId === 'ops') && configTabRenderLog.length > 0).toBe(true);
   });
 
-  it('recomputes the config subview from storage on agent switch before mounting the child tab', async () => {
+  it('keeps the Config tab as it is when the chat of another agent opens, so nothing typed in it is lost', () => {
     remember('config');
-    localStorage.setItem('nerve-config-view', 'skills');
-
     const { rerender } = render(<WorkspacePanel {...props} />);
-
-    expect(screen.getByTestId('skills-tab')).toHaveTextContent('skills:alpha');
-    expect([...new Set(skillsTabRenderLog)]).toEqual(['alpha']);
-    expect(configTabRenderLog).toEqual([]);
-
-    localStorage.removeItem('nerve-config-view');
-    localStorage.setItem('nerve:workspace:bravo:config-view', 'files');
-
+    const before = screen.getByTestId('config-tab');
     rerender(<WorkspacePanel {...props} workspaceAgentId="bravo" />);
-
-    expect(await screen.findByTestId('config-tab')).toHaveTextContent('config:bravo');
-    expect(configTabRenderLog.every(({ agentId }) => agentId === 'bravo')).toBe(true);
-    expect([...new Set(skillsTabRenderLog)]).toEqual(['alpha']);
+    expect(screen.getByTestId('config-tab')).toBe(before);
+    expect(before).toHaveTextContent('config:bravo');
   });
 
   it('hands the recent file.changed events to the Config tab', () => {

@@ -28,17 +28,8 @@ import { useLostConnection } from './panel/useLostConnection';
 import { useSidePanelState, type PanelTab } from './sidePanelState';
 import { tabId, tabPanelId } from './tabIds';
 import { WorkspaceTabs, type TabLamps } from './WorkspaceTabs';
-import { CronsTab, ConfigTab, SkillsTab } from './tabs';
-import {
-  CONFIG_SELECT_MENU_CLASS,
-  CONFIG_SELECT_TRIGGER_CLASS,
-  SKILLS_VIEW_OPTION,
-  configFileOptions,
-  rememberSelectedConfigFile,
-} from './tabs/configFiles';
-import { InlineSelect } from '@/components/ui/InlineSelect';
+import { CronsTab, ConfigTab } from './tabs';
 import { useCrons } from './hooks/useCrons';
-import { getWorkspaceStorageKey } from './workspaceScope';
 import { useSettings } from '@/contexts/SettingsContext';
 import type { Memory } from '@/types';
 import type { FileTreeChangeEvent } from '@/features/file-browser';
@@ -49,102 +40,6 @@ const MemoryList = lazy(() => loadMemoryList().then(m => ({ default: m.MemoryLis
 const KanbanQuickView = lazy(() => loadKanbanQuickView().then(m => ({ default: m.KanbanQuickView })));
 /** How long after the panel shows the code of the other tabs is fetched, so they open without a connection too. */
 const FETCH_TABS_AFTER_MS = 4000;
-
-const CONFIG_VIEW_KEY = 'nerve-config-view';
-
-type ConfigView = 'files' | 'skills';
-
-const CONFIG_PICKER_OPTIONS = [...configFileOptions(), SKILLS_VIEW_OPTION];
-
-function getInitialConfigView(agentId: string): ConfigView {
-  try {
-    if (localStorage.getItem(CONFIG_VIEW_KEY) === 'skills') {
-      return 'skills';
-    }
-
-    const stored = localStorage.getItem(getWorkspaceStorageKey('config-view', agentId));
-    if (stored === 'files') {
-      return 'files';
-    }
-  } catch {
-    // ignore storage errors
-  }
-
-  return 'files';
-}
-
-function persistConfigView(view: ConfigView, agentId: string) {
-  try {
-    if (view === 'skills') {
-      localStorage.setItem(CONFIG_VIEW_KEY, 'skills');
-      return;
-    }
-
-    localStorage.removeItem(CONFIG_VIEW_KEY);
-    localStorage.setItem(getWorkspaceStorageKey('config-view', agentId), 'files');
-  } catch {
-    // ignore storage errors
-  }
-}
-
-interface ConfigWithSkillsProps {
-  agentId: string;
-  fileChanges?: FileTreeChangeEvent[];
-}
-
-/**
- * Combined Config tab. One picker on the header row names what the panel shows: one of the
- * workspace files, or the installed skills. ConfigTab owns the picker while a file is open
- * (it guards unsaved edits); the Skills view carries the same picker so the control never moves.
- */
-function ConfigWithSkills({ agentId, fileChanges }: ConfigWithSkillsProps) {
-  const [view, setView] = useState<ConfigView>(() => getInitialConfigView(agentId));
-
-  const switchView = useCallback((nextView: ConfigView) => {
-    setView(nextView);
-    persistConfigView(nextView, agentId);
-  }, [agentId]);
-
-  const handleFileViewChange = useCallback((value: string) => {
-    if (value === SKILLS_VIEW_OPTION.value) switchView('skills');
-  }, [switchView]);
-
-  const handleSkillsPickerChange = useCallback((value: string) => {
-    if (value === SKILLS_VIEW_OPTION.value) return;
-    rememberSelectedConfigFile(agentId, value);
-    switchView('files');
-  }, [agentId, switchView]);
-
-  if (view === 'files') {
-    return (
-      <ConfigTab
-        key={agentId}
-        agentId={agentId}
-        fileChanges={fileChanges}
-        viewOptions={[SKILLS_VIEW_OPTION]}
-        onViewChange={handleFileViewChange}
-      />
-    );
-  }
-
-  return (
-    <SkillsTab
-      key={agentId}
-      agentId={agentId}
-      picker={(
-        <InlineSelect
-          inline
-          value={SKILLS_VIEW_OPTION.value}
-          onChange={handleSkillsPickerChange}
-          options={CONFIG_PICKER_OPTIONS}
-          ariaLabel="Select config file"
-          triggerClassName={CONFIG_SELECT_TRIGGER_CLASS}
-          menuClassName={CONFIG_SELECT_MENU_CLASS}
-        />
-      )}
-    />
-  );
-}
 
 /** From this width on, in design pixels, the list and a page stand side by side. */
 const WIDE = 940;
@@ -250,8 +145,12 @@ interface WorkspacePanelProps {
   onOpenCronModels?: (cronId: string) => void;
   /** Switch to a tab from outside (and, for crons, focus one row). Each new `nonce` is applied once. */
   focusRequest?: { tab: PanelTab; cronId?: string; memory?: { agent: string; item: Memory }; nonce: number } | null;
-  /** Recent file.changed events (SSE), oldest first; the Config tab reloads its file when that file changes. */
+  /** Recent file.changed events (SSE) of every agent, oldest first; the Config tab reads its file again when that changes. */
   fileChanges?: FileTreeChangeEvent[];
+  /** A new number each time the event stream is back after a drop, which may have cost some events. */
+  fileResync?: number;
+  /** Opens a path of the workspace in a file tab. */
+  onOpenPath?: (path: string, basePath?: string) => void | Promise<void>;
 }
 
 export function WorkspacePanel({
@@ -271,6 +170,8 @@ export function WorkspacePanel({
   onOpenCronModels,
   focusRequest,
   fileChanges,
+  fileResync,
+  onOpenPath,
 }: WorkspacePanelProps) {
   const { kanbanVisible } = useSettings();
   const panel = useSidePanelState();
@@ -476,10 +377,8 @@ export function WorkspacePanel({
             />
           </WithState>
         ))}
-        {show('config', 'Config', (
-          <WithState source={{ words: PANEL_WORDS.config(workspaceAgentName), known: true }}>
-            {workspaceAgentId && <ConfigWithSkills key={workspaceAgentId} agentId={workspaceAgentId} fileChanges={fileChanges} />}
-          </WithState>
+        {show('config', 'Config', workspaceAgentId && (
+          <ConfigTab agentId={workspaceAgentId} fileChanges={fileChanges} resync={fileResync} onOpenPath={onOpenPath} />
         ))}
       </div>
       <Toast control={toast} />

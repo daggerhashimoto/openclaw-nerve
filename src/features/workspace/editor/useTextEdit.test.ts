@@ -16,7 +16,7 @@ function open(text: string | null = SOUL, { json = false } = {}) {
   const view = renderHook(({ now }: { now: string | null }) => {
     const edit = useTextEdit({
       kind: KIND, agentId: 'alpha', now, json,
-      write: async (sent, onWritten) => {
+      write: async (sent, _madeFrom, onWritten) => {
         writes.push(sent);
         await hold;
         const { stored, ...result } = answer(sent);

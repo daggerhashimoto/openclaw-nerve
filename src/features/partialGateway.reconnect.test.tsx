@@ -195,7 +195,7 @@ describe('a workspace file', () => {
   it('does not let a refusal from an earlier connection stop saves on this one (review thread 5)', async () => {
     let release!: () => void;
     routes['/api/workspace/soul?'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
-    routes['/api/files/write'] = () => new Promise<Response>((resolve) => {
+    routes['/api/workspace/soul'] = () => new Promise<Response>((resolve) => {
       release = () => resolve(Response.json({ remoteWorkspace: true, ...UNSUPPORTED }, { status: 501 }));
     });
     const { useWorkspaceFile } = await import('@/features/workspace/hooks/useWorkspaceFile');
@@ -213,15 +213,24 @@ describe('a workspace file', () => {
     expect(result.current.writeUnavailable).toBeFalsy();
   });
 
-  it('asks again on Refresh after "not available" (review body)', async () => {
+  it('asks again after "not available" when somebody opens the tab again (review body)', async () => {
     routes['/api/workspace/'] = () => Response.json({ remoteWorkspace: true, ...UNSUPPORTED });
-    routes['/api/files/tree'] = () => Response.json({ ok: true, entries: [] });
     const { ConfigTab } = await import('@/features/workspace/tabs/ConfigTab');
-    render(<ConfigTab agentId="ops" />);
-    expect(await screen.findByText('Not available on this gateway')).toBeInTheDocument();
+    const { PanelContext } = await import('@/features/workspace/panel/panelContext');
+    const { resetPages, setPageOf } = await import('@/features/workspace/panel/panelPages');
+    resetPages();
+    setPageOf('config', 'file:soul@ops');
+    const tab = (active: boolean) => (
+      <PanelContext.Provider value={{ tab: 'config', active, wide: false, compact: false, lost: { since: null, trying: false, tryNow: () => {} }, tell: () => {}, request: null }}>
+        <ConfigTab agentId="ops" />
+      </PanelContext.Provider>
+    );
+    const { rerender } = render(tab(true));
+    expect(await screen.findByText('SOUL.md is not available here')).toBeInTheDocument();
     const before = asked('/api/workspace/');
 
-    await act(async () => { screen.getByRole('button', { name: 'Refresh file' }).click(); });
+    rerender(tab(false));
+    rerender(tab(true));
     await flush();
     expect(asked('/api/workspace/')).toBe(before + 1);
   });

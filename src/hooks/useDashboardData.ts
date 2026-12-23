@@ -42,12 +42,15 @@ const MEMORY_POLL_INTERVAL = 60000;
 /** How often the usage report is read again while its panel stays open. */
 const TOKEN_POLL_INTERVAL = 60000;
 
-export type FileChangedHandler = (path: string, agentId: string) => void;
+/** `ts` is when the server noticed the change, in ms. */
+export type FileChangedHandler = (path: string, agentId: string, ts: number) => void;
 
 export interface DashboardDataOptions {
   agentId?: string;
   /** Called when a file.changed SSE event arrives */
   onFileChanged?: FileChangedHandler;
+  /** The same for a file of another agent, which the side panel may have open. */
+  onOtherFileChanged?: FileChangedHandler;
   /** Called for every SSE event, so other features share this one connection. */
   onServerEvent?: (event: ServerEvent) => void;
   /** Called when the SSE stream is back after a drop, to read again what its missed events would have said. */
@@ -112,6 +115,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   // Refs for callbacks (to avoid stale closures in subscriptions)
   const refreshMemoriesRef = useRef<((signal?: AbortSignal) => Promise<void>) | undefined>(undefined);
   const onFileChangedRef = useRef(options.onFileChanged);
+  const onOtherFileChangedRef = useRef(options.onOtherFileChanged);
   const onServerEventRef = useRef(options.onServerEvent);
   const onReconnectRef = useRef(options.onReconnect);
   const agentIdRef = useRef(activeAgentId);
@@ -196,6 +200,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   // be accepted under stale refs after the UI already rerendered.
   refreshMemoriesRef.current = refreshMemories;
   onFileChangedRef.current = options.onFileChanged;
+  onOtherFileChangedRef.current = options.onOtherFileChanged;
   onServerEventRef.current = options.onServerEvent;
   onReconnectRef.current = options.onReconnect;
   agentIdRef.current = activeAgentId;
@@ -233,8 +238,9 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
       const data = event.data as FileChangedEventData | undefined;
       const eventAgentId = typeof data?.agentId === 'string' ? data.agentId : undefined;
 
-      if (data?.path && eventAgentId === agentIdRef.current) {
-        onFileChangedRef.current?.(data.path, eventAgentId);
+      if (data?.path && eventAgentId !== undefined) {
+        const tell = eventAgentId === agentIdRef.current ? onFileChangedRef.current : onOtherFileChangedRef.current;
+        tell?.(data.path, eventAgentId, event.ts);
       }
     }
     onServerEventRef.current?.(event);

@@ -1,751 +1,796 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ConfigTab } from './ConfigTab';
-import { readPersistedDraft, writePersistedDraft } from '../persistedDrafts';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createChatPathLinksTemplate } from '@/features/chat/chatPathLinks';
+import type { FileTreeChangeEvent } from '@/features/file-browser';
+import { resetTextDrafts } from '../editor';
+import { openEditor, stubTextLayout, typeInto } from '../editor/editorTesting';
+import { resetSkills } from '../hooks/useSkills';
+import { resetWorkspaceFiles } from '../hooks/useWorkspaceFiles';
+import { PanelContext, ShownContext, type PanelValue } from '../panel/panelContext';
+import { resetPages } from '../panel/panelPages';
+import { readPersistedDraft, writePersistedDraft } from '../persistedDrafts';
+import { CONFIG_FILES } from './configFiles';
+import { ConfigTab } from './ConfigTab';
 
-type FetchResponse = {
-  ok: boolean;
-  status?: number;
-  json: () => Promise<unknown>;
-};
+const AGENTS = [{ id: 'alpha', name: 'Alpha', letters: 'A' }, { id: 'bravo', name: 'Bravo', letters: 'B' }];
+const atWork = vi.hoisted(() => ({ agent: '' }));
+vi.mock('@/features/sessions/useAgents', () => ({ useAgents: () => AGENTS }));
+vi.mock('@/features/sessions/useAgentAtWork', () => ({ useAgentAtWork: (agent: string) => atWork.agent === agent }));
+vi.mock('@/features/markdown/MarkdownRenderer', () => ({ MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div> }));
 
-function jsonResponse(data: unknown, init: { ok?: boolean; status?: number } = {}): FetchResponse {
-  return {
-    ok: init.ok ?? true,
-    status: init.status ?? 200,
-    json: async () => data,
+const json = (data: unknown, status = 200) => ({ ok: status < 400, status, json: async () => data }) as Response;
+
+interface Save { path: string; content: string; expectedMtime?: number | null; agentId: string }
+
+/** The files of both agents on a server that compares versions. */
+function mockServer(files: Record<string, string>) {
+  const disk = new Map(Object.entries(files).map(([path, text]) => [path, { text, mtime: 1000 }]));
+  let clock = 1000;
+  const saves: Save[] = [];
+  const reads: string[] = [];
+  let answer: (request: { path: string; method: string }) => Response | Promise<Response> | undefined = () => undefined;
+  const nameOf = (key: string) => CONFIG_FILES.find((file) => file.key === key)!.name;
+
+  const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://nerve.test');
+    const agent = url.searchParams.get('agentId') ?? '';
+    const method = init?.method ?? 'GET';
+    if (url.pathname === '/api/workspace') {
+      return json({ ok: true, files: CONFIG_FILES.map(({ key, name }) => ({ key, filename: name, exists: disk.has(`${agent}/${name}`) })) });
+    }
+    if (url.pathname === '/api/skills') return await answer({ path: url.pathname, method }) ?? json({ ok: true, skills: [] });
+    if (url.pathname === '/api/files/tree') return json({ ok: true, entries: [], workspaceInfo: { rootPath: '/home/somebody/.openclaw/workspace' } });
+    const key = /^\/api\/workspace\/(\w+)$/.exec(url.pathname)?.[1];
+    if (!key) throw new Error(`Unexpected fetch: ${method} ${url}`);
+    if (method === 'GET') {
+      const path = `${agent}/${nameOf(key)}`;
+      reads.push(path);
+      const other = await answer({ path, method });
+      if (other) return other;
+      const file = disk.get(path);
+      return file ? json({ ok: true, content: file.text, mtime: file.mtime }) : json({ ok: false, error: 'File not found' }, 404);
+    }
+    const body = JSON.parse(String(init?.body)) as Omit<Save, 'path'>;
+    const path = `${body.agentId}/${nameOf(key)}`;
+    saves.push({ path, ...body });
+    const file = disk.get(path);
+    let response: Response;
+    if (body.expectedMtime !== undefined && body.expectedMtime !== (file?.mtime ?? null)) {
+      response = json({ ok: false, error: 'File was modified since you loaded it', currentMtime: file?.mtime }, 409);
+    } else {
+      server.write(path, body.content);
+      response = json({ ok: true, mtime: disk.get(path)!.mtime });
+    }
+    return await answer({ path, method }) ?? response;
+  });
+  const server = {
+    saves, reads, fetchMock,
+    text: (path: string) => disk.get(path)?.text,
+    write: (path: string, text: string, mtime = ++clock) => { disk.set(path, { text, mtime }); },
+    remove: (path: string) => { disk.delete(path); },
+    /** Something else than the usual answer, or the usual one later. */
+    answers: (next: typeof answer) => { answer = next; },
+    /** Holds back the answers to these requests; what they do happens. */
+    hold: (method: string, path: string) => {
+      let go!: () => void;
+      const wait = new Promise<void>((resolve) => { go = resolve; });
+      const before = answer;
+      answer = async (request) => {
+        if (request.method === method && request.path === path) await wait;
+        return before(request);
+      };
+      return go;
+    },
   };
+  vi.stubGlobal('fetch', fetchMock);
+  return server;
 }
 
+let sequence = 0;
+/** The event of the server when a file changed. */
+const changed = (path: string, agentId = 'alpha', ts = Date.now()): FileTreeChangeEvent => ({ path, agentId, ts, sequence: ++sequence });
+
+const tell = vi.fn();
+const panel = (rest: Partial<PanelValue> = {}): PanelValue => ({
+  tab: 'config', active: true, wide: false, compact: false, request: null, tell, lost: { since: null, trying: false, tryNow: vi.fn() }, ...rest,
+});
+function tab(props: Partial<React.ComponentProps<typeof ConfigTab>> = {}, value: Partial<PanelValue> = {}) {
+  return (
+    <PanelContext.Provider value={panel(value)}>
+      <ShownContext.Provider value={value.active ?? true}><ConfigTab agentId="alpha" {...props} /></ShownContext.Provider>
+    </PanelContext.Provider>
+  );
+}
+
+const row = (name: string) => screen.findByRole('button', { name: new RegExp(`^${name.replace('.', '\\.')} `) });
+const openFile = async (name: string) => { await userEvent.click(await row(name)); };
+const edit = async () => { await userEvent.click(await screen.findByRole('button', { name: 'Edit' })); };
+const back = async (words: string) => { await userEvent.click(screen.getByRole('button', { name: words })); };
+const save = async () => { await userEvent.click(screen.getByRole('button', { name: /^Save/ })); };
+const editor = (name = 'SOUL.md') => openEditor(`Text of ${name}`);
+const doc = async (name?: string) => (await editor(name)).state.doc.toString();
+const saved = () => waitFor(() => expect(screen.getByText('Saved')).toBeInTheDocument());
+
+function asksBeforeLeaving() {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+/** Opens SOUL.md in the editor and types. */
+async function editSoul(typed: string, instead?: string) {
+  const view = render(tab());
+  await openFile('SOUL.md');
+  await edit();
+  if (typed) typeInto(await editor(), typed, instead);
+  return view;
+}
+
+const SOUL = '# Soul\n\nPlain and short.\n\n## How you work\n\n- Check the data.\n';
+
 describe('ConfigTab', () => {
-  let originalFetch: typeof globalThis.fetch;
-
+  beforeAll(() => {
+    stubTextLayout();
+    Element.prototype.scrollIntoView = () => {};
+  });
   beforeEach(() => {
-    originalFetch = globalThis.fetch;
     localStorage.clear();
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      configurable: true,
-      value: vi.fn(),
+    sessionStorage.clear();
+    resetPages();
+    resetTextDrafts();
+    resetSkills();
+    resetWorkspaceFiles();
+    vi.clearAllMocks();
+    atWork.agent = '';
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  describe('the index', () => {
+    it('lists the files with what they are for, and counts them without waiting for the skills', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL, 'alpha/USER.md': '# User\n' });
+      server.answers(({ path }) => (path === '/api/skills' ? json({ ok: true, skills: [
+        { name: 'pdf', description: 'Reads PDF files', eligible: true, source: 'openclaw-bundled' },
+        { name: 'speech', description: 'Reads aloud', eligible: false, source: 'openclaw-bundled', missing: { env: ['SPEECH_API_KEY'] } },
+      ] }) : undefined));
+      const go = server.hold('GET', '/api/skills');
+      render(tab());
+      expect(await screen.findByRole('heading', { name: 'Alpha runs on two files' })).toBeInTheDocument();
+      expect(screen.getByText('How Alpha works and sounds')).toBeInTheDocument();
+      expect(screen.getByText('Its working rules')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Create HEARTBEAT.md' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Create SOUL.md' })).toBeNull();
+      go();
+      expect(await screen.findByRole('heading', { name: 'Alpha runs on two files and one skill' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'One not ready SPEECH_API_KEY is not set' })).toBeInTheDocument();
+    });
+
+    it('says who else has files, and shows theirs', async () => {
+      mockServer({ 'alpha/SOUL.md': SOUL, 'bravo/SOUL.md': SOUL, 'bravo/IDENTITY.md': '# Identity\n', 'bravo/TOOLS.md': '# Tools\n' });
+      const { rerender } = render(tab());
+      expect(await screen.findByRole('heading', { name: 'Alpha runs on one file' })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Bravo' }));
+      expect(await screen.findByRole('heading', { name: 'Bravo runs on three files' })).toBeInTheDocument();
+      // Picked by hand it stays, also when another chat opens; with its own chat open it follows again
+      rerender(tab({ agentId: 'bravo' }));
+      rerender(tab({ agentId: 'alpha' }));
+      expect(screen.getByRole('heading', { name: 'Bravo runs on three files' })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Alpha' }));
+      rerender(tab({ agentId: 'bravo' }));
+      expect(await screen.findByRole('heading', { name: 'Bravo runs on three files' })).toBeInTheDocument();
+    });
+
+    it('does not take a gateway that says nothing for a workspace without files', async () => {
+      const server = mockServer({});
+      server.fetchMock.mockImplementation(async (input) => (String(input).startsWith('/api/workspace?')
+        ? json({ ok: true, remoteWorkspace: true, files: CONFIG_FILES.map(({ key, name }) => ({ key, filename: name, exists: false })) })
+        : json({ ok: true, skills: [] })));
+      render(tab());
+      expect(await screen.findByRole('heading', { name: "Alpha's files" })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Create/ })).toBeNull();
+    });
+
+    it('asks for nothing while another tab is in view', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const { rerender } = render(tab({}, { active: false }));
+      rerender(tab({ fileChanges: [changed('SOUL.md')] }, { active: false }));
+      expect(server.fetchMock).not.toHaveBeenCalled();
+      rerender(tab({}, { active: true }));
+      expect(await row('SOUL.md')).toBeInTheDocument();
     });
   });
 
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-    localStorage.clear();
-    vi.restoreAllMocks();
-  });
+  describe('a file’s page', () => {
+    it('stands with its headings in the margin, and opens the editor at the one whose Edit was pressed', async () => {
+      mockServer({ 'alpha/SOUL.md': SOUL });
+      render(tab());
+      await openFile('SOUL.md');
+      expect(await screen.findByRole('heading', { name: 'Soul' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'How you work' })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Edit How you work' }));
+      const view = await editor();
+      expect(view.state.selection.main.head).toBe(SOUL.indexOf('## How you work'));
+      await waitFor(() => expect(view.contentDOM).toHaveFocus());
 
-  it('keeps an empty persisted draft while the file is still loading', async () => {
-    writePersistedDraft('config-editor:soul', 'alpha', '');
-    globalThis.fetch = vi.fn(() => new Promise(() => {})) as unknown as typeof globalThis.fetch;
+      // And comes back to it
+      fireEvent.keyDown(view.contentDOM, { key: 'Escape' });
+      expect(await screen.findByRole('button', { name: 'Edit How you work' })).toHaveFocus();
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      expect(screen.queryByRole('heading', { name: 'Soul' })).toBeNull();
+      expect(await row('SOUL.md')).toHaveFocus();
+    });
 
-    render(<ConfigTab agentId="alpha" />);
+    it('finds the heading again in text that was typed in since', async () => {
+      writePersistedDraft('config-editor:soul', 'alpha', { text: SOUL.replace('Plain and short.', 'Plain.\n\nAnd short.'), base: SOUL });
+      mockServer({ 'alpha/SOUL.md': SOUL });
+      render(tab());
+      await openFile('SOUL.md');
+      expect(await screen.findByText('You have unsaved changes here.')).toBeInTheDocument();
+      expect(screen.getByText('Plain and short.')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Edit How you work' }));
+      const view = await editor();
+      const text = view.state.doc.toString();
+      expect(text).toContain('And short.');
+      expect(view.state.selection.main.head).toBe(text.indexOf('## How you work'));
+    });
 
-    expect(await screen.findByRole('textbox')).toHaveValue('');
-    expect(readPersistedDraft('config-editor:soul', 'alpha')).toEqual({ text: '' });
-  });
+    it('shows the links of the chat in two parts, and the text when it does not read as links', async () => {
+      const links = '{\n  "prefixes": ["/workspace/"],\n  "aliases": { "notes/": "/workspace/notes/" }\n}\n';
+      const server = mockServer({ 'alpha/CHAT_PATH_LINKS.json': links });
+      const { rerender } = render(tab());
+      await openFile('CHAT_PATH_LINKS.json');
+      expect(await screen.findByRole('heading', { name: 'Always linked' })).toBeInTheDocument();
+      expect(screen.getByRole('term')).toHaveTextContent('notes/');
+      expect(screen.getByRole('definition')).toHaveTextContent('/workspace/notes/');
+      server.write('alpha/CHAT_PATH_LINKS.json', '{ "prefixes": [');
+      rerender(tab({ fileChanges: [changed('CHAT_PATH_LINKS.json')] }));
+      expect(await screen.findByText('{ "prefixes": [')).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Always linked' })).toBeNull();
+    });
 
-  it('keeps Markdown markers and whitespace identical between the reader and editor', async () => {
-    const user = userEvent.setup();
-    const content = '# Agreement\n\n## Handoff\n    1. Test   the preview.\n';
-    globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse({ ok: true, content }));
-    render(<ConfigTab agentId="alpha" />);
-    const reader = await screen.findByLabelText('SOUL.md');
-    expect(reader.textContent).toBe(content);
-    await user.click(screen.getByTitle('Edit'));
-    expect(await screen.findByRole('textbox')).toHaveValue(content);
-  });
-
-  it('preserves an unsaved config draft per agent across top-level agent switches', async () => {
-    const user = userEvent.setup();
-
-    globalThis.fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-
-      if (!init?.method && url === '/api/workspace/soul?agentId=alpha') {
-        return Promise.resolve(jsonResponse({ ok: true, content: 'alpha soul' }));
+    it('offers to try again when the file could not be read, and to create it only when it is known to be missing', async () => {
+      const server = mockServer({});
+      const answers = [json({ ok: false, error: 'Gateway timeout' }, 502), json(null, 404)];
+      server.answers(({ path }) => (path === 'alpha/SOUL.md' ? answers.shift() : undefined));
+      sessionStorage.setItem('nerve-panel-page:config', 'file:soul@alpha');
+      render(tab());
+      for (const reason of ['The gateway took too long to answer.', 'The gateway answered with an error and gave no reason.']) {
+        expect(await screen.findByRole('heading', { name: 'SOUL.md did not load' })).toBeInTheDocument();
+        expect(screen.getByText(reason)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /create it|^edit/i })).toBeNull();
+        await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
       }
-      if (!init?.method && url === '/api/workspace/soul?agentId=bravo') {
-        return Promise.resolve(jsonResponse({ ok: true, content: 'bravo soul' }));
-      }
-
-      throw new Error(`Unexpected fetch: ${url}`);
-    }) as typeof globalThis.fetch;
-
-    const { rerender } = render(<ConfigTab agentId="alpha" />);
-
-    await waitFor(() => {
-      expect(screen.getByText('alpha soul')).toBeInTheDocument();
+      expect(await screen.findByText('SOUL.md does not exist yet')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Create it' })).toBeInTheDocument();
+      expect(server.reads).toHaveLength(3);
     });
 
-    await user.click(screen.getByTitle('Edit'));
-
-    const editor = await screen.findByRole('textbox');
-    expect(editor).toHaveValue('alpha soul');
-
-    await user.type(editor, ' draft');
-    expect(editor).toHaveValue('alpha soul draft');
-
-    rerender(<ConfigTab agentId="bravo" />);
-
-    await waitFor(() => {
-      expect(screen.getByText('bravo soul')).toBeInTheDocument();
-    });
-    expect(screen.queryByDisplayValue('alpha soul draft')).not.toBeInTheDocument();
-
-    rerender(<ConfigTab agentId="alpha" />);
-
-    await waitFor(() => {
-      expect(screen.getByRole('textbox')).toHaveValue('alpha soul draft');
-    });
-  });
-
-  it('offers Retry on failed reads and only offers Create for an explicit missing file', async () => {
-    const user = userEvent.setup();
-    globalThis.fetch = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ ok: false, error: 'Gateway timeout' }, { ok: false, status: 502 }))
-      .mockResolvedValueOnce(jsonResponse(null, { ok: false, status: 404 }))
-      .mockResolvedValueOnce(jsonResponse({ ok: false, error: 'File not found' }, { ok: false, status: 404 }));
-    render(<ConfigTab agentId="alpha" />);
-    for (const message of ['Gateway timeout', 'Failed to load']) {
-      expect(await screen.findByText(message)).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /create/i })).toBeNull();
-      await user.click(screen.getByRole('button', { name: 'Retry' }));
-    }
-    expect(await screen.findByRole('button', { name: /create soul/i })).toBeInTheDocument();
-    expect(globalThis.fetch).toHaveBeenCalledTimes(3);
-  });
-
-  it('does not suggest creating or retrying a file this gateway cannot serve', async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse({
-      ok: false, code: 'UNSUPPORTED_FILE', error: 'This gateway does not support SOUL.md.',
-    }, { ok: false, status: 404 }));
-    render(<ConfigTab agentId="alpha" />);
-    expect(await screen.findByText('This gateway does not support SOUL.md.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /create|retry|edit/i })).toBeNull();
-  });
-
-  it('creates CHAT_PATH_LINKS.json with the shared template seeded from browser/workspace context', async () => {
-    const user = userEvent.setup();
-    let putBody: string | undefined;
-
-    Object.defineProperty(window.navigator, 'platform', {
-      configurable: true,
-      value: 'Linux x86_64',
+    it('says when the gateway does not keep such a file, and the others go on working', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL, 'alpha/TOOLS.md': '# Tools\n' });
+      server.answers(({ path }) => (path === 'alpha/SOUL.md'
+        ? json({ ok: false, code: 'UNSUPPORTED_FILE', error: 'This gateway does not support SOUL.md.' }, 404) : undefined));
+      render(tab());
+      await openFile('SOUL.md');
+      expect(await screen.findByRole('heading', { name: 'SOUL.md is not available here' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /create it|try again|^edit/i })).toBeNull();
+      await back('Config');
+      await openFile('TOOLS.md');
+      expect(await screen.findByRole('heading', { name: 'Tools' })).toBeInTheDocument();
     });
 
-    globalThis.fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-
-      if (!init?.method && url === '/api/workspace/soul?agentId=alpha') {
-        return Promise.resolve(jsonResponse({ ok: true, content: 'alpha soul' }));
-      }
-      if (!init?.method && url === '/api/workspace/chatPathLinks?agentId=alpha') {
-        return Promise.resolve(jsonResponse({ ok: false, error: 'File not found' }, { ok: false, status: 404 }));
-      }
-      if (!init?.method && url === '/api/files/tree?depth=1&agentId=alpha') {
-        return Promise.resolve(jsonResponse({
-          ok: true,
-          entries: [],
-          workspaceInfo: {
-            isCustomWorkspace: false,
-            rootPath: '/home/derrick/.openclaw/workspace',
-          },
-        }));
-      }
-      if (init?.method === 'PUT' && url === '/api/files/write') {
-        putBody = String(init.body);
-        return Promise.resolve(jsonResponse({ ok: true }));
-      }
-
-      throw new Error(`Unexpected fetch: ${url}`);
-    }) as typeof globalThis.fetch;
-
-    render(<ConfigTab agentId="alpha" />);
-
-    await waitFor(() => {
-      expect(screen.getByText('alpha soul')).toBeInTheDocument();
+    it('cannot be edited where the gateway takes no changes, and says so', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      server.answers(({ path }) => (path === 'alpha/SOUL.md' ? json({ ok: true, content: SOUL, mtime: 1, remoteWorkspace: true, readOnly: true }) : undefined));
+      writePersistedDraft('config-editor:soul', 'alpha', { text: 'mine', base: SOUL });
+      render(tab());
+      await openFile('SOUL.md');
+      expect(await screen.findByText('This file can only be read here.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Edit/ })).toBeNull();
+      // What was typed before is still there to look at and to copy
+      await userEvent.click(screen.getByRole('button', { name: 'Go on editing' }));
+      expect(await doc()).toBe('mine');
+      expect(screen.getByRole('button', { name: /^Save/ })).toHaveAttribute('aria-disabled', 'true');
     });
 
-    await user.click(screen.getByRole('button', { name: /select config file/i }));
-    await user.click(await screen.findByRole('option', { name: 'CHAT_PATH_LINKS.json' }));
+    it('is gone from the panel when its agent or file is no more', async () => {
+      mockServer({ 'alpha/SOUL.md': SOUL });
+      sessionStorage.setItem('nerve-panel-page:config', 'edit:soul@charlie');
+      render(tab());
+      expect(await row('SOUL.md')).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Config' })).toBeNull();
+    });
 
-    expect(await screen.findByText('File does not exist yet')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /create chat_path_links\.json/i }));
-
-    expect(await screen.findByText('File created')).toBeInTheDocument();
-    expect(JSON.parse(putBody!)).toEqual({
-      path: 'CHAT_PATH_LINKS.json',
-      content: createChatPathLinksTemplate({
-        platform: 'linux',
-        workspaceRoot: '/home/derrick/.openclaw/workspace',
-      }),
-      // Only while there is still no such file
-      expectedMtime: null,
-      agentId: 'alpha',
+    it('stands beside the index in a wide panel, and goes along to another agent', async () => {
+      mockServer({ 'alpha/SOUL.md': SOUL, 'alpha/TOOLS.md': '# Alpha’s tools\n', 'bravo/TOOLS.md': '# Bravo’s tools\n' });
+      render(tab({}, { wide: true }));
+      expect(await screen.findByRole('heading', { name: 'Soul' })).toBeInTheDocument();
+      expect((await row('SOUL.md')).closest('li')).toHaveAttribute('data-here');
+      await openFile('TOOLS.md');
+      expect(await screen.findByRole('heading', { name: 'Alpha’s tools' })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Bravo' }));
+      expect(await screen.findByRole('heading', { name: 'Bravo’s tools' })).toBeInTheDocument();
     });
   });
 
-  describe('the unsaved changes guard', () => {
-    function mockTwoFiles() {
-      globalThis.fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
-        const url = String(input);
-        if (!init?.method && url === '/api/workspace/soul?agentId=alpha') {
-          return Promise.resolve(jsonResponse({ ok: true, content: 'old soul' }));
-        }
-        if (!init?.method && url === '/api/workspace/identity?agentId=alpha') {
-          return Promise.resolve(jsonResponse({ ok: true, content: 'identity text' }));
-        }
-        throw new Error(`Unexpected fetch: ${url}`);
-      }) as typeof globalThis.fetch;
-    }
-
-    async function pickIdentity(user: ReturnType<typeof userEvent.setup>) {
-      await user.click(screen.getByRole('button', { name: /select config file/i }));
-      await user.click(await screen.findByRole('option', { name: 'IDENTITY.md' }));
-    }
-
-    function fireBeforeUnload() {
-      const event = new Event('beforeunload', { cancelable: true });
-      window.dispatchEvent(event);
-      return event.defaultPrevented;
-    }
-
-    it('switches files without asking when the open editor holds no change', async () => {
-      const user = userEvent.setup();
-      mockTwoFiles();
-      render(<ConfigTab agentId="alpha" />);
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
-
-      await user.click(screen.getByTitle('Edit'));
-      expect(await screen.findByRole('textbox')).toHaveValue('old soul');
-
-      await pickIdentity(user);
-
-      expect(await screen.findByText('identity text')).toBeInTheDocument();
-      expect(screen.queryByText(/discard and switch files/i)).not.toBeInTheDocument();
+  describe('creating a file', () => {
+    it('writes a first heading and opens the editor below it', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      render(tab());
+      await userEvent.click(await screen.findByRole('button', { name: 'Create HEARTBEAT.md' }));
+      const view = await editor('HEARTBEAT.md');
+      expect(server.saves).toEqual([{ path: 'alpha/HEARTBEAT.md', content: '# Heartbeat\n\n', expectedMtime: null, agentId: 'alpha' }]);
+      expect(view.state.doc.toString()).toBe('# Heartbeat\n\n');
+      expect(view.state.selection.main.head).toBe('# Heartbeat\n\n'.length);
+      await back('HEARTBEAT.md');
+      await back('Config');
+      expect(await screen.findByRole('heading', { name: 'Alpha runs on two files' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Create HEARTBEAT.md' })).toBeNull();
     });
 
-    it('treats typing that was undone as no change', async () => {
-      const user = userEvent.setup();
-      mockTwoFiles();
-      render(<ConfigTab agentId="alpha" />);
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
-
-      await user.click(screen.getByTitle('Edit'));
-      const editor = await screen.findByRole('textbox');
-      await user.type(editor, 'x');
-      await user.type(editor, '{Backspace}');
-      expect(editor).toHaveValue('old soul');
-
-      await pickIdentity(user);
-
-      expect(await screen.findByText('identity text')).toBeInTheDocument();
-      expect(screen.queryByText(/discard and switch files/i)).not.toBeInTheDocument();
+    it('starts CHAT_PATH_LINKS.json with the paths of this machine', async () => {
+      Object.defineProperty(window.navigator, 'platform', { configurable: true, value: 'Linux x86_64' });
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      render(tab());
+      await userEvent.click(await screen.findByRole('button', { name: 'Create CHAT_PATH_LINKS.json' }));
+      await editor('CHAT_PATH_LINKS.json');
+      expect(server.saves).toEqual([{
+        path: 'alpha/CHAT_PATH_LINKS.json',
+        content: createChatPathLinksTemplate({ platform: 'linux', workspaceRoot: '/home/somebody/.openclaw/workspace' }),
+        // Only while there is still no such file
+        expectedMtime: null,
+        agentId: 'alpha',
+      }]);
     });
 
-    it('still asks before a switch drops an edit that changed the text', async () => {
-      const user = userEvent.setup();
-      mockTwoFiles();
-      render(<ConfigTab agentId="alpha" />);
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
-
-      await user.click(screen.getByTitle('Edit'));
-      await user.type(await screen.findByRole('textbox'), ' mine');
-
-      await pickIdentity(user);
-
-      expect(await screen.findByText(/discard and switch files/i)).toBeInTheDocument();
-      expect(screen.queryByText('identity text')).not.toBeInTheDocument();
+    it('does not put its heading over a file that was created in the meantime', async () => {
+      const server = mockServer({ 'alpha/TOOLS.md': '# Tools\n' });
+      render(tab());
+      const create = await screen.findByRole('button', { name: 'Create SOUL.md' });
+      server.write('alpha/SOUL.md', '# Soul\n\nThe agent wrote this.\n');
+      await userEvent.click(create);
+      expect(await screen.findByText('The agent wrote this.')).toBeInTheDocument();
+      expect(tell).toHaveBeenCalledWith({ text: 'SOUL.md was created in the meantime. This is it.' });
+      expect(server.text('alpha/SOUL.md')).toBe('# Soul\n\nThe agent wrote this.\n');
     });
 
-    it('blocks leaving the page only while the text differs from the file', async () => {
-      const user = userEvent.setup();
-      mockTwoFiles();
-      render(<ConfigTab agentId="alpha" />);
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
-      expect(fireBeforeUnload()).toBe(false);
-
-      await user.click(screen.getByTitle('Edit'));
-      const editor = await screen.findByRole('textbox');
-      expect(fireBeforeUnload()).toBe(false);
-
-      await user.type(editor, ' mine');
-      expect(fireBeforeUnload()).toBe(true);
-
-      await user.click(screen.getByRole('button', { name: /cancel/i }));
-      await user.click(await screen.findByRole('button', { name: 'Discard' }));
-      expect(fireBeforeUnload()).toBe(false);
+    it('goes on when the event of its own write arrives before the answer', async () => {
+      const server = mockServer({ 'alpha/TOOLS.md': '# Tools\n' });
+      const { rerender } = render(tab());
+      const go = server.hold('PUT', 'alpha/SOUL.md');
+      await userEvent.click(await screen.findByRole('button', { name: 'Create SOUL.md' }));
+      await waitFor(() => expect(server.saves).toHaveLength(1));
+      rerender(tab({ fileChanges: [changed('SOUL.md')] }));
+      go();
+      expect(await doc()).toBe('# Soul\n\n');
     });
 
-    it('asks before Cancel drops an edit, and not when there is nothing to drop', async () => {
-      const user = userEvent.setup();
-      mockTwoFiles();
-      render(<ConfigTab agentId="alpha" />);
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
+    it('says why nothing was created', async () => {
+      const server = mockServer({ 'alpha/TOOLS.md': '# Tools\n' });
+      server.answers(({ method }) => (method === 'PUT' ? json({ ok: false, error: 'Failed to write file' }, 500) : undefined));
+      render(tab());
+      await userEvent.click(await screen.findByRole('button', { name: 'Create SOUL.md' }));
+      await waitFor(() => expect(tell).toHaveBeenCalledWith({ text: 'SOUL.md was not created. Failed to write file.' }));
+    });
+  });
 
-      await user.click(screen.getByTitle('Edit'));
-      await user.type(await screen.findByRole('textbox'), ' mine');
-      await user.click(screen.getByRole('button', { name: /cancel/i }));
-      await user.click(await screen.findByRole('button', { name: 'Keep editing' }));
-      expect(screen.getByRole('textbox')).toHaveValue('old soul mine');
-      expect(readPersistedDraft('config-editor:soul', 'alpha')).toEqual({ text: 'old soul mine', base: 'old soul' });
+  describe('unsaved text', () => {
+    it('has the text of the file to the letter, and copies it with its marks', async () => {
+      const text = '# Agreement\n\n## Handoff\n    1. Test   the **preview**.\t\n';
+      mockServer({ 'alpha/SOUL.md': text });
+      await editSoul('');
+      const view = await editor();
+      expect(view.state.doc.toString()).toBe(text);
+      act(() => { view.dispatch({ selection: { anchor: 0, head: text.length } }); });
+      expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe(text);
+    });
 
-      await user.click(screen.getByRole('button', { name: /cancel/i }));
-      await user.click(await screen.findByRole('button', { name: 'Discard' }));
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
+    it('waits, even when it is empty, while its file is still being read', async () => {
+      writePersistedDraft('config-editor:soul', 'alpha', '');
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      server.hold('GET', 'alpha/SOUL.md');
+      sessionStorage.setItem('nerve-panel-page:config', 'edit:soul@alpha');
+      render(tab());
+      expect(await doc()).toBe('');
+      expect(screen.getByRole('button', { name: /^Save/ })).toHaveAttribute('aria-disabled', 'true');
+      expect(readPersistedDraft('config-editor:soul', 'alpha')).toBe('');
+    });
+
+    it('survives in three files, over other files, agents, tabs, chats and a reload, and nobody asks', async () => {
+      const files = { 'alpha/SOUL.md': SOUL, 'alpha/TOOLS.md': '# Tools\n', 'bravo/USER.md': '# User\n' };
+      mockServer(files);
+      const { rerender, unmount } = render(tab());
+      for (const [name, typed] of [['SOUL.md', 'One.'], ['TOOLS.md', 'Two.']]) {
+        await openFile(name);
+        await edit();
+        typeInto(await editor(name), typed);
+        // Another tab and back, with the page as it was
+        rerender(tab({}, { active: false }));
+        rerender(tab({}, { active: true }));
+        await back(name);
+        await back('Config');
+      }
+      await userEvent.click(screen.getByRole('button', { name: 'Bravo' }));
+      await openFile('USER.md');
+      await edit();
+      typeInto(await editor('USER.md'), 'Three.');
+      await back('USER.md');
+      await back('Config');
+      rerender(tab({ agentId: 'bravo' }));
+      expect(screen.getAllByText('Unsaved changes')).toHaveLength(1);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(asksBeforeLeaving()).toBe(true);
+
+      unmount();
+      resetPages();
+      resetTextDrafts();
+      mockServer(files);
+      const again = render(tab());
+      expect(await screen.findAllByText('Unsaved changes')).toHaveLength(2);
+      await openFile('SOUL.md');
+      await userEvent.click(await screen.findByRole('button', { name: 'Go on editing' }));
+      expect(await doc()).toBe(`${SOUL}One.`);
+      await back('SOUL.md');
+      await back('Config');
+      await openFile('TOOLS.md');
+      await userEvent.click(await screen.findByRole('button', { name: 'Go on editing' }));
+      expect(await doc('TOOLS.md')).toBe('# Tools\nTwo.');
+      await back('TOOLS.md');
+      await back('Config');
+      again.rerender(tab({ agentId: 'bravo' }));
+      await openFile('USER.md');
+      await userEvent.click(await screen.findByRole('button', { name: 'Go on editing' }));
+      expect(await doc('USER.md')).toBe('# User\nThree.');
+    });
+
+    it('stays where it is typed when another chat opens', async () => {
+      mockServer({ 'alpha/SOUL.md': SOUL, 'bravo/SOUL.md': '# Soul of Bravo\n' });
+      const { rerender } = await editSoul('Mine.');
+      rerender(tab({ agentId: 'bravo' }));
+      expect(await doc()).toBe(`${SOUL}Mine.`);
+      // Now it says whose it is, since the chat beside it is somebody else's
+      expect(screen.getByText('Alpha')).toBeInTheDocument();
+      await back('SOUL.md');
+      await back('Config');
+      expect(await screen.findByRole('heading', { name: 'Bravo runs on one file' })).toBeInTheDocument();
+    });
+
+    it('asks before the page is left only while the text differs from the file', async () => {
+      mockServer({ 'alpha/SOUL.md': SOUL });
+      await editSoul('');
+      expect(asksBeforeLeaving()).toBe(false);
+      typeInto(await editor(), 'x');
+      expect(asksBeforeLeaving()).toBe(true);
+      typeInto(await editor(), '', 'x');
+      expect(asksBeforeLeaving()).toBe(false);
+      typeInto(await editor(), 'Mine.');
+      expect(asksBeforeLeaving()).toBe(true);
+      await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
+      expect(asksBeforeLeaving()).toBe(false);
+      expect(await doc()).toBe(SOUL);
       expect(readPersistedDraft('config-editor:soul', 'alpha')).toBeNull();
-
-      await user.click(screen.getByTitle('Edit'));
-      await user.click(screen.getByRole('button', { name: /cancel/i }));
-      expect(screen.queryByRole('textbox')).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
     });
   });
 
-  /** SOUL.md on a server that compares versions, as `PUT /api/files/write` does. */
-  function mockSoulDisk(initial: string | null) {
-    let soul = initial;
-    let mtime = 1;
-    const saves: Array<Record<string, unknown>> = [];
-    const fetchMock = vi.fn((input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      if (!init?.method && url.startsWith('/api/workspace/soul?')) {
-        return Promise.resolve(soul === null
-          ? jsonResponse({ ok: false, error: 'File not found' }, { ok: false, status: 404 })
-          : jsonResponse({ ok: true, content: soul, mtime }));
-      }
-      if (init?.method === 'PUT' && url === '/api/files/write') {
-        const body = JSON.parse(String(init.body)) as { path: string; content: string; expectedMtime?: number | null };
-        saves.push(body);
-        if (body.expectedMtime !== undefined && body.expectedMtime !== (soul === null ? null : mtime)) {
-          return Promise.resolve(jsonResponse({ ok: false, error: 'File was modified since you loaded it' }, { ok: false, status: 409 }));
-        }
-        disk.soul = body.content;
-        return Promise.resolve(jsonResponse({ ok: true, mtime }));
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-    const disk = {
-      get soul() { return soul; },
-      set soul(text: string | null) { soul = text; mtime += 1; },
-      get mtime() { return mtime; },
-    };
-    globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
-    return { disk, fetchMock, saves };
-  }
-
-  /** The event the server sends when SOUL.md changed. */
-  const soulChanged = (sequence = 1) => [{ path: 'SOUL.md', agentId: 'alpha', sequence }];
-
-  describe('an edit the agent overtook', () => {
+  describe('a file that changed underneath', () => {
+    const theirs = SOUL.replace('Plain and short.', 'Plain, short and warm.');
     const notice = () => screen.findByRole('alert');
 
-    async function editSoul(user: ReturnType<typeof userEvent.setup>, typed: string) {
-      const view = render(<ConfigTab agentId="alpha" />);
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
-      await user.click(screen.getByTitle('Edit'));
-      if (typed) await user.type(await screen.findByRole('textbox'), typed);
-      return view;
-    }
+    it('keeps both changes when they touch different lines, and nothing else differs', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const { rerender } = await editSoul('- Say what you are unsure about.\n');
+      server.write('alpha/SOUL.md', theirs, new Date(2026, 10, 23, 10, 24).getTime());
+      rerender(tab({ fileChanges: [changed('SOUL.md')] }));
 
-    it('says that the file changed, saves nothing over it, and goes on from the new text on Reload', async () => {
-      const user = userEvent.setup();
-      const { disk, saves } = mockSoulDisk('old soul');
-      const { rerender } = await editSoul(user, ' mine');
-      expect(screen.queryByRole('alert')).toBeNull();
+      const box = await notice();
+      expect(box).toHaveTextContent(/^This file changed .*10:24, after you opened it\. It touched other lines than you did:/);
+      expect(box).toHaveTextContent('Plain, short and warm.');
+      expect(await doc()).toBe(`${SOUL}- Say what you are unsure about.\n`);
+      expect(server.saves).toEqual([]);
 
-      disk.soul = 'old soul, and a rule the agent wrote';
-      rerender(<ConfigTab agentId="alpha" fileChanges={soulChanged()} />);
+      await userEvent.click(within(box).getByRole('button', { name: 'Keep both' }));
+      expect(screen.getByText('1 line').parentElement).toHaveTextContent('1 line changed');
+      expect(server.saves).toEqual([]);
+      await save();
+      await saved();
+      expect(server.text('alpha/SOUL.md')).toBe(`${theirs}- Say what you are unsure about.\n`);
+    });
 
-      expect(await notice()).toHaveTextContent('SOUL.md changed on disk since you began this edit.');
-      expect(screen.getByRole('textbox')).toHaveValue('old soul mine');
-      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-      await user.type(screen.getByRole('textbox'), '{Control>}s{/Control}');
-      expect(saves).toHaveLength(0);
+    it('loses nothing when both changed the same line, until somebody chose', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const { rerender } = await editSoul('Plain and kind.', 'Plain and short.');
+      server.write('alpha/SOUL.md', theirs);
+      rerender(tab({ fileChanges: [changed('SOUL.md')] }));
+      const box = await notice();
+      expect(box).toHaveTextContent('It touched a line you changed as well:');
+      expect(within(box).queryByRole('button', { name: 'Keep both' })).toBeNull();
+      await save();
+      fireEvent.keyDown((await editor()).contentDOM, { key: 's', ctrlKey: true });
+      expect(server.saves).toEqual([]);
+      expect(server.text('alpha/SOUL.md')).toBe(theirs);
 
-      await user.click(screen.getByRole('button', { name: 'Reload' }));
-      expect(screen.getByRole('textbox')).toHaveValue('old soul, and a rule the agent wrote');
-      expect(screen.queryByRole('alert')).toBeNull();
+      await userEvent.click(within(box).getByRole('button', { name: 'Take the new version' }));
+      expect(await doc()).toBe(theirs);
+      act(() => tell.mock.calls.at(-1)![0].undo());
+      expect(await doc()).toBe(SOUL.replace('Plain and short.', 'Plain and kind.'));
+      expect(await notice()).toBeInTheDocument();
+    });
 
-      await user.type(screen.getByRole('textbox'), ' mine');
-      await user.click(screen.getByRole('button', { name: 'Save' }));
-      expect(await screen.findByText('File saved')).toBeInTheDocument();
-      expect(disk.soul).toBe('old soul, and a rule the agent wrote mine');
+    it('names the agent only while it works', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const { rerender } = await editSoul('Mine.');
+      atWork.agent = 'alpha';
+      server.write('alpha/SOUL.md', theirs);
+      const event = changed('SOUL.md');
+      rerender(tab({ fileChanges: [event] }));
+      expect(await notice()).toHaveTextContent(/^Alpha changed this file/);
+      expect(screen.getByRole('button', { name: "Take Alpha's version" })).toBeInTheDocument();
+      // It says so of that change also when the agent is done
+      atWork.agent = '';
+      rerender(tab({ fileChanges: [event] }));
+      expect(await notice()).toHaveTextContent(/^Alpha changed this file/);
     });
 
     it('meets the newer version at the save when nobody told it before', async () => {
-      const user = userEvent.setup();
-      const { disk, saves } = mockSoulDisk('old soul');
-      await editSoul(user, ' mine');
-
-      disk.soul = 'agent rewrote soul';
-      await user.click(screen.getByRole('button', { name: 'Save' }));
-
-      expect(await notice()).toHaveTextContent('SOUL.md changed on disk since you began this edit.');
-      expect(saves).toHaveLength(1);
-      expect(disk.soul).toBe('agent rewrote soul');
-      expect(screen.getByRole('textbox')).toHaveValue('old soul mine');
-      expect(screen.queryByText('File saved')).toBeNull();
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      await editSoul('Mine.');
+      server.write('alpha/SOUL.md', theirs);
+      await save();
+      expect(await notice()).toHaveTextContent(/^This file changed/);
+      expect(server.saves).toHaveLength(1);
+      expect(server.text('alpha/SOUL.md')).toBe(theirs);
+      expect(await doc()).toBe(`${SOUL}Mine.`);
+      expect(screen.queryByText('Saved')).toBeNull();
     });
 
-    it('saves over the version it told about on Keep mine, and over no later one', async () => {
-      const user = userEvent.setup();
-      const { disk } = mockSoulDisk('old soul');
-      await editSoul(user, ' mine');
-      disk.soul = 'agent rewrote soul';
-      await user.click(screen.getByRole('button', { name: 'Save' }));
-      await notice();
-
-      disk.soul = 'agent rewrote soul again';
-      await user.click(screen.getByRole('button', { name: 'Keep mine' }));
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Keep mine' })).toBeEnabled());
-      expect(disk.soul).toBe('agent rewrote soul again');
-
-      await user.click(screen.getByRole('button', { name: 'Keep mine' }));
-      expect(await screen.findByText('File saved')).toBeInTheDocument();
-      expect(disk.soul).toBe('old soul mine');
-    });
-
-    /** Holds back the answers to saves; the writes themselves happen. */
-    function slowSaves(fetchMock: ReturnType<typeof mockSoulDisk>['fetchMock']) {
-      let answer!: () => void;
-      const wait = new Promise<void>((resolve) => { answer = resolve; });
-      const real = fetchMock.getMockImplementation()!;
-      fetchMock.mockImplementation(async (input, init) => {
-        const response = await real(input, init);
-        if (init?.method === 'PUT') await wait;
-        return response;
-      });
-      return answer;
-    }
-
-    it('does not bring a saved edit back when the tab was left before the save had answered', async () => {
-      const user = userEvent.setup();
-      const { disk, fetchMock } = mockSoulDisk('old soul');
-      const { unmount } = await editSoul(user, ' mine');
-      const answer = slowSaves(fetchMock);
-      await user.click(screen.getByRole('button', { name: 'Save' }));
-      unmount();
-      answer();
-      await waitFor(() => expect(readPersistedDraft('config-editor:soul', 'alpha')).toBeNull());
-
-      disk.soul = 'old soul mine, and a rule the agent wrote';
-      render(<ConfigTab agentId="alpha" />);
-      expect(await screen.findByText('old soul mine, and a rule the agent wrote')).toBeInTheDocument();
-      expect(screen.queryByRole('textbox')).toBeNull();
-    });
-
-    it('keeps what is typed while a save runs, as an edit of what was saved', async () => {
-      const user = userEvent.setup();
-      const { disk, fetchMock } = mockSoulDisk('old soul');
-      await editSoul(user, ' mine');
-      const answer = slowSaves(fetchMock);
-      await user.click(screen.getByRole('button', { name: 'Save' }));
-      await user.type(screen.getByRole('textbox'), ' and more');
-      answer();
-
-      expect(await screen.findByText('File saved')).toBeInTheDocument();
-      expect(disk.soul).toBe('old soul mine');
-      expect(screen.getByRole('textbox')).toHaveValue('old soul mine and more');
+    it('saves over the version it told about after Keep mine, and over no later one', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      await editSoul('Plain and kind.', 'Plain and short.');
+      server.write('alpha/SOUL.md', theirs);
+      await save();
+      await userEvent.click(within(await notice()).getByRole('button', { name: 'Keep mine' }));
       expect(screen.queryByRole('alert')).toBeNull();
-      // Stored in an effect, which can run a moment after the screen has changed
-      await waitFor(() => expect(readPersistedDraft('config-editor:soul', 'alpha')).toEqual({ text: 'old soul mine and more', base: 'old soul mine' }));
-      await user.click(screen.getByRole('button', { name: 'Save' }));
-      await waitFor(() => expect(disk.soul).toBe('old soul mine and more'));
+      expect(server.text('alpha/SOUL.md')).toBe(theirs);
+
+      server.write('alpha/SOUL.md', SOUL.replace('Plain and short.', 'Short.'));
+      await save();
+      expect(await notice()).toHaveTextContent('Short.');
+      expect(server.text('alpha/SOUL.md')).toBe(SOUL.replace('Plain and short.', 'Short.'));
+      await userEvent.click(within(await notice()).getByRole('button', { name: 'Keep mine' }));
+      await save();
+      await saved();
+      expect(server.text('alpha/SOUL.md')).toBe(SOUL.replace('Plain and short.', 'Plain and kind.'));
     });
 
-    it('saves over a new version of the same text without asking', async () => {
-      const user = userEvent.setup();
-      const { disk, saves } = mockSoulDisk('old soul');
-      await editSoul(user, ' mine');
-      disk.soul = 'old soul';
-      await user.click(screen.getByRole('button', { name: 'Save' }));
-      expect(await screen.findByText('File saved')).toBeInTheDocument();
-      expect(disk.soul).toBe('old soul mine');
-      expect(saves).toHaveLength(2);
+    it('says nothing when only the version is new, and saves over that', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      await editSoul('Mine.');
+      server.write('alpha/SOUL.md', SOUL);
+      await save();
+      await saved();
+      expect(server.text('alpha/SOUL.md')).toBe(`${SOUL}Mine.`);
+      expect(server.saves).toHaveLength(2);
     });
 
-    it('takes the new text into an open editor nothing was typed in', async () => {
-      const user = userEvent.setup();
-      const { disk } = mockSoulDisk('old soul');
-      const { rerender } = await editSoul(user, '');
-      disk.soul = 'agent rewrote soul';
-      rerender(<ConfigTab agentId="alpha" fileChanges={soulChanged()} />);
-      await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue('agent rewrote soul'));
+    it('takes no notice of its own save when that comes back as an event', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const { rerender } = await editSoul('Mine.');
+      await save();
+      await saved();
+      typeInto(await editor(), ' And more.');
+      rerender(tab({ fileChanges: [changed('SOUL.md')] }));
+      await waitFor(() => expect(server.reads.length).toBeGreaterThan(1));
+      await act(async () => {});
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(await doc()).toBe(`${SOUL}Mine. And more.`);
+    });
+
+    it('takes the new text into an editor in which nothing was typed', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const { rerender } = await editSoul('');
+      server.write('alpha/SOUL.md', theirs);
+      rerender(tab({ fileChanges: [changed('SOUL.md')] }));
+      await waitFor(async () => expect(await doc()).toBe(theirs));
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
-    it('says that the file was deleted, and brings it back only on Keep mine', async () => {
-      const user = userEvent.setup();
-      const { disk, saves } = mockSoulDisk('old soul');
-      const { rerender } = await editSoul(user, ' mine');
-      disk.soul = null;
-      rerender(<ConfigTab agentId="alpha" fileChanges={soulChanged()} />);
-
-      expect(await notice()).toHaveTextContent('SOUL.md was deleted on disk since you began this edit.');
-      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-      await user.click(screen.getByRole('button', { name: 'Keep mine' }));
-      expect(await screen.findByText('File saved')).toBeInTheDocument();
-      expect(saves).toEqual([expect.objectContaining({ content: 'old soul mine', expectedMtime: null })]);
-      expect(disk.soul).toBe('old soul mine');
+    it('says that the file was deleted, and brings it back only with Keep mine and Save', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const { rerender } = await editSoul('Mine.');
+      server.remove('alpha/SOUL.md');
+      rerender(tab({ fileChanges: [changed('SOUL.md')] }));
+      const box = await notice();
+      expect(box).toHaveTextContent(/^This file was deleted .*, after you opened it\. Your text is only here now\./);
+      await userEvent.click(within(box).getByRole('button', { name: 'Keep mine' }));
+      expect(server.text('alpha/SOUL.md')).toBeUndefined();
+      await save();
+      await waitFor(() => expect(server.text('alpha/SOUL.md')).toBe(`${SOUL}Mine.`));
+      expect(server.saves).toEqual([expect.objectContaining({ expectedMtime: null })]);
     });
 
-    it.each<[string, unknown, string]>([
-      ['a draft from days ago', { text: 'old soul mine', base: 'old soul' }, 'SOUL.md changed on disk since you began this edit.'],
-      ['a draft from a Nerve that did not store what it was made from', 'old soul mine', 'SOUL.md may have changed on disk since you began this edit.'],
-    ])('does not let %s undo what the agent wrote since', async (_kind, draft, text) => {
+    it('leads to the page that says so when a deleted file was only open', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const { rerender } = await editSoul('');
+      server.remove('alpha/SOUL.md');
+      rerender(tab({ fileChanges: [changed('SOUL.md')] }));
+      expect(await screen.findByText('SOUL.md does not exist yet')).toBeInTheDocument();
+    });
+
+    it.each<[string, unknown, RegExp]>([
+      ['a draft from days ago', { text: 'mine', base: SOUL }, /^This file changed/],
+      ['a draft from a Nerve that did not store what it was made from', 'mine', /^This file may have changed since you wrote this\./],
+    ])('does not let %s undo what was written since', async (_kind, draft, words) => {
       writePersistedDraft('config-editor:soul', 'alpha', draft);
-      const { saves } = mockSoulDisk('agent rewrote soul');
-      render(<ConfigTab agentId="alpha" />);
-      expect(await notice()).toHaveTextContent(text);
-      expect(screen.getByRole('textbox')).toHaveValue('old soul mine');
-      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-      expect(saves).toHaveLength(0);
+      const server = mockServer({ 'alpha/SOUL.md': theirs });
+      sessionStorage.setItem('nerve-panel-page:config', 'edit:soul@alpha');
+      render(tab());
+      expect(await notice()).toHaveTextContent(words);
+      expect(await doc()).toBe('mine');
+      await save();
+      expect(server.saves).toEqual([]);
     });
 
     it('goes on with a draft whose file is as it was', async () => {
-      const user = userEvent.setup();
-      writePersistedDraft('config-editor:soul', 'alpha', { text: 'old soul mine', base: 'old soul' });
-      const { disk } = mockSoulDisk('old soul');
-      render(<ConfigTab agentId="alpha" />);
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+      writePersistedDraft('config-editor:soul', 'alpha', { text: `${SOUL}Mine.`, base: SOUL });
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      sessionStorage.setItem('nerve-panel-page:config', 'edit:soul@alpha');
+      render(tab());
+      await waitFor(() => expect(screen.getByRole('button', { name: /^Save/ })).not.toHaveAttribute('aria-disabled'));
       expect(screen.queryByRole('alert')).toBeNull();
-      await user.click(screen.getByRole('button', { name: 'Save' }));
-      expect(await screen.findByText('File saved')).toBeInTheDocument();
-      expect(disk.soul).toBe('old soul mine');
-    });
-
-    it('does not put its template over a file the agent created meanwhile', async () => {
-      const user = userEvent.setup();
-      const { disk } = mockSoulDisk(null);
-      render(<ConfigTab agentId="alpha" />);
-      const create = await screen.findByRole('button', { name: /create soul\.md/i });
-      disk.soul = 'agent created soul';
-      await user.click(create);
-      expect(await screen.findByText('agent created soul')).toBeInTheDocument();
-      expect(screen.getByText('SOUL.md has been created meanwhile. This is it.')).toBeInTheDocument();
-      expect(disk.soul).toBe('agent created soul');
+      await save();
+      await saved();
+      expect(server.text('alpha/SOUL.md')).toBe(`${SOUL}Mine.`);
     });
   });
 
-  describe('when the agent changes the file on disk', () => {
-
-    const soulLoads = (fetchMock: ReturnType<typeof vi.fn>) =>
-      fetchMock.mock.calls.filter(([url, init]) => !(init as RequestInit | undefined)?.method && String(url).startsWith('/api/workspace/soul?')).length;
-
-    it('shows the new text when SOUL.md changes and the tab is not editing', async () => {
-      const { disk } = mockSoulDisk('old soul');
-      const { rerender } = render(<ConfigTab agentId="alpha" />);
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
-
-      disk.soul = 'agent rewrote soul';
-      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }]} />);
-
-      expect(await screen.findByText('agent rewrote soul')).toBeInTheDocument();
+  describe('a save', () => {
+    it('does not come back as an unsaved edit when the page was left before the answer', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const { unmount } = await editSoul('Mine.');
+      const go = server.hold('PUT', 'alpha/SOUL.md');
+      await save();
+      unmount();
+      go();
+      await waitFor(() => expect(readPersistedDraft('config-editor:soul', 'alpha')).toBeNull());
     });
 
-    it('shows the new SOUL.md when its change lands together with another file\'s', async () => {
-      const { disk } = mockSoulDisk('old soul');
-      const { rerender } = render(<ConfigTab agentId="alpha" />);
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
-
-      disk.soul = 'agent rewrote soul';
-      rerender(<ConfigTab agentId="alpha" fileChanges={[
-        { path: 'SOUL.md', agentId: 'alpha', sequence: 1 },
-        { path: 'notes/today.md', agentId: 'alpha', sequence: 2 },
-      ]} />);
-
-      expect(await screen.findByText('agent rewrote soul')).toBeInTheDocument();
+    it('that was refused keeps the text, and the page has no Edit from then on', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      server.answers(({ method }) => (method === 'PUT' ? json({ ok: false, error: 'Not available', code: 'gateway_unsupported' }, 501) : undefined));
+      await editSoul('Mine.');
+      await save();
+      expect(await screen.findByText('The gateway you are connected to takes no changes to SOUL.md. Your text is kept here.')).toBeInTheDocument();
+      expect(await doc()).toBe(`${SOUL}Mine.`);
+      await back('SOUL.md');
+      expect(await screen.findByText('This file can only be read here.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Edit/ })).toBeNull();
+      expect(readPersistedDraft('config-editor:soul', 'alpha')).toEqual({ text: `${SOUL}Mine.`, base: SOUL });
     });
 
-    it('ignores changes to another file or another agent', async () => {
-      const { fetchMock } = mockSoulDisk('old soul');
-      const { rerender } = render(<ConfigTab agentId="alpha" />);
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
-      expect(soulLoads(fetchMock)).toBe(1);
+    it('that failed says why and what is left, and can be tried again', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const refusals = [json({ ok: false, error: 'Content too large (max 100KB)' }, 400)];
+      server.answers(({ method }) => (method === 'PUT' ? refusals.shift() : undefined));
+      await editSoul('Mine.');
+      server.write('alpha/SOUL.md', SOUL);
+      await save();
+      expect(await screen.findByRole('alert')).toHaveTextContent('Not saved. Content too large (max 100KB). Your text is still here.');
+      await save();
+      await saved();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+  });
 
-      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'IDENTITY.md', agentId: 'alpha', sequence: 1 }]} />);
-      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'bravo', sequence: 2 }]} />);
-      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'notes/SOUL.md', agentId: 'alpha', sequence: 3 }]} />);
+  describe('when a file changes on disk', () => {
+    const theirs = SOUL.replace('Plain and short.', 'Plain, short and warm.');
+    const soulReads = (server: ReturnType<typeof mockServer>) => server.reads.filter((path) => path === 'alpha/SOUL.md').length;
 
-      expect(soulLoads(fetchMock)).toBe(1);
+    it.each([
+      ['on its own', () => [changed('SOUL.md')]],
+      ['together with another one', () => [changed('SOUL.md'), changed('notes/today.md')]],
+    ])('shows the new text, %s', async (_, events) => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const { rerender } = render(tab());
+      await openFile('SOUL.md');
+      expect(await screen.findByText('Plain and short.')).toBeInTheDocument();
+      server.write('alpha/SOUL.md', theirs);
+      rerender(tab({ fileChanges: events() }));
+      expect(await screen.findByText('Plain, short and warm.')).toBeInTheDocument();
     });
 
-    it('leaves an open edit alone, then shows the new text after Cancel', async () => {
-      const user = userEvent.setup();
-      const { disk } = mockSoulDisk('old soul');
-      const { rerender } = render(<ConfigTab agentId="alpha" />);
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
+    it('goes by the file and the agent of the page, whoever has the chat', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL, 'bravo/SOUL.md': '# Soul\n\nBravo.\n' });
+      const events: FileTreeChangeEvent[] = [];
+      const { rerender } = render(tab());
+      await openFile('SOUL.md');
+      expect(await screen.findByText('Plain and short.')).toBeInTheDocument();
+      for (const event of [changed('IDENTITY.md'), changed('SOUL.md', 'bravo'), changed('notes/SOUL.md')]) {
+        events.push(event);
+        rerender(tab({ fileChanges: [...events] }));
+      }
+      await act(async () => {});
+      expect(soulReads(server)).toBe(1);
 
-      await user.click(screen.getByTitle('Edit'));
-      const editor = await screen.findByRole('textbox');
-      await user.type(editor, ' mine');
-
-      disk.soul = 'agent rewrote soul';
-      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }]} />);
-
-      expect(screen.getByRole('textbox')).toHaveValue('old soul mine');
-
-      await user.click(screen.getByRole('button', { name: /cancel/i }));
-      await user.click(await screen.findByRole('button', { name: 'Discard' }));
-      expect(await screen.findByText('agent rewrote soul')).toBeInTheDocument();
-
-      await user.click(screen.getByTitle('Edit'));
-      expect(await screen.findByRole('textbox')).toHaveValue('agent rewrote soul');
+      await back('Config');
+      await userEvent.click(screen.getByRole('button', { name: 'Bravo' }));
+      await openFile('SOUL.md');
+      expect(await screen.findByText('Bravo.')).toBeInTheDocument();
+      server.write('bravo/SOUL.md', '# Soul\n\nBravo, and more.\n');
+      events.push(changed('SOUL.md', 'bravo'));
+      rerender(tab({ fileChanges: [...events] }));
+      expect(await screen.findByText('Bravo, and more.')).toBeInTheDocument();
     });
 
-    it('does not reload a mounted tab for an event it already holds', async () => {
-      const { fetchMock } = mockSoulDisk('old soul');
-      render(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 4 }]} />);
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
-
-      expect(soulLoads(fetchMock)).toBe(1);
+    it('does not read again for an event it already had', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      sessionStorage.setItem('nerve-panel-page:config', 'file:soul@alpha');
+      render(tab({ fileChanges: [changed('SOUL.md')] }));
+      expect(await screen.findByText('Plain and short.')).toBeInTheDocument();
+      expect(soulReads(server)).toBe(1);
     });
 
-    it('still reports File created when the change event of its own write arrives before the save returns', async () => {
-      const user = userEvent.setup();
-      let resolvePut: (() => void) | undefined;
-      const fetchMock = vi.fn((input: string | URL | Request, init?: RequestInit) => {
-        const url = String(input);
-        if (!init?.method && url === '/api/workspace/soul?agentId=alpha') {
-          return Promise.resolve(jsonResponse({ ok: false, error: 'File not found' }, { ok: false, status: 404 }));
-        }
-        if (init?.method === 'PUT' && url === '/api/files/write') {
-          return new Promise<FetchResponse>((resolve) => {
-            resolvePut = () => resolve(jsonResponse({ ok: true }));
-          });
-        }
-        throw new Error(`Unexpected fetch: ${url}`);
-      });
-      globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
-
-      const { rerender } = render(<ConfigTab agentId="alpha" />);
-      await user.click(await screen.findByRole('button', { name: /create soul\.md/i }));
-      await waitFor(() => expect(resolvePut).toBeDefined());
-
-      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }]} />);
-      resolvePut?.();
-
-      expect(await screen.findByText('File created')).toBeInTheDocument();
+    it('reads once more when a change arrives while a read is on its way', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const go = server.hold('GET', 'alpha/SOUL.md');
+      const { rerender } = render(tab());
+      await openFile('SOUL.md');
+      await waitFor(() => expect(soulReads(server)).toBe(1));
+      const first = changed('SOUL.md');
+      rerender(tab({ fileChanges: [first] }));
+      // A later one of another file does not make it forget
+      rerender(tab({ fileChanges: [first, changed('IDENTITY.md')] }));
+      server.write('alpha/SOUL.md', theirs);
+      go();
+      expect(await screen.findByText('Plain, short and warm.')).toBeInTheDocument();
+      expect(soulReads(server)).toBe(2);
     });
 
-    it('still reloads the file after Cancel when a change to another file arrived in between', async () => {
-      const user = userEvent.setup();
-      const { disk } = mockSoulDisk('old soul');
-      const { rerender } = render(<ConfigTab agentId="alpha" />);
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
-
-      await user.click(screen.getByTitle('Edit'));
-      await screen.findByRole('textbox');
-
-      disk.soul = 'agent rewrote soul';
-      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }]} />);
-      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'IDENTITY.md', agentId: 'alpha', sequence: 2 }]} />);
-
-      await user.click(screen.getByRole('button', { name: /cancel/i }));
-      expect(await screen.findByText('agent rewrote soul')).toBeInTheDocument();
+    it('reads what it missed while another tab was in view, or while the events did not come', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const { rerender } = render(tab());
+      await openFile('SOUL.md');
+      expect(await screen.findByText('Plain and short.')).toBeInTheDocument();
+      rerender(tab({}, { active: false }));
+      server.write('alpha/SOUL.md', theirs);
+      const events = [changed('SOUL.md')];
+      rerender(tab({ fileChanges: events }, { active: false }));
+      expect(soulReads(server)).toBe(1);
+      rerender(tab({ fileChanges: events }));
+      expect(await screen.findByText('Plain, short and warm.')).toBeInTheDocument();
+      server.write('alpha/SOUL.md', SOUL);
+      rerender(tab({ fileChanges: events, resync: 1 }));
+      expect(await screen.findByText('Plain and short.')).toBeInTheDocument();
     });
 
-    it('drops a remembered reload when the operator moves to another file', async () => {
-      const user = userEvent.setup();
-      const { fetchMock } = mockSoulDisk('old soul');
-      const base = fetchMock.getMockImplementation()!;
-      fetchMock.mockImplementation((input: string | URL | Request, init?: RequestInit) => {
-        if (!init?.method && String(input) === '/api/workspace/identity?agentId=alpha') {
-          return Promise.resolve(jsonResponse({ ok: true, content: 'identity text' }));
-        }
-        return base(input, init);
-      });
-      const { rerender } = render(<ConfigTab agentId="alpha" />);
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
-
-      await user.click(screen.getByTitle('Edit'));
-      await user.type(await screen.findByRole('textbox'), ' mine');
-      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }]} />);
-
-      await user.click(screen.getByRole('button', { name: /select config file/i }));
-      await user.click(await screen.findByRole('option', { name: 'IDENTITY.md' }));
-      await user.click(await screen.findByRole('button', { name: /discard/i }));
-      expect(await screen.findByText('identity text')).toBeInTheDocument();
-      const soulLoadsBefore = soulLoads(fetchMock);
-
-      await user.click(screen.getByRole('button', { name: /select config file/i }));
-      await user.click(await screen.findByRole('option', { name: 'SOUL.md' }));
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
-
-      // one load for picking the file, none left over from the change seen while editing
-      expect(soulLoads(fetchMock) - soulLoadsBefore).toBe(1);
+    it('edits the new text when Edit is pressed while that is on its way', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const { rerender } = render(tab());
+      await openFile('SOUL.md');
+      expect(await screen.findByText('Plain and short.')).toBeInTheDocument();
+      server.write('alpha/SOUL.md', theirs);
+      const go = server.hold('GET', 'alpha/SOUL.md');
+      rerender(tab({ fileChanges: [changed('SOUL.md')] }));
+      await edit();
+      expect(await doc()).toBe(SOUL);
+      go();
+      await waitFor(async () => expect(await doc()).toBe(theirs));
+      expect(screen.queryByRole('alert')).toBeNull();
     });
 
-    it('keeps Edit off while the reload runs, then edits the new text', async () => {
-      const user = userEvent.setup();
-      let disk = 'old soul';
-      let releaseReload: (() => void) | undefined;
-      let loads = 0;
-      globalThis.fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
-        const url = String(input);
-        if (!init?.method && url === '/api/workspace/soul?agentId=alpha') {
-          loads += 1;
-          if (loads === 1) return Promise.resolve(jsonResponse({ ok: true, content: disk }));
-          return new Promise<FetchResponse>((resolve) => {
-            releaseReload = () => resolve(jsonResponse({ ok: true, content: disk }));
-          });
-        }
-        throw new Error(`Unexpected fetch: ${url}`);
-      }) as unknown as typeof globalThis.fetch;
-
-      const { rerender } = render(<ConfigTab agentId="alpha" />);
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
-      expect(screen.getByTitle('Edit')).toBeEnabled();
-
-      disk = 'agent rewrote soul';
-      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }]} />);
-
-      await waitFor(() => expect(releaseReload).toBeDefined());
-      expect(screen.getByText('old soul')).toBeInTheDocument();
-      expect(screen.getByTitle('Edit')).toBeDisabled();
-
-      releaseReload?.();
-      expect(await screen.findByText('agent rewrote soul')).toBeInTheDocument();
-      await waitFor(() => expect(screen.getByTitle('Edit')).toBeEnabled());
-
-      await user.click(screen.getByTitle('Edit'));
-      expect(await screen.findByRole('textbox')).toHaveValue('agent rewrote soul');
-    });
-
-    it('keeps Edit off after a failed reload until a refresh succeeds', async () => {
-      const user = userEvent.setup();
-      let disk = 'old soul';
-      let loads = 0;
-      globalThis.fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
-        const url = String(input);
-        if (!init?.method && url === '/api/workspace/soul?agentId=alpha') {
-          loads += 1;
-          if (loads === 2) return Promise.resolve(jsonResponse({ ok: false, error: 'Failed to load' }, { ok: false, status: 500 }));
-          return Promise.resolve(jsonResponse({ ok: true, content: disk }));
-        }
-        throw new Error(`Unexpected fetch: ${url}`);
-      }) as unknown as typeof globalThis.fetch;
-
-      const { rerender } = render(<ConfigTab agentId="alpha" />);
-      expect(await screen.findByText('old soul')).toBeInTheDocument();
-
-      disk = 'agent rewrote soul';
-      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }]} />);
-
-      expect(await screen.findByText('Failed to load')).toBeInTheDocument();
-      expect(screen.getByText('old soul')).toBeInTheDocument();
-      expect(screen.getByTitle('Edit')).toBeDisabled();
-
-      await user.click(screen.getByRole('button', { name: /refresh file/i }));
-      expect(await screen.findByText('agent rewrote soul')).toBeInTheDocument();
-      await waitFor(() => expect(screen.getByTitle('Edit')).toBeEnabled());
-
-      await user.click(screen.getByTitle('Edit'));
-      expect(await screen.findByRole('textbox')).toHaveValue('agent rewrote soul');
+    it('keeps Edit off after a read that failed, until one works', async () => {
+      const server = mockServer({ 'alpha/SOUL.md': SOUL });
+      const { rerender } = render(tab());
+      await openFile('SOUL.md');
+      expect(await screen.findByText('Plain and short.')).toBeInTheDocument();
+      server.write('alpha/SOUL.md', theirs);
+      const failures = [json({ ok: false, error: 'Could not read the workspace file. Try again.' }, 500)];
+      server.answers(({ path }) => (path === 'alpha/SOUL.md' ? failures.shift() : undefined));
+      rerender(tab({ fileChanges: [changed('SOUL.md')] }));
+      expect(await screen.findByText(/Could not refresh\. Could not read the workspace file\./)).toBeInTheDocument();
+      expect(screen.getByText('Plain and short.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-disabled', 'true');
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(await screen.findByText('Plain, short and warm.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Edit' })).not.toHaveAttribute('aria-disabled');
     });
   });
 });

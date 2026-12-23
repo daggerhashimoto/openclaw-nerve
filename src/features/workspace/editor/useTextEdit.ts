@@ -41,19 +41,23 @@ export interface TextEditSource {
   now: string | null;
   /** It has to be JSON before it can be saved. */
   json?: boolean;
-  write: (text: string, onWritten: (saved: string) => void) => Promise<WriteResult>;
+  /** `madeFrom` is the text there that this one goes over. Another version that reads the same may be saved over too. */
+  write: (text: string, madeFrom: string, onWritten: (saved: string) => void) => Promise<WriteResult>;
 }
 
 export interface TextEdit {
   /** The text in the editor. Null while there is nothing to show yet. */
   text: string | null;
   dirty: boolean;
+  /** What is there now was read, so there is something to save over. */
+  known: boolean;
   /** Which lines a save would change. */
   changes: LineChanges;
   /** What the notice shows while the text changed underneath, else null. */
   notice: ChangeNotice | null;
   /** The draft does not say what it was made from, so nobody can tell who changed what. */
   baseUnknown: boolean;
+  json: boolean;
   problem: JsonProblem | null;
   /** Why the last save failed. */
   failure: string | null;
@@ -146,11 +150,11 @@ export function useTextEdit({ kind, agentId, now, json = false, write }: TextEdi
 
   const save = useCallback(async () => {
     const { draft: mine, overtaken: waits, problem: broken, write: send } = latest.current;
-    if (!mine || waits || broken) return;
+    if (!mine || mine.base === undefined || latest.current.now === null || waits || broken) return;
     const sent = mine.text;
     setFailed(null);
     setSavingOf(about);
-    const answer = await send(sent, (saved) => {
+    const answer = await send(sent, mine.base, (saved) => {
       setTextDraft(kind, agentId, draftAfterSave(textDraftOf(kind, agentId), sent, saved));
     });
     setSavingOf((current) => (current === about ? null : current));
@@ -162,7 +166,7 @@ export function useTextEdit({ kind, agentId, now, json = false, write }: TextEdi
   }, [about, kind, agentId]);
 
   return {
-    text, dirty: draft !== null, changes, notice, problem, type, save, keepBoth, keepMine,
+    text, dirty: draft !== null, known: now !== null, changes, notice, json, problem, type, save, keepBoth, keepMine,
     baseUnknown: draft !== null && draft.base === undefined,
     failure: failed !== null && failed.about === about && failed.text === text ? failed.reason : null,
     saving: savingOf === about,

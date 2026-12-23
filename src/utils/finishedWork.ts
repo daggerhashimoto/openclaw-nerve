@@ -1,0 +1,237 @@
+/**
+ * What an agent did before it answered, as one sentence: "Read parser.ts, ran 5 commands, 1 failed".
+ *
+ * The past tense of `describeToolUse`. Calls are grouped by what they did, in the order in which each
+ * kind came up first. The sentence is a list of parts, so that a file can be a link and a command can
+ * stand in mono without anybody having to read markup.
+ *
+ * It says only what the calls show. A file that every try to change it failed on was not changed, so the
+ * sentence says "Tried to change". It knows nothing about time, thinking or narration.
+ */
+
+import { capitalized, moreWords, timesWord } from '@/lib/text/lists';
+import { canonicalTool, filePathOf, patchPaths, PRODUCT_NAMES } from './explainToolUse';
+import { commandSegments, commandText, redactSecrets, toolDisplayName, toolScriptCalls, unwrapShell } from './helpers';
+import { hostLabel } from './toolLabels';
+
+type Input = Record<string, unknown>;
+
+export interface ToolCall {
+  /** Empty for a result without a call; then only its failure counts. */
+  name: string;
+  input?: Input | null;
+  failed?: boolean;
+}
+
+export type WorkPart =
+  | { kind: 'text' | 'mono'; text: string }
+  /** Shown in mono, and it opens the file. */
+  | { kind: 'file'; text: string; path: string };
+
+export interface FinishedWork {
+  parts: WorkPart[];
+  /** All parts as one text, for a label or a tooltip. */
+  text: string;
+  failed: number;
+}
+
+export interface WorkNames {
+  /** What an agent is called, by its id. */
+  agentName?: (agentId: string) => string | undefined;
+}
+
+/** How many kinds of work the sentence names before it says "and 2 more". */
+const MOST_GROUPS = 3;
+/** A command longer than this is cut. The step below shows all of it. */
+const MOST_COMMAND = 48;
+
+const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+const say = (words: string): WorkPart => ({ kind: 'text', text: words });
+const mono = (words: string): WorkPart => ({ kind: 'mono', text: words });
+
+/** The command that did the work, without the way there: no `cd`, no variables, no plumbing. */
+function commandLabel(input: Input): string {
+  const command = unwrapShell(commandText(input).trim()).replace(/^(?:\s*#[^\n]*\n)+/, '');
+  const segments = commandSegments(command.split('\n').find((line) => line.trim() !== '') ?? '')
+    .map((segment) => segment.replace(/^(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)\s+)+/, ''));
+  const main = segments.find((segment) => !/^(?:cd|set|export|source|\.)(?:\s|$)/.test(segment)) ?? segments[0] ?? '';
+  const label = redactSecrets(main)
+    .replace(/\s*<<-?\s*\S+.*$/, '')
+    .replace(/\s+(?:\d|&)?>{1,2}\s*(?:&\d|\S+)/g, '')
+    .replace(/(^|[\s"'=:])\/(?:home\/[^/\s]+|root)\//g, '$1~/')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return label.length > MOST_COMMAND ? `${label.slice(0, MOST_COMMAND - 1).trimEnd()}…` : label;
+}
+
+// ─── Kinds of work ───
+
+/** One thing that was done. `about` tells whether two calls were about the same file or page. */
+interface Deed {
+  group: string;
+  about: string;
+  failed: boolean;
+}
+
+/** How a group reads. `count` is how many different things it was about, `calls` how often it happened. */
+interface Group {
+  did: string;
+  /** For "Tried to". Left out where a failed call did it all the same: a failed command did run. */
+  tried?: string;
+  rest: (group: { about: string; count: number; calls: number }, names: WorkNames) => WorkPart[];
+}
+
+const times = (words: string) => ({ calls }: { calls: number }) => [say(`${words}${calls === 1 ? '' : ` ${timesWord(calls)}`}`)];
+
+const files: Group['rest'] = ({ about, count }) => {
+  if (count > 1) return [say(`${count} files`)];
+  const name = about.split(/[\\/]/).filter(Boolean).pop();
+  return name ? [{ kind: 'file', text: name, path: about }] : [say('a file')];
+};
+
+const GROUPS: Record<string, Group> = {
+  read: { did: 'read', tried: 'read', rest: files },
+  change: { did: 'changed', tried: 'change', rest: files },
+  run: { did: 'ran', rest: ({ about, calls }) => [calls > 1 ? say(`${calls} commands`) : about ? mono(about) : say('a command')] },
+  search: { did: 'searched', tried: 'search', rest: times('the web') },
+  page: {
+    did: 'opened', tried: 'open',
+    rest: ({ about, count }) => {
+      const host = hostLabel(about);
+      if (count > 1) return [say(`${count} pages`)];
+      return host === '' ? [say('a page')] : host === 'this machine' ? [say('a page on this machine')] : [mono(host)];
+    },
+  },
+  memory: { did: 'looked', tried: 'look', rest: times('in its memory') },
+  handoff: {
+    did: 'handed', tried: 'hand',
+    rest: ({ about, calls }, { agentName }) => [say(calls > 1 ? `over ${calls} tasks` : about ? `one task to ${agentName?.(about) ?? about}` : 'over one task')],
+  },
+  cron: { did: 'changed', tried: 'change', rest: ({ calls }) => [say(calls === 1 ? 'a cron' : `${calls} crons`)] },
+  'cron run': { did: 'started', tried: 'start', rest: ({ calls }) => [say(calls === 1 ? 'a cron' : `${calls} crons`)] },
+  'cron look': { did: 'looked', tried: 'look', rest: times('at the crons') },
+  message: { did: 'sent', tried: 'send', rest: ({ calls }) => [say(calls === 1 ? 'a message' : `${calls} messages`)] },
+  tend: { did: 'checked', tried: 'check', rest: times('on a running command') },
+};
+
+/** Any tool without a kind of its own: "used calendar twice". */
+const USED = 'used ';
+const usedGroup = (name: string): Group => ({ did: 'used', tried: 'use', rest: times(name) });
+
+/** Tools of one product or area, which come as many: `calendar_event_create` is calendar. */
+const FAMILIES = new Set([...Object.keys(PRODUCT_NAMES).filter((name) => name !== 'dir'), 'calendar', 'sessions', 'nodes', 'tavily']);
+
+function toolWords(name: string): string {
+  const server = /^mcp__(.+?)__/.exec(name)?.[1];
+  const words = (server ?? name).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const [first = 'a tool'] = words;
+  if (!FAMILIES.has(first)) return words.join(' ') || first;
+  return Object.hasOwn(PRODUCT_NAMES, first) ? PRODUCT_NAMES[first] : first;
+}
+
+/** What sends words to somebody, among the many things the message tool can do. */
+const SENDS = /^(?:send|reply|thread-reply|broadcast|poll|sticker|sendWithEffect|sendAttachment)$/;
+
+function deedsOf({ name, input, failed = false }: ToolCall): Deed[] {
+  const p = input && typeof input === 'object' ? input : {};
+  const deed = (group: string, about = ''): Deed[] => [{ group, about, failed }];
+  const tool = canonicalTool(name);
+  switch (tool) {
+    case 'read': return deed('read', filePathOf(p));
+    case 'edit':
+    case 'write': return deed('change', filePathOf(p));
+    case 'apply_patch': {
+      const paths = patchPaths(p);
+      return paths.length > 0 ? paths.flatMap((path) => deed('change', path)) : deed('change');
+    }
+    case 'exec': {
+      if (commandText(p).trim() !== '' || typeof p.input !== 'string') return deed('run', commandLabel(p));
+      // Codex code mode: one call is a script with calls of its own.
+      const { commands, queries, opens, finds, stdin } = toolScriptCalls(p.input);
+      const inside = [
+        ...commands.flatMap((command) => deed('run', commandLabel({ command }))),
+        ...(queries.length > 0 ? deed('search') : []),
+        ...opens.flatMap((page) => deed('page', page)),
+        ...(finds.length > 0 && opens.length === 0 ? deed('page') : []),
+        ...(stdin.length > 0 ? deed('tend') : []),
+      ];
+      return inside.length > 0 ? inside : deed('run');
+    }
+    case 'process':
+    case 'write_stdin': return deed('tend');
+    case 'web_search': {
+      const page = text(p.url);
+      return page && p.action && p.action !== 'search' ? deed('page', page) : deed('search');
+    }
+    case 'web_fetch': {
+      const pages = Array.isArray(p.urls) ? p.urls.map(text).filter(Boolean) : [];
+      return pages.length > 0 ? pages.flatMap((page) => deed('page', page)) : deed('page', text(p.url));
+    }
+    case 'memory_search':
+    case 'memory_get': return deed('memory');
+    case 'sessions_spawn': return deed('handoff', text(p.agentId));
+    case 'automations': {
+      const action = text(p.action);
+      if (action === '' || /^(?:add|update|remove|bind|enable|disable)$/.test(action)) return deed('cron');
+      if (action === 'run' || action === 'wake') return deed('cron run');
+      return /^(?:status|list|get|plan|runs|scratch_get)$/.test(action) ? deed('cron look') : deed(`${USED}cron`);
+    }
+    case 'message': return deed(p.action === undefined || SENDS.test(text(p.action)) ? 'message' : `${USED}messages`);
+    case 'sessions_send':
+    case 'conversations_send': return deed('message');
+    default: return deed(USED + toolWords(toolDisplayName(name)));
+  }
+}
+
+interface Clause {
+  words: WorkPart[];
+}
+
+function clauseOf(name: string, deeds: readonly Deed[], names: WorkNames): Clause {
+  const group = name.startsWith(USED) ? usedGroup(name.slice(USED.length)) : GROUPS[name];
+  const done = group.tried === undefined ? deeds : deeds.filter((deed) => !deed.failed);
+  const all = done.length > 0 ? done : deeds;
+  // The same file read twice is one file. A call that names none may have been about any.
+  const count = new Set(all.map((deed, i) => deed.about || `#${i}`)).size;
+  const verb = done.length > 0 ? group.did : `tried to ${group.tried}`;
+  return { words: [say(`${verb} `), ...group.rest({ about: all[0].about, count, calls: all.length }, names)] };
+}
+
+function clausesOf(calls: readonly ToolCall[], names: WorkNames): Clause[] {
+  const groups = new Map<string, Deed[]>();
+  for (const deed of calls.filter((call) => call.name !== '').flatMap(deedsOf)) groups.set(deed.group, [...(groups.get(deed.group) ?? []), deed]);
+  // Waiting for a command belongs to running it.
+  if (groups.has('run')) groups.delete('tend');
+  return [...groups].map(([name, deeds]) => clauseOf(name, deeds, names));
+}
+
+/** Joins neighbouring words, and starts with a capital. */
+function sentence(parts: readonly WorkPart[]): WorkPart[] {
+  const out: WorkPart[] = [];
+  for (const part of parts) {
+    const last = out[out.length - 1];
+    if (part.kind === 'text' && last?.kind === 'text') last.text += part.text;
+    else out.push({ ...part });
+  }
+  if (out[0]?.kind === 'text') out[0].text = capitalized(out[0].text);
+  return out;
+}
+
+/** The sentence for the calls behind one answer. Null when there were none. */
+export function describeFinishedWork(calls: readonly ToolCall[], names: WorkNames = {}): FinishedWork | null {
+  const clauses = clausesOf(calls, names);
+  const failed = calls.filter((call) => call.failed).length;
+  if (clauses.length === 0 && failed === 0) return null;
+  const more = clauses.length - MOST_GROUPS;
+  const parts = sentence([
+    ...clauses.slice(0, MOST_GROUPS).flatMap(({ words }, i) => (i === 0 ? words : [say(', '), ...words])),
+    ...(more > 0 ? [say(` and ${moreWords(more)}`)] : []),
+    ...(failed > 0 ? [say(`${clauses.length > 0 ? ', ' : ''}${failed} failed`)] : []),
+  ]);
+  return { parts, text: parts.map((part) => part.text).join(''), failed };
+}
+
+/** One call as a step of its own: "Read parser.ts". The step shows its failure itself. */
+export function describeFinishedCall(call: ToolCall, names: WorkNames = {}): WorkPart[] {
+  return sentence(clausesOf([call], names).flatMap(({ words }, i) => (i === 0 ? words : [say(', '), ...words])));
+}

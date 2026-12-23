@@ -52,12 +52,13 @@ function explainExec(input: Input): string {
   return redactSecrets(explainCommand(command) ?? 'Running a command');
 }
 
-function explainPatch(input: Input): string {
+/** The files a patch touches, from the list Codex sends or from the patch itself. */
+export function patchPaths(input: Input): string[] {
   const changes = Array.isArray(input.changes) ? input.changes as Input[] : [];
   const paths = changes.map((change) => text(change?.path)).filter(Boolean);
-  if (paths.length > 0) return `Editing ${filesLabel(paths)}`;
+  if (paths.length > 0) return paths;
   const patch = text(input.input) || text(input.patch);
-  return `Editing ${filesLabel([...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((match) => match[1]))}`;
+  return [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((match) => match[1].trim());
 }
 
 function readingPage(url: unknown): string {
@@ -73,8 +74,13 @@ function explainWebSearch(input: Input): string {
 
 const FILE_KEYS = ['path', 'file_path', 'notebook_path', 'filePath', 'absolute_path', 'AbsolutePath'];
 
+/** The file a call is about, under whichever name its tool has for it. Empty when it names none. */
+export function filePathOf(input: Input): string {
+  return FILE_KEYS.map((key) => text(input[key])).find(Boolean) ?? '';
+}
+
 function fileFrom(input: Input): string {
-  const path = FILE_KEYS.map((key) => text(input[key])).find(Boolean);
+  const path = filePathOf(input);
   return path ? fileLabel(path) : 'a file';
 }
 
@@ -178,6 +184,12 @@ const ALIASES: Record<string, string> = {
   cron: 'automations',
 };
 
+/** One name for the same tool, whichever harness the agent runs in. */
+export function canonicalTool(toolName: string): string {
+  const name = toolDisplayName(toolName).toLowerCase();
+  return Object.hasOwn(ALIASES, name) ? ALIASES[name] : name;
+}
+
 /** Verbs found in tool names, as what the agent is doing. */
 const VERBS: Record<string, string> = {
   list: 'Listing', get: 'Checking', read: 'Reading', view: 'Looking at', show: 'Showing', search: 'Searching',
@@ -187,7 +199,8 @@ const VERBS: Record<string, string> = {
   send: 'Sending', upload: 'Uploading', download: 'Downloading', start: 'Starting', stop: 'Stopping', pause: 'Pausing',
   play: 'Playing', run: 'Running',
 };
-const NAMES: Record<string, string> = {
+/** Products by the word a tool's name has for them. */
+export const PRODUCT_NAMES: Record<string, string> = {
   gmail: 'Gmail', google: 'Google', drive: 'Drive', docs: 'Docs', sheets: 'Sheets', slides: 'Slides', spotify: 'Spotify',
   github: 'GitHub', notion: 'Notion', slack: 'Slack', dir: 'folder',
 };
@@ -202,7 +215,7 @@ function explainUnknown(name: string): string {
   const verb = words.lastIndexOf(words.filter((word) => Object.hasOwn(VERBS, word)).at(-1) ?? '');
   const things = words
     .filter((word, i) => i !== verb && (verb < 0 || !/^(?:my|to|batch|the)$/.test(word)))
-    .map((word) => (Object.hasOwn(NAMES, word) ? NAMES[word] : word))
+    .map((word) => (Object.hasOwn(PRODUCT_NAMES, word) ? PRODUCT_NAMES[word] : word))
     .join(' ');
   if (verb < 0) return `Using ${things || 'a tool'}`;
   const article = COUNTABLE.test(things) ? (/^[aeiou]/i.test(things) ? 'an ' : 'a ') : '';
@@ -213,8 +226,7 @@ function explainUnknown(name: string): string {
 export function explainToolUse(toolName: string, args?: Input | null): string {
   const input = args ?? {};
   const name = toolDisplayName(toolName);
-  const lower = name.toLowerCase();
-  const tool = Object.hasOwn(ALIASES, lower) ? ALIASES[lower] : lower;
+  const tool = canonicalTool(toolName);
   if (Object.hasOwn(PLAIN, tool)) return PLAIN[tool];
   if (Object.hasOwn(ACTIONS, tool)) {
     const { none, other, ...listed } = ACTIONS[tool];
@@ -231,7 +243,7 @@ export function explainToolUse(toolName: string, args?: Input | null): string {
     case 'edit':
       return `Editing ${fileFrom(input)}`;
     case 'apply_patch':
-      return explainPatch(input);
+      return `Editing ${filesLabel(patchPaths(input))}`;
     case 'grep': {
       const term = readableTerm(text(input.pattern));
       return term ? `Searching the files for ${term}` : 'Searching the files';

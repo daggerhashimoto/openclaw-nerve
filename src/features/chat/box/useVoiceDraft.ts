@@ -64,7 +64,7 @@ export function useVoiceDraft({ draft, visit, room, question, onSend, agentName 
       if (active.busy || !active.take(text)) hold('The question is busy or closed. Your voice draft is here.');
       return;
     }
-    draft.update({ sending: true });
+    draft.update({ sending: true, outgoing: { text, hadFiles: false } });
     void (async () => {
       try {
         const sent = await latest.current.onSend('[voice] ' + text);
@@ -72,7 +72,7 @@ export function useVoiceDraft({ draft, visit, room, question, onSend, agentName 
       } catch {
         hold('Could not send your voice message. Your words are saved here.');
       } finally {
-        draft.update({ sending: false });
+        draft.update({ sending: false, outgoing: undefined });
       }
     })();
   }, agentName, language, phrasesVersion, sttProvider === 'openai' ? 'local' : sttInputMode, room, draft.retain, question?.secret);

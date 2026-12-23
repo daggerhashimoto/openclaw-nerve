@@ -67,7 +67,7 @@ import {
   QUIET_RUN_READ_ROWS,
 } from '@/features/chat/operations';
 import { systemNotice } from '@/features/chat/types';
-import { reconcileComposerDelivery } from '@/features/chat/composerDrafts';
+import { noteSendKey, reconcileComposerDelivery } from '@/features/chat/composerDrafts';
 import { chatErrorText } from '@/features/chat/operations/chatError';
 import { SESSIONS_STALE_MESSAGE } from '@/features/sessions/staleSessions';
 import { isLostAnswer } from '@/lib/lostAnswer';
@@ -394,9 +394,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     stageRead,
   } = msgHook;
   // History loads on room entry and reconnect. A recorded send resolves only its own draft.
+  const waitingInputs = intervention?.rows;
   useEffect(() => {
-    reconcileComposerDelivery(currentSession, getAllMessages());
-  }, [currentSession, msgHook.messages, getAllMessages]);
+    reconcileComposerDelivery(currentSession, getAllMessages(), waitingInputs?.map(({ runId }) => runId));
+  }, [currentSession, msgHook.messages, getAllMessages, waitingInputs]);
   const {
     triggerRecovery,
     clearDisconnectState,
@@ -1608,6 +1609,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     // The bubble's tempId is the send key: the gateway records the prompt under it, so a
     // history read can tell its recorded copy apart from another prompt with the same text.
     const idempotencyKey = tempId;
+    noteSendKey(sendSession, idempotencyKey);
     try {
       const ack = await sendChatMessage({
         rpc,

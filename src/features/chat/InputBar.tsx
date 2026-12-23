@@ -442,7 +442,7 @@ export function InputBar({
         setAttachmentError(message);
       }
     } finally {
-      draft.update({ sending: false });
+      draft.update({ sending: false, outgoing: undefined });
     }
   }, [
     isRecording, question, asMessage, inTheWay, answer, leftOver, refuse,

@@ -7,7 +7,7 @@ import type { ApprovalDecision, ExecApproval } from '@/features/attention/execAp
 import { describeScope, type NativeApproval } from '@/features/attention/nativeApproval';
 import { placeOf } from './chatApprovals';
 import { CommandText } from './CommandText';
-import type { PluginControl } from './usePluginReview';
+import { pluginStands, type PluginControl } from './usePluginReview';
 
 interface CommandOkProps {
   approval: ExecApproval;
@@ -35,7 +35,7 @@ export function CommandOk({ approval, onDecide, busy = false, disabled = false, 
   const place = placeOf(approval);
   const variant = main ? 'main' : 'outline';
   return (
-    <div className="ok">
+    <div className="ok" data-stands={`command ${approval.id}`}>
       <CommandText key={command} onEnd={onEnd}>{command}</CommandText>
       <div className="ok-foot">
         <div className="ok-facts">
@@ -85,7 +85,7 @@ export function PluginOk({ plugin, control, main = true }: PluginOkProps) {
   const facts = [plugin.pluginId ?? 'Unknown plugin', plugin.severity, plugin.toolName].filter(Boolean).join(' · ');
   const variant = main ? 'main' : 'outline';
   return (
-    <div className="ok">
+    <div className="ok" data-stands={pluginStands(plugin, control)}>
       <p className="type-small ok-said">{facts}</p>
       <p className="ok-said">{plugin.description}</p>
       {plugin.scope && <p className="ok-said">{describeScope(plugin.scope)}</p>}

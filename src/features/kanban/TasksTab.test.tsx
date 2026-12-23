@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FRESH } from '@/lib/freshPress';
 import type { QuestionPrompt } from '@/features/questions/questionModel';
 import { PanelContext, type PanelValue } from '@/features/workspace/panel/panelContext';
 import { resetPages } from '@/features/workspace/panel/panelPages';
@@ -234,6 +235,24 @@ describe('what needs you', () => {
       await waitFor(() => expect(part()).toBeNull());
       // So that Escape still leads back to the list
       expect(page()).toContainElement(document.activeElement as HTMLElement);
+    });
+
+    it('takes no second press for the command that comes up after it', async () => {
+      waiting = [asked('one', 'npm run deploy'), asked('two', 'rm -rf ./cache')];
+      const { user } = await openPage();
+      const deny = () => within(part()!).getByRole('button', { name: 'Deny' });
+      FRESH.ms = 60_000;
+      try {
+        // The page has stood there for a while, and only the second command is new
+        vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 120_000);
+        await user.click(deny());
+        await waitFor(() => expect(within(part()!).getByText('rm -rf ./cache')).toBeInTheDocument());
+        await user.click(deny());
+      } finally {
+        FRESH.ms = 0;
+        vi.mocked(performance.now).mockRestore();
+      }
+      expect(answers.mock.calls.map(([{ id }]) => id)).toEqual(['one']);
     });
 
     it('says why an answer was not taken, and keeps the command', async () => {

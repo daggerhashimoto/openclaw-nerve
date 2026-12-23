@@ -11,7 +11,7 @@ import { cronFormOf, type DeliveryMode, type PayloadKind } from '../cronForm';
 import { PanelBar, PanelPart, PanelScroll, useChanges } from '../panel';
 import { draftProblems, nameFrom, type CronDraft } from './cronDraft';
 import { useSaving } from './cronDrafts';
-import { channelName, limitLength, RECIPIENT_HINTS } from './cronWords';
+import { channelName, limitLength, placeInForm, RECIPIENT_HINTS } from './cronWords';
 import { CronWhenFields } from './CronWhenFields';
 import { useFormChoices } from './useFormChoices';
 
@@ -52,7 +52,7 @@ export function CronFormPage({
 
   const update = (change: Partial<CronDraft>) => { if (!saving) onChange({ ...draft, ...change, notice: '' }); };
 
-  const problems = draftProblems(draft, who, now);
+  const problems = draftProblems(draft, who, now, (id) => agents.find((agent) => agent.id === id)?.name ?? id);
   const missing = (part: 'task' | 'then') => (draft.tried ? problems.find((problem) => problem.part === part)?.text : undefined);
   // The first problem, or what the gateway said, beside the button
   const stuck = draft.notice || (draft.tried && problems[0]?.text) || '';
@@ -115,7 +115,7 @@ export function CronFormPage({
               onChange={(event) => update({ message: event.target.value })}
             />
             {taskProblem && <p id={taskBad} className="cron-bad type-text text-red-text">{taskProblem}</p>}
-            <KeptPlace draft={draft} />
+            <KeptPlace draft={draft} who={who} problem={problems.find(({ part }) => part === 'agent')?.text} />
           </PanelPart>
         ) : opened && (
           <PanelPart name="Runs">
@@ -168,16 +168,16 @@ function AgentPicker({ agents, picked, onPick }: { agents: readonly KnownAgent[]
   );
 }
 
-/** Where a task runs that is not a run of its own, by its session target. It goes on doing so while it stays a task. */
-const KEPT_PLACES: Record<string, string> = {
-  current: 'It runs with the context of the chat it was made in.',
-  main: "It runs in the agent's main chat and shares its context.",
-};
-
-function KeptPlace({ draft: { opened, payloadKind } }: { draft: CronDraft }) {
-  const target = opened?.sessionTarget ?? 'isolated';
-  if (!opened || opened.payloadKind !== 'agentTurn' || payloadKind !== 'agentTurn' || target === 'isolated') return null;
-  return <p className="type-small mt-[0.5333rem]">{KEPT_PLACES[target] ?? 'It runs in a conversation of its own and remembers earlier runs.'} That stays as it is.</p>;
+/** Where a task runs that is not a run of its own, and what another agent changes about that. */
+function KeptPlace({ draft: { opened, payloadKind, agent }, who, problem }: { draft: CronDraft; who: string; problem: string | undefined }) {
+  const kept = opened?.payloadKind === 'agentTurn' && payloadKind === 'agentTurn' ? opened : null;
+  const moves = kept !== null && agent !== '' && agent !== cronFormOf(kept).agent;
+  const words = kept && placeInForm(kept, moves ? who : undefined);
+  return (
+    <div aria-live="polite">
+      {problem ? <p className="cron-bad type-text text-red-text">{problem}</p> : words && <p className="type-small mt-[0.5333rem]">{words}</p>}
+    </div>
+  );
 }
 
 interface ThenAndWithProps {

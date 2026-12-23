@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CronRunEntry } from '../cronReceipts';
 import { rawJob, SEND_LINE, type Raw } from '../cronJobs.testdata';
 import { normalizeCronJob, type CronJob } from '../hooks/useCrons';
-import { cronStanding, destinationOf, headline, limitInWords, matchesSearch, placeInWords, resultInWords, scheduleLine, untilInWords } from './cronWords';
+import { cronStanding, destinationOf, headline, limitInWords, matchesSearch, placeInForm, placeInWords, resultInWords, scheduleLine, untilInWords } from './cronWords';
 import { nextRunOf, upNext } from './upNext';
 
 const at = (time: string) => new Date(time).getTime();
@@ -119,9 +119,29 @@ describe('the line under a name', () => {
   });
 });
 
+it.each([
+  [{ sessionTarget: 'isolated' }, '', ''],
+  [{ sessionTarget: 'main' }, "It runs in the agent's main chat and shares its context. That stays as it is.", "Once you save, it runs in Forge's main chat and shares its context."],
+  [
+    { sessionTarget: 'current', sessionKey: 'agent:atlas:slack:7' }, 'It runs with the context of the chat it was made in. That stays as it is.',
+    "Once you save, it runs with the context of Forge's main chat, and no longer with that of the chat it was made in.",
+  ],
+  [{ sessionTarget: 'current', sessionKey: 'agent:atlas:main' }, "It runs with the context of the agent's main chat. That stays as it is.", "Once you save, it runs with the context of Forge's main chat."],
+  [
+    { sessionTarget: 'session:diary' }, 'It runs in a conversation of its own and remembers earlier runs. That stays as it is.',
+    'Once you save, it starts a new conversation with Forge, which does not know the earlier runs.',
+  ],
+  [{ sessionTarget: 'session:agent:atlas:slack:7' }, "It runs in one of the agent's chats and shares its context. That stays as it is.", ''],
+])('says in the form where %j runs, and what another agent changes about it', (job, stays, moves) => {
+  expect([placeInForm(job), placeInForm(job, 'Forge')]).toEqual([stays, moves]);
+});
+
 it('says who runs it, where, and for how long at most', () => {
-  expect(['isolated', undefined, 'main', 'current', 'session:diary'].map((sessionTarget) => placeInWords({ sessionTarget }))).toEqual([
-    'on its own', 'on its own', 'in its main chat', 'in the chat it was made in', 'in a conversation of its own, which remembers earlier runs',
+  expect(['isolated', undefined, 'main', 'session:diary', 'session:agent:atlas:main', 'session:agent:atlas:slack:7'].map((sessionTarget) => placeInWords({ sessionTarget }))).toEqual([
+    'on its own', 'on its own', 'in its main chat', 'in a conversation of its own, which remembers earlier runs', 'in its main chat', 'in one of its chats',
+  ]);
+  expect(['agent:atlas:slack:7', undefined, 'agent:atlas:main'].map((sessionKey) => placeInWords({ sessionTarget: 'current', sessionKey }))).toEqual([
+    'with the context of the chat it was made in', 'with the context of the chat it was made in', 'with the context of its main chat',
   ]);
   expect([30, 90, 300, 5400, 7200, 0, undefined].map(limitInWords)).toEqual([
     'It stops after 30 seconds.', 'It stops after 90 seconds.', 'It stops after 5 minutes.', 'It stops after 90 minutes.', 'It stops after 2 hours.', 'It has no time limit.', '',

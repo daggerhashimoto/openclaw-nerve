@@ -6,7 +6,7 @@
  * touched turns into exactly the fields of the job it was opened with, so it saves nothing.
  */
 
-import { cronFormOf, type CronForm, type DeliveryMode, type PayloadKind } from '../cronForm';
+import { agentOfBoundChat, cronFormOf, type CronForm, type DeliveryMode, type PayloadKind } from '../cronForm';
 import type { CronJob } from '../hooks/useCrons';
 import { daysOfExpression, everyMsOf, expressionOfDays, intervalOf, readExpression, type IntervalUnit, type Schedule, type TimeOfDay } from '../schedule';
 
@@ -185,8 +185,15 @@ export function nameFrom(message: string): string {
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
+/** The agent in whose chat the cron runs, when another one is picked for it. The gateway refuses that. */
+function ownerOfItsChat({ opened, agent, payloadKind }: CronDraft): string | undefined {
+  if (opened?.payloadKind !== 'agentTurn' || payloadKind !== 'agentTurn') return undefined;
+  const owner = agentOfBoundChat(opened);
+  return agent === '' || agent === owner || agent === cronFormOf(opened).agent ? undefined : owner;
+}
+
 export interface DraftProblem {
-  part: 'task' | 'when' | 'then';
+  part: 'agent' | 'task' | 'when' | 'then';
   text: string;
 }
 
@@ -195,10 +202,14 @@ function mayLeaveRecipient({ opened, channel }: CronDraft): boolean {
   return channel === 'last' || (opened !== null && cronFormOf(opened).deliveryMode === 'announce');
 }
 
-/** What keeps the form from being saved, the first thing first. */
-export function draftProblems(draft: CronDraft, agent: string, now: number): DraftProblem[] {
+/** What keeps the form from being saved, the first thing first. `agent` is the name of the one that is picked. */
+export function draftProblems(draft: CronDraft, agent: string, now: number, nameOf: (id: string) => string = (id) => id): DraftProblem[] {
   const problems: DraftProblem[] = [];
   const add = (part: DraftProblem['part'], text: string) => { problems.push({ part, text }); };
+  const owner = ownerOfItsChat(draft);
+  if (owner !== undefined) {
+    add('agent', `This cron runs in a chat of ${nameOf(owner)}'s, which ${agent} cannot use. Pick ${nameOf(owner)} again, or make a new cron for ${agent}.`);
+  }
   if (draft.payloadKind && !draft.message.trim()) {
     add('task', draft.payloadKind === 'systemEvent' ? 'Write what the reminder should say.' : `Write what ${agent} should do.`);
   }

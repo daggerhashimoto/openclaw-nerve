@@ -8,7 +8,7 @@
 import { cronLatestState } from '@/features/attention/today/buildDay';
 import { capitalized, countOf, joinWords } from '@/lib/text/lists';
 import { daysFrom, timeInWords } from '@/lib/timeWords';
-import { cronFormOf } from '../cronForm';
+import { agentOfBoundChat, cronFormOf } from '../cronForm';
 import type { CronRunEntry } from '../cronReceipts';
 import { isFailedCronStatus, isOkCronStatus } from '../cronStatus';
 import { cronTitle } from '../cronTitle';
@@ -191,12 +191,53 @@ export function untilInWords(at: number, now: number): string {
 
 // ─── Who runs it ───
 
-/** Where an agent's task runs that is not a run of its own, by its session target. */
-const PLACES: Record<string, string> = { current: 'in the chat it was made in', main: 'in its main chat' };
+/**
+ * Where an agent's task runs: by itself, in a chat, in a conversation it keeps for itself, or by itself
+ * with the last part of a chat to read (`beside…`).
+ */
+type Place = 'alone' | 'main' | 'chat' | 'kept' | 'besideMain' | 'besideChat';
 
-export function placeInWords(job: Pick<CronJob, 'sessionTarget'>): string {
+/** For the end of "Atlas runs it …", and for "It runs …" in the form, where the agent may be about to change. */
+const PLACES: Record<Exclude<Place, 'alone'>, { page: string; form: string }> = {
+  main: { page: 'in its main chat', form: "in the agent's main chat and shares its context" },
+  chat: { page: 'in one of its chats', form: "in one of the agent's chats and shares its context" },
+  kept: { page: 'in a conversation of its own, which remembers earlier runs', form: 'in a conversation of its own and remembers earlier runs' },
+  besideMain: { page: 'with the context of its main chat', form: "with the context of the agent's main chat" },
+  besideChat: { page: 'with the context of the chat it was made in', form: 'with the context of the chat it was made in' },
+};
+
+const isMainChat = (sessionKey: string | undefined) => /^agent:[^:]+:main$/.test(sessionKey ?? '');
+
+function placeOf(job: Pick<CronJob, 'sessionTarget' | 'sessionKey'>): Place {
   const target = job.sessionTarget ?? 'isolated';
-  return target === 'isolated' ? 'on its own' : PLACES[target] ?? 'in a conversation of its own, which remembers earlier runs';
+  if (target === 'isolated') return 'alone';
+  if (target === 'main') return 'main';
+  if (target === 'current') return isMainChat(job.sessionKey) ? 'besideMain' : 'besideChat';
+  if (agentOfBoundChat(job) === undefined) return 'kept';
+  return isMainChat(target.slice('session:'.length)) ? 'main' : 'chat';
+}
+
+export function placeInWords(job: Pick<CronJob, 'sessionTarget' | 'sessionKey'>): string {
+  const place = placeOf(job);
+  return place === 'alone' ? 'on its own' : PLACES[place].page;
+}
+
+/**
+ * What the form says of a task that does not run by itself: that this stays, or what a save makes of it
+ * now that another agent is picked (`to`), which cannot take the chat along. Empty when there is nothing to say.
+ */
+export function placeInForm(job: Pick<CronJob, 'sessionTarget' | 'sessionKey'>, to?: string): string {
+  const place = placeOf(job);
+  if (place === 'alone') return '';
+  if (to === undefined) return `It runs ${PLACES[place].form}. That stays as it is.`;
+  switch (place) {
+    case 'main': return `Once you save, it runs in ${to}'s main chat and shares its context.`;
+    case 'besideMain': return `Once you save, it runs with the context of ${to}'s main chat.`;
+    case 'besideChat': return `Once you save, it runs with the context of ${to}'s main chat, and no longer with that of the chat it was made in.`;
+    case 'kept': return `Once you save, it starts a new conversation with ${to}, which does not know the earlier runs.`;
+    // Only the agent it belongs to can use it, so nothing is saved: see draftProblems
+    case 'chat': return '';
+  }
 }
 
 /** A time limit as the gateway keeps it, in words: "It stops after 5 minutes." Empty when none is set. */

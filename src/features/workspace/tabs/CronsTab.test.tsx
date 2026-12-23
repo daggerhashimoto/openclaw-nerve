@@ -776,7 +776,7 @@ describe('an edit', () => {
   it.each<[string, RegExp[], string[]]>([
     ['a command', [/^A command, without an agent$/, /^node check\.mjs$/], ['What Atlas should do']],
     ['a run in its own conversation', [/remembers earlier runs\. That stays as it is\.$/], []],
-    ['a run in the context of a chat', [/^It runs with the context of the chat it was made in\./], []],
+    ['a run in the context of a chat', [/^It runs with the context of the agent's main chat\. That stays as it is\.$/], []],
     ['a job with a webhook', [/^The result goes to a web address\.$/, /cannot change the address/], ['Who gets it']],
     ['a job that waits for a command to end', [/^When a command has ended$/, /^Nerve cannot change that/], ['Time']],
   ])('says what it has no field for: %s', async (kind, texts, absent) => {
@@ -787,6 +787,38 @@ describe('an edit', () => {
     press('Save');
     await settle();
     expect(saved(crons)).toEqual([[{ name: 'Other' }, 'r1']]);
+  });
+
+  it('says before a save what another agent does to a cron with the context of a chat', async () => {
+    const crons = await openEdit(cron('Late check', { sessionTarget: 'current', sessionKey: 'agent:atlas:slack:7' }));
+    expect(page().getByText('It runs with the context of the chat it was made in. That stays as it is.')).toBeVisible();
+    choose('Forge');
+    expect(page().getByText("Once you save, it runs with the context of Forge's main chat, and no longer with that of the chat it was made in.")).toBeVisible();
+    choose('Atlas');
+    expect(page().getByText('It runs with the context of the chat it was made in. That stays as it is.')).toBeVisible();
+    choose('Forge');
+    press('Save');
+    await settle();
+    expect(saved(crons)).toEqual([[{ sessionKey: 'agent:forge:main' }, 'r1']]);
+  });
+
+  it('does not give a cron that runs in a chat of one agent to another', async () => {
+    const crons = await openEdit(cron('Follow up', { sessionTarget: 'session:agent:atlas:slack:7' }));
+    choose('Forge');
+    const why = "This cron runs in a chat of Atlas's, which Forge cannot use. Pick Atlas again, or make a new cron for Forge.";
+    expect(page().getByText(why)).toBeVisible();
+    press('Save');
+    await settle();
+    expect(screen.getByRole('alert')).toHaveTextContent(why);
+    expect(crons.updateJob).not.toHaveBeenCalled();
+    choose('Atlas');
+    expect(page().queryByText(why)).toBeNull();
+    // As a reminder it goes into Forge's own main chat
+    choose('Forge');
+    choose('A reminder');
+    press('Save');
+    await settle();
+    expect(saved(crons)).toEqual([[{ sessionKey: 'agent:forge:main', payload: { kind: 'systemEvent', text: 'Sort the new mail.' }, sessionTarget: 'main' }, 'r1']]);
   });
 
   it('counts in the unit of a cron that was set up elsewhere', async () => {

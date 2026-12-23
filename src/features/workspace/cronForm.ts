@@ -75,6 +75,11 @@ export function agentOfJob(job: Pick<CronJob, 'agentId' | 'sessionKey' | 'effect
   return job.agentId ?? agentOfSessionKey(job.sessionKey) ?? job.effectiveAgentId;
 }
 
+/** The agent whose chat a job runs in, for one that is bound to a chat (`session:agent:<id>:<chat>`). The gateway lets no other agent run it. */
+export function agentOfBoundChat(job: Pick<CronJob, 'sessionTarget'>): string | undefined {
+  return job.sessionTarget?.startsWith('session:') ? agentOfSessionKey(job.sessionTarget.slice('session:'.length)) : undefined;
+}
+
 /** The form's fields for a job, or for a new one. */
 export function cronFormOf(job: CronJob | null): CronForm {
   if (!job) return NEW_FORM;

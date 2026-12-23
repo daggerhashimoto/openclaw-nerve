@@ -11,7 +11,6 @@ describe('ContextMeter', () => {
 
   it('shows token count', () => {
     const { container } = render(<ContextMeter used={10000} limit={100000} />);
-    // AnimatedNumber renders the formatted value (e.g. "10K")
     expect(container.textContent).toMatch(/10/);
   });
 

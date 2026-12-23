@@ -25,11 +25,6 @@ export function PopoverTrigger({ children }: { children: ReactNode }) {
   return <PopoverPrimitive.Trigger asChild>{children}</PopoverPrimitive.Trigger>;
 }
 
-/** What the surface stands beside, when that is not the trigger. */
-export function PopoverAnchor({ children }: { children: ReactNode }) {
-  return <PopoverPrimitive.Anchor asChild>{children}</PopoverPrimitive.Anchor>;
-}
-
 /** Give it an aria-label or aria-labelledby: it is a dialog of its own. */
 export function PopoverContent({ className, align = 'start', side = 'bottom', ...props }: ComponentProps<typeof PopoverPrimitive.Content>) {
   return (

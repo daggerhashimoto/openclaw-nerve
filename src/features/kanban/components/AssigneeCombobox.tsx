@@ -5,18 +5,16 @@ import { cn } from '@/lib/utils';
 import type { AssigneeOption } from '../lib/assigneeOptions';
 
 export interface AssigneeComboboxProps {
-  id?: string;
   value: string;
   onChange: (value: string) => void;
   options: AssigneeOption[];
   ariaLabel: string;
-  placeholder?: string;
-  noResultsText?: string;
-  noActiveAgentsText?: string;
   disabled?: boolean;
   className?: string;
   inline?: boolean;
 }
+
+const PLACEHOLDER = 'Select assignee';
 
 function isEnabledOption(option: AssigneeOption | undefined): option is AssigneeOption {
   return Boolean(option && !option.disabled);
@@ -46,20 +44,16 @@ function getNextEnabledIndex(options: AssigneeOption[], start: number, direction
 }
 
 export function AssigneeCombobox({
-  id,
   value,
   onChange,
   options,
   ariaLabel,
-  placeholder = 'Select assignee',
-  noResultsText = 'No matching assignees',
-  noActiveAgentsText = 'No active agents available',
   disabled = false,
   className,
   inline = false,
 }: AssigneeComboboxProps) {
   const reactId = useId();
-  const inputId = id ?? `assignee-combobox-${reactId}`;
+  const inputId = `assignee-combobox-${reactId}`;
   const listboxId = `${inputId}-listbox`;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -246,9 +240,9 @@ export function AssigneeCombobox({
       style={inline ? undefined : menuStyle}
       className={cn('menu surface-float max-h-[17rem] overflow-y-auto', inline && 'absolute left-0 top-full z-50 mt-[0.4rem] min-w-full')}
     >
-      {!filter.trim() && !hasActiveAgents && <li className="menu-label type-small">{noActiveAgentsText}</li>}
+      {!filter.trim() && !hasActiveAgents && <li className="menu-label type-small">No active agents available</li>}
       {filteredOptions.length === 0 ? (
-        <li className="menu-label type-small">{noResultsText}</li>
+        <li className="menu-label type-small">No matching assignees</li>
       ) : (
         filteredOptions.map((option, index) => (
           <li
@@ -295,8 +289,8 @@ export function AssigneeCombobox({
           autoComplete="off"
           disabled={disabled}
           value={displayValue}
-          placeholder={(open && selectedOption?.label) || placeholder}
-          style={{ '--setting-length': (displayValue || selectedOption?.label || placeholder).length } as React.CSSProperties}
+          placeholder={(open && selectedOption?.label) || PLACEHOLDER}
+          style={{ '--setting-length': (displayValue || selectedOption?.label || PLACEHOLDER).length } as React.CSSProperties}
           onFocus={openPopup}
           onClick={openPopup}
           onChange={(event) => setFilter(event.target.value)}

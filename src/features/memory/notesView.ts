@@ -6,7 +6,6 @@
  * A search in digits also finds days by the name of their file, as in "2100" for `2026-12-12-2100.md`.
  */
 
-import type { DayNotes } from './dailyNotes';
 import type { OpenPlace } from './memoryDrafts';
 import type { NotesFileName } from './notesApi';
 import { findLine, lineAddress, type LineAddress, type SectionAddress } from './notesEdit';
@@ -110,8 +109,6 @@ export interface FileToShow {
   notes: NotesFile;
   cut: boolean;
 }
-
-export const dayFileToShow = ({ file, notes, cut }: DayNotes): FileToShow => ({ file, notes, cut });
 
 /** The sections and lines of a file that show. Without a search all of them do. */
 export function showFile({ file, notes, cut }: FileToShow, search: Search | null, open: OpenPlace | null): ShownFile {

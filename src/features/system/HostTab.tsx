@@ -5,7 +5,7 @@ import { SettingNote, SettingsPart } from '@/features/settings/parts';
 import { formatClock } from '@/lib/timeWords';
 import {
   formatBytes, formatPercent, formatRate, formatUptime, levelFillClass, levelMeterTone, levelTextClass, levelWord, primaryMount, resourceLevel,
-  temperatureLevel, availableVitals, vitalFlag, worstVital, type ResourceLevel, type Vital,
+  temperatureLevel, availableVitals, vitalFlag, worstVital, type Vital,
 } from './format';
 import { HOST_POLL_MS, PERFORMANCE_POLL_FACTOR, useSystemResources } from './systemResourcesStore';
 import { Sparkline } from './Sparkline';
@@ -32,7 +32,8 @@ function splitRate(bytesPerSec: number | null): { value: string; unit: string } 
 /* ── Small parts ─────────────────────────────────────────────────────────── */
 
 /** A reading with its state in words beside it, so colour is never the only signal. */
-function Reading({ percent, level = resourceLevel(percent) }: { percent: number | null | undefined; level?: ResourceLevel }) {
+function Reading({ percent }: { percent: number | null | undefined }) {
+  const level = resourceLevel(percent);
   const text = formatPercent(percent);
   if (!text) return <span className="type-mono">-</span>;
   const word = levelWord(level);

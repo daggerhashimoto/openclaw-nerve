@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CronJob } from './useCrons';
 import type { SourceStatus } from '@/features/attention/types';
-import { MAX_CRON_JOBS, useCronRuns } from './useCronRuns';
+import { useCronRuns } from './useCronRuns';
 
 const NOW = new Date(2026, 11, 7, 16, 0, 0).getTime();
 const MINUTE = 60_000;
@@ -92,9 +92,9 @@ describe('useCronRuns fault tolerance & accuracy', () => {
     expect(result.current.runs.c1).toHaveLength(1);
   });
 
-  it('loads all jobs that ran today beyond MAX_CRON_JOBS (30) without silent truncation', async () => {
+  it('loads all jobs that ran today, more than one batch of them', async () => {
     const dayStart = new Date(2026, 11, 7, 4, 0, 0).getTime();
-    const crons = Array.from({ length: MAX_CRON_JOBS + 5 }, (_, i) =>
+    const crons = Array.from({ length: 35 }, (_, i) =>
       makeCron(`cron-${i + 1}`, `Cron Job ${i + 1}`, NOW - (i + 1) * MINUTE),
     );
 
@@ -107,7 +107,7 @@ describe('useCronRuns fault tolerance & accuracy', () => {
     );
     await flush(100);
 
-    expect(Object.keys(result.current.runs)).toHaveLength(MAX_CRON_JOBS + 5);
+    expect(Object.keys(result.current.runs)).toHaveLength(35);
     expect(result.current.status.state).toBe('live');
   });
 

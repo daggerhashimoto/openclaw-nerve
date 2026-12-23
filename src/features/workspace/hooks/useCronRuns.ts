@@ -14,8 +14,6 @@ import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import type { SourceStatus } from '@/features/attention/types';
 import { parseReceiptPage, toMs, type CronRunEntry, type ReceiptPage } from '../cronReceipts';
 
-/** Legacy export kept for compatibility; all jobs that ran today are now loaded in bounded batches. */
-export const MAX_CRON_JOBS = 30;
 const CRON_RUNS_BATCH_SIZE = 20;
 export const CRON_RUNS_TIMEOUT_MS = 15_000;
 const LOADING_STATUS: SourceStatus = { state: 'loading' };

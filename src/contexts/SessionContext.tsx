@@ -17,13 +17,11 @@ import { buildSessionTree } from '@/features/sessions/sessionTree';
 import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
 import { SESSIONS_STALE_MESSAGE, withoutViewerFields } from '@/features/sessions/staleSessions';
 import { unpinSessions, unpinSessionsMatching } from '@/features/sessions/pinnedSessions';
-import { setAgentRoster } from '@/lib/agentColors';
 import { changesAccess } from '@/lib/interventionAccess';
 import { nextGranularState } from '@/features/sessions/statusUtils';
 import { seededRunStatus } from '@/features/sessions/runStatusSeed';
 import { QUIET_RUN_POLL_MS } from '@/features/chat/operations/inFlightRun';
 import { isGranularLive, isSessionLive } from '@/lib/paneState';
-import { CHARS_PER_TOKEN } from '@/lib/tokenRate';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 import { carriesNoText, readRunRetry } from '@/lib/runRetry';
@@ -50,6 +48,8 @@ import {
 const BUSY_STATES = new Set(['running', 'thinking', 'tool_use', 'delta', 'started']);
 const IDLE_STATES = new Set(['idle', 'done', 'error', 'final', 'aborted', 'completed']);
 const TERMINAL_PING_DEDUP_MS = 5_000;
+/** About four characters of prose to a token: how the text of a stream stands in for its token count. */
+const CHARS_PER_TOKEN = 4;
 
 // Use the full session list for the sidebar so older root chats stay visible.
 const FULL_SESSIONS_LIMIT = 1000;
@@ -191,18 +191,6 @@ export function findAgentRemovalInfo(answer: unknown, agentId: string): AgentRem
   const held = others.find((agent) => isInside(agent.path, own.path));
   if (held) return { path: own.path, overlap: { agentId: held.id, relation: 'contains' }, isOnlyAgent };
   return { path: own.path, isOnlyAgent };
-}
-
-/** Every agent id in an agents.list answer, named or not: the roster agent hues are planned from. */
-export function readAgentIds(answer: unknown): string[] {
-  const agents = (answer as { agents?: unknown } | null)?.agents;
-  if (!Array.isArray(agents)) return [];
-  const ids: string[] = [];
-  for (const agent of agents) {
-    const id = (agent as { id?: unknown } | null)?.id;
-    if (typeof id === 'string' && id.trim()) ids.push(id.trim());
-  }
-  return ids;
 }
 
 function readDefaultSessionKey(answer: unknown): string | null {
@@ -631,7 +619,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setGatewayIdentityNames({});
     setRootIdentityNames({});
     setRootIdentityMisses({});
-    setAgentRoster([]);
     identityAttemptedAtRef.current = {};
     identityRetryAfter.current = 0;
   }, []);
@@ -665,7 +652,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             identityAttemptedAtRef.current = {};
             identityRetryAfter.current = 0;
           }
-          setAgentRoster(readAgentIds(answer));
           setDefaultSessionKey(readDefaultSessionKey(answer));
           setGatewayIdentityNames((prev) => (sameIdentityNames(prev, names) ? prev : names));
         }

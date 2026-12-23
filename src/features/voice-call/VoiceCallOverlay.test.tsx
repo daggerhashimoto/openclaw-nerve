@@ -27,7 +27,7 @@ const { VoiceCallOverlay } = await import('./VoiceCallOverlay');
 const { IncomingCallSheet } = await import('@/features/calls/IncomingCallSheet');
 const { PICKED_UP_MS, statusLabel } = await import('./callStatus');
 
-const TARGET: VoiceCallTarget = { sessionKey: 'agent:linus:main', agentId: 'linus', agentName: 'Linus', agentHue: '#7aa2f7' };
+const TARGET: VoiceCallTarget = { sessionKey: 'agent:linus:main', agentId: 'linus', agentName: 'Linus' };
 
 function setState(state: Partial<VoiceCallState>) {
   hookState.current = {
@@ -125,7 +125,6 @@ describe('VoiceCallOverlay call feel', () => {
             notice: null,
           }}
           agentName="Tess"
-          agentHue="#e0af68"
           onAnswer={vi.fn()}
           onDecline={vi.fn()}
         />

@@ -3,7 +3,6 @@
 
 /** Built-in status keys shipped with the default board config. */
 export const BUILT_IN_STATUSES = ['backlog', 'todo', 'in-progress', 'review', 'done', 'cancelled'] as const;
-export type BuiltInStatus = typeof BUILT_IN_STATUSES[number];
 
 /**
  * TaskStatus is a plain string so custom column keys are supported.

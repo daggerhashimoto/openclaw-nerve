@@ -38,10 +38,10 @@ function renderSheet(current: IncomingCallView) {
   const onAnswer = vi.fn();
   const onDecline = vi.fn();
   const utils = render(
-    <IncomingCallSheet view={current} agentName="Linus" agentHue="#7aa2f7" onAnswer={onAnswer} onDecline={onDecline} />,
+    <IncomingCallSheet view={current} agentName="Linus" onAnswer={onAnswer} onDecline={onDecline} />,
   );
   const rerender = (next: IncomingCallView) => utils.rerender(
-    <IncomingCallSheet view={next} agentName="Linus" agentHue="#7aa2f7" onAnswer={onAnswer} onDecline={onDecline} />,
+    <IncomingCallSheet view={next} agentName="Linus" onAnswer={onAnswer} onDecline={onDecline} />,
   );
   return { ...utils, rerender, onAnswer, onDecline };
 }
@@ -174,7 +174,7 @@ describe('IncomingCallSheet', () => {
         render(
           <>
             <input aria-label="Rename" onBlur={onBlur} />
-            <IncomingCallSheet view={view()} agentName="Linus" agentHue="#7aa2f7" onAnswer={vi.fn()} onDecline={vi.fn()} />
+            <IncomingCallSheet view={view()} agentName="Linus" onAnswer={vi.fn()} onDecline={vi.fn()} />
           </>,
         );
         const rename = screen.getByLabelText('Rename');
@@ -212,7 +212,7 @@ describe('IncomingCallSheet', () => {
             <div role="dialog" aria-modal="true" aria-label="Settings">
               <button type="button">Inside</button>
             </div>
-            <IncomingCallSheet view={view()} agentName="Linus" agentHue="#7aa2f7" onAnswer={vi.fn()} onDecline={vi.fn()} />
+            <IncomingCallSheet view={view()} agentName="Linus" onAnswer={vi.fn()} onDecline={vi.fn()} />
           </>,
         );
         const answer = screen.getByTestId('incoming-call-answer');
@@ -250,7 +250,7 @@ describe('IncomingCallSheet', () => {
         </Dialog>
       );
       const sheet = (
-        <IncomingCallSheet view={view()} agentName="Linus" agentHue="#7aa2f7" onAnswer={vi.fn()} onDecline={vi.fn()} />
+        <IncomingCallSheet view={view()} agentName="Linus" onAnswer={vi.fn()} onDecline={vi.fn()} />
       );
       render(dialogFirst ? <>{dialog}{sheet}</> : <>{sheet}{dialog}</>);
 
@@ -288,7 +288,7 @@ describe('IncomingCallSheet', () => {
               <button type="button">Stay</button>
             </DialogContent>
           </Dialog>
-          <IncomingCallSheet view={view()} agentName="Linus" agentHue="#7aa2f7" onAnswer={vi.fn()} onDecline={vi.fn()} />
+          <IncomingCallSheet view={view()} agentName="Linus" onAnswer={vi.fn()} onDecline={vi.fn()} />
         </>,
       );
       const stay = screen.getByRole('button', { name: 'Stay' });
@@ -300,7 +300,7 @@ describe('IncomingCallSheet', () => {
     it('stays exposed to assistive technology when the dialog hides the rest of the page', () => {
       const ui = (dialogOpen: boolean) => (
         <>
-          <IncomingCallSheet view={view()} agentName="Linus" agentHue="#7aa2f7" onAnswer={vi.fn()} onDecline={vi.fn()} />
+          <IncomingCallSheet view={view()} agentName="Linus" onAnswer={vi.fn()} onDecline={vi.fn()} />
           {dialogOpen ? (
             <Dialog open>
               <DialogContent showCloseButton={false}>

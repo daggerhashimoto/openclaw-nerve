@@ -19,7 +19,6 @@ interface InlineSelectProps {
   disabled?: boolean;
   title?: string;
   triggerClassName?: string;
-  menuClassName?: string;
   dropUp?: boolean;
   /** Optional label override for the closed trigger button. */
   displayLabel?: React.ReactNode;
@@ -77,7 +76,6 @@ export function InlineSelect({
   disabled = false,
   title,
   triggerClassName,
-  menuClassName,
   dropUp = false,
   displayLabel,
 }: InlineSelectProps) {
@@ -410,10 +408,7 @@ export function InlineSelect({
         touchAction: 'pan-y',
         overscrollBehavior: 'contain',
       }}
-      className={cn(
-        'surface-float overflow-auto overscroll-contain p-[0.333rem]',
-        menuClassName,
-      )}
+      className="surface-float overflow-auto overscroll-contain p-[0.333rem]"
     >
       {options.map((option, index) => {
         const active = option.value === value;

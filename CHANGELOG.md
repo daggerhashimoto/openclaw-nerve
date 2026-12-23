@@ -53,6 +53,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A cron you just changed no longer jumps back for a moment when an older list arrives, and neither does the new name or model of a chat
 - A swipe from the left edge opens Files over a chat that scrolls. The browser took the gesture for itself after the first moves
 - While tasks still load, or could not be read, Nerve says so instead of "Nothing waiting on you"
+- A window that shrinks to phone size and grows back keeps the chat as it was: the place you read, a recording, and the field you type in. The chat used to load anew
+- An agent has the same name everywhere, the one it was given. A main chat linked to a messenger could carry the contact's name instead
+- Nerve no longer reloads by itself while there is text you have not sent or saved
 - Large text no longer cuts off buttons or pushes words over each other, from size 10 to 24
 - Editing a cron job changes only what you changed. Saving used to rebuild the whole job from the form, so even a new name could take a job out of the conversation it runs in, turn off its delivery, resume it after somebody had paused it, or drop its webhook. Jobs that run a command or a script can be edited too, and what Nerve has no field for is shown in words and left alone. If a job was changed somewhere else while it was open, your changes go on top, and Nerve asks when both changed the same part. Picking "Default model" for a job that had its own model now works, and the dialog says why OpenClaw refused a change
 - OpenClaw delivers the results of new cron jobs. Nerve used to ask the agent to send them, with a line at the end of its prompt, which failed for jobs that may not use the message tool. Jobs that have that line keep it until you change where their result goes

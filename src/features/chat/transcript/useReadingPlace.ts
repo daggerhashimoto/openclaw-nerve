@@ -38,6 +38,43 @@ function blocksOf(row: HTMLElement): HTMLElement[] {
   return ([...row.children] as HTMLElement[]).flatMap((child) => (child.classList.contains('markdown-content') ? [...child.children] as HTMLElement[] : [child]));
 }
 
+/** The rows on the page from top to bottom, and the groups and turns they are in. */
+interface Rows {
+  all: readonly HTMLElement[];
+  groups: readonly { node: HTMLElement; turns: readonly HTMLElement[] }[];
+  /** The place in `all` of the first row of each turn. */
+  startOf: ReadonlyMap<HTMLElement, number>;
+}
+
+const NO_ROWS: Rows = { all: [], groups: [], startOf: new Map() };
+
+function readRows(content: HTMLElement): Rows {
+  const all = [...content.querySelectorAll<HTMLElement>('[data-row-key]')];
+  const startOf = new Map<HTMLElement, number>();
+  all.forEach((row, i) => {
+    const turn = row.closest<HTMLElement>('[data-turn]');
+    if (turn && !startOf.has(turn)) startOf.set(turn, i);
+  });
+  const groups = [...content.querySelectorAll<HTMLElement>('.turn-group')]
+    .map((node) => ({ node, turns: ([...node.children] as HTMLElement[]).filter((child) => startOf.has(child)) }))
+    .filter(({ turns }) => turns.length > 0);
+  return { all, groups, startOf };
+}
+
+/**
+ * The place of the first row that ends below `edge`, looked for from the groups down to the turns and then to
+ * the rows. What rests out of view has a size, but to measure inside it the browser would have to lay it out,
+ * and with every step of a scroll again.
+ */
+function firstRowBelow({ all, groups, startOf }: Rows, edge: number): number {
+  const bottomOf = (node: HTMLElement) => node.getBoundingClientRect().bottom;
+  const { turns = [] } = groups[firstVisibleIndex(groups.length, (i) => bottomOf(groups[i].node), edge)] ?? {};
+  const turn = turns[firstVisibleIndex(turns.length, (i) => bottomOf(turns[i]), edge)];
+  // From there on it is one of the next few: the turn's own, or the first of the turn after it
+  for (let i = turn ? startOf.get(turn) ?? all.length : all.length; i < all.length; i += 1) if (bottomOf(all[i]) > edge) return i;
+  return -1;
+}
+
 interface Options {
   roomKey: string | undefined;
   messages: readonly ChatMsg[];
@@ -73,7 +110,7 @@ export function useReadingPlace({ roomKey, messages, text, olderHistory, hasMore
   }, [loadMore, hasMore, olderHistory.state, olderHistory.hidden, olderHistory.reloaded, onDismissReloaded]);
   // The first row in view and where it stands, so rows that come in above it never move what is read
   const anchorRef = useRef<ScrollAnchor | null>(null);
-  const rowNodesRef = useRef<HTMLElement[]>([]);
+  const rowsRef = useRef<Rows>(NO_ROWS);
   // Where each room was left, when it was left reading above its end; and where the room just opened was
   const anchorsByRoomRef = useRef(new Map<string, LeftRoom>());
   const leftAnchorRef = useRef<LeftRoom | null>(null);
@@ -84,9 +121,7 @@ export function useReadingPlace({ roomKey, messages, text, olderHistory, hasMore
 
   /** The rows on the page, from top to bottom. */
   const readRowNodes = useCallback(() => {
-    const content = contentRef.current;
-    rowNodesRef.current = content ? Array.from(content.querySelectorAll<HTMLElement>('[data-row-key]')) : [];
-    return rowNodesRef.current;
+    rowsRef.current = contentRef.current ? readRows(contentRef.current) : NO_ROWS;
   }, []);
 
   const measureEnd = useCallback(() => {
@@ -103,11 +138,11 @@ export function useReadingPlace({ roomKey, messages, text, olderHistory, hasMore
     }
     // A hidden panel measures every row as zero: the row that was being read stays remembered until it shows again
     if (hasNoLayout(el)) return;
-    const nodes = rowNodesRef.current;
+    const nodes = rowsRef.current.all;
     const edge = el.getBoundingClientRect().top;
     const topOf = (node: HTMLElement) => node.getBoundingClientRect().top - edge;
     const bottomOf = (list: HTMLElement[]) => (i: number) => list[i].getBoundingClientRect().bottom;
-    const first = firstVisibleIndex(nodes.length, bottomOf(nodes), edge);
+    const first = firstRowBelow(rowsRef.current, edge);
     if (first < 0) {
       anchorRef.current = null;
       return;
@@ -123,7 +158,7 @@ export function useReadingPlace({ roomKey, messages, text, olderHistory, hasMore
     const el = scrollRef.current;
     const anchor = anchorRef.current;
     if (!el || !anchor || followingRef.current || hasNoLayout(el)) return;
-    const nodes = rowNodesRef.current;
+    const nodes = rowsRef.current.all;
     const edge = el.getBoundingClientRect().top;
     const shift = anchorShift(anchor, (key) => {
       const [rowKey, block] = key.split('\n');
@@ -158,7 +193,7 @@ export function useReadingPlace({ roomKey, messages, text, olderHistory, hasMore
    */
   const takeLeftAnchor = useCallback((final: boolean) => {
     const left = leftAnchorRef.current;
-    const nodes = rowNodesRef.current;
+    const nodes = rowsRef.current.all;
     if (!left || nodes.length === 0) return;
     if (left.anchor.rows.some((row) => nodes.some((node) => node.dataset.rowKey === row.key.split('\n')[0]))) {
       leftAnchorRef.current = null;

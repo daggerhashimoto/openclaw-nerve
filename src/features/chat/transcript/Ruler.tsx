@@ -38,6 +38,32 @@ interface RulerProps {
   loadingOlder: boolean;
 }
 
+/** While the page scrolls, the ruler follows this often: often enough to look at once, and no more. */
+const FOLLOW_MS = 100;
+
+interface Place {
+  key: string;
+  /** From the top of its group. */
+  top: number;
+  height: number;
+}
+
+/** What the turns of a group measured, for as long as the group keeps its height and its turns. */
+const groupPlaces = new WeakMap<Element, { height: number; places: readonly Place[] }>();
+
+/** Where the turns of a group stand in it. A group at rest is not laid out for that: it is as it was. */
+function placesIn(group: HTMLElement, { top: start, height }: DOMRect): readonly Place[] {
+  const nodes = group.querySelectorAll<HTMLElement>('[data-turn]');
+  const known = groupPlaces.get(group);
+  if (known && known.height === height && known.places.length === nodes.length && known.places[0]?.key === nodes[0]?.dataset.turn) return known.places;
+  const places = [...nodes].map((node) => {
+    const box = node.getBoundingClientRect();
+    return { key: node.dataset.turn ?? '', top: box.top - start, height: box.height };
+  });
+  groupPlaces.set(group, { height, places });
+  return places;
+}
+
 interface Measured {
   heights: ReadonlyMap<string, number>;
   here: string | null;
@@ -69,11 +95,12 @@ function useMeasured(scroller: RefObject<HTMLDivElement | null>, turns: readonly
       const unit = parseFloat(getComputedStyle(document.documentElement).fontSize) / 15 || 1;
       const box = el.getBoundingClientRect();
       const heights = new Map<string, number>();
-      places = [...el.querySelectorAll<HTMLElement>('[data-turn]')].map((node) => {
-        const { top, height } = node.getBoundingClientRect();
-        const key = node.dataset.turn ?? '';
-        heights.set(key, Math.round(height / unit));
-        return { key, top: top - box.top + el.scrollTop };
+      places = [...el.querySelectorAll<HTMLElement>('.turn-group')].flatMap((group) => {
+        const own = group.getBoundingClientRect();
+        return placesIn(group, own).map(({ key, top, height }) => {
+          heights.set(key, Math.round(height / unit));
+          return { key, top: own.top + top - box.top + el.scrollTop };
+        });
       });
       const here = turnAtLine();
       const room = Math.max(0, Math.floor(box.height / unit) - 48);
@@ -81,9 +108,13 @@ function useMeasured(scroller: RefObject<HTMLDivElement | null>, turns: readonly
         && [...heights].every(([key, height]) => Math.abs((before.heights.get(key) ?? -99) - height) < 26) ? before : { heights, here, room }));
     };
     const plan = () => { frame ||= requestAnimationFrame(measure); };
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const look = () => {
-      const here = turnAtLine();
-      setMeasured((before) => (before.here === here ? before : { ...before, here }));
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        const here = turnAtLine();
+        setMeasured((before) => (before.here === here ? before : { ...before, here }));
+      }, FOLLOW_MS);
     };
     measure();
     el.addEventListener('scroll', look, { passive: true });
@@ -92,6 +123,7 @@ function useMeasured(scroller: RefObject<HTMLDivElement | null>, turns: readonly
     if (el.firstElementChild) observer?.observe(el.firstElementChild);
     return () => {
       cancelAnimationFrame(frame);
+      clearTimeout(timer);
       el.removeEventListener('scroll', look);
       observer?.disconnect();
     };

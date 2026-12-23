@@ -18,7 +18,7 @@
   .chat-head > h1 {
     flex: 0 1 auto;
     min-width: calc(72 * var(--u));
-    margin: 0;
+    margin: 0 0 calc(2 * var(--u));
     line-height: 1.3;
   }
   .chat-kind {
@@ -166,6 +166,18 @@
     padding: calc(20 * var(--u)) calc(88 * var(--u)) 0;
   }
 
+  /* === A few turns, which rest together. The last ones grow, so each of them rests alone. ===
+     Never both: what rests inside something at rest wakes up only once it is in view, and its new height would push the text. */
+  .turn-group {
+    /* Resting cuts off what stands out, and the nodes of the rules stand half out at the left */
+    margin-left: calc(-5 * var(--u));
+    padding-left: calc(5 * var(--u));
+    contain-intrinsic-height: auto calc(3600 * var(--u));
+  }
+  .turn-group[data-rests]:not(:last-child) {
+    content-visibility: auto;
+  }
+
   /* === A turn === */
   .turn {
     position: relative;
@@ -176,7 +188,7 @@
     contain-intrinsic-height: auto calc(320 * var(--u));
   }
   /* Out of view it keeps that height and is not drawn */
-  .turn[data-rests] {
+  .turn-group:last-child > .turn[data-rests] {
     content-visibility: auto;
   }
   .turn-rule {
@@ -185,7 +197,7 @@
     background-color: var(--color-border);
   }
   /* A new day begins under the rule of the turn before it */
-  .turn + .divider-line.is-day {
+  .divider-line.is-day.is-under {
     position: relative;
     border-top: 1px solid var(--color-border);
   }
@@ -680,6 +692,9 @@
     width: calc(14 * var(--u));
     height: 1px;
     background-color: var(--color-muted-foreground);
+  }
+  /* Only the pointer moves a tick. The one in view changes with every turn that goes by. */
+  .ruler:hover .ruler-tick::before {
     transition: width var(--motion-touch) var(--motion-ease), background-color var(--motion-touch) var(--motion-ease);
   }
   .ruler-tick:is([data-here], :hover)::before {
@@ -721,59 +736,6 @@
   }
   .ruler-older {
     margin: calc(-8 * var(--u)) calc(-9 * var(--u)) calc(4 * var(--u)) 0;
-  }
-
-  /* === Code, diffs and files: dark in every theme === */
-  .well {
-    overflow: hidden;
-  }
-  .well-head {
-    display: flex;
-    align-items: center;
-    gap: calc(12 * var(--u));
-    padding: calc(7 * var(--u)) calc(16 * var(--u));
-    border-bottom: 1px solid var(--code-line);
-    font-size: calc(12 * var(--u));
-    line-height: calc(20 * var(--u));
-    color: var(--code-muted);
-  }
-  .well-lines {
-    display: flex;
-    flex-direction: column;
-    margin: 0;
-    padding: calc(12 * var(--u)) 0;
-    overflow-x: auto;
-    font-family: var(--font-mono);
-    font-size: calc(12 * var(--u));
-    line-height: calc(22 * var(--u));
-    letter-spacing: 0;
-    tab-size: 2;
-    color: var(--code-ink);
-  }
-  .well-line {
-    display: block;
-    width: max-content;
-    min-width: 100%;
-    box-sizing: border-box;
-    min-height: calc(22 * var(--u));
-    padding: 0 calc(16 * var(--u));
-    white-space: pre;
-  }
-  .well-line[data-change="added"] {
-    background-color: var(--code-added-ground);
-    color: var(--code-added);
-  }
-  .well-line[data-change="removed"] {
-    background-color: var(--code-removed-ground);
-    color: var(--code-removed);
-  }
-  .well-skip {
-    text-align: left;
-    color: var(--code-muted);
-    cursor: pointer;
-  }
-  .well-skip:hover {
-    color: var(--code-ink);
   }
 
   /* === Narrow: a pane on the Desk, and a chat column of 620 or less === */
@@ -954,10 +916,10 @@
   margin-top: 0;
 }
 .turn-body > :is(.chart, .handed, .files, .picture-button, .picture-gone),
-.turn-body > .markdown-content > :is(.table-wrapper, pre, .markdown-flow, .markdown-bars, .google-map-embed, .katex-display) {
+.turn-body > .markdown-content > :is(.table-wrapper, pre, .well, .markdown-flow, .markdown-bars, .google-map-embed, .katex-display) {
   margin-block: calc(18 * var(--u)) calc(4 * var(--u));
 }
-.turn-body > .markdown-content:first-child > :is(.table-wrapper, pre):first-child {
+.turn-body > .markdown-content:first-child > :is(.table-wrapper, pre, .well):first-child {
   margin-top: calc(4 * var(--u));
 }
 .turn-body > .markdown-content + .markdown-content > :first-child {

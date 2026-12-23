@@ -28,7 +28,7 @@ export function HandedCard({ agentName, letters, title, state, steps = [], words
       <span className="min-w-0 flex-1">
         <span className="type-card block truncate">{title}</span>
         <span className="flex items-center gap-[0.8rem]">
-          {steps.length > 0 && steps.length <= 8 && <StepLine steps={steps} gap={10} />}
+          {steps.length > 0 && steps.length <= 8 && <StepLine steps={steps} gap={10} still />}
           {words && <span className="type-small min-w-0 truncate">{words}</span>}
         </span>
       </span>

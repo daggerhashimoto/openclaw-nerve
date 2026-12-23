@@ -16,6 +16,7 @@ import { useTranscriptEnv } from './env';
 import { handedBy, type Handed } from './handed';
 import { LineRow } from './LineRow';
 import { PausedPlan } from './PlanSteps';
+import { restOnceDrawn } from './rest';
 import { reportsFailure, rowKey } from './rows';
 import type { TranscriptRun, TranscriptWaits } from './run';
 import { stepsOf } from './steps';
@@ -73,19 +74,6 @@ const DELIVERED: Record<NonNullable<ChatMsg['delivery']>['from'], string> = {
 };
 
 const NONE: readonly Handed[] = [];
-
-/**
- * Lets the browser skip the drawing of a turn while it is out of view. Only once it was drawn:
- * by then its size is known, so nothing below it moves and the ruler is right.
- */
-function restOnceDrawn(turn: HTMLElement | null) {
-  if (!turn) return;
-  let frame = 0;
-  frame = requestAnimationFrame(() => {
-    frame = requestAnimationFrame(() => turn.setAttribute('data-rests', ''));
-  });
-  return () => cancelAnimationFrame(frame);
-}
 
 /** For each part, the chats that were started between the answer before it and itself, when it is an answer. */
 function cardsOf(parts: readonly TurnPart[]): (readonly Handed[])[] {
@@ -163,7 +151,7 @@ export const TurnView = memo(function TurnView({ turn, first, last, day, openedA
 
   return (
     <>
-      {day ? <DividerLine label={day} day /> : !first && <div className="turn-rule"><RuleNode className="center-node turn-node" /></div>}
+      {day ? <DividerLine label={day} day under={!first} /> : !first && <div className="turn-rule"><RuleNode className="center-node turn-node" /></div>}
       <article ref={restOnceDrawn} className="turn" data-turn={turn.key}>
         <div className="turn-side">
           <time className="type-mono turn-time" dateTime={turn.at.toISOString()} title={when}>{formatClock(time)}</time>

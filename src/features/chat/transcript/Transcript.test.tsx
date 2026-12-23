@@ -190,7 +190,7 @@ describe('finished work', () => {
   it('shows the diff under an edit, and results only when pressed, as plain text', () => {
     show([ask('go'), call('edit', { path: 'a.ts', oldText: 'one\nsame', newText: 'two\nsame' }), call('exec', { command: 'make' }, { toolResult: '**not bold** <b>x</b>' }), reply('Done.')]);
     fireEvent.click(screen.getByRole('button', { name: /^Changed a\.ts/ }));
-    expect(screen.getByRole('group', { name: 'Changes in a.ts' })).toHaveTextContent('+1 -1');
+    expect(screen.getByRole('group', { name: 'Changes in a.ts' })).toHaveTextContent('+1-1');
     expect(screen.queryByText(/not bold/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Ran' }));
     expect(screen.getByLabelText('Result')).toHaveTextContent('**not bold** <b>x</b>');

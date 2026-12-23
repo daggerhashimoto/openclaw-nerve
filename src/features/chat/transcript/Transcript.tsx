@@ -11,11 +11,12 @@ import type { FailedTurn } from '../components/RetryTurn';
 import type { ChatMsg } from '../types';
 import { holdsQuery } from '../useMessageSearch';
 import { TranscriptEnvProvider, type TranscriptEnv } from './env';
+import { restOnceDrawn } from './rest';
 import { onlyAsks, type TranscriptRun, type TranscriptWaits } from './run';
 import { TurnView } from './TurnView';
 import { isAnswered, runningTurn, unheadedTurn, type Turn } from './turns';
 import { isPinned } from './useMessagePins';
-import { useTurns } from './useTurns';
+import { useTurnGroups, useTurns } from './useTurns';
 import type { TurnSearch } from './Work';
 import './transcript.css';
 
@@ -118,26 +119,34 @@ export function TurnList({ turns: written, env, form = 'column', run = null, pla
     return turn && { key: turn.key, search: { query, at, reveal: visit } };
   }, [turns, at, query, visit]);
 
+  const groups = useTurnGroups(turns);
+  const starts = groups.map((_, g) => groups.slice(0, g).reduce((sum, { turns: held }) => sum + held.length, 0));
+  const drawn = (turn: Turn, i: number) => (
+    <TurnView
+      key={turn.key}
+      turn={turn}
+      first={i === 0}
+      last={i >= standing}
+      openedAt={now}
+      day={i === 0 || turns[i - 1].day !== turn.day ? formatDay(turn.at.getTime(), now) : undefined}
+      run={turn === running ? live : null}
+      plan={turn === planned ? plan : null}
+      waits={i >= standing ? waits : undefined}
+      search={matched?.key === turn.key ? matched.search : marks.get(turn.key)}
+      newFrom={newFrom && turn.rows.includes(newFrom) ? newFrom : undefined}
+      failedTurn={i === turns.length - 1 ? failedTurn : null}
+      pinned={isPinned(turn, pins)}
+      onPin={onPin}
+    />
+  );
+
   return (
     <TranscriptEnvProvider value={env}>
       <div className={cn('transcript', form === 'pane' && 'is-pane')}>
-        {turns.map((turn, i) => (
-          <TurnView
-            key={turn.key}
-            turn={turn}
-            first={i === 0}
-            last={i >= standing}
-            openedAt={now}
-            day={i === 0 || turns[i - 1].day !== turn.day ? formatDay(turn.at.getTime(), now) : undefined}
-            run={turn === running ? live : null}
-            plan={turn === planned ? plan : null}
-            waits={i >= standing ? waits : undefined}
-            search={matched?.key === turn.key ? matched.search : marks.get(turn.key)}
-            newFrom={newFrom && turn.rows.includes(newFrom) ? newFrom : undefined}
-            failedTurn={i === turns.length - 1 ? failedTurn : null}
-            pinned={isPinned(turn, pins)}
-            onPin={onPin}
-          />
+        {groups.map((group, g) => (
+          <div key={group.id} ref={restOnceDrawn} className="turn-group">
+            {group.turns.map((turn, i) => drawn(turn, starts[g] + i))}
+          </div>
         ))}
       </div>
     </TranscriptEnvProvider>

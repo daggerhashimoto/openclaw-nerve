@@ -368,7 +368,7 @@ Depth is printed. Shadows are hard, never blurred, and they say how far a thing 
 
 A plate has a line, a light line inside its top edge and a pressed lower edge of 2. That lower edge lights in the color of its state: `data-edge="live"`, `"operator"` or `"error"`. Outlined buttons, keys and chips have a pressed lower edge of 2 as well, and lose it under the pointer.
 
-Paper: `paper-ground` is the ground with its grain (2.5% on dark themes, 3% on light ones, none in performance mode), `paper-graph` the graph paper under a board with lines 10 apart, `paper-hatch` the place where a card will land, `paper-wash` the blue wash at the top of the Desk.
+Paper: `paper-ground` is the ground with its grain (2.5% on dark themes, 3% on light ones, none in performance mode), `paper-graph` the graph paper under a board with lines 10 apart, `paper-hatch` the place where a card will land, `paper-wash` the blue wash at the top of the Desk. `panel-ground` is what a tab of the side panel stands on: the same paper beside the chat, the ground of what floats under the top bar of a phone. A part of a tab that stays in place while others scroll under it takes that.
 
 ### Named Rules
 **The Printed Rule.** Nothing is lit: no glow, no bloom, no blur, not even on a scrim. A surface that rests has a shadow of 2 or 3 straight down, and only what floats or is lifted prints to the right.

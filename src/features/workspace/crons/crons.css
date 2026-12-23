@@ -57,7 +57,7 @@
   }
   .cron-mark:is([data-mark="planned"], [data-mark="skipped"]) {
     height: calc(5 * var(--u));
-    color: color-mix(in srgb, var(--color-muted-foreground) 75%, var(--color-background));
+    color: color-mix(in srgb, var(--color-muted-foreground) 75%, var(--panel-ground, var(--color-background)));
   }
   .cron-mark:is([data-mark="failed"], [data-mark="recovered"], [data-mark="needs"], [data-mark="live"]) {
     height: calc(24 * var(--u));
@@ -274,7 +274,7 @@
     border-bottom: 1px solid var(--color-edge);
   }
   .cron-bar {
-    --bar: color-mix(in srgb, var(--color-muted-foreground) 62%, var(--color-background));
+    --bar: color-mix(in srgb, var(--color-muted-foreground) 62%, var(--panel-ground, var(--color-background)));
     position: relative;
     display: flex;
     flex: 0 1 calc(10 * var(--u));

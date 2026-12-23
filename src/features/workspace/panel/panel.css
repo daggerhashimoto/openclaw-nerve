@@ -9,12 +9,29 @@
  */
 @layer components {
   .side-panel {
+    /* What it stands on: the window's paper beside the chat, a sheet of its own under the top bar */
+    --panel-ground: var(--color-background);
+    --panel-grain: var(--paper-grain);
     position: relative;
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
+  }
+
+  .side-panel[data-compact] {
+    --panel-ground: var(--color-popover);
+    --panel-grain: none;
+  }
+  /* For a part that stays in place while others scroll under it */
+  .panel-ground {
+    background-color: var(--panel-ground, var(--color-background));
+    background-image: var(--panel-grain, none);
+    background-size: 180px 180px;
+  }
+  html[data-performance="on"] .panel-ground {
+    background-image: none;
   }
 
   /* === Header: 60 with its rule of 1, level with the header of the chat === */

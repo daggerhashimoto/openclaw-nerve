@@ -316,7 +316,7 @@ export function CronsTab({ crons, onOpenSession, onOpenModels }: CronsTabProps) 
         )}
         {load.readable && items.length > 0 && (
           <>
-            <div className="cron-row cron-scale paper-ground">
+            <div className="cron-row cron-scale panel-ground">
               <div className="cron-day">
                 <ToolButton icon={ChevronLeft} label="The day before" disabled={shift <= -DAYS} onClick={() => setShift(shift - 1)} />
                 <button type="button" className="cron-date type-text text-heading" aria-label={`Showing ${formatDay(range.start, now)}`} title="Back to today" onClick={() => setShift(0)}>

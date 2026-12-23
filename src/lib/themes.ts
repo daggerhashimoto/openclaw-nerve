@@ -55,7 +55,6 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-plate-line': '#2A3448',
       '--color-plate-rest': '#0A0E16',
       '--color-popover': '#1B2334',
-      '--color-raised': '#1A2232',
       '--color-sheet': 'rgba(200, 214, 255, 0.045)',
       '--color-sheet-soft': 'rgba(200, 214, 255, 0.025)',
       '--color-hover': 'rgba(200, 214, 255, 0.08)',
@@ -63,7 +62,6 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-foreground': '#CFCABF',
       '--color-heading': '#F7F1E6',
       '--color-muted-foreground': '#8C94A6',
-      '--color-popover-foreground': '#CFCABF',
       // Lines
       '--color-border': '#1E2636',
       '--color-input': '#677287',
@@ -100,21 +98,17 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-hatch': 'rgba(127, 170, 255, 0.22)',
       '--color-graph': 'rgba(90, 145, 255, 0.075)',
       '--color-wash': 'rgba(44, 103, 239, 0.13)',
-      // Older roles, in use until the last old screen is rebuilt
-      '--color-secondary': '#131927',
-      '--color-muted': '#131927',
-      '--color-destructive': '#FF5A5A',
-      '--color-destructive-foreground': '#06080E',
-      '--color-green': '#7CC99A',
-      '--color-purple': '#B9A7FF',
+      // Scroll bars
       '--color-scrollbar': '#1D2433',
       '--color-scrollbar-hover': '#2B3449',
-      // Charts
+      // Charts, and the flow drawings in an answer
       '--color-chart-1': '#7FAAFF',
       '--color-chart-2': '#FFA567',
       '--color-chart-3': '#7FD1C7',
       '--color-chart-4': '#B9A7FF',
       '--color-chart-5': '#FF5A5A',
+      '--color-green': '#7CC99A',
+      '--color-purple': '#B9A7FF',
       // Code blocks are dark in every theme; the editor follows the theme
       '--code-ground': '#030509',
       '--code-line': '#1A2130',
@@ -151,7 +145,6 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-plate-line': '#C9D1DE',
       '--color-plate-rest': '#F8FAFD',
       '--color-popover': '#FFFFFF',
-      '--color-raised': '#E7ECF4',
       '--color-sheet': 'rgba(255, 255, 255, 0.65)',
       '--color-sheet-soft': 'rgba(255, 255, 255, 0.35)',
       '--color-hover': 'rgba(86, 104, 140, 0.08)',
@@ -159,7 +152,6 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-foreground': '#2B3243',
       '--color-heading': '#05070D',
       '--color-muted-foreground': '#566072',
-      '--color-popover-foreground': '#2B3243',
       // Lines
       '--color-border': '#D5DCE7',
       '--color-input': '#7C8698',
@@ -196,21 +188,17 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-hatch': 'rgba(26, 86, 210, 0.2)',
       '--color-graph': 'rgba(26, 86, 210, 0.055)',
       '--color-wash': 'rgba(205, 224, 255, 0.5)',
-      // Older roles, in use until the last old screen is rebuilt
-      '--color-secondary': '#EAEEF4',
-      '--color-muted': '#EAEEF4',
-      '--color-destructive': '#C8322F',
-      '--color-destructive-foreground': '#FFFFFF',
-      '--color-green': '#2F7D4F',
-      '--color-purple': '#6B4FD8',
+      // Scroll bars
       '--color-scrollbar': '#CBD3DF',
       '--color-scrollbar-hover': '#A9B3C3',
-      // Charts
+      // Charts, and the flow drawings in an answer
       '--color-chart-1': '#1A56D2',
       '--color-chart-2': '#E07A2E',
       '--color-chart-3': '#13857C',
       '--color-chart-4': '#6B4FD8',
       '--color-chart-5': '#C8322F',
+      '--color-green': '#2F7D4F',
+      '--color-purple': '#6B4FD8',
       // Code blocks are dark in every theme; the editor follows the theme
       '--code-ground': '#151A26',
       '--code-line': '#272F40',
@@ -247,7 +235,6 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-plate-line': '#343A46',
       '--color-plate-rest': '#15181E',
       '--color-popover': '#232833',
-      '--color-raised': '#272A30',
       '--color-sheet': 'rgba(255, 255, 255, 0.035)',
       '--color-sheet-soft': 'rgba(255, 255, 255, 0.02)',
       '--color-hover': 'rgba(255, 255, 255, 0.07)',
@@ -255,7 +242,6 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-foreground': '#C3C8D1',
       '--color-heading': '#F1F2F4',
       '--color-muted-foreground': '#8F96A3',
-      '--color-popover-foreground': '#C3C8D1',
       // Lines
       '--color-border': '#2A2F38',
       '--color-input': '#6D7380',
@@ -292,21 +278,17 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-hatch': 'rgba(142, 169, 255, 0.22)',
       '--color-graph': 'rgba(110, 150, 255, 0.07)',
       '--color-wash': 'rgba(40, 80, 220, 0.1)',
-      // Older roles, in use until the last old screen is rebuilt
-      '--color-secondary': '#272A30',
-      '--color-muted': '#1F2228',
-      '--color-destructive': '#FF5A5A',
-      '--color-destructive-foreground': '#111318',
-      '--color-green': '#9FC9A8',
-      '--color-purple': '#B9A7FF',
+      // Scroll bars
       '--color-scrollbar': '#2A2F38',
       '--color-scrollbar-hover': '#4A505C',
-      // Charts
+      // Charts, and the flow drawings in an answer
       '--color-chart-1': '#8EA9FF',
       '--color-chart-2': '#FFA567',
       '--color-chart-3': '#9FC9A8',
       '--color-chart-4': '#B9A7FF',
       '--color-chart-5': '#FF5A5A',
+      '--color-green': '#9FC9A8',
+      '--color-purple': '#B9A7FF',
       // Code blocks are dark in every theme; the editor follows the theme
       '--code-ground': '#0B0D11',
       '--code-line': '#262A33',
@@ -343,7 +325,6 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-plate-line': '#CFD3DA',
       '--color-plate-rest': '#F9F9F8',
       '--color-popover': '#FFFFFF',
-      '--color-raised': '#E9EAEA',
       '--color-sheet': 'rgba(255, 255, 255, 0.6)',
       '--color-sheet-soft': 'rgba(255, 255, 255, 0.3)',
       '--color-hover': 'rgba(111, 123, 144, 0.08)',
@@ -351,7 +332,6 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-foreground': '#393D45',
       '--color-heading': '#000000',
       '--color-muted-foreground': '#5C636F',
-      '--color-popover-foreground': '#393D45',
       // Lines
       '--color-border': '#DADDE2',
       '--color-input': '#808690',
@@ -388,21 +368,17 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-hatch': 'rgba(19, 72, 220, 0.2)',
       '--color-graph': 'rgba(19, 72, 220, 0.05)',
       '--color-wash': 'rgba(219, 234, 254, 0.4)',
-      // Older roles, in use until the last old screen is rebuilt
-      '--color-secondary': '#E9EAEA',
-      '--color-muted': '#E9EAEA',
-      '--color-destructive': '#BF3C27',
-      '--color-destructive-foreground': '#FFFFFF',
-      '--color-green': '#2F7D4F',
-      '--color-purple': '#6B4FD8',
+      // Scroll bars
       '--color-scrollbar': '#CBCFD4',
       '--color-scrollbar-hover': '#A7ACB4',
-      // Charts
+      // Charts, and the flow drawings in an answer
       '--color-chart-1': '#1348DC',
       '--color-chart-2': '#E07A2E',
       '--color-chart-3': '#13857C',
       '--color-chart-4': '#6B4FD8',
       '--color-chart-5': '#BF3C27',
+      '--color-green': '#2F7D4F',
+      '--color-purple': '#6B4FD8',
       // Code blocks are dark in every theme; the editor follows the theme
       '--code-ground': '#1B1E24',
       '--code-line': '#2C3039',

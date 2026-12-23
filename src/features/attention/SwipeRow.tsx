@@ -168,13 +168,13 @@ export function SwipeRow({ config, children }: { config: SwipeConfig; children: 
           data-testid="swipe-reveal"
           data-armed={armed || undefined}
           className={cn(
-            'absolute inset-0 flex items-center gap-2.5 bg-raised px-4 text-[0.933rem]',
+            'absolute inset-0 flex items-center gap-2.5 bg-hover px-4 text-[0.933rem]',
             dx > 0 ? 'justify-start' : 'justify-end',
             armed ? 'text-foreground' : 'text-muted-foreground',
           )}
         >
           {dx > 0 && <Lamp state={armed ? 'operator' : 'off'} />}
-          <span className="font-semibold">{side.label}</span>
+          <span>{side.label}</span>
           {dx < 0 && <Lamp state="off" />}
         </div>
       )}
@@ -185,7 +185,7 @@ export function SwipeRow({ config, children }: { config: SwipeConfig; children: 
         style={{
           transform: dx !== 0 ? `translateX(${dx}px)` : undefined,
           // Springs back on the arrive ease; follows the finger without lag; instant when motion is reduced.
-          transition: dragging || reduced ? 'none' : 'transform 200ms var(--arrive-ease)',
+          transition: dragging || reduced ? 'none' : 'transform 200ms var(--motion-ease)',
         }}
       >
         {children}

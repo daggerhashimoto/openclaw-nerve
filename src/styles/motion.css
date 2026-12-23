@@ -66,7 +66,6 @@
     scroll-behavior: auto !important;
   }
   .animate-spin,
-  .animate-pulse,
   .diamond-pulse,
   .cron-mark,
   .loading-light,
@@ -89,7 +88,7 @@ html[data-performance="on"] *::after {
   transition-delay: 0s !important;
   scroll-behavior: auto !important;
 }
-html[data-performance="on"] :is(.animate-spin, .animate-pulse, .diamond-pulse, .cron-mark, .loading-light),
+html[data-performance="on"] :is(.animate-spin, .diamond-pulse, .cron-mark, .loading-light),
 html[data-performance="on"] .arriving::after {
   animation: none !important;
 }

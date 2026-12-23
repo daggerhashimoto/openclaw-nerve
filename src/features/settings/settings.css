@@ -219,11 +219,6 @@
     width: 100%;
     height: calc(30 * var(--u));
   }
-  .host-lines {
-    display: grid;
-    font-size: calc(13 * var(--u));
-    line-height: calc(20 * var(--u));
-  }
   .host-line {
     display: flex;
     align-items: baseline;

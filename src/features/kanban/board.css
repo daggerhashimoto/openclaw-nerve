@@ -19,10 +19,8 @@
       border-color var(--motion-state) var(--motion-ease);
   }
   .task-card[data-form="tall"] {
-    padding: calc(10 * var(--u)) calc(10 * var(--u)) calc(14 * var(--u)) calc(13 * var(--u));
-  }
-  .task-card[data-form="tall"] {
     container: task-card / inline-size;
+    padding: calc(10 * var(--u)) calc(10 * var(--u)) calc(14 * var(--u)) calc(13 * var(--u));
   }
   /* On a narrow card the name comes before the words. The key, the edge and the button still say it. */
   @container task-card (max-width: 14.6rem) {

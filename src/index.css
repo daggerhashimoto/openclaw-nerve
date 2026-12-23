@@ -4,7 +4,6 @@
 @import "./styles/motion.css";
 @import "./styles/parts.css";
 @import "./styles/frame.css";
-@import "./styles/until-rebuilt.css";
 /* Note: highlight.js theme is applied dynamically by applyTheme() in src/lib/themes.ts */
 
 @custom-variant dark (&:is(.dark *));
@@ -28,11 +27,8 @@
   --font-sans: 'iA Writer Quattro S', 'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif;
   --font-serif: 'IBM Plex Serif', Georgia, serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
-  --font-display: var(--font-serif);
-  /* One weight. The classes for heavier ones stay harmless until the last of them is gone. */
-  --font-weight-medium: 400;
-  --font-weight-semibold: 400;
-  --font-weight-bold: 400;
+  /* One weight, 400: there are no classes for others */
+  --font-weight-*: initial;
   --font-size-base: 15px;
 }
 
@@ -90,7 +86,7 @@
     isolation: isolate;
   }
   /* Serif and mono are not tracked */
-  :is(code, pre, kbd, samp, .font-mono, .font-serif, .font-display, .cockpit-code, .cockpit-kbd, .code-lang, .nerve-nameplate, .cm-editor) {
+  :is(code, pre, kbd, samp, .font-mono, .code-lang, .cm-editor) {
     letter-spacing: 0;
   }
   :focus-visible {
@@ -126,30 +122,13 @@
 
 /* Shared measures */
 :root {
-  /* One row unit shared by list rows, tool rows and panel headers (28px at 15px base). */
+  /* The rows inside an answer: a fold, a source, the head of a code block (28px at 15px base). */
   --row-unit: 1.867rem;
   /* Reading measure for agent prose: the whole column on most screens, capped at about 140 characters on very wide ones. */
   --reading-measure: 72em;
   /* Quattro's tracking. A face picked in Settings brings its own, so lib/fonts.ts sets these to 0 for it. */
   --track-text: -0.025em;
   --track-reading: -0.012em;
-  /* Older names of the motion tokens (styles/motion.css), in use until the last old screen is rebuilt */
-  --switch-duration: var(--motion-state);
-  --switch-ease: var(--motion-ease);
-  --arrive-ease: var(--motion-ease);
-  /* What rests is a ruled cell. What floats prints a hard shadow, 6 to the right and 6 down. */
-  --plate-shadow: inset 0 0 0 1px var(--color-border);
-  --float-shadow: inset 0 0 0 1px var(--color-plate-line), var(--shadow-float);
-  --menu-shadow: var(--shadow-float);
-  --dialog-shadow: var(--shadow-float);
-}
-
-/* Toasts, menus and windows print the hard shadow */
-@utility nerve-menu-shadow {
-  box-shadow: var(--menu-shadow);
-}
-@utility nerve-dialog-shadow {
-  box-shadow: var(--dialog-shadow);
 }
 
 /* Safe areas. Zero in a browser tab that does not use viewport-fit=cover; the notch and
@@ -196,32 +175,6 @@
 @keyframes loading-appear { from { opacity: 0; } to { opacity: 1; } }
 }
 
-
-/* Send, and every other hand-made main button: the look of .btn[data-variant="main"] */
-.send-btn {
-  box-shadow: inset 0 -2px 0 0 var(--color-primary-edge);
-}
-.send-btn:hover:not(:disabled) {
-  background-color: var(--color-primary-hover);
-  filter: none;
-}
-.send-btn:active:not(:disabled) {
-  box-shadow: none;
-  transform: translateY(1px);
-}
-
-/* Search bar slide-down */
-@keyframes slide-down {
-  from { opacity: 0; transform: translateY(-4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-.animate-slide-down { animation: slide-down 0.18s var(--arrive-ease); }
-@keyframes fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-.animate-fade-in { animation: fade-in 0.16s var(--switch-ease); }
-
 /* Search highlight */
 .search-highlight {
   background: var(--editor-selection);
@@ -240,205 +193,11 @@
   opacity: 0;
 }
 .boot-panel {
-  transition: opacity 0.18s var(--switch-ease);
+  transition: opacity 0.18s var(--motion-ease);
 }
 [data-booted="true"] .boot-panel {
   opacity: 1;
 }
-
-/* === Shell === */
-@layer components {
-
-.shell-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: var(--row-unit);
-  padding: 0 10px;
-  border-radius: calc(4 * var(--u)) !important;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--color-muted-foreground);
-  font-size: 0.867rem;
-  transition:
-    background-color var(--switch-duration) var(--switch-ease),
-    color var(--switch-duration) var(--switch-ease);
-}
-
-.shell-chip:hover {
-  background: var(--color-hover);
-  color: var(--color-heading);
-}
-
-.shell-chip[data-active="true"] {
-  color: var(--color-heading);
-  background: var(--color-hover);
-}
-
-.shell-icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: var(--row-unit);
-  min-width: var(--row-unit);
-  padding: 0 6px;
-  border-radius: calc(4 * var(--u)) !important;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--color-muted-foreground);
-  font-size: 0.8rem;
-  transition:
-    background-color var(--switch-duration) var(--switch-ease),
-    color var(--switch-duration) var(--switch-ease);
-}
-
-.shell-icon-button > svg {
-  /* Never let the icon shrink to fit a narrow content box. */
-  flex-shrink: 0;
-}
-
-.shell-icon-button:hover {
-  background: var(--color-hover);
-  color: var(--color-heading);
-}
-
-.shell-icon-button[data-active="true"] {
-  color: var(--color-heading);
-  background: var(--color-hover);
-}
-
-@media (max-width: 640px) {
-  .shell-chip,
-  .shell-icon-button {
-    min-height: 44px;
-  }
-  .shell-icon-button {
-    min-width: 44px;
-  }
-
-  .cockpit-input {
-    font-size: 16px;
-  }
-
-  /* Operator window textareas hold the same floor so phones do not zoom on focus */
-  .nerve-window-frame textarea {
-    font-size: 16px;
-  }
-
-  .cockpit-note {
-    padding: 10px 12px;
-  }
-}
-
-.cockpit-field-label {
-  font-size: 0.867rem;
-  color: var(--color-heading);
-}
-
-.cockpit-field-hint {
-  font-size: 0.8rem;
-  line-height: 1.45;
-  color: var(--color-muted-foreground);
-}
-
-.cockpit-input {
-  width: 100%;
-  min-width: 0;
-  border-radius: calc(4 * var(--u));
-  border: 1px solid var(--color-input);
-  background: var(--color-sheet);
-  color: var(--color-heading);
-  transition: border-color var(--motion-touch) var(--motion-ease);
-  outline: none;
-}
-
-.cockpit-input {
-  min-height: 2.133rem;
-  padding: 0 10px;
-  font-size: 0.867rem;
-}
-
-.cockpit-input::placeholder {
-  color: var(--color-muted-foreground);
-}
-
-.cockpit-input:focus-visible {
-  border-color: var(--color-info);
-  outline: none;
-}
-
-.cockpit-note {
-  border-radius: 3px;
-  border: 1px solid var(--color-border);
-  background: var(--color-background);
-  padding: 10px 12px;
-  font-size: 0.8rem;
-  line-height: 1.55;
-  color: var(--color-muted-foreground);
-}
-
-.cockpit-note[data-tone="danger"] {
-  border-color: color-mix(in srgb, var(--color-destructive) 45%, var(--color-border));
-  color: var(--color-foreground);
-}
-
-.cockpit-note[data-tone="primary"] {
-  border-color: color-mix(in srgb, var(--color-operator) 45%, var(--color-border));
-  color: var(--color-foreground);
-}
-
-.cockpit-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 1.333rem;
-  padding: 0 6px;
-  border-radius: 2px;
-  border: 1px solid var(--color-border);
-  background: transparent;
-  font-size: 0.8rem;
-  line-height: 1;
-  color: var(--color-muted-foreground);
-}
-
-.cockpit-badge[data-tone="primary"],
-.cockpit-badge[data-tone="warning"] {
-  border-color: color-mix(in srgb, var(--color-operator) 45%, var(--color-border));
-  color: var(--color-operator-text);
-}
-
-.cockpit-badge[data-tone="live"] {
-  border-color: color-mix(in srgb, var(--color-live) 45%, var(--color-border));
-  color: var(--color-live-text);
-}
-
-.cockpit-badge[data-tone="success"] {
-  color: var(--color-foreground);
-}
-
-.cockpit-badge[data-tone="danger"] {
-  border-color: color-mix(in srgb, var(--color-destructive) 45%, var(--color-border));
-  color: var(--color-destructive);
-}
-
-.cockpit-kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: calc(18 * var(--u));
-  min-height: calc(18 * var(--u));
-  padding: 0 calc(4 * var(--u));
-  border-radius: calc(3 * var(--u));
-  border: 1px solid var(--color-edge);
-  font-family: var(--font-mono);
-  font-size: calc(10 * var(--u));
-  line-height: 1;
-  color: var(--color-muted-foreground);
-}
-
-/* === Plates and the brand === */
 
 /* Wordmark: the lowercase "nerve" lockup in IBM Plex Mono, identical in every
    theme and to nerve.zone and the docs (DESIGN.md, typography `wordmark`). Self-hosted under its own family
@@ -452,52 +211,13 @@
   font-display: swap;
 }
 
-/* Nameplate: the open room's name in the chat header, set in the display face */
-.nerve-nameplate {
-  font-family: var(--font-serif);
-  font-size: calc(18.4 * var(--u));
-  line-height: calc(24 * var(--u));
-}
-
-/* Segmented view switch: one sunk track, the active chip lifted onto it */
 @layer components {
-  .seg-track {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    padding: 2px;
-    border-radius: 4px;
-    background: var(--color-card);
-  }
-}
-.seg-track .shell-chip {
-  min-height: calc(var(--row-unit) - 6px);
-  padding: 0 10px;
-  border-radius: calc(4 * var(--u)) !important;
-}
-.seg-track .shell-chip[data-active="true"] {
-  background: var(--color-plate);
-  box-shadow: inset 0 0 0 1px var(--color-plate-line);
-}
-@media (max-width: 640px) {
-  .seg-track .shell-chip {
-    min-height: 44px;
-    min-width: 44px;
-  }
-}
-
-/* A plate: a cell of its own on the sheet */
-.plate {
-  background: var(--color-plate);
-  border-radius: calc(4 * var(--u));
-  box-shadow: var(--plate-shadow);
-}
 /* Summary shimmer (SummaryShimmer): the lines a summary will fill while a model writes it. Quiet
    bars in the text's own line height, so the text lands without moving anything, lit by a soft
    band of light that crosses them every 2s. Each placeholder joins one clock (--shimmer-phase),
-   so the light reads as one pass over the page. The band moves by transform only. It is one
-   of the four signs of live work (The Switch Rule in DESIGN.md), and still under reduced motion
-   and in performance mode, where the bars alone say what is coming. */
+   so the light reads as one pass over the page. The band moves by transform only. It is a sign
+   of live work (The Switch Rule in DESIGN.md), and still under reduced motion and in performance
+   mode, where the bars alone say what is coming. */
 .summary-shimmer {
   display: flex;
   flex-direction: column;
@@ -544,30 +264,6 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   .summary-shimmer-line > span::after {
     display: none;
   }
-}
-/* The room lies on the sheet. Transparent */
-.nerve-room {
-  background-color: transparent;
-}
-
-/* Panel header chrome: one row unit, sentence case */
-.panel-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: var(--row-unit);
-  padding: 0 4px 0 12px;
-  background: transparent;
-  border-bottom: 1px solid var(--color-border);
-  flex-shrink: 0;
-}
-.panel-header .panel-label {
-  font-family: var(--font-sans);
-  font-size: 0.867rem;
-  color: var(--color-foreground);
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 }
 
@@ -689,7 +385,7 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   text-decoration-color: var(--color-info-line);
   text-decoration-thickness: 1px;
   text-underline-offset: 0.2em;
-  transition: text-decoration-color var(--switch-duration) var(--switch-ease);
+  transition: text-decoration-color var(--motion-state) var(--motion-ease);
 }
 .msg-body a:hover {
   text-decoration-color: var(--color-info);
@@ -711,7 +407,7 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   display: flex;
   gap: 2px;
   opacity: 0;
-  transition: opacity var(--switch-duration) var(--switch-ease);
+  transition: opacity var(--motion-state) var(--motion-ease);
   z-index: 10;
 }
 .code-block-wrapper:hover .code-block-actions,
@@ -729,8 +425,8 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   border-radius: 3px;
   cursor: pointer;
   transition:
-    color var(--switch-duration) var(--switch-ease),
-    background-color var(--switch-duration) var(--switch-ease);
+    color var(--motion-state) var(--motion-ease),
+    background-color var(--motion-state) var(--motion-ease);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -776,6 +472,7 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   @apply w-full border-collapse border-border;
 
   font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
 }
 .markdown-content table.markdown-table th {
   @apply text-left px-3 py-1.5 border-border text-muted-foreground;
@@ -789,9 +486,6 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
 }
 .markdown-content table.markdown-table tbody tr:hover {
   background: var(--color-hover);
-}
-.markdown-content table.markdown-table {
-  font-variant-numeric: tabular-nums;
 }
 .markdown-content a.markdown-link {
   color: inherit;
@@ -979,7 +673,7 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   @apply my-2;
 }
 /* A <details> disclosure (remarkDetails): the summary is a row on the row unit with a chevron that
- * turns when it opens, in the secondary colour, Raised on hover; the content sits under the chevron. */
+ * turns when it opens, in the quiet color, lit under the pointer; the content sits under the chevron. */
 .markdown-content details {
   @apply my-2;
 }
@@ -992,7 +686,7 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   color: var(--color-muted-foreground);
   cursor: pointer;
   list-style: none;
-  transition: color 120ms cubic-bezier(0.2, 0, 0, 1), background-color 120ms cubic-bezier(0.2, 0, 0, 1);
+  transition: color var(--motion-touch) var(--motion-ease), background-color var(--motion-touch) var(--motion-ease);
 }
 .markdown-content details > summary::-webkit-details-marker {
   display: none;
@@ -1007,13 +701,13 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   transform: rotate(-45deg);
-  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1);
+  transition: transform var(--motion-state) var(--motion-ease);
 }
 .markdown-content details[open] > summary::before {
   transform: rotate(45deg);
 }
 .markdown-content details > summary:hover {
-  background: var(--color-raised);
+  background: var(--color-hover);
   color: var(--color-foreground);
 }
 .markdown-content details > :not(summary) {
@@ -1080,13 +774,9 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
 /* KaTeX writes its default error color (#cc0000) as an inline style on
  * .katex-error spans, which would otherwise beat any class-selector color
  * rule by specificity. !important is the minimum needed to let the themed
- * destructive token win the cascade against that inline attribute. */
+ * color win the cascade against that inline attribute. */
 .markdown-content .katex-error {
-  color: color-mix(in srgb, var(--color-destructive) 80%, var(--color-foreground)) !important;
-}
-
-.markdown-document {
-  background: var(--color-background);
+  color: var(--color-red-text) !important;
 }
 
 .markdown-document-content {
@@ -1135,14 +825,12 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   --color-plate-line: var(--plate-line);
   --color-plate-rest: var(--plate-rest);
   --color-popover: var(--popover);
-  --color-raised: var(--raised);
   --color-sheet: var(--sheet);
   --color-sheet-soft: var(--sheet-soft);
   --color-hover: var(--hover);
   --color-foreground: var(--foreground);
   --color-heading: var(--heading);
   --color-muted-foreground: var(--muted-foreground);
-  --color-popover-foreground: var(--popover-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-edge: var(--edge);
@@ -1175,10 +863,6 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   --color-hatch: var(--hatch);
   --color-graph: var(--graph);
   --color-wash: var(--wash);
-  --color-secondary: var(--secondary);
-  --color-muted: var(--muted);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
   --color-green: var(--green);
   --color-purple: var(--purple);
   --color-scrollbar: var(--scrollbar);
@@ -1224,32 +908,12 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   --r-4xl: var(--radius);
 }
 
-/* An agent has no color of its own: names take the heading color, and color only shows state. */
-.name-hued {
-  color: var(--color-heading);
-}
-
-/* The room lies on the sheet, between two rules */
-.nerve-room-plate {
-  background-color: transparent;
-}
-
 /* The views switch as a view transition: the diamond slides to the open tab and the room
    cross-fades underneath. styles/motion.css turns both off for reduced motion. */
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: var(--motion-fold);
   animation-timing-function: var(--motion-ease);
-}
-
-/* Side-column editors: a plate that takes a blue line while the operator writes in it */
-.nerve-window {
-  background-color: var(--color-plate);
-  box-shadow: inset 0 0 0 1px var(--color-input);
-  transition: box-shadow var(--motion-touch) var(--motion-ease);
-}
-.nerve-window-frame:focus-within .nerve-window {
-  box-shadow: inset 0 0 0 1px var(--color-info);
 }
 
 /* iA Writer Quattro S, self-hosted (SIL Open Font License, public/fonts/ia-writer-quattro/LICENSE.md),

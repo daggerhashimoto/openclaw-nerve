@@ -14,9 +14,9 @@ import { runStateLabel } from '../utils';
 import { RunSilence, RunTime } from '../components/RunClock';
 import { agentNameFrom, useTranscriptEnv } from './env';
 import { Earlier, PlanSteps } from './PlanSteps';
-import type { CommandDecision, TranscriptRun, TranscriptWaits } from './run';
+import type { StepDecision, TranscriptRun, TranscriptWaits } from './run';
 import { StepRow, Words, type StepSearch } from './StepRow';
-import { diamondsOf, isRunning, sentenceOf, stepsOf, withLiveCalls, type WorkStep } from './steps';
+import { decisionsFor, diamondsOf, didNotFinish, isRunning, sentenceOf, stepsOf, withLiveCalls, withOpenEnds, type WorkStep } from './steps';
 import { useDisclosure } from './useDisclosure';
 
 /** A running turn, and one that ended badly, shows this many steps; the rest are counted above them. */
@@ -51,15 +51,6 @@ function useStepSearch(search: TurnSearch | undefined): (step: WorkStep) => Step
   return (step) => (search && step.row && holdsQuery(step.row, search.query) ? { query: search.query, reveal: search.at === step.row ? search.reveal : null } : undefined);
 }
 
-/** Which steps a command that waits for the operator belongs to: the last one that ran it. */
-function decisionsFor(steps: readonly WorkStep[], commands: TranscriptWaits['commands']): Map<string, CommandDecision['state']> {
-  const found = new Map<string, CommandDecision['state']>();
-  for (const { command, state } of commands ?? []) {
-    const step = steps.filter((one) => one.kind === 'call' && !found.has(one.key) && commandText(one.call?.input ?? {}).trim() === command.trim()).at(-1);
-    if (step) found.set(step.key, state);
-  }
-  return found;
-}
 
 /** The work behind an answer: open while the agent works, one line once it is done. */
 export const Work = memo(function Work({ id, rows, elapsed, run, plan, waits, last, search }: WorkProps) {
@@ -85,7 +76,7 @@ export const Work = memo(function Work({ id, rows, elapsed, run, plan, waits, la
 
   const waiting = [...decisions.values()].some((state) => state === 'waiting');
   const lastCall = steps.filter((step) => step.kind === 'call').at(-1);
-  const badly = last && (decisions.size > 0 || lastCall?.failed || steps.at(-1)?.kind === 'stopped');
+  const badly = last && (decisions.size > 0 || lastCall?.failed || (lastCall && didNotFinish(lastCall)) || steps.at(-1)?.kind === 'stopped');
   if (badly && phase === 'rest' && (waiting || !opened || !search)) {
     return <div className="work-steps"><LatestSteps steps={steps} {...common} /></div>;
   }
@@ -95,7 +86,7 @@ export const Work = memo(function Work({ id, rows, elapsed, run, plan, waits, la
 interface StepsProps {
   steps: readonly WorkStep[];
   searchOf: (step: WorkStep) => StepSearch | undefined;
-  decisionOf: (step: WorkStep) => CommandDecision['state'] | undefined;
+  decisionOf: (step: WorkStep) => StepDecision | undefined;
   onOpened: () => void;
 }
 
@@ -105,9 +96,9 @@ function LatestSteps({ steps, searchOf, decisionOf, onOpened, children }: StepsP
   const cut = steps.length > STEPS_SHOWN + 1 ? steps.length - STEPS_SHOWN : 0;
   return (
     <>
-      {cut > 0 && <Earlier steps={steps.slice(0, cut)} searchOf={searchOf} decisionOf={decisionOf} onOpened={onOpened} />}
+      {earlier.length > 0 && <Earlier steps={earlier} searchOf={searchOf} decisionOf={decisionOf} onOpened={onOpened} />}
       <Steps label="Steps">
-        {steps.slice(cut).map((step) => <StepRow key={step.key} step={step} search={searchOf(step)} decision={decisionOf(step)} onOpened={onOpened} />)}
+        {shown.map((step) => <StepRow key={step.key} step={step} search={searchOf(step)} decision={decisionOf(step)} onOpened={onOpened} />)}
         {children}
       </Steps>
     </>

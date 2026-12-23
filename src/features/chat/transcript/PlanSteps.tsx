@@ -8,7 +8,7 @@ import type { SessionPlan } from '@/features/progress/SessionPlan';
 import { formatWhen, formatDuration } from '@/lib/timeWords';
 import { RunTime } from '../components/RunClock';
 import { measureInWords, placeOnPlan, type PlannedStep } from './planSteps';
-import type { CommandDecision } from './run';
+import type { StepDecision } from './run';
 import { useChanges } from './stepDetails';
 import { Edits, StepRow, type StepSearch } from './StepRow';
 import { isRunning, subjectOf, type WorkStep } from './steps';
@@ -25,7 +25,7 @@ interface PlanStepsProps {
   plan: SessionPlan & { card: ProgressCard };
   work: readonly WorkStep[];
   searchOf: (step: WorkStep) => StepSearch | undefined;
-  decisionOf: (step: WorkStep) => CommandDecision['state'] | undefined;
+  decisionOf: (step: WorkStep) => StepDecision | undefined;
   /** Words in place of the current step while the line or the model recovers. */
   instead?: React.ReactNode;
   waiting?: 'command' | 'question';

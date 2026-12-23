@@ -15,6 +15,7 @@ import { toolCallText } from '../operations/loadHistory';
 import { toolCallOf } from '../toolCalls';
 import type { ChatMsg } from '../types';
 import { rowKey } from './rows';
+import type { CommandDecision, StepDecision } from './run';
 
 /** `added` is a message the operator put into the reply, `sent` one this agent wrote to another. */
 export type StepKind = 'call' | 'sent' | 'thought' | 'said' | 'added' | 'stopped';
@@ -146,6 +147,43 @@ export function withLiveCalls(steps: readonly WorkStep[], log: readonly Activity
 }
 
 export const isRunning = (step: WorkStep) => step.live?.phase === 'running';
+
+const hasNoEnd = (step: WorkStep) => step.kind === 'call' && !step.live && step.result === undefined && !step.cameBack;
+
+/**
+ * Marks the calls nothing ever came back from. An agent goes on only once it has every result, so a call
+ * that something came after did come back, whatever history kept of it. Only the last calls of work that
+ * ended without an answer are open: the run died, or was stopped, in the middle of them.
+ */
+export function withOpenEnds(steps: readonly WorkStep[], followed: boolean): readonly WorkStep[] {
+  if (followed) return steps;
+  const last = steps.map((step) => !hasNoEnd(step) && step.kind !== 'stopped' && step.kind !== 'added').lastIndexOf(true);
+  return steps.slice(last + 1).some(hasNoEnd) ? steps.map((step, i) => (i > last && hasNoEnd(step) ? asOpen(step) : step)) : steps;
+}
+
+/** How far the clock of a step and that of a request may differ. */
+const CLOCK_SLACK_MS = 3000;
+
+/**
+ * Which steps the decisions on commands belong to: to the last call of that command before its OK was asked
+ * for. The same command can be asked for again after a no, so the newest request has the first choice.
+ */
+export function decisionsFor(steps: readonly WorkStep[], commands: readonly CommandDecision[] = []): Map<string, StepDecision> {
+  const found = new Map<string, StepDecision>();
+  if (commands.length === 0) return found;
+  const taken = new Set<string>();
+  const words = (command: string) => unwrapShell(command.trim());
+  const calls = steps.filter((step) => step.kind === 'call');
+  for (const { command, at, state } of [...commands].sort((a, b) => b.at - a.at)) {
+    const same = calls.filter((step) => !taken.has(step.key) && words(commandText(step.call?.input ?? {})) === words(command));
+    // What waits now belongs to a call that is out now, whatever the clocks say
+    const step = same.filter((one) => one.at <= at + CLOCK_SLACK_MS).at(-1) ?? (state === 'waiting' ? same.at(-1) : undefined);
+    if (!step) continue;
+    taken.add(step.key);
+    if (state !== 'over') found.set(step.key, state);
+  }
+  return found;
+}
 
 /** The agent's own housekeeping of its plan: the plan shows it, so the sentence need not. */
 export function isPlanUpdate(step: WorkStep): boolean {

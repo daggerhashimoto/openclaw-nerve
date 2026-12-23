@@ -16,12 +16,20 @@ export interface TranscriptRun {
   retry?: RunRetry | null;
 }
 
-/** A command that needs the operator's OK, or that they decided on. Matched to its step by its words. */
+/** A command that needs the operator's OK, or that was decided on. Matched to its step by its words and its time. */
 export interface CommandDecision {
   command: string;
-  /** `waiting` needs an OK, `denied` was refused, `withdrawn` was not run because something else was asked instead. */
-  state: 'waiting' | 'denied' | 'withdrawn';
+  /** Epoch ms when the OK was asked for: after the call began, and before the same command was tried again. */
+  at: number;
+  /**
+   * `waiting` needs an OK, `denied` was refused, `withdrawn` was not run because something else was asked
+   * instead. `over` ended in another way: its step says nothing of it, but it is not the step of another one.
+   */
+  state: 'waiting' | 'denied' | 'withdrawn' | 'over';
 }
+
+/** What a step says of the decision on its command. */
+export type StepDecision = Exclude<CommandDecision['state'], 'over'>;
 
 /** What this chat waits for. */
 export interface TranscriptWaits {

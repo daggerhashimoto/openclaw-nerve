@@ -87,7 +87,10 @@ describe('OKs of a chat', () => {
     const over = (id: string, end: 'allowed' | 'denied' | 'withdrawn' | 'expired') => ({ approval: command(id, 1), end, at: 1, here: true });
     expect(transcriptWaits({
       questions: [], approvals: approvalsOfChat(CHAT, [command('now', 5)], [plugin]), ended: [over('a', 'allowed'), over('b', 'denied'), over('c', 'withdrawn'), over('d', 'expired')],
-    })).toEqual({ asks: false, commands: [{ command: 'b', state: 'denied' }, { command: 'c', state: 'withdrawn' }, { command: 'now', state: 'waiting' }] });
+    })).toEqual({ asks: false, commands: [
+      { command: 'a', at: 1, state: 'over' }, { command: 'b', at: 1, state: 'denied' }, { command: 'c', at: 1, state: 'withdrawn' }, { command: 'd', at: 1, state: 'over' },
+      { command: 'now', at: 5, state: 'waiting' },
+    ] });
   });
 
   it('are said to be answered elsewhere only when they were', () => {

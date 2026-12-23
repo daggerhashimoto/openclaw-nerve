@@ -15,7 +15,7 @@ import { ShowMoreButton } from '../components/ShowMoreButton';
 import { Charts } from './Charts';
 import { agentNameFrom, useTranscriptEnv } from './env';
 import { Reading } from './Reading';
-import type { CommandDecision } from './run';
+import type { StepDecision } from './run';
 import { timeTaken, useChanges } from './stepDetails';
 import { isRunning, subjectOf, thoughtWords, type WorkStep } from './steps';
 import { useDisclosure } from './useDisclosure';
@@ -33,7 +33,7 @@ export interface StepSearch {
 interface StepRowProps {
   step: WorkStep;
   search?: StepSearch;
-  decision?: CommandDecision['state'];
+  decision?: StepDecision;
   /** Told when the operator opens or folds it: the work then stays open when the run ends. */
   onOpened?: () => void;
 }
@@ -117,7 +117,7 @@ function firstLine(text = ''): string {
   return line.length > 160 ? `${line.slice(0, 159)}…` : line;
 }
 
-const DECIDED: Record<CommandDecision['state'], string> = { waiting: 'needs your OK', denied: 'you said no', withdrawn: 'not run' };
+const DECIDED: Record<StepDecision, string> = { waiting: 'needs your OK', denied: 'you said no', withdrawn: 'not run' };
 
 function CallStep({ step, search, decision, onOpened }: StepRowProps) {
   const { describeParty } = useTranscriptEnv();

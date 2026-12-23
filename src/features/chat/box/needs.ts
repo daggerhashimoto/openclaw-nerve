@@ -67,8 +67,8 @@ export function transcriptWaits({ questions, approvals, ended }: Pick<ChatNeeds,
   return {
     asks: questions.length > 0,
     commands: [
-      ...ended.flatMap(({ approval: { command }, end }) => (end === 'denied' || end === 'withdrawn' ? [{ command, state: end }] : [])),
-      ...approvals.flatMap((waiting) => (waiting.kind === 'command' ? [{ command: waiting.command.command, state: 'waiting' as const }] : [])),
+      ...ended.map(({ approval: { command, createdAt: at }, end }) => ({ command, at, state: end === 'denied' || end === 'withdrawn' ? end : 'over' as const })),
+      ...approvals.flatMap((waiting) => (waiting.kind === 'command' ? [{ command: waiting.command.command, at: waiting.createdAt, state: 'waiting' as const }] : [])),
     ],
   };
 }

@@ -227,13 +227,19 @@ export function extractIdentityName(content: string): string | null {
   return null;
 }
 
+/** `Sam (@sam) id:42` or a phone number: whom a chat on a messaging app is with, as the gateway writes it. */
+const CONTACT_LABEL = /\sid:\S+$|^\+?\d[\d\s().-]{5,}$/i;
+
 /**
  * The name the operator gave an agent: Rename in the list of agents writes it as the label of the
- * agent's main chat. A label the gateway makes by itself (`main`, `heartbeat`, `Kim (main)`) is none.
+ * agent's main chat. A label the gateway makes by itself is none: `main`, `heartbeat`, `Kim (main)`,
+ * or the contact, where the main chat is also the one with somebody on a messaging app.
  */
 export function getGivenAgentName(rootSession: Session | undefined): string | undefined {
   const given = rootSession?.label?.trim();
   if (!given || isPlaceholderIdentityName(given) || ['main', 'heartbeat'].includes(given.toLowerCase())) return undefined;
+  const origin = (rootSession as { origin?: { label?: unknown } } | undefined)?.origin;
+  if (CONTACT_LABEL.test(given) || given === origin?.label) return undefined;
   const agentId = rootSession ? getRootAgentId(getSessionKey(rootSession)) : null;
   return agentId && given.toLowerCase().endsWith(` (${agentId.toLowerCase()})`) ? undefined : given;
 }

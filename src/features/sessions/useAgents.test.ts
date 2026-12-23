@@ -17,6 +17,15 @@ describe('knownAgents', () => {
     ]);
   });
 
+  it('never calls an agent by the contact its main chat is with', () => {
+    const agents = knownAgents([
+      { sessionKey: 'agent:atlas:main', identityName: 'Atlas', label: 'Sam (@sam) id:42' },
+      { sessionKey: 'agent:forge:main', identityName: 'Forge', label: '+1 555 010 0199' },
+      { sessionKey: 'agent:scout:main', identityName: 'Scout', label: 'Sam', origin: { label: 'Sam' } } as never,
+    ]);
+    expect(agents.map(({ name }) => name).sort()).toEqual(['Atlas', 'Forge', 'Scout']);
+  });
+
   it('goes by the name an agent was given in the list, for its name and its letters', () => {
     const agents = knownAgents([
       { sessionKey: 'agent:forge:main', identityName: 'Forge', label: 'Billing' },

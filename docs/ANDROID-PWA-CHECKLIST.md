@@ -37,7 +37,7 @@ activity.
 | # | Step | Expected |
 |---|------|----------|
 | 1 | Open the Nerve URL in Chrome. | Login page (when auth is on) or the app. |
-| 2 | Log in. | The cockpit opens; the URL has no login redirect loop. |
+| 2 | Log in. | Nerve opens; the URL has no login redirect loop. |
 | 3 | Chrome menu → **Add to Home screen** / **Install app**. | Install sheet names Nerve and shows the icon. |
 | 4 | Launch from the home-screen icon. | Standalone window: no Chrome address bar; top bar is below the status bar; composer above the gesture bar. |
 | 5 | Switch to **Chat**, then press back with no overlay open. | The PWA leaves to the launcher (does not get stuck). From the Desk or Tasks the first back goes to Chat instead; see rows 26–27. |
@@ -49,9 +49,9 @@ activity.
 |---|------|----------|
 | 7 | Look at the top bar and composer in portrait. | No content under the status bar or gesture bar; no clipped Send button. |
 | 8 | Rotate to landscape, then back. | Top bar, composer and status bar reflow; left/right notch insets are not covered; no horizontal scrollbar. Open the voice-call screen in landscape too: its close button and header clear the notch. |
-| 9 | Open Settings (right drawer). | Drawer starts below the status bar, ends above the gesture bar; its header and last row are fully reachable. |
+| 9 | Open Settings. | It starts below the status bar and ends above the gesture bar; its header and last row are fully reachable. |
 | 10 | Open Tasks, then a task (its page covers the board). | Same safe-area behavior; All tasks is tappable. |
-| 11 | Open the compact file drawer (folders icon in chat). | Drawer starts under the top bar (safe area included) and its bottom is above the status bar. |
+| 11 | Open the compact file drawer (the button at the left of the chat's head, or a swipe from the left edge). | Drawer starts under the top bar (safe area included) and its bottom is above the status bar. |
 | 12 | Open an image attachment (lightbox). | Image controls are inside the safe area; the image is not under the notch. |
 
 ## Soft keyboard and composer
@@ -61,10 +61,10 @@ activity.
 | 13 | Focus the composer. | The soft keyboard opens; the composer stays visible above it; the transcript shrinks rather than the composer sliding under the keyboard. |
 | 14 | Type a multi-line message. | The textarea grows to its 160px cap and scrolls; Send stays reachable. |
 | 15 | Clear the draft, then type `/` as the first character. | The slash menu opens above the composer, fits the reduced height and scrolls; arrow keys/tap still select. |
-| 16 | Send. | Bubble appears, then the reply streams; the keyboard does not cover the newest message or the composer. |
+| 16 | Send. | The message appears as the head of a new turn, then the reply streams; the keyboard does not cover the newest message or the composer. |
 | 17 | Tap the mic, speak, stop. | Recording state is visible; the transcript sends as a voice message. The composer draft is untouched. |
 | 18 | Attach a file while the keyboard is open, then close it. | The attachment card is visible; the composer and Send return to the normal position. |
-| 19 | Open the model/effort dropdowns in the composer header (and the palette). | Menus render above the keyboard/reduced viewport and remain scrollable. Pressing back with a menu open closes the menu, not the app. |
+| 19 | Open the model and effort menus in the message box (and the palette). | Menus render above the keyboard/reduced viewport and remain scrollable. Pressing back with a menu open closes the menu, not the app. |
 
 ## Hardware back
 
@@ -89,7 +89,7 @@ Run these with the app standalone, not in a Chrome tab.
 | # | Step | Expected |
 |---|------|----------|
 | 31 | Turn on airplane mode while chat is idle. | **Offline. The gateway is unreachable and messages will not send.** banner appears below the compact top bar; the Desk/Chat/Tasks chips stay tappable. |
-| 32 | Type a message and tap Send while offline. | Draft and attachments stay; **You are offline. This message was not sent.** appears; no bubble is added. |
+| 32 | Type a message and tap Send while offline. | Draft and attachments stay; **You are offline. This message was not sent.** appears; nothing is added to the chat. |
 | 33 | Turn airplane mode off. | Offline banner disappears and the socket reconnects at once; while it is re-establishing, the reconnecting banner shows, then clears at Connected. |
 | 34 | Send the draft. | It sends normally. |
 | 35 | Lock the phone for a minute, unlock, foreground Nerve. | The app is still logged in; the connection recovers or the reconnecting banner is shown; no blank screen. |
@@ -122,7 +122,7 @@ setting before running rows 43–45.
 | 44 | Attach → pick a non-image document (PDF/CSV/ZIP). | Stages with its real name, type and size; Send carries it. |
 | 45 | Attach → take a photo (when the Android chooser offers the camera) → confirm. | Photo stages with the name Android gives it and its size. If the chooser has no camera entry for `*/*`, the photo is attached from the gallery instead. |
 | 46 | Attempt a file over the inline/Gateway limit. | Over the Gateway limit (the Gateway advertises an attachment policy): a non-image stays as a staged card naming the file and the limit, and Send refuses until it is removed; an image over the image limit is refused in the composer error line, with no card staged. Over the inline limit (a non-image file with no Gateway attachment policy): the composer error line names the file and the limit, no card is staged, and Send is not blocked. |
-| 47 | Send the upload. | The bubble carries the attachment; the agent receives it (path or Gateway attachment, depending on config). |
+| 47 | Send the upload. | The message carries the attachment; the agent receives it (path or Gateway attachment, depending on config). |
 | 48 | With files already staged, go offline and press Send. | The offline send message appears; the staged files remain. Then reconnect before the entry-link checks, since row 51 needs the gateway. (A selected file can still stage offline while a previously advertised Gateway attachment policy is retained; uploads that need server staging cannot.) |
 
 ## Entry links

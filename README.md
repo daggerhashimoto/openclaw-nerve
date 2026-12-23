@@ -111,7 +111,7 @@ Charts, diffs, previews, syntax-highlighted code, structured tool rendering, and
 </tr>
 <tr>
 <td><img src="docs/screenshots/tasks.webp" alt="The Kanban board with a task running on an agent" /><br /><sub>A Kanban board agents work from, with live runs</sub></td>
-<td><img src="docs/screenshots/review.webp" alt="A task in review with its result and approve and reject buttons" /><br /><sub>Results land in review for you to approve or reject</sub></td>
+<td><img src="docs/screenshots/review.webp" alt="A task in review with its result and approve and reject buttons" /><br /><sub>Results land in review for you to approve or send back</sub></td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/editor.webp" alt="A Python file open in the workspace code editor" /><br /><sub>Each agent's workspace in a full code editor</sub></td>

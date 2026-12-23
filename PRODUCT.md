@@ -46,7 +46,7 @@ Decided for the overhaul (2026-10-31):
 
 Decided 2026-11-15 (Workbench):
 
-- Theming: Nerve ships four palettes of one design: Workbench Night, the default for every install, Workbench Paper, Night and Daylight. They share one meaning for color (blue is agent work or a pick, orange waits for the operator, red is failure) and one layout. A browser that stored Night under the old default moves to Workbench Night once; picking Night again sticks.
+- Theming: Nerve ships four palettes of one design: Workbench Night, the default for every install, Workbench Paper, Night and Daylight. They share one meaning for color (blue is agent work or a pick, orange waits for the operator, red is failure), one layout and one set of faces and measures. A browser that stored Night under the old default moves to Workbench Night once; picking Night again sticks.
 
 Technical constraints:
 
@@ -61,7 +61,7 @@ Terminology: agent, fleet, gateway, session, subagent, cron, workspace, memory, 
 - Name: Nerve. This is the only binding brand asset.
 - The logo mark, the tagline ("The cockpit OpenClaw deserves."), and the cockpit framing in copy are all open to redesign.
 - Palette pinned by the user for the overhaul: midnight black, electric blue, cantaloupe orange. It carries the Night and Daylight themes.
-- Workbench pinned by the user (2026-11-15): the Ruled Workbench design system is the source for the Workbench themes. Its cobalt is the live light, cantaloupe stays the operator's colour, red stays error, and labels stay sentence case.
+- Workbench pinned by the user (2026-11-15): the Ruled Workbench design system is the source for the Workbench themes. Its cobalt is the live light, cantaloupe stays the operator's color, red stays error, and labels stay sentence case.
 
 ## Evidence on Hand
 

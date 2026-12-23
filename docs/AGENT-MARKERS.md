@@ -282,7 +282,7 @@ Task IDs are slugs made from the title: lowercase, non-alphanumeric runs become 
 3. When the run finishes, the server's run poller reads that message. `POST /api/kanban/tasks/:id/complete` does the same for a `result` sent to it, unless the request carries an `error`.
 4. Each valid marker creates a proposal in the kanban store.
 5. The markers are stripped from the result text stored on the task.
-6. The proposal appears in the Proposals pane of the kanban header.
+6. The proposal appears on the Desk, and under Proposals at the top of the task board.
 7. The operator approves or rejects it.
 
 When the board config `proposalPolicy` is `"auto"` (the default is `"confirm"`), step 7 is skipped and proposals are applied immediately. That means the task named by an update marker's `id` must already exist: if it does not, no proposal is stored, the server logs a warning, and the marker is still stripped from the result. With `"confirm"`, the same update is stored as a pending proposal and fails when the operator approves it.
@@ -344,7 +344,7 @@ Math is plain markdown rendering with KaTeX, not a marker. Nothing is stripped.
 - Inside a paragraph, `\[...\]` is math only if it is padded with whitespace on both sides or contains a backslash or a caret. This keeps `\[1\]` as text.
 - A fenced code block with the language `math` is shown as code, not typeset.
 - KaTeX runs with `trust` off (no `\href` and similar commands), `maxSize` 100 and `maxExpand` 1000, which bound the size of an expression and macro expansion.
-- Math is typeset in finished messages. The live streaming bubble shows the raw text until the reply completes.
+- Math is typeset in finished messages. A reply that is still arriving shows the raw text until it completes.
 
 ### Implementation
 
@@ -376,7 +376,7 @@ This form was checked in a browser. Nerve only tests the URL shape, so wrong coo
 - The link must be the only content of its paragraph. A link inside a sentence is not embedded.
 - The URL must be `https`, on the host `www.google.com`, with the path `/maps/embed` and a non-empty `pb` parameter.
 - Ordinary Maps links (`/maps/place/...`, short links) stay normal clickable links, because Google does not allow them to be framed.
-- The link text stays visible and the map appears below it. Maps are embedded in finished chat messages, not in the live streaming bubble.
+- The link text stays visible and the map appears below it. Maps are embedded in finished chat messages, not in a reply that is still arriving.
 
 ### Implementation
 

@@ -92,7 +92,7 @@ React 19, TypeScript, Vite 7 and Tailwind CSS v4. The `@/` import alias maps to 
 
 The view mode is saved in `localStorage` (`nerve:viewMode`). The Desk is the landing view: a page load with nothing saved opens on it, and so does the first load in a browser that has not opened it before, whatever mode was saved (`getInitialViewMode` in `src/features/attention/initialViewMode.ts`). After that the saved mode wins, with a saved Tasks falling back to Chat while the board is hidden. Entry links (`/?view=attention`, `/attention`, `/session/<key>`, ...) pick the view as well ([PWA.md](./PWA.md#entry-links)).
 
-Layout, left to right: the file explorer column (collapsible; on compact layouts it is a drawer that also opens with an edge swipe), the chat column (`TabbedContentArea`: the chat plus open file and bead tabs), and a resizable right column with the session list and the workspace panel. The top bar and status bar frame the room. The Desk and Tasks each replace the columns as a full view (`fullAreaView`); the chat stays mounted underneath so a dictation in progress survives a switch. The Desk is imported with the shell and stays mounted once it has been shown. A question an agent has put to the operator docks above the composer of its session (`QuestionDock`). Settings, the command palette, the session list, the workspace panel, the voice call overlay and the Kanban view are lazy-loaded, the first four inside `PanelErrorBoundary`.
+Layout, left to right: the Files column (it steps aside where there is no room; on compact layouts it is a drawer that also opens with a swipe from the left edge), the chat column (`TabbedContentArea`: the chat plus open file and bead tabs), and the side panel (`WorkspacePanel`) with the tabs Agents, Memory, Crons, Tasks and Config. The top bar and the status bar stand above and below. The Desk, Tasks and Models each replace the columns as a full view (`fullAreaView`); the chat stays mounted underneath so a dictation in progress survives a switch. The Desk is imported with the shell and stays mounted once it has been shown. A question or a command that waits for the operator opens inside the message box of its chat (`MessageBox`). Settings, the command palette, the session list, the workspace panel, the voice call overlay and the Kanban view are lazy-loaded, the first four inside `PanelErrorBoundary`.
 
 ### Contexts
 
@@ -160,7 +160,7 @@ The workspace scope follows the owning top-level agent:
 - `src/pwa/`, `src/push/` and `src/sw/`: the installed-app layer. `src/pwa/` holds service worker registration and the update state (`register`, `UpdateNotice`), the install prompt (`install`, `InstallAppRow`), Android hardware back (`backNavigation`, `BackNavigationProvider`), entry links (`deepLinks`), the offline state (`online`), sign-out cleanup (`session`) and the check for the Nerve Android app (`nerveAndroid`). `src/push/` is the client side of Web Push (the Settings row, subscribe and unsubscribe, `PushSubscriptionSync`, the contract shared with the worker). `src/sw/` is the worker itself, built by `vite-plugin-pwa`: caching rules (`caching.ts`) and the `push`, `notificationclick` and `pushsubscriptionchange` handlers (`push.ts`). Policy, update flow and the push contract are in [PWA.md](./PWA.md); the Android app is in [ANDROID-APP.md](./ANDROID-APP.md).
 - `src/components/ui/`: the parts every screen is built from (`button`, `AgentKey`, `Lamp`, `Steps`, `Options`, `Chip`, `Choice`, `switch`, `input`, `SentenceSetting`, `Menu`, `Popover`, `dialog`, `Toast`, `Table` and others), described in DESIGN.md. `/parts` in a build shows them all.
 - `src/styles/`: the type table (`type.css`), motion and stillness (`motion.css`) and the parts' look (`parts.css`), imported by `src/index.css`.
-- `src/lib/`: themes (`themes.ts`: Workbench Night, Workbench Paper, Night, Daylight), fonts, agent identity hues (`agentColors.ts`), pane states (`paneState.ts`), constants and context-window limits, formatting, times and durations in words (`timeWords.ts`), the letters on agent keys (`agentKeys.ts`), DOMPurify sanitising, `highlight.js` setup, gateway URL comparison, performance mode.
+- `src/lib/`: themes (`themes.ts`: Workbench Night, Workbench Paper, Night, Daylight), fonts, the states of a lamp (`paneState.ts`), constants and context-window limits, formatting, times and durations in words (`timeWords.ts`), the letters on agent keys (`agentKeys.ts`), DOMPurify sanitising, `highlight.js` setup, gateway URL comparison, performance mode.
 - `src/types.ts`: gateway frame and payload types shared by the client. `src/utils/helpers.ts`: content extraction and tool-call descriptions.
 - `src/test/`: Vitest setup and a mock gateway.
 
@@ -396,7 +396,7 @@ ${NERVE_DATA_DIR:-~/.nerve}/kanban/audit.log    append-only audit log (JSONL)
 | Complete (success) | `in-progress` | `review` | Poller or `POST .../complete` |
 | Complete (error) | `in-progress` | `todo` | Poller, timeout, or `POST .../complete` with `error` |
 | Approve | `review` | `done` | `POST .../approve` |
-| Reject | `review` | `todo` | `POST .../reject` |
+| Send back (API: reject) | `review` | `todo` | `POST .../reject` |
 | Abort | `in-progress` | `todo` | `POST .../abort` |
 
 `cancelled` exists as a status (hidden column by default) but has no workflow transition; tasks move there with `PATCH`.

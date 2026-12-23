@@ -533,11 +533,11 @@ A file that fails for another reason is named in the message too, as `"<name>" w
 
 ## Sessions
 
-### Sessions missing from the sidebar
+### Chats missing from the Agents list
 
-**Symptom:** The session list is empty, clearly incomplete, or older top-level chats are missing.
+**Symptom:** The Agents tab is empty, clearly incomplete, or older top-level chats are missing.
 
-**Expected since 1.5.0:** older top-level chats stay in the sidebar; they no longer drop out after a period of inactivity.
+**Expected since 1.5.0:** older top-level chats stay in the list; they no longer drop out after a period of inactivity.
 
 **Likely causes:**
 
@@ -585,7 +585,7 @@ Runs that never finish end with `Run timed out (polling limit reached)`. A run t
 
 **Fix:**
 
-- Use the stop button or Escape while a reply is generating to abort. On macOS, Ctrl+C also aborts; on Windows and Linux, Ctrl+C only copies.
+- Use Stop or Escape while a reply is generating to abort. On macOS, Ctrl+C also aborts; on Windows and Linux, Ctrl+C only copies.
 - Refresh sessions to resync from the gateway.
 
 ---

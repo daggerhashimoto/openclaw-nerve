@@ -196,7 +196,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 Write the description in lower case and say what changes for the user. Examples from the history:
 
 ```
-feat(sessions): pin sessions to the top of the sidebar
+feat(sessions): pin sessions to the top of the list
 fix(chat): keep the typed draft when voice input records or sends
 fix(setup): treat a tunneled or containerised gateway as remote
 test(kanban): drive the run poller with simulated timers

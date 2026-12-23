@@ -1494,6 +1494,41 @@ describe('SessionContext', () => {
       expect(screen.getByTestId('current-session').textContent).toBe('agent:main:main');
     });
 
+    it('keeps the new name of a session when a refresh that started before the rename lands after it', async () => {
+      let label = 'Ops';
+      let holdNextList = false;
+      let release = () => {};
+      rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+        if (method === 'sessions.patch') label = String(params?.label);
+        if (method !== 'sessions.list' || params?.spawnedBy) return { sessions: [] };
+        const answer = { sessions: [{ sessionKey: 'agent:main:main', label: 'Main' }, { sessionKey: 'agent:ops:main', label }] };
+        if (holdNextList) {
+          holdNextList = false;
+          await new Promise<void>((resolve) => { release = resolve; });
+        }
+        return answer;
+      });
+      const { result } = renderHook(() => useSessionContext(), { wrapper: SessionProvider });
+      const nameNow = () => result.current.sessions.find((session) => getSessionKey(session) === 'agent:ops:main')?.label;
+      await waitFor(() => expect(nameNow()).toBe('Ops'));
+
+      holdNextList = true;
+      let refreshed!: Promise<void>;
+      await act(async () => { refreshed = result.current.refreshSessions(); });
+      await act(async () => { await result.current.renameSession('agent:ops:main', 'Operations'); });
+      expect(nameNow()).toBe('Operations');
+      await act(async () => {
+        release();
+        await refreshed;
+      });
+      expect(nameNow()).toBe('Operations');
+
+      // A list that was asked for after it has the last word again
+      label = 'Renamed elsewhere';
+      await act(async () => { await result.current.refreshSessions(); });
+      expect(nameNow()).toBe('Renamed elsewhere');
+    });
+
     it('keeps a deleted session gone when a refresh that started before the delete lands after it', async () => {
       installDeleteGateway([
         { sessionKey: 'agent:main:main', label: 'Main' },

@@ -401,6 +401,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // starts; one that answers after a later refresh has landed is an older snapshot and is dropped, and
   // one that started before a delete landed leaves the deleted rows out (key -> refreshes started by then).
   const deletedBeforeRefreshRef = useRef(new Map<string, number>());
+  // What the operator changed on a row (its name, model, effort), with the refreshes started by then: a list
+  // that was asked for before the change still has the old value, and takes the new one along.
+  const changedBeforeRefreshRef = useRef(new Map<string, { startedBy: number; updates: Partial<Session> }>());
   // Sessions whose access changed, by the last refresh begun before the change ('*' when unkeyed).
   // The list read that last landed with each session, and who wants to hear of one.
   const rosterReadRef = useRef(new Map<string, number>());
@@ -1219,6 +1222,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       const deletedBefore = deletedBeforeRefreshRef.current;
       const removedAgentsBefore = removedAgentsBeforeRefreshRef.current;
+      const changedBefore = changedBeforeRefreshRef.current;
       // Rows read after an access change are new evidence, even when no listed field moved: hand them
       // out as new objects, so guards voided by the change (useIntervention) see a newer row.
       const accessChanged = accessChangedBeforeRefreshRef.current;
@@ -1229,6 +1233,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const agentId = getSessionAgentId(key);
         return refreshId > (deletedBefore.get(key) ?? 0)
           && refreshId > ((agentId && removedAgentsBefore.get(agentId)) || 0);
+      }).map((session) => {
+        const change = changedBefore.get(getSessionKey(session));
+        return change && refreshId <= change.startedBy ? { ...session, ...change.updates } : session;
       });
       reportSessions?.(newSessions);
       for (const row of newSessions) rosterReadRef.current.set(getSessionKey(row), refreshId);
@@ -1237,6 +1244,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       for (const [agentId, startedBy] of removedAgentsBefore) {
         if (startedBy <= refreshId) removedAgentsBefore.delete(agentId);
+      }
+      for (const [key, { startedBy }] of changedBefore) {
+        if (startedBy <= refreshId) changedBefore.delete(key);
       }
       // Until a chat is open, the one this tab had open before a reload is preferred, if the list has it.
       const preferredSession = currentSessionRef.current || readStoredOpenSession();
@@ -1366,6 +1376,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       });
     });
   }, [refreshAfterEvent]);
+
+  /** A change the operator made and the gateway took. */
+  const updateSession = useCallback((sessionKey: string, updates: Partial<Session>) => {
+    const before = changedBeforeRefreshRef.current.get(sessionKey)?.updates;
+    changedBeforeRefreshRef.current.set(sessionKey, { startedBy: refreshStartedRef.current, updates: { ...before, ...updates } });
+    updateSessionFromEvent(sessionKey, updates);
+  }, [updateSessionFromEvent]);
 
   // Extract session updates (state + token data) from a typed agent event payload
   const extractSessionUpdates = useCallback((state: string | undefined, payload: AgentEventPayload | ChatEventPayload): Partial<Session> => {
@@ -2034,8 +2051,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const renameSession = useCallback(async (sessionKey: string, label: string) => {
     requireListedSessions();
     await rpc('sessions.patch', { key: sessionKey, label });
-    updateSessionFromEvent(sessionKey, { label });
-  }, [requireListedSessions, rpc, updateSessionFromEvent]);
+    updateSession(sessionKey, { label });
+  }, [requireListedSessions, rpc, updateSession]);
 
   const rosterEvidence = useMemo<RosterEvidence>(() => ({
     started: () => refreshStartedRef.current,
@@ -2072,7 +2089,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     getAgentRemovalInfo,
     spawnSession,
     renameSession,
-    updateSession: updateSessionFromEvent,
+    updateSession,
     agentName,
     identityNames: resolvedIdentityNames,
     defaultSessionKey,
@@ -2080,7 +2097,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     displaySessions, sessionsStale, staleSince, rosterEvidence, sessionsLoading, sessionsReady, sessionsFailure, currentSession, finishOpeningHistory, setCurrentSession, busyState, agentStatus, streamedTokens,
     unreadSessions, markSessionRead, unreadSessionKeys, markSessionUnread,
     refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
-    updateSessionFromEvent, agentName, resolvedIdentityNames, defaultSessionKey,
+    updateSession, agentName, resolvedIdentityNames, defaultSessionKey,
   ]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

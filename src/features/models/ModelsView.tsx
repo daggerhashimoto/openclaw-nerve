@@ -9,7 +9,7 @@ import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { WordButton } from '@/components/ui/WordButton';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
 import { useSessionContext } from '@/contexts/SessionContext';
-import { getAgentDisplayName, isPlaceholderIdentityName } from '@/features/sessions/sessionKeys';
+import { getAgentDisplayName, getGivenAgentName, isPlaceholderIdentityName } from '@/features/sessions/sessionKeys';
 import { buildAgentSidebarTree } from '@/features/sessions/sessionTree';
 import { usePinnedSessions } from '@/features/sessions/pinnedSessions';
 import { useBackHandler } from '@/hooks/useBackHandler';
@@ -143,7 +143,7 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
     const session = sessionsByKey.get(`agent:${id}:main`);
     const configured = view?.agents.find((agent) => agent.id === id)?.name;
     const identity = session?.identityName;
-    if (configured && !(identity && !isPlaceholderIdentityName(identity)) && !isPlaceholderIdentityName(configured)) return configured;
+    if (configured && !getGivenAgentName(session) && !(identity && !isPlaceholderIdentityName(identity)) && !isPlaceholderIdentityName(configured)) return configured;
     return getAgentDisplayName(session, id, agentName);
   }, [agentName, sessionsByKey, view]);
   const letters = useMemo(() => agentKeyLetters(view?.agents.map(({ id }) => ({ id, name: nameOf(id) })) ?? []), [nameOf, view]);

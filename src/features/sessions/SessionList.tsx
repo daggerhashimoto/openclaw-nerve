@@ -17,7 +17,7 @@ import { useKept } from '@/features/workspace/panel/useKept';
 import { showEverything, useSidePanelState } from '@/features/workspace/sidePanelState';
 import { buildAgentSidebarTree, buildSessionTree, defaultSessionExpanded, flattenTree, getSessionType, type TreeNode } from './sessionTree';
 import { isSessionLive, lastRunEnd, runStart } from '@/lib/paneState';
-import { getAgentDisplayName, getRootAgentId, getSessionDisplayLabel, isPlaceholderIdentityName, isTopLevelAgentSessionKey } from './sessionKeys';
+import { getAgentDisplayName, getRootAgentId, getSessionDisplayLabel, isTopLevelAgentSessionKey } from './sessionKeys';
 import type { ReplyMarker } from './replyMarkers';
 import { onlyThese } from './onlyThese';
 import { QuickQuestion } from './QuickQuestion';
@@ -99,10 +99,9 @@ function modelRefOf(session: Session): string {
 /** What a row is called: an agent by its own name, a chat by its title. */
 function rowLabel(session: Session, agentName: string): string {
   const key = getSessionKey(session);
-  if (!isTopLevelAgentSessionKey(key)) return getSessionDisplayLabel(session, agentName);
-  const given = session.label?.trim();
-  const generic = !given || isPlaceholderIdentityName(given) || ['main', 'heartbeat'].includes(given.toLowerCase());
-  return generic ? getAgentDisplayName(session, getRootAgentId(key) ?? '', agentName) : given;
+  return isTopLevelAgentSessionKey(key)
+    ? getAgentDisplayName(session, getRootAgentId(key) ?? '', agentName)
+    : getSessionDisplayLabel(session, agentName);
 }
 
 /** Every node in row order, ignoring collapse: used to find every agent family present. */

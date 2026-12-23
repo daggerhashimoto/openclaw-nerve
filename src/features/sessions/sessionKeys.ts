@@ -228,11 +228,24 @@ export function extractIdentityName(content: string): string | null {
 }
 
 /**
- * The name of an agent itself, for caller IDs and call screens: its identity
- * name (`Kim`), never a session label such as `Kim (main)`. Falls back to the
- * configured agent name for `main` and to a name made from the id otherwise.
+ * The name the operator gave an agent: Rename in the list of agents writes it as the label of the
+ * agent's main chat. A label the gateway makes by itself (`main`, `heartbeat`, `Kim (main)`) is none.
+ */
+export function getGivenAgentName(rootSession: Session | undefined): string | undefined {
+  const given = rootSession?.label?.trim();
+  if (!given || isPlaceholderIdentityName(given) || ['main', 'heartbeat'].includes(given.toLowerCase())) return undefined;
+  const agentId = rootSession ? getRootAgentId(getSessionKey(rootSession)) : null;
+  return agentId && given.toLowerCase().endsWith(` (${agentId.toLowerCase()})`) ? undefined : given;
+}
+
+/**
+ * The one name of an agent, everywhere it is named and for the letters on its key: the name it was
+ * given ({@link getGivenAgentName}), else its identity name (`Kim`). Falls back to the configured
+ * agent name for `main` and to a name made from the id otherwise.
  */
 export function getAgentDisplayName(rootSession: Session | undefined, agentId: string, agentName = 'Agent'): string {
+  const given = getGivenAgentName(rootSession);
+  if (given) return given;
   const identityName = rootSession?.identityName;
   if (identityName && !isPlaceholderIdentityName(identityName)) return identityName.trim();
   if (agentId === 'main') return agentName || 'Agent';

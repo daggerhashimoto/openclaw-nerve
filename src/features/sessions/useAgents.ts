@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { agentKeyLetters } from '@/lib/agentKeys';
 import { getSessionKey, type Session } from '@/types';
-import { getAgentDisplayName, getRootAgentId, getTopLevelAgentSessions } from './sessionKeys';
+import { getAgentDisplayName, getGivenAgentName, getRootAgentId, getTopLevelAgentSessions } from './sessionKeys';
 
 export interface KnownAgent {
   id: string;
@@ -21,7 +21,7 @@ export function knownAgents(
   const agents = new Map<string, string>();
   for (const session of getTopLevelAgentSessions(sessions)) {
     const id = getRootAgentId(getSessionKey(session));
-    if (id) agents.set(id, session.identityName ? getAgentDisplayName(session, id, mainAgentName) : names[id] ?? getAgentDisplayName(session, id, mainAgentName));
+    if (id) agents.set(id, (!getGivenAgentName(session) && !session.identityName && names[id]) || getAgentDisplayName(session, id, mainAgentName));
   }
   for (const [id, name] of Object.entries(names)) if (!agents.has(id)) agents.set(id, name);
   const list = [...agents].map(([id, name]) => ({ id, name }));

@@ -16,4 +16,14 @@ describe('knownAgents', () => {
       ['mira', 'Mira', 'M'],
     ]);
   });
+
+  it('goes by the name an agent was given in the list, for its name and its letters', () => {
+    const agents = knownAgents([
+      { sessionKey: 'agent:forge:main', identityName: 'Forge', label: 'Billing' },
+      // What the gateway calls a main chat by itself is no name
+      { sessionKey: 'agent:scout:main', identityName: 'Scout', label: 'Scout (scout)' },
+      { sessionKey: 'agent:atlas:main', identityName: 'Atlas', label: 'main' },
+    ], { forge: 'Forge' });
+    expect(Object.fromEntries(agents.map(({ id, name, letters }) => [id, `${name} ${letters}`]))).toEqual({ atlas: 'Atlas A', forge: 'Billing B', scout: 'Scout S' });
+  });
 });

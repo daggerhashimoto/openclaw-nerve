@@ -385,7 +385,7 @@ Start an agent run. Moves the task from `todo` or `backlog` to `in-progress` and
 | `model` | string (max 200) | Model for this run, saved on the task |
 | `thinking` | ThinkingLevel | Thinking level for this run, saved on the task |
 
-**Launch settings:** model is request, then task `model`, then config `defaultModel` (no model is sent if all are unset). Thinking is request, then task `thinking`, then config `defaultThinking`; empty/unset launches as `low` (an explicit `off` is preserved). The prompt contains the task title and description, plus the last rejected result and up to five operator feedback notes when re-running a rejected task.
+**Launch settings:** model is request, then task `model`, then config `defaultModel` (no model is sent if all are unset). Thinking is request, then task `thinking`, then config `defaultThinking`; empty or `off` launches as `low`. The prompt contains the task title and description, plus the last rejected result and up to five operator feedback notes when re-running a rejected task.
 
 **How the worker is launched:**
 - Every task runs under an agent root: `agent:<id>:main` when assigned to `agent:<id>`, or for an unassigned or `operator` task, the gateway's default agent resolved from `agents.list` (`agent:<defaultId>:<mainKey>`, with `mainKey` defaulting to `main`; legacy gateways without `agents.list` fall back to `agent:main:main`). Nerve checks that the root exists (`sessions.list`), stores it on `run.parentSessionKey`, creates a child session `agent:<id>:subagent:<uuid>` under it (`sessions.create`), sends the prompt (`sessions.send`), polls until the child is done, and posts a completion report back into the root. Works on every platform, and the child has the root agent's tools, `exec` included.
@@ -715,7 +715,7 @@ Update the board configuration. Send only the fields to change.
 | `defaults` | `{ status, priority }` | Both keys required when sent |
 | `proposalPolicy` | `'confirm'` \| `'auto'` | `auto` applies proposals immediately |
 | `defaultModel` | string (max 100) | Fallback model for execute |
-| `defaultThinking` | string (max 20) | Fallback thinking for execute; empty/unset launches as `low` (an explicit `off` is preserved) |
+| `defaultThinking` | string (max 20) | Fallback thinking for execute; empty or `off` launches as `low` |
 
 **Column shape:**
 ```typescript

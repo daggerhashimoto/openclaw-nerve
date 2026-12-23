@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { Fragment, lazy, Suspense, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { StepLine, Step, Steps, type StepState } from '@/components/ui/Steps';
 import { WordButton } from '@/components/ui/WordButton';
@@ -35,14 +35,20 @@ interface PlanStepsProps {
 /** The running turn's steps when the agent wrote a plan: the plan's own, with the work done under each. */
 export function PlanSteps({ plan, work, searchOf, decisionOf, instead, waiting, onOpened }: PlanStepsProps) {
   const { card, seen } = plan;
-  const { steps, before } = placeOnPlan(card.steps, work, seen);
+  const { steps, before, added } = placeOnPlan(card.steps, work, seen);
+  // What the operator said on the way is no part of the plan, and stands beside its steps where it came in
+  const addedRow = (step: WorkStep) => <StepRow key={step.key} step={step} search={searchOf(step)} />;
   return (
     <div className="work-steps" aria-live="off">
       {before.length > 0 && <Earlier steps={before} searchOf={searchOf} decisionOf={decisionOf} onOpened={onOpened} />}
-      {steps.length > 0 && (
+      {(steps.length > 0 || added.length > 0) && (
         <Steps label="Plan">
+          {added.map(addedRow)}
           {steps.map((step) => (
-            <Planned key={step.key} step={step} searchOf={searchOf} decisionOf={decisionOf} instead={instead} waiting={waiting} onOpened={onOpened} />
+            <Fragment key={step.key}>
+              <Planned step={step} searchOf={searchOf} decisionOf={decisionOf} instead={instead} waiting={waiting} onOpened={onOpened} />
+              {step.added.map(addedRow)}
+            </Fragment>
           ))}
         </Steps>
       )}

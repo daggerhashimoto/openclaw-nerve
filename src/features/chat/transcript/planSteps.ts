@@ -25,6 +25,8 @@ export interface PlannedStep {
   startedAt?: number;
   endedAt?: number;
   work: WorkStep[];
+  /** What the operator put into the reply while this step was under way. */
+  added: WorkStep[];
 }
 
 const nameOf = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -73,6 +75,8 @@ export function placeOnPlan(plan: readonly ProgressStep[], work: readonly WorkSt
   steps: PlannedStep[];
   /** Work from before the plan, or that no step can be named for. */
   before: WorkStep[];
+  /** The same for what the operator put into the reply. */
+  added: WorkStep[];
 } {
   const placed = new Map<string, WorkStep[]>();
   const before: WorkStep[] = [];
@@ -106,10 +110,11 @@ export function placeOnPlan(plan: readonly ProgressStep[], work: readonly WorkSt
       status,
       ...(status !== 'pending' && startedAt !== undefined ? { startedAt } : {}),
       ...(status === 'completed' && startedAt !== undefined && endedAt !== undefined ? { endedAt } : {}),
-      work: placed.get(name) ?? [],
+      work: (placed.get(name) ?? []).filter((one) => one.kind !== 'added'),
+      added: (placed.get(name) ?? []).filter((one) => one.kind === 'added'),
     };
   });
-  return { steps, before };
+  return { steps, before: before.filter((step) => step.kind !== 'added'), added: before.filter((step) => step.kind === 'added') };
 }
 
 /** "340 of 1,200 files", or "PRs reviewed: 12 of 30" when the agent named what it counts in a phrase. */

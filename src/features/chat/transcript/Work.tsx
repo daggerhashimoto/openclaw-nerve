@@ -90,10 +90,12 @@ interface StepsProps {
   onOpened: () => void;
 }
 
-/** The last five steps, with "12 earlier steps" above them. */
+/** The last five steps, with "12 earlier steps" above them. What the operator added is never among those. */
 function LatestSteps({ steps, searchOf, decisionOf, onOpened, children }: StepsProps & { children?: ReactNode }) {
   // One step more takes no more room than the line that would stand for it
   const cut = steps.length > STEPS_SHOWN + 1 ? steps.length - STEPS_SHOWN : 0;
+  const earlier = steps.slice(0, cut).filter((step) => step.kind !== 'added');
+  const shown = steps.filter((step, i) => i >= cut || step.kind === 'added');
   return (
     <>
       {earlier.length > 0 && <Earlier steps={earlier} searchOf={searchOf} decisionOf={decisionOf} onOpened={onOpened} />}
@@ -130,6 +132,8 @@ function FinishedWork({ id, steps, elapsed, folding, startsOpen, reveal, ...comm
   const stop = !text.startsWith('Stopped') && steps.some((step) => step.kind === 'stopped') ? ', stopped' : '';
   const end = failures + stop;
   const time = elapsed === null ? '' : formatDuration(elapsed);
+  // The operator's own words are no work to fold away. Folded, they stand under the line
+  const added = steps.filter((step) => step.kind === 'added');
   return (
     <>
       <div className="work-head" data-row-key={id}>
@@ -152,6 +156,11 @@ function FinishedWork({ id, steps, elapsed, folding, startsOpen, reveal, ...comm
               {steps.map((step) => <StepRow key={step.key} step={step} search={common.searchOf(step)} decision={common.decisionOf(step)} />)}
             </Steps>
           </div>
+        </div>
+      )}
+      {!open && added.length > 0 && (
+        <div className="work-steps">
+          <Steps label="What you added">{added.map((step) => <StepRow key={step.key} step={step} search={common.searchOf(step)} />)}</Steps>
         </div>
       )}
     </>

@@ -1,0 +1,36 @@
+import { useMemo } from 'react';
+import { useSessionContext } from '@/contexts/SessionContext';
+import { agentKeyLetters } from '@/lib/agentKeys';
+import { getSessionKey, type Session } from '@/types';
+import { getAgentDisplayName, getRootAgentId, getTopLevelAgentSessions } from './sessionKeys';
+
+export interface KnownAgent {
+  id: string;
+  name: string;
+  /** What stands on its key: "A", or "At" where a first letter is shared. */
+  letters: string;
+}
+
+/**
+ * Every agent the app knows, in the order of the agents list: those with a main chat, then the ones
+ * only the gateway's roster names. Their letters are the same wherever a key shows.
+ */
+export function knownAgents(
+  sessions: Session[], names: Readonly<Record<string, string>> = {}, mainAgentName = 'Agent',
+): KnownAgent[] {
+  const agents = new Map<string, string>();
+  for (const session of getTopLevelAgentSessions(sessions)) {
+    const id = getRootAgentId(getSessionKey(session));
+    if (id) agents.set(id, session.identityName ? getAgentDisplayName(session, id, mainAgentName) : names[id] ?? getAgentDisplayName(session, id, mainAgentName));
+  }
+  for (const [id, name] of Object.entries(names)) if (!agents.has(id)) agents.set(id, name);
+  const list = [...agents].map(([id, name]) => ({ id, name }));
+  const letters = agentKeyLetters(list);
+  return list.map((agent) => ({ ...agent, letters: letters.get(agent.id) ?? '?' }));
+}
+
+export function useAgents(): KnownAgent[] {
+  const { sessions, identityNames, agentName } = useSessionContext();
+  const next = useMemo(() => knownAgents(sessions, identityNames, agentName), [sessions, identityNames, agentName]);
+  return next;
+}

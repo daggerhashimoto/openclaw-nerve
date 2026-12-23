@@ -29,7 +29,14 @@ interface SessionInfoPanelProps {
   children: ReactNode;
 }
 
-function InfoRow({ label, value, mono = false }: { label: string; value: ReactNode; /** Counts and times. */ mono?: boolean }) {
+interface InfoRowProps {
+  label: string;
+  value: ReactNode;
+  /** Counts and times. */
+  mono?: boolean;
+}
+
+function InfoRow({ label, value, mono = false }: InfoRowProps) {
   return (
     <div className="chat-card-row">
       <span className="type-small shrink-0">{label}</span>

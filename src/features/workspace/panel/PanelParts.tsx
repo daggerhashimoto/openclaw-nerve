@@ -133,7 +133,7 @@ export function PanelLead({ load, title, note, action, className }: PanelLeadPro
     <header className={cn('panel-lead', className)} role={alarming ? 'alert' : 'status'} data-state={state}>
       <div>
         <h2 className="type-title">
-          {alarming && <Lamp state="error" className="mr-[0.7333rem]" />}
+          {alarming && <Lamp state="error" className="mr-[0.7333rem] align-[0.0667rem]" />}
           {load?.title}
         </h2>
         {load?.note && <p className="type-small">{load.note}</p>}
@@ -182,7 +182,7 @@ export function PanelTitle({ agentKey, title, children, action }: PanelTitleProp
       {agentKey}
       <div className="min-w-0 flex-1">
         <h2 className="type-heading text-balance [overflow-wrap:anywhere]">{title}</h2>
-        {children && <p className="type-text text-pretty">{children}</p>}
+        {children && <p className="type-text mt-[0.2667rem] text-pretty">{children}</p>}
       </div>
       {action}
     </header>

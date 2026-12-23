@@ -46,6 +46,8 @@ it('opens a failure without a chat where it is, and says as many as the count', 
   count({ failed: [nightly, retry], working: [] });
   press('failed');
   expect(rows()).toEqual(['Atlas', 'Retry the import', 'Kai', 'Nightly']);
+  // Without a level the row has no padding and runs into the edge
+  for (const row of document.querySelectorAll<HTMLElement>('.agents-row')) expect(row.style.getPropertyValue('--row-level')).toBe('0');
   fireEvent.click(screen.getByRole('button', { name: /^Nightly/ }));
   expect(props.onOpenCron).toHaveBeenCalledWith('nightly');
   fireEvent.click(screen.getByRole('button', { name: /^Retry the import/ }));

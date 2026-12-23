@@ -1,9 +1,13 @@
+import type { CSSProperties } from 'react';
 import { Lamp } from '@/components/ui/Lamp';
 import type { FleetThing } from '@/features/attention/boardFleet';
 import { usePanel } from '@/features/workspace/panel/panelContext';
 import { useMinute } from '@/hooks/useMinute';
 import { formatWhen } from '@/lib/timeWords';
 import { RowClock } from './RowClock';
+
+/** It stands right under its agent. The row's own padding is measured from this (agents-list.css). */
+const FIRST_LEVEL = { '--row-level': 0 } as CSSProperties;
 
 /**
  * Something that a count of the top bar counts and that has no chat in the list: a cron or a task that
@@ -15,7 +19,7 @@ export function ThingRow({ thing, kind, onOpen }: { thing: FleetThing; kind: 'fa
   const failed = kind === 'failed';
   const what = thing.open?.type === 'cron' ? 'Cron' : thing.open?.type === 'task' ? 'Task' : undefined;
   return (
-    <div className="agents-row group" data-kind="chat">
+    <div className="agents-row group" data-kind="chat" style={FIRST_LEVEL}>
       <button type="button" className="row-main focus-inside" data-row={thing.key} aria-disabled={onOpen ? undefined : true} title={what && `${what}: ${thing.title}`} onClick={onOpen}>
         <Lamp state={failed ? 'error' : 'live'} />
         <span className="row-title"><span className="truncate">{thing.title}</span></span>

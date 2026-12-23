@@ -8,8 +8,8 @@ export interface RealtimeReadiness {
   message: string;
 }
 
-const READY_MESSAGE = 'OpenAI realtime is ready.';
-const NOT_READY_MESSAGE = "OpenAI realtime Talk isn't ready on the Gateway. Enable Talk realtime with the OpenAI provider, then try again.";
+const READY_MESSAGE = 'Live voice is ready.';
+const NOT_READY_MESSAGE = 'Live voice is not ready on the gateway. Turn on realtime Talk with the OpenAI provider, then call again.';
 
 function findProvider(catalog: VoiceCatalog): VoiceCatalogProvider | undefined {
   return catalog.realtime?.providers?.find((provider) => {
@@ -25,7 +25,7 @@ function findProvider(catalog: VoiceCatalog): VoiceCatalogProvider | undefined {
  */
 export function resolveRealtimeReadiness(catalog: VoiceCatalog | null | undefined): RealtimeReadiness {
   if (!catalog?.realtime) {
-    return { ready: false, message: 'Could not read the Gateway voice settings.' };
+    return { ready: false, message: 'The voice settings of the gateway could not be read.' };
   }
   if (catalog.realtime.ready !== true) {
     return { ready: false, message: NOT_READY_MESSAGE };
@@ -33,19 +33,19 @@ export function resolveRealtimeReadiness(catalog: VoiceCatalog | null | undefine
 
   const provider = findProvider(catalog);
   if (!provider) {
-    return { ready: false, message: 'The Gateway does not list an OpenAI realtime provider.' };
+    return { ready: false, message: 'The gateway lists no OpenAI provider for live voice.' };
   }
   if (provider.configured === false) {
-    return { ready: false, message: 'OpenAI realtime is not configured on the Gateway. Add an OpenAI API key or ChatGPT OAuth profile.' };
+    return { ready: false, message: 'Live voice from OpenAI is not set up on the gateway. Add an OpenAI API key or a ChatGPT OAuth profile.' };
   }
   if (provider.modes && !provider.modes.includes('realtime')) {
-    return { ready: false, message: 'The OpenAI realtime provider is not enabled for realtime calls.' };
+    return { ready: false, message: 'The OpenAI provider on the gateway is not turned on for live calls.' };
   }
   if (provider.supportsBrowserSession === false) {
-    return { ready: false, message: 'The OpenAI realtime provider cannot open browser sessions on this Gateway.' };
+    return { ready: false, message: 'The OpenAI provider on this gateway cannot open calls from a browser.' };
   }
   if (provider.transports && !provider.transports.includes('webrtc')) {
-    return { ready: false, message: 'The OpenAI realtime provider does not offer WebRTC browser calls.' };
+    return { ready: false, message: 'The OpenAI provider on this gateway offers no WebRTC calls for browsers.' };
   }
 
   return { ready: true, provider, message: READY_MESSAGE };

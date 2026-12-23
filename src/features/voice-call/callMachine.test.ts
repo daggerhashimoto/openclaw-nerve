@@ -147,7 +147,7 @@ describe('toVoiceCallError', () => {
   it('maps a denied microphone to a friendly error', () => {
     const error = toVoiceCallError(new DOMException('Permission denied', 'NotAllowedError'));
     expect(error.code).toBe('mic_denied');
-    expect(error.message).toContain('Microphone access was denied');
+    expect(error.message).toContain('did not allow the microphone');
   });
 
   it('maps a missing microphone', () => {
@@ -168,7 +168,7 @@ describe('toVoiceCallError', () => {
   it('keeps server error codes and explains the Gateway limits', () => {
     const error = toVoiceCallError({ code: 'gateway_limit', message: 'Realtime session limit reached' });
     expect(error.code).toBe('gateway_limit');
-    expect(error.message).toContain('8 concurrent calls');
+    expect(error.message).toContain('8 calls at a time');
     expect(error.message).toContain('Realtime session limit reached');
   });
 

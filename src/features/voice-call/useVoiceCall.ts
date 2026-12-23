@@ -200,7 +200,7 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
         provider: 'openai',
       });
       if (!created?.voiceSessionId || !created.callToken) {
-        throw new VoiceCallApiError('gateway_error', 'The Gateway did not return a usable voice session.');
+        throw new VoiceCallApiError('gateway_error', 'The gateway sent no usable voice session.');
       }
 
       const session: ActiveSession = {

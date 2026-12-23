@@ -191,10 +191,10 @@ export function useAuth() {
       } else if (data?.error) {
         setError(data.error);
       } else {
-        setError(res.status >= 500 ? 'Unable to connect to server' : 'Login failed');
+        setError(res.status >= 500 ? 'Nerve does not answer. Try again in a moment.' : 'You could not be signed in.');
       }
     } catch {
-      setError('Unable to connect to server');
+      setError('Nerve does not answer. Try again in a moment.');
     }
   }, []);
 

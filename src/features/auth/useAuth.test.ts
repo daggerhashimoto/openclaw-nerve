@@ -158,7 +158,7 @@ describe('useAuth', () => {
     it('reports a failed login, not a lost connection, for a non-JSON client error', async () => {
       const result = await loginWith(() => new Response('Forbidden', { status: 403 }));
 
-      expect(result.current.error).toBe('Login failed');
+      expect(result.current.error).toBe('You could not be signed in.');
       expect(result.current.state).toBe('login');
     });
 
@@ -170,14 +170,14 @@ describe('useAuth', () => {
         }),
       );
 
-      expect(result.current.error).toBe('Unable to connect to server');
+      expect(result.current.error).toBe('Nerve does not answer. Try again in a moment.');
       expect(result.current.state).toBe('login');
     });
 
     it('reports a lost connection when the login request itself fails', async () => {
       const result = await loginWith(() => Promise.reject(new Error('Network error')));
 
-      expect(result.current.error).toBe('Unable to connect to server');
+      expect(result.current.error).toBe('Nerve does not answer. Try again in a moment.');
       expect(result.current.state).toBe('login');
     });
   });

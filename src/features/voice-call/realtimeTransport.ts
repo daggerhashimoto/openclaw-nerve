@@ -287,7 +287,7 @@ export class RealtimeCallTransport {
     }
     if (state === 'disconnected') {
       if (this.disconnectTimer === null) {
-        this.options.callbacks.onNotice('Connection interrupted, reconnecting…');
+        this.options.callbacks.onNotice('The connection was interrupted. Reconnecting.');
         this.disconnectTimer = setTimeout(() => {
           this.disconnectTimer = null;
           if (this.closed) return;

@@ -51,7 +51,7 @@ export function ThemePicker({ value, onChange }: ThemePickerProps) {
                 <Lamp state="live" /><Lamp state="operator" /><Lamp state="error" /><b />
               </span>
             </span>
-            <span className="theme-pick-name type-text">{label}</span>
+            <span className="theme-pick-name">{label}</span>
           </button>
         );
       })}

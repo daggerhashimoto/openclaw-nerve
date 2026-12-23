@@ -202,9 +202,12 @@ export function useLineChanges({ agentId, memories, goTo, besideBox, onForm }: L
 
   const cancelLine = useCallback(() => {
     const open = openLines.of(agentId);
+    const part = besideBox()?.part;
     openLines.set(agentId, null);
     if (open?.place.kind === 'line') goTo({ key: lineKey(open.place.file, open.place.line), focus: true });
-  }, [agentId, goTo]);
+    // A line that was not added after all leaves the focus on what opened it
+    else if (part) goTo({ key: null, part, focus: true });
+  }, [agentId, besideBox, goTo]);
 
   /** Opens a box. An open one is saved first, and while that does not work it stays. */
   const openBox = useCallback(async (next: OpenPlace, text = '') => {

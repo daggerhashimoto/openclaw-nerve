@@ -395,6 +395,17 @@ describe('adding', () => {
     await waitFor(() => expect(line('One more').closest('li')).toHaveAttribute('data-fresh'));
   });
 
+  it('gives the focus back to Add a line when nothing is added', async () => {
+    const user = userEvent.setup();
+    await open();
+    const add = () => part('Prices').getByRole('button', { name: 'Add a line' });
+    add().focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('textbox', { name: 'A line under Prices' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(add()).toHaveFocus());
+  });
+
   it('adds a line to the day that is open, and to the second of two sections of one name', async () => {
     const user = userEvent.setup();
     await open();

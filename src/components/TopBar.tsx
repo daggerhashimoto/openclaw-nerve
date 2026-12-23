@@ -3,6 +3,7 @@ import {
   useCallback,
   useRef,
   useEffect,
+  useLayoutEffect,
   useMemo,
   lazy,
   Suspense,
@@ -202,6 +203,18 @@ export function TopBar({
   useEffect(() => {
     onPanelChange?.(visiblePanel);
   }, [visiblePanel, onPanelChange]);
+
+  // What had the focus in a panel goes with it, however it closes, so what opened the panel takes it back
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (visiblePanel) {
+      if (focused instanceof HTMLElement && focused !== document.body && !panelRef.current?.contains(focused)) opener.current = focused;
+      return;
+    }
+    if (focused === document.body && opener.current?.isConnected) opener.current.focus();
+    opener.current = null;
+  }, [visiblePanel]);
 
   // Android hardware back closes an open dropdown panel before it changes the view.
   useBackHandler(visiblePanel !== null, () => setActivePanel(null));

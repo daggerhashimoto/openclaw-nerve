@@ -408,6 +408,8 @@ export function FileTreePanel({
     if (focusPath === null || !scrollEl) return;
     const index = flatRows.findIndex((row) => row.entry.path === focusPath);
     const row = scrollEl.querySelector<HTMLElement>(`[data-tree-path="${CSS.escape(focusPath)}"]`);
+    // A renamed row comes with the next reading of its folder. The focus waits for it, unless it is needed elsewhere.
+    if (index < 0 && !row && document.activeElement === document.body) return;
     if (index >= 0 && !row) {
       scrollEl.scrollTop = Math.max(0, (index + 1) * rowHeight - scrollEl.clientHeight);
       setTreeScrollTop(scrollEl.scrollTop);
@@ -780,9 +782,11 @@ export function FileTreePanel({
     });
   }, [workspaceAgentId]);
 
+  const renamedPath = renameState?.path;
   const cancelRename = useCallback(() => {
     setRenameState(null);
-  }, []);
+    if (renamedPath !== undefined) setFocusPath(renamedPath);
+  }, [renamedPath]);
 
   const commitRename = useCallback(async () => {
     if (!renameState) return;
@@ -791,11 +795,14 @@ export function FileTreePanel({
     const renameSessionKey = `${renameSession.agentId}:${renameSession.sessionId}`;
     if (renameInFlightRef.current.has(renameSessionKey)) return;
 
+    // Done with Enter the field still has the focus, and its row takes it back. Somebody who pressed elsewhere is there already.
+    const withKey = document.activeElement?.classList.contains('file-rename') ?? false;
     const targetAgentId = renameSession.agentId;
     const nextName = renameSession.value.trim();
     if (!nextName) {
       showToastForAgent(targetAgentId, { type: 'error', message: 'Name cannot be empty' }, 3000);
       clearRenameIfCurrent(renameSession);
+      if (withKey) setFocusPath(renameSession.path);
       return;
     }
 
@@ -809,15 +816,27 @@ export function FileTreePanel({
       applyPathChange(result.from, result.to, targetAgentId);
       onRemapOpenPaths?.(result.from, result.to, targetAgentId);
       selectFile(result.to, targetAgentId);
+      if (withKey) setFocusPath(result.to);
       showToastForAgent(targetAgentId, { type: 'success', message: `Renamed to ${basename(result.to)}` }, 3000);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Rename failed';
       showToastForAgent(targetAgentId, { type: 'error', message }, 4500);
       clearRenameIfCurrent(renameSession);
+      if (withKey) setFocusPath(renameSession.path);
     } finally {
       renameInFlightRef.current.delete(renameSessionKey);
     }
   }, [applyPathChange, clearRenameIfCurrent, onRemapOpenPaths, postFileOp, renameState, selectFile, showToastForAgent]);
+
+  /** The row beside the one that is about to go takes the focus, unless somebody has moved on by then. */
+  const focusBeside = useCallback((path: string) => {
+    const at = flatRows.findIndex((row) => row.entry.path === path);
+    const beside = (flatRows[at + 1] ?? flatRows[at - 1])?.entry.path;
+    return () => {
+      const active = document.activeElement;
+      if (beside !== undefined && (!active || active === document.body || active.closest('[data-files], [role="menu"], [role="dialog"]'))) setFocusPath(beside);
+    };
+  }, [flatRows]);
 
   const moveToTrash = useCallback(async (entry: TreeEntry) => {
     const targetAgentId = workspaceAgentId;
@@ -844,11 +863,13 @@ export function FileTreePanel({
     }
 
     // Normal trash behavior (no confirmation)
+    const focusNext = focusBeside(entry.path);
     try {
       const result = await postFileOp<FileOpResult>('/api/files/trash', { path: entry.path }, targetAgentId);
       onCloseOpenPaths?.(result.from, targetAgentId);
       applyPathChange(result.from, result.to, targetAgentId);
       clearContextMenuIfCurrent(originatingContextMenu);
+      focusNext();
       showToastForAgent(
         targetAgentId,
         {
@@ -864,7 +885,7 @@ export function FileTreePanel({
       showToastForAgent(targetAgentId, { type: 'error', message }, 4500);
       clearContextMenuIfCurrent(originatingContextMenu);
     }
-  }, [applyPathChange, clearContextMenuIfCurrent, onCloseOpenPaths, postFileOp, showToastForAgent, visibleContextMenu, workspaceAgentId, workspaceInfo]);
+  }, [focusBeside, applyPathChange, clearContextMenuIfCurrent, onCloseOpenPaths, postFileOp, showToastForAgent, visibleContextMenu, workspaceAgentId, workspaceInfo]);
 
   const confirmPermanentDelete = useCallback(async (confirmation: ScopedDeleteConfirmation) => {
     const targetAgentId = confirmation.agentId;

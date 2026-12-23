@@ -289,6 +289,26 @@ export function SessionList({
     setTimeout(() => renameInputRef.current?.focus(), 0);
   }, []);
 
+  // A field that closes on Enter or Escape gives the focus back to its row. Pressing elsewhere closes it too, and there the focus stays.
+  const list = useRef<HTMLDivElement>(null);
+  const focusRow = useCallback((...keys: (string | undefined)[]) => {
+    const found = [...(list.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [])];
+    const row = keys.map((key) => found.find((candidate) => candidate.dataset.row === key)).find(Boolean) ?? found[0];
+    row?.focus();
+  }, []);
+  const renamed = useRef<string | null>(null);
+  const leftByPress = useRef(false);
+  useLayoutEffect(() => {
+    if (renamingKey) {
+      renamed.current = renamingKey;
+      leftByPress.current = false;
+      return;
+    }
+    const key = renamed.current;
+    renamed.current = null;
+    if (key && !leftByPress.current && document.activeElement === document.body) focusRow(key);
+  }, [renamingKey, focusRow]);
+
   const cancelRename = useCallback(() => {
     renameRef.current = null;
     setRenamingKey(null);
@@ -323,6 +343,7 @@ export function SessionList({
 
   const blurRename = useCallback(() => {
     const edit = renameRef.current;
+    if (edit && !edit.saving) leftByPress.current = true;
     // Leaving a refused name as it was abandons the edit instead of sending it again.
     if (edit?.refused && edit.refused === renameValue.trim()) {
       cancelRename();
@@ -498,9 +519,23 @@ export function SessionList({
     return channels;
   }, [tree]);
 
+  // The buttons of a row are only there while it has the focus, so the row itself takes it back. After a
+  // delete that row is gone, and the one that stood below takes its place, else the one above.
+  const besideTarget = useRef<(string | undefined)[]>([]);
+  const noteBeside = useCallback((key: string) => {
+    const keys = [...(list.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [])].map((row) => row.dataset.row);
+    const at = keys.indexOf(key);
+    besideTarget.current = [key, ...keys.slice(at + 1), ...keys.slice(0, Math.max(0, at)).reverse()];
+  }, []);
+  const backToRow = useCallback((event: Event) => {
+    event.preventDefault();
+    focusRow(...besideTarget.current);
+  }, [focusRow]);
+
   const handleSetDeleteTarget = useCallback((key: string, label: string) => {
     const currentDelete = onDeleteRef.current;
     if (!currentDelete) return;
+    noteBeside(key);
     const targetNode = findNodeByKey(treeRef.current, key);
     setDeleteTarget({
       remove: currentDelete,
@@ -509,11 +544,12 @@ export function SessionList({
       descendantCount: targetNode ? countDescendants(targetNode) : 0,
       isRootAgent: isTopLevelAgentSessionKey(key),
     });
-  }, []);
+  }, [noteBeside]);
 
   const handleSetRemoveTarget = useCallback((key: string, label: string) => {
     const agentId = getRootAgentId(key);
     if (!agentId) return;
+    noteBeside(key);
     setRemoveMode('keep');
     setRemoveTarget({ agentId, label });
     const lookupRemovalInfo = getAgentRemovalInfoRef.current;
@@ -523,7 +559,7 @@ export function SessionList({
       // The dialog may have closed, or opened for another agent, while the lookup ran.
       setRemoveTarget((target) => (target && target.agentId === agentId ? { ...target, info } : target));
     });
-  }, []);
+  }, [noteBeside]);
 
   const handleAbortSession = useCallback((key: string) => {
     void onAbortRef.current?.(key);
@@ -567,7 +603,7 @@ export function SessionList({
 
   return (
     <>
-      <PanelScroll className="agents-list" onKeyDown={handleKeys}>
+      <PanelScroll ref={list} className="agents-list" onKeyDown={handleKeys}>
         <PanelLead
           load={load}
           title={tree.length === 0 ? 'No agents yet' : undefined}
@@ -688,7 +724,7 @@ export function SessionList({
 
       {/* Delete confirmation dialog */}
       <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && !deleting && setDeleteTarget(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md" onCloseAutoFocus={backToRow}>
           <DialogHeader>
             <DialogTitle>{deleteTarget?.descendantCount ? 'Delete session tree' : 'Delete session'}</DialogTitle>
             <DialogDescription>
@@ -729,7 +765,7 @@ export function SessionList({
 
       {/* Remove agent dialog: agents.delete, keeping the files or moving them to the Trash */}
       <Dialog open={!!removeTarget} onOpenChange={(open) => !open && !removing && setRemoveTarget(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md" onCloseAutoFocus={backToRow}>
           <DialogHeader>
             <DialogTitle>Remove agent</DialogTitle>
             <DialogDescription>

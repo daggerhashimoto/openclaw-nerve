@@ -112,6 +112,8 @@ function arePropsEqual(prev: SessionNodeProps, next: SessionNodeProps): boolean 
 }
 
 interface RowAction {
+  /** What the button is, whatever it says now: Pin stays the same button as Unpin and keeps the focus. */
+  id: string;
   icon: LucideIcon;
   label: string;
   run: () => void;
@@ -153,15 +155,15 @@ export const SessionNode = memo(function SessionNode({
   useEffect(() => cancelPrefetch, [cancelPrefetch]);
 
   const actions: RowAction[] = [];
-  if (onAbort && running) actions.push({ icon: Square, label: 'Stop', run: () => onAbort(sessionKey), changes: true, tone: 'failed' });
+  if (onAbort && running) actions.push({ id: 'stop', icon: Square, label: 'Stop', run: () => onAbort(sessionKey), changes: true, tone: 'failed' });
   // Reading and pinning are kept in this browser, so they need no connection
-  if (isUnread && onMarkRead) actions.push({ icon: MailCheck, label: 'Mark as read', run: () => onMarkRead(sessionKey) });
-  if (agent && onOpenModels) actions.push({ icon: SlidersHorizontal, label: 'Model and effort', run: () => onOpenModels(agent.id) });
-  if (onTogglePin) actions.push({ icon: isPinned ? PinOff : Pin, label: isPinned ? 'Unpin' : 'Pin', run: () => onTogglePin(sessionKey) });
+  if (isUnread && onMarkRead) actions.push({ id: 'read', icon: MailCheck, label: 'Mark as read', run: () => onMarkRead(sessionKey) });
+  if (agent && onOpenModels) actions.push({ id: 'models', icon: SlidersHorizontal, label: 'Model and effort', run: () => onOpenModels(agent.id) });
+  if (onTogglePin) actions.push({ id: 'pin', icon: isPinned ? PinOff : Pin, label: isPinned ? 'Unpin' : 'Pin', run: () => onTogglePin(sessionKey) });
   // sessions.patch accepts a label on any session the gateway lists, so every row can be renamed.
-  if (onStartRename && !isRenaming) actions.push({ icon: PenLine, label: 'Rename', run: () => onStartRename(sessionKey, label), changes: true });
+  if (onStartRename && !isRenaming) actions.push({ id: 'rename', icon: PenLine, label: 'Rename', run: () => onStartRename(sessionKey, label), changes: true });
   // SessionList withholds onDelete for sessions the gateway refuses to delete (sessionDeletion.ts).
-  if (onDelete) actions.push({ icon: Trash2, label: deleteLabel, run: () => onDelete(sessionKey, label), changes: true, tone: 'failed' });
+  if (onDelete) actions.push({ id: 'delete', icon: Trash2, label: deleteLabel, run: () => onDelete(sessionKey, label), changes: true, tone: 'failed' });
 
   const retry = running ? granularStatus?.retry : undefined;
   // What the work is right now: thinking, writing, or the tool and what it does. The row's clock leaves it to the card.
@@ -263,7 +265,7 @@ export const SessionNode = memo(function SessionNode({
             <MenuContent align="end">
               {actions.map((action) => (
                 <MenuItem
-                  key={action.label}
+                  key={action.id}
                   icon={action.icon}
                   tone={action.tone}
                   title={action.label}
@@ -277,9 +279,9 @@ export const SessionNode = memo(function SessionNode({
           </Menu>
         ) : (
           <div className="row-acts">
-            {actions.map(({ icon: Icon, label: name, run, changes: waits, tone }) => (
+            {actions.map(({ id, icon: Icon, label: name, run, changes: waits, tone }) => (
               <button
-                key={name}
+                key={id}
                 type="button"
                 className="row-act"
                 data-tone={tone}
@@ -288,6 +290,8 @@ export const SessionNode = memo(function SessionNode({
                 {...(waits ? changes : {})}
                 onClick={(event) => {
                   event.stopPropagation();
+                  // These two go with the press, so the row takes the focus they had
+                  if (id === 'read' || id === 'stop') event.currentTarget.closest('.agents-row')?.querySelector<HTMLElement>('[data-row]')?.focus();
                   run();
                 }}
               >

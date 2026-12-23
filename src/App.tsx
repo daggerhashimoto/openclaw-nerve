@@ -428,6 +428,12 @@ export default function App({ onLogout }: AppProps) {
     filesToolPressed.current = true;
     toggleFiles();
   }, [toggleFiles]);
+  /** Hides Files, or shows them. What had the focus in them goes, so the way back to them takes it. */
+  const changeFiles = useCallback((shown: boolean) => {
+    if (!shown && document.activeElement?.closest('[data-files]')) filesToolPressed.current = true;
+    setFilesShown(shown);
+  }, [setFilesShown]);
+  const toggleFilesByKey = useCallback(() => changeFiles(!filesShown), [changeFiles, filesShown]);
   useEffect(() => {
     if (!filesToolPressed.current) return;
     filesToolPressed.current = false;
@@ -475,11 +481,11 @@ export default function App({ onLogout }: AppProps) {
   const openFile = useCallback((path: string, options?: { reveal?: boolean }) => {
     cancelLink();
     // Where Files lie over the chat they would cover what was opened
-    if (isCompactLayout || filesOver) setFilesShown(false);
+    if (isCompactLayout || filesOver) changeFiles(false);
     // Kept here and not in the panel, which is gone on a phone by now: it shows the file when it opens again.
     if (options?.reveal) setRevealRequest({ id: nextOpenRequestNonce(), path, kind: 'file', agentId: workspaceAgentId });
     return openTab(path);
-  }, [cancelLink, filesOver, isCompactLayout, openTab, setFilesShown, workspaceAgentId]);
+  }, [cancelLink, changeFiles, filesOver, isCompactLayout, openTab, workspaceAgentId]);
   const dropRevealRequest = useCallback((id: number) => {
     setRevealRequest((current) => (current?.id === id ? null : current));
   }, []);
@@ -1120,13 +1126,13 @@ export default function App({ onLogout }: AppProps) {
     } else if (!chatInView) {
       // Hidden behind another view or the panel, the chat keeps its search and its run.
     } else if (filesCoverChat) {
-      setFilesShown(false);
+      changeFiles(false);
     } else if (searchOpen) {
       setSearchOpen(false);
     } else if (isGenerating && intervention?.canStop) {
       handleAbort();
     }
-  }, [paletteOpen, chatInView, filesCoverChat, setFilesShown, searchOpen, isGenerating, intervention?.canStop, handleAbort]);
+  }, [paletteOpen, chatInView, filesCoverChat, changeFiles, searchOpen, isGenerating, intervention?.canStop, handleAbort]);
 
   const workspaceAgentName = useMemo(() => {
     const root = sessions.find((session) => getSessionKey(session) === `agent:${workspaceAgentId}:main`);
@@ -1464,7 +1470,7 @@ export default function App({ onLogout }: AppProps) {
       handler: () => handleSessionChange(nextUnread),
     }] : []),
     { key: 'k', meta: true, when: () => !isModalDialogOpen(), handler: handleOpenPalette },
-    ...(chatInView ? [{ key: 'b', meta: true, when: () => !isModalDialogOpen(), handler: toggleFiles }] : []),
+    ...(chatInView ? [{ key: 'b', meta: true, when: () => !isModalDialogOpen(), handler: toggleFilesByKey }] : []),
     // A thought can come anywhere, so Cmd+J also works over an open drawer or dialog.
     { key: 'j', meta: true, when: (event) => !event.repeat, handler: handleToggleCapture },
     // Cmd+F opens chat search (yields to CodeMirror search in editor). Attention and Tasks hide the chat, so there the browser's own find keeps the key.

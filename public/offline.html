@@ -2,93 +2,156 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Can’t reach Nerve</title>
-    <script src="/offline-retry.js" defer></script>
     <meta name="theme-color" content="#111318" />
     <meta name="robots" content="noindex" />
+    <script src="/theme-boot.js"></script>
+    <script src="/offline-retry.js" defer></script>
+    <!--
+      This page stands alone: it is shown when nothing else can be loaded. It repeats the
+      few values it needs from src/lib/themes.ts and uses only precached fonts.
+      src/pwa/manifest.test.ts checks the values against the themes.
+    -->
     <style>
-      :root {
+      @font-face {
+        font-family: 'iA Writer Quattro S';
+        src: url('/fonts/ia-writer-quattro/iAWriterQuattroS-Regular.woff2') format('woff2');
+        font-display: swap;
+      }
+      @font-face {
+        font-family: 'IBM Plex Mono';
+        src: url('/fonts/ibm-plex-mono/IBMPlexMono-Regular.woff2') format('woff2');
+        font-display: swap;
+      }
+      :root,
+      :root[data-theme='dark'][data-world='workbench'] {
         color-scheme: dark;
-        --ground: #111318;
-        --raised: #191c22;
-        --line: #2a2f38;
-        --ink: #e7e9ee;
-        --muted: #969caa;
-        --signal: #f2a03d;
+        --background: #111318;
+        --heading: #F1F2F4;
+        --muted-foreground: #8F96A3;
+        --primary: #1D4FE3;
+        --primary-hover: #3462F2;
+        --primary-edge: #0A2A85;
+        --primary-foreground: #FFFFFF;
+        --ring: rgba(122, 156, 255, 0.7);
+      }
+      :root[data-theme='light'][data-world='workbench'] {
+        color-scheme: light;
+        --background: #F4F4F2;
+        --heading: #000000;
+        --muted-foreground: #5C636F;
+        --primary: #1348DC;
+        --primary-hover: #0640AC;
+        --primary-edge: #053794;
+        --primary-foreground: #FFFFFF;
+        --ring: rgba(9, 78, 206, 0.5);
+      }
+      :root[data-theme='dark'][data-world='night-light'] {
+        color-scheme: dark;
+        --background: #06080E;
+        --heading: #F7F1E6;
+        --muted-foreground: #8C94A6;
+        --primary: #1F5CE6;
+        --primary-hover: #2C67EF;
+        --primary-edge: #0B2E80;
+        --primary-foreground: #FFFFFF;
+        --ring: rgba(120, 163, 255, 0.7);
+      }
+      :root[data-theme='light'][data-world='night-light'] {
+        color-scheme: light;
+        --background: #F3F5F9;
+        --heading: #05070D;
+        --muted-foreground: #566072;
+        --primary: #1A56D2;
+        --primary-hover: #1245AD;
+        --primary-edge: #0C347F;
+        --primary-foreground: #FFFFFF;
+        --ring: rgba(26, 86, 210, 0.5);
       }
       * { box-sizing: border-box; }
-      html, body { height: 100%; }
+      html { font-size: 15px; -webkit-text-size-adjust: 100%; }
       body {
-        margin: 0;
-        display: grid;
-        place-items: center;
-        padding: 24px;
-        background: var(--ground);
-        color: var(--ink);
-        font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-        -webkit-font-smoothing: antialiased;
-      }
-      main {
-        width: min(100%, 30rem);
-        border: 1px solid var(--line);
-        border-radius: 3px;
-        background: var(--raised);
-        padding: 28px;
-        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
-      }
-      .mark {
         display: flex;
         align-items: center;
-        gap: 10px;
-        margin-bottom: 22px;
-        font-size: 13px;
-        letter-spacing: 0.34em;
-        text-transform: uppercase;
-        color: var(--muted);
+        justify-content: center;
+        min-height: 100vh;
+        min-height: 100dvh;
+        margin: 0;
+        padding:
+          max(2.5rem, env(safe-area-inset-top, 0px))
+          max(1.0667rem, env(safe-area-inset-right, 0px))
+          max(2.5rem, env(safe-area-inset-bottom, 0px))
+          max(1.0667rem, env(safe-area-inset-left, 0px));
+        background: var(--background);
+        color: var(--heading);
+        font-family: 'iA Writer Quattro S', 'Helvetica Neue', Arial, sans-serif;
+        font-size: 0.9333rem;
+        font-weight: 400;
+        line-height: 1.3333rem;
+        -webkit-font-smoothing: antialiased;
       }
-      .pane {
-        width: 10px;
-        height: 10px;
-        border: 1px solid var(--signal);
-        box-shadow: inset 0 0 0 2px var(--ground), inset 0 0 0 3px var(--signal);
+      main { width: 100%; max-width: 28rem; }
+      .mark {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.6667rem;
+        font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 1.2267rem;
+        letter-spacing: -0.02em;
+        line-height: 1.3333rem;
       }
+      .mark svg { width: 1.4667rem; height: 1.4667rem; }
       h1 {
-        margin: 0 0 10px;
-        font-size: 18px;
-        line-height: 1.35;
-        font-weight: 600;
+        margin: 1.8667rem 0 0;
+        font-family: 'IBM Plex Serif', Georgia, serif;
+        font-size: 1.7067rem;
+        font-weight: 400;
+        line-height: 2.1333rem;
       }
-      p {
-        margin: 0 0 22px;
-        font-size: 13px;
-        line-height: 1.6;
-        color: var(--muted);
-      }
+      p { margin: 0.2667rem 0 1.6rem; color: var(--muted-foreground); }
       a {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        min-height: 44px;
-        padding: 0 14px;
-        border: 1px solid var(--line);
-        border-radius: 3px;
-        color: var(--ink);
+        min-height: 36px;
+        padding: 0 0.6667rem;
+        border: 1px solid var(--primary);
+        border-radius: 0.2667rem;
+        background: var(--primary);
+        box-shadow: inset 0 -2px 0 0 var(--primary-edge);
+        color: var(--primary-foreground);
         text-decoration: none;
-        font-size: 13px;
-        transition: background 120ms ease, border-color 120ms ease;
       }
-      a:hover, a:focus-visible {
-        background: #222730;
-        border-color: #3a414d;
-        outline: none;
+      a:hover {
+        border-color: var(--primary-hover);
+        background: var(--primary-hover);
+        box-shadow: none;
+      }
+      a:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+      @media (pointer: coarse) {
+        a { min-height: 44px; }
       }
     </style>
   </head>
   <body>
     <main>
-      <div class="mark"><span class="pane" aria-hidden="true"></span> nerve</div>
-      <h1>Can’t reach Nerve.</h1>
+      <div class="mark">
+        <svg viewBox="8.5 8.5 47 47" fill="#FF8C32" stroke="#FF8C32" aria-hidden="true">
+          <path d="M32 32V14.5M32 32l15.16-8.75M32 32l15.16 8.75M32 32v17.5M32 32l-15.16 8.75M32 32l-15.16-8.75" stroke-width="3.6" stroke-linecap="round" />
+          <g stroke="none">
+            <circle cx="32" cy="14.5" r="5.8" />
+            <circle cx="47.16" cy="23.25" r="5.8" />
+            <circle cx="47.16" cy="40.75" r="5.8" />
+            <circle cx="32" cy="49.5" r="5.8" />
+            <circle cx="16.84" cy="40.75" r="5.8" />
+            <circle cx="16.84" cy="23.25" r="5.8" />
+            <circle cx="32" cy="32" r="8" />
+          </g>
+        </svg>
+        nerve
+      </div>
+      <h1>Can’t reach Nerve</h1>
       <p>Check your connection and try again.</p>
       <a id="retry" href="">Try again</a>
     </main>

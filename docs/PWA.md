@@ -144,6 +144,11 @@ precached `offline.html` (looked up with Workbox's revision-aware
 any conversation. Try again reloads the same address, preserving the path,
 query and fragment.
 
+The page loads neither the app nor its stylesheet, so it looks like the sign-in
+page in the stored theme on its own: `theme-boot.js` marks the theme, and the
+page repeats the few color values it needs from `src/lib/themes.ts`.
+`src/pwa/manifest.test.ts` fails when the two differ.
+
 `/api/*` requests are not answered from cache while offline; the app sees a
 network error and its existing disconnected state, rather than fabricated
 data.

@@ -4,41 +4,133 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.7.2] - 2026-12-23
+
+About 60 fixes for bugs in 1.7.0, several of which could lose work, and four new features. 1.7.1 was prepared but never released, so this version follows 1.7.0.
+
+### Highlights
+
+**Models on one page.** A fourth view lists every model and effort in the fleet: the defaults, each agent, its subagents and every cron. Change one or many and save them together (PR #681).
+
+**Find a file by name.** A search bar over the workspace tree finds files and folders anywhere in the workspace, or by their top-level names when the workspace is on another machine (PR #680).
+
+**A chat you can follow.** While an agent works, one line in plain words says what it is doing (PR #679). Messages between agents have their own look (PR #678). When a model provider is down the chat says so and counts down to the next attempt, and a failed message can be sent again (PR #696).
+
+**Your work stays yours.** Editing a cron job changes only what you changed (PR #687), the Config tab no longer saves over what an agent wrote (PR #685), and a dropped connection no longer takes the screen apart (PR #694).
+
+**A Desk that says what is true.** It waits for an agent that is busy, keeps failures until you have seen them, and shows what an agent reported when it asks for a review (PR #688 to PR #693).
+
+### Updating from 1.7.0
+
+Run `npm run update`. If your shell sets `NODE_ENV=production`, run `env -u NODE_ENV npm run update` this once: the 1.7.0 updater does the work, and with that setting it leaves out the build tools, so neither the update nor its rollback can finish. From 1.6.0, follow [Updating from 1.6.0](docs/UPDATING.md#updating-from-160) instead. If you run the Hermes sidecar, restart it afterwards: it now runs compiled code that the update builds. When the sidecar runs from its own checkout, for example on Hermes' machine, update that checkout too and run `npm ci --include=dev && npm run build` there before the restart. The fixes to calls in the Nerve Android app need a new build of the app (0.1.9), see [docs/ANDROID-APP.md](docs/ANDROID-APP.md).
 
 ### Added
 
-- Models: a fourth view, beside Tasks, with every model and effort in the fleet on one page. It lists everyone's defaults, each agent's default, main chat and subagents, and every cron that runs an agent, with what follows a default shown dim, and beside them which models are in use and by whom. Select one setting, a whole agent, a column or everything on a model, pick another model or effort, and save it all at once; nothing is written before Save, a default marks what it carries along, and a save can be undone. The Crons tab now shows each job's model and effort and opens them there, as do an agent's row and the command palette. Hide it with Show models in Settings, Appearance.
+- Models: a fourth view, beside Tasks, with every model and effort in the fleet on one page. It lists everyone's defaults, each agent's default, main chat and subagents, and every cron that runs an agent, with what follows a default shown dim, and beside them which models are in use and by whom. Select one setting, a whole agent, a column or everything on a model, pick another model or effort, and save it all at once; nothing is written before Save, a default marks what it carries along, and a save can be undone. The Crons tab now shows each job's model and effort and opens them there, as do an agent's row and the command palette. Hide it with Show models in Settings, Appearance
 - Find files in the workspace panel. A search icon in its header opens a search bar above the tree, and typing part of a name lists every file and folder in the workspace that matches, best match first, each with the folder it is in. Enter or a click opens a file and shows where it is in the tree, and a folder opens in the tree. More words narrow the list down, and a path copied from a chat works too. It searches names, not what is inside the files, and includes hidden files only while the tree shows them
 - Messages between agents have their own look in chat. A message another agent sent sits on a neutral plate headed with both names in their colours, such as Linus → Kim, instead of appearing under the chat's own agent, and a message this chat's agent sent looks the same instead of hiding among the tool calls. A long one starts folded to the sender's summary, Open Linus's chat takes you to the other side while that chat exists, and a sent message says when it was not delivered, when that is unknown, or when no answer came back. Subagent reports and automation results look as before
-- Try again under a message whose turn failed, in the tab you sent it from. It sends the message once more with its files, as a new turn. If a file can no longer be had, Nerve names it before anything is sent
+- Try again under a message whose turn failed, in the tab you sent it from, until you reload the page or the chat goes on. It sends the message once more with its files, as a new turn. If a file can no longer be had, Nerve names it before anything is sent
+- API: `GET` and `POST /api/model-settings`, `GET /api/files/search`, `expectedConfigRevision` on `PATCH /api/crons/:id` (409 when the job changed since), `mtime` in `GET /api/workspace/:key`, and `reviewAt` on tasks. `PUT /api/files/write` with `expectedMtime: null` answers 409 when the file exists; it used to ignore the null. See [docs/API.md](docs/API.md)
 
 ### Changed
 
-- Crons go by the name OpenClaw keeps for people (`displayName`) wherever Nerve shows them, when they have one: the Crons tab, the Desk and Models. A cron that runs a command or a script says so instead of Private session.
-- While an agent works, the chat shows one line that changes with what it is doing, in plain words with a light moving across them, instead of a stack of tool calls. It uses the label the agent wrote for a command when there is one, and otherwise says what the call is for ("Reading ChatPanel.tsx", "Running the tests"). Calls that run at the same time are counted ("+3 more"), and the call itself is in the tooltip. The chat header uses the same words.
+- While an agent works, the chat shows one line that changes with what it is doing, in plain words with a light moving across them, instead of a stack of tool calls. It uses the label the agent wrote for a command when there is one, and otherwise says what the call is for ("Reading ChatPanel.tsx", "Running the tests"). Calls that run at the same time are counted ("+3 more"), and the call itself is in the tooltip. The chat header uses the same words
+- Crons go by the name OpenClaw keeps for people (`displayName`) wherever Nerve shows them, when they have one: the Crons tab, the Desk and Models. A cron that runs a command or a script says so instead of Private session
+- OpenClaw delivers the results of new cron jobs. Nerve used to ask the agent to send them, with a line at the end of its prompt, which failed for jobs that may not use the message tool. Jobs that have that line keep it until you change where their result goes
+- Nerve reads usage only while the usage panel is open. Every open page used to ask for a 30-day report every minute, up to 15 seconds of work for the gateway each time. It now asks for OpenClaw's short report, which is ready in a few seconds, no longer says "Totals may be short" because time ran out, and includes what deleted sessions spent. Until a new report is in, the panel shows the last one and how old it is
+- `POST /api/crons/:id/toggle` answers 400 when the body is missing or `enabled` is not a boolean, and leaves the job as it was. It used to enable the job
+- The installer goes on without the `openclaw` CLI when `--gateway-url` is given, so a Nerve host for a remote gateway or the Hermes sidecar no longer needs OpenClaw installed
+- `bin/nerve-hermes-sidecar` runs the compiled sidecar in a built checkout. After updating a checkout by hand, run `npm run build` before you restart it
 
 ### Fixed
 
-- Editing a cron job changes only what you changed. Saving used to rebuild the whole job from the form, so even a new name could take a job out of the conversation it runs in, turn off its delivery, resume it after somebody had paused it, or drop its webhook. Jobs that run a command or a script can be edited too, and what Nerve has no field for is shown in words and left alone. If a job was changed somewhere else while it was open, your changes go on top, and Nerve asks when both changed the same part. Picking "Default model" for a job that had its own model now works, and the dialog says why OpenClaw refused a change
-- OpenClaw delivers the results of new cron jobs. Nerve used to ask the agent to send them, with a line at the end of its prompt, which failed for jobs that may not use the message tool. Jobs that have that line keep it until you change where their result goes
-- Opening a link to a file that sits several folders down shows it in the workspace tree. Only the first folder on the way was read, so the next one looked open and empty
-- Tool calls show live in the open chat when Nerve did not start the run itself: after a background task finishes, when another agent sends a message, or in a second tab. OpenClaw sends those as `session.tool`, which Nerve ignored, so they appeared late and only as "running command". A call that is still running also stays on the live line, however many calls start and end after it.
-- The task progress card above the chat goes away once every step is complete and the run has ended, and a finished card no longer comes back when the page loads. Closing a card with X now lasts for that task: this browser remembers it across reloads and later runs, for as long as the agent keeps working through the same plan. When the card's run has ended and you have write access, X also clears the card from OpenClaw, so your other devices stop showing it. Unfinished, paused and note-only cards stay until you close them. A card with a new plan shows again, and so does a note without steps that a later run saves
-- Escape closes the cron job form. It stopped the reply running in the chat behind it and left the form open, and on a small screen it closed the whole workspace panel. The shortcuts for the command palette, the file panel and chat search wait while the form is open too, and a picture pasted over any dialog no longer lands in the message behind it
-- The "Back to Desk" bar no longer sits above a chat opened from the Desk in Workbench Night. The Desk chip in the top bar and the phone's back button lead there
-- The agents list and the Desk say what an agent is doing in the same words as the chat: the label it gave its command, or what the command is for. They said "restarting server" for any command that changed folder and ran a Node script
-- Nerve reads usage only while the usage panel is open. Every open page used to ask for a 30-day report every minute, up to 15 seconds of work for the gateway each time. It now asks for OpenClaw's short report, which is ready in a few seconds, no longer says "Totals may be short" because time ran out, and includes what deleted sessions spent. Until a new report is in, the panel shows the last one and how old it is
+**Files, memory and notes**
+
 - The Config tab does not save over what the agent wrote. It saved your copy of SOUL.md, AGENTS.md and the others whole, so anything the agent added while you were editing was gone, and a draft from days ago could undo all of it. It now says when a file changed since you began your edit, saves nothing until you pick Keep mine or Reload, and asks before Cancel drops an edit
+- Opening a link to a file that sits several folders down shows it in the workspace tree. Only the first folder on the way was read, so the next one looked open and empty
+- Deleting through the file browser can no longer delete the workspace root itself when the root is a symbolic link
+- Files saved from the file browser, the configuration files, voice phrases and `.env` are written in one step, so a crash or a full disk no longer leaves half a file
+- Deleting a memory removes the copy you picked, not every identical line in `MEMORY.md`, and a file with Windows line endings keeps them
+- Memory for a remote workspace no longer lists or changes this machine's own daily files
+- Renaming a file so that only its upper and lower case changes works on macOS
+- A note or an edit that meets a newer version can be kept, restored or deleted again without getting stuck, also after a reload, and text typed into a reopened capture box is not cleared by the save before it
+- Notes can be saved again after a restart that left a lock file behind
+
+**Chat and sessions**
+
+- A dropped connection no longer takes the screen apart. When the line went for a moment, the agents list said "No active sessions", the workspace and the open file closed, the Desk lost its counts, and a chat with any agent but the main one carried the main agent's name. Everything now stays as it was until the new list is in, and a message goes out as soon as the line is back. Renaming, resetting and deleting wait for that list and say so
+- A half-written answer to an agent's question survives a dropped connection. What you typed or picked, and the step you had reached, came back empty after every drop, in the chat and on the Desk. It now returns with the question, unless the question ended or changed meanwhile. The answer to a private question is still not kept
+- While a model provider is overloaded or down, Nerve says so. The chat said "Thinking" for a minute or more and flickered to "Writing" without a word; it now shows what OpenClaw reports, such as "Provider temporarily unavailable. Retrying in 12s (5/8)", counting down in the chat, the agents list and on the Desk. A model that hangs without an error is named too: "Still working, last update 35s ago" never appeared before
+- Tool calls show live in the open chat when Nerve did not start the run itself: after a background task finishes, when another agent sends a message, or in a second tab. OpenClaw sends those as `session.tool`, which Nerve ignored, so they appeared late and only as "running command". A call that is still running also stays on the live line, however many calls start and end after it
+- The task progress card above the chat goes away once every step is complete and the run has ended, and a finished card no longer comes back when the page loads. Closing a card with X now lasts for that task: this browser remembers it across reloads and later runs, for as long as the agent keeps working through the same plan. When the card's run has ended and you have write access, X also clears the card from OpenClaw, so your other devices stop showing it. Unfinished, paused and note-only cards stay until you close them. A card with a new plan shows again, and so does a note without steps that a later run saves
+- The agents list and the Desk say what an agent is doing in the same words as the chat: the label it gave its command, or what the command is for. They said "restarting server" for any command that changed folder and ran a Node script
+- A reply no longer stays on "Thinking" when it ends before Nerve hears that the message was accepted, and a late signal from an earlier run no longer ends the current one
+- The model and effort pickers follow a change that arrives while you are picking, and unlock when a change fails
+- One reply plays one completion sound, and none right before it is read aloud
+- Ctrl+C no longer stops a reply while its chat is hidden or a dialog is open, and a pasted file goes to the chat only when the chat is what you see
+- Group sessions sit under their agent in the list, and cron runs are sorted newest first
+- Connecting works in a browser that blocks its storage or has filled it, and Nerve starts on Safari older than 16.4
+
+**Desk**
+
 - The Desk keeps waiting for an agent that is busy with a long command, and shows its answer when it comes. After 90 seconds without a word it said the agent could not reply, although the agent was still at work, and the answer never showed. A question answered under Needs you disappeared the same way
 - Working on the Desk says how long each run has been going. It counted from the current step, so a run of an hour read "just now" after every tool call
 - A review dismissed on the Desk stays dismissed when someone adds a note or a label to its card or moves it within the column. It comes back with a new result, or when the card returns to review. "Ready" now counts from when the card came to review, not from its last edit. A card that is in review during this update can come back once more, on its next edit
 - A chat whose last run failed is on the Desk after a reload, on your phone and the next morning. Before, only the tab that saw it fail listed it, and every failed chat or subagent left at 04:00. Now a failure stays for seven days, or until you mark it seen or the chat's next run ends well. A run that timed out also shows red in the agents list at once, not only after a reload
 - The Desk no longer calls a job failing when its checks have gone well since: a job that looks every few minutes and seldom runs stayed red for days after one check timed out. A one-time job that failed is listed under Failing, for seven days or until you mark it seen. It counted as done, because the gateway switches such a job off after its run
 - A review on the Desk shows what the agent reported when it wrote a note on the card instead of a result: the first sentence on the closed row, and the note with its author and time when you open it. The pull request it names shows too. Before, there was only the title and Approve. On a phone the first card now shows that sentence without opening Details
-- A dropped connection no longer takes the screen apart. When the line went for a moment, the agents list said "No active sessions", the workspace and the open file closed, the Desk lost its counts, and a chat with any agent but the main one carried the main agent's name. Everything now stays as it was until the new list is in, and a message goes out as soon as the line is back. Renaming, resetting and deleting wait for that list and say so
-- A half-written answer to an agent's question survives a dropped connection. What you typed or picked, and the step you had reached, came back empty after every drop, in the chat and on the Desk. It now returns with the question, unless the question ended or changed meanwhile. The answer to a private question is still not kept
-- While a model provider is overloaded or down, Nerve says so. The chat said "Thinking" for a minute or more and flickered to "Writing" without a word; it now shows what OpenClaw reports, such as "Provider temporarily unavailable. Retrying in 12s (5/8)", counting down in the chat, the agents list and on the Desk. A model that hangs without an error is named too: "Still working, last update 35s ago" never appeared before
+- The "Back to Desk" bar no longer sits above a chat opened from the Desk in Workbench Night. The Desk chip in the top bar and the phone's back button lead there
+- A dismissed item stays dismissed after 7 days, and items marked as seen offline are kept when the list is full
+- Approvals that use `sudo`, run through `sh`, `bash` or `zsh`, join commands with `&&`, `||`, `;` or `|`, or carry a gateway warning are never folded together. Other approvals from one agent fold by program name, not by full command, so one fold can hold `git push origin main` and `git reset --hard`, or several runs of a script such as `./deploy.sh`. Read each command before you allow them all
+- An agent whose main chat runs a task is shown and counted once, and finished or cancelled tasks no longer show as running
+- The top bar keeps counting in Chat and Tasks when one source cannot be read, instead of standing still
+- The hidden Desk no longer does work while a reply streams in Chat, and a busy chat is no longer summarized over and over
+
+**Tasks and crons**
+
+- Editing a cron job changes only what you changed. Saving used to rebuild the whole job from the form, so even a new name could take a job out of the conversation it runs in, turn off its delivery, resume it after somebody had paused it, or drop its webhook. Jobs that run a command or a script can be edited too, and what Nerve has no field for is shown in words and left alone. If a job was changed somewhere else while it was open, your changes go on top, and Nerve asks when both changed the same part. Picking "Default model" for a job that had its own model now works, and the dialog says why OpenClaw refused a change
+- Escape closes the cron job form. It stopped the reply running in the chat behind it and left the form open, and on a small screen it closed the whole workspace panel. The shortcuts for the command palette, the file panel and chat search wait while the form is open too, and a picture pasted over any dialog no longer lands in the message behind it
+- A cron job pinned to a model without a provider can be saved
+- A task whose agent has only just started is no longer marked done before it ran, and the result keeps every part of the final reply
+- A run finished through `/complete` is reported to the chat that asked for it, and its follow-up proposals name the right agent
+- On Hermes, when a task fails to start, Nerve now tries to stop its agent before it deletes the agent's session. This is best effort: after a timeout the agent can still be working on the task, so check the agent before you run the task again
+- Rejecting a task that changed since you opened it no longer throws away a result you have not seen
+- A cron list that cannot be read keeps the last jobs on screen and says so, instead of showing an empty list
+
+**Voice, sound and calls**
+
+- Local Whisper no longer holds up the whole server while it converts audio or downloads a model, and switching the model waits for a transcription in progress
+- The ringtone and the interface sounds play in Safari
+- Speech stops when you turn it off or a voice call starts
+- Wake word listening recovers after the microphone was refused or unplugged, and stops retrying after repeated errors
+- A call that ends while Nerve looks up the agent's name no longer rings your devices, and a call whose connection is lost for good ends instead of hanging
+- Push notifications recover when the server's keys changed
+- Android app: signing out removes the phone from call notifications, Decline and the missed-call notice work when the phone shows the ring as a plain notification, and the microphone check no longer ends a call that the page still has open
+
+**Server, usage and host**
+
+- A gateway connection that died silently is noticed and opened again within a minute
+- A malformed cookie no longer takes the server down, and shutting down closes open streams and connections
+- Restarting the gateway from Nerve works with HTTPS, IPv6 and default ports
+- Claude's weekly limit is no longer missed or mixed up with a per-model limit, and OpenAI windows that were not reported are no longer shown as 0%
+- The Host tab and server details work on a Mac set to a language other than English
+- With a remote gateway, Skills shows that gateway's skills, not this machine's
+
+**Hermes (preview)**
+
+- Chat history opens after the sidecar restarts in the middle of a reply, and stopping a reply right after sending works
+- A question that was already answered no longer stays open, and pinned sessions no longer look deleted or appear twice
+- Saving a large memory file no longer freezes the sidecar
+
+**Installer, setup and updater**
+
+- Tokens and values with spaces, quotes or `#` survive in `.env`
+- Installing and updating work with `NODE_ENV=production` set, a relative `--dir` works with systemd, and the macOS service is replaced cleanly on a reinstall
+- The updater takes the port and host from `.env` only, no longer from `PORT` and `HOST` in its environment, waits for Nerve itself to answer, and no longer removes another update's lock. If only your service sets them, add them to `.env`
+
+### Removed
+
+- 184 packages from the lockfile that nothing used
 
 ## [1.7.0] - 2026-12-19
 

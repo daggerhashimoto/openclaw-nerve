@@ -262,7 +262,7 @@ Returns the application name and version from `package.json`. Public: it needs n
 
 ```json
 {
-  "version": "1.7.0",
+  "version": "1.7.2",
   "name": "openclaw-nerve"
 }
 ```
@@ -277,8 +277,8 @@ Compares the running version with the newest published one. The newest version c
 
 ```json
 {
-  "current": "1.6.0",
-  "latest": "1.7.0",
+  "current": "1.7.0",
+  "latest": "1.7.2",
   "source": "release",
   "updateAvailable": true,
   "projectDir": "/path/to/nerve",

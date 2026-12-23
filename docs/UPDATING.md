@@ -125,7 +125,7 @@ After the restart, the updater polls for up to 60 seconds:
 
 Each request times out after 5 seconds. Between attempts it waits 2, 4, then 8 seconds (8 seconds from then on). A version mismatch keeps retrying, because an old process may still be serving. If the deadline passes with the wrong version, the check fails and triggers a rollback.
 
-The updater takes the host and port from its own environment first, then from `.env`, then the defaults (`127.0.0.1`, `3080`). A wildcard host (`0.0.0.0`, `::`) is probed on loopback.
+The updater takes the host and port from `.env`, then the defaults (`127.0.0.1`, `3080`). It does not read `PORT` or `HOST` from its environment. A wildcard host (`0.0.0.0`, `::`) is probed on loopback.
 
 ### Locking
 
@@ -185,7 +185,7 @@ From 1.5.4, Nerve connects to the OpenClaw gateway with connect protocol v4 only
 
 ### Updating from 1.6.0
 
-The updater that runs is the one you already have, so the update from 1.6.0 runs the 1.6.0 updater. It lacks two changes this release makes to the updater, so do this for that one update:
+The updater that runs is the one you already have, so the update from 1.6.0 runs the 1.6.0 updater. It lacks two changes that 1.7.0 made to the updater, so do this for that one update:
 
 - **Linux, system service, not root.** The 1.6.0 updater restarts `nerve.service` without `sudo`, which fails, and then fails the rollback's restart too, ending in "Rollback failed" (exit 70). The command the 1.6.0 Update dialog shows runs into this. Update without the restart and restart the service yourself:
 
@@ -244,7 +244,7 @@ The service restarted, but `/api/version` kept reporting the old version until t
 
 **Causes:**
 - The old process kept serving, so the new one never took the port.
-- The shell running the updater sets `PORT` or `HOST` to something other than what the service uses, so the updater is checking a different instance.
+- The service sets `PORT` or `HOST` itself and `.env` does not have the same values, so the updater is checking a different instance.
 
 The updater then rolls back. If the rollback succeeds, the previous version is back on disk and the service has been restarted on it, so restarting again serves the previous version, not the update.
 

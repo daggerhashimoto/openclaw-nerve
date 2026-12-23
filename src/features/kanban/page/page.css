@@ -9,6 +9,16 @@
     min-height: calc(100% + var(--room-below, 0px));
     padding-block: var(--room-above, 0px) var(--room-below, 0px);
   }
+  /* With large text on a phone the tools take a line of their own */
+  @container panel (width < 20rem) {
+    .panel-bar.task-bar {
+      flex-wrap: wrap;
+      row-gap: calc(4 * var(--u));
+      height: auto;
+      min-height: calc(55 * var(--u) + 1px);
+      padding-block: calc(8 * var(--u));
+    }
+  }
   /* The button stands below the title where there is no room beside it */
   @container panel (width < 22.667rem) {
     .steady > .panel-title {

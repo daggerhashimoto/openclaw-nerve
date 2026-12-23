@@ -334,6 +334,7 @@ function TaskBar({ task, onClose, onDelete, onOpenChat }: {
   if (asking) {
     return (
       <PanelBar
+        className="task-bar"
         role="group"
         aria-label={`Delete ${task?.title}`}
         data-owns-escape=""
@@ -351,7 +352,7 @@ function TaskBar({ task, onClose, onDelete, onOpenChat }: {
     );
   }
   return (
-    <PanelBar>
+    <PanelBar className="task-bar">
       <PanelBack onClick={onClose}>All tasks</PanelBack>
       <PanelBarEnd>
         {canDelete && <ToolButton {...changes} ref={trash} icon={Trash2} label="Delete this task" onClick={() => setAsking(true)} />}

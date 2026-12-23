@@ -91,6 +91,7 @@ export function AskedPart({ task, open, draft, onDraft, onSave }: AskedPartProps
             aria-describedby={said ? 'asked-said' : undefined}
             placeholder="What should come out of it?"
             maxLength={LONGEST_TEXT}
+            readOnly={saving}
             value={draft.text}
             onChange={(event) => onDraft({ text: event.target.value, base: draft.base })}
             onKeyDown={(event) => {

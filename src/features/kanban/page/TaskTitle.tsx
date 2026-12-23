@@ -29,7 +29,8 @@ export function TaskTitle({ task, onSave }: { task: KanbanTask; onSave: (title: 
     const saved = await onSave(text, typed.base);
     if (!alive.current) return;
     if (saved.result === 'saved') {
-      setTyped(null);
+      // What was typed on while it was saved is a change of its own
+      setTyped((now) => (now && now.text !== typed.text ? { text: now.text, base: text } : null));
       setSaid('');
     } else if (saved.result === 'clash') {
       setTyped({ text, base: saved.latest.title });

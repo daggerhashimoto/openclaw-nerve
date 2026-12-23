@@ -12,6 +12,8 @@ export interface AssigneeComboboxProps {
   disabled?: boolean;
   className?: string;
   inline?: boolean;
+  /** The list opens: what stood there then is what the choice is made against. */
+  onOpen?: () => void;
 }
 
 const PLACEHOLDER = 'Select assignee';
@@ -51,6 +53,7 @@ export function AssigneeCombobox({
   disabled = false,
   className,
   inline = false,
+  onOpen,
 }: AssigneeComboboxProps) {
   const reactId = useId();
   const inputId = `assignee-combobox-${reactId}`;
@@ -96,8 +99,9 @@ export function AssigneeCombobox({
     if (!inline) {
       setMenuStyle(getInitialMenuStyle());
     }
+    if (!open) onOpen?.();
     setOpen(true);
-  }, [disabled, getInitialMenuStyle, inline, options, value]);
+  }, [disabled, getInitialMenuStyle, inline, onOpen, open, options, value]);
 
   const closePopup = useCallback(() => {
     setOpen(false);

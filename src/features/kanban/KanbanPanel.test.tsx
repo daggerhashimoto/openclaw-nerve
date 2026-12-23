@@ -348,6 +348,73 @@ describe('changing a task on its page', () => {
     await waitFor(() => expect(server.tasks[0].title).toBe('Mine'));
   });
 
+  describe('when the page has read somebody else’s change before one’s own is saved', () => {
+    const theirs = async (change: Partial<KanbanTask>) => {
+      server.tasks = [task('a', { description: 'Old text.', labels: ['old'], version: 4, ...change })];
+      const reads = vi.mocked(fetch).mock.calls.length;
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(reads + 1));
+      await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 20); }); });
+    };
+
+    it('does not save over the text, and does when it is asked again', async () => {
+      const { user } = await open([task('a', { description: 'Old text.' })]);
+      await openTask(user, 'Task a');
+      await user.click(await within(page()).findByRole('button', { name: 'Change what is asked' }));
+      const box = within(page()).getByRole('textbox', { name: 'What is asked' });
+      await user.type(box, ' And mine.');
+      await theirs({ description: 'Their text.' });
+      await user.keyboard('{Enter}');
+      expect(await within(page()).findByText(/Somebody changed this meanwhile/)).toBeInTheDocument();
+      expect(within(page()).getByText('Their text.')).toBeInTheDocument();
+      expect(server.tasks[0].description).toBe('Their text.');
+      expect(server.sent).toEqual([]);
+      await user.click(box);
+      await user.keyboard('{Enter}');
+      await waitFor(() => expect(server.tasks[0].description).toBe('Old text. And mine.'));
+    });
+
+    it('does not save over the title', async () => {
+      const { user } = await open([task('a')]);
+      await openTask(user, 'Task a');
+      const title = within(page()).getByRole('textbox', { name: 'Title' });
+      await user.clear(title);
+      await user.type(title, 'Mine');
+      await theirs({ title: 'Theirs' });
+      await user.keyboard('{Enter}');
+      expect(await within(page()).findByText(/Somebody named it “Theirs” meanwhile/)).toBeInTheDocument();
+      expect(server.tasks[0].title).toBe('Theirs');
+    });
+
+    it('does not save over the labels, and shows theirs', async () => {
+      const { user } = await open([task('a', { labels: ['old'] })]);
+      await openTask(user, 'Task a');
+      const labels = await within(page()).findByRole('textbox', { name: 'Labels, separated by commas' });
+      await user.click(labels);
+      await user.clear(labels);
+      await user.type(labels, 'mine');
+      await theirs({ labels: ['theirs'] });
+      await user.keyboard('{Enter}');
+      expect(await within(page()).findByText(/Somebody set the labels to “theirs” meanwhile/)).toBeInTheDocument();
+      expect(labels).toHaveValue('mine');
+      expect(server.tasks[0].labels).toEqual(['theirs']);
+      await user.click(labels);
+      await user.keyboard('{Enter}');
+      await waitFor(() => expect(server.tasks[0].labels).toEqual(['mine']));
+    });
+
+    it('does not set a priority that was chosen beside another one', async () => {
+      const { user } = await open([task('a')]);
+      await openTask(user, 'Task a');
+      await user.click(await within(page()).findByRole('button', { name: /^Priority/ }));
+      const high = screen.getByRole('menuitemradio', { name: 'High' });
+      await theirs({ priority: 'critical' });
+      await user.click(high);
+      expect(await within(page()).findByText(/Somebody changed the priority meanwhile/)).toBeInTheDocument();
+      expect(server.tasks[0].priority).toBe('critical');
+    });
+  });
+
   it('changes what is asked in place, and keeps a draft for the next look', async () => {
     const { user } = await open([task('a', { description: 'Old text.' }), task('b', { columnOrder: 1 })]);
     await openTask(user, 'Task a');

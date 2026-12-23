@@ -23,6 +23,8 @@ interface SentenceSettingProps {
   onStep?: (direction: 1 | -1) => void;
   /** What stands there while nothing is typed. */
   placeholder?: string;
+  /** The menu opens: what stood there then is what the choice is made against. */
+  onOpen?: () => void;
   /** Typing is over: Enter, or the focus went elsewhere. For a word that is saved when it is done. */
   onDone?: () => void;
   /** Escape while typing. The key is used up, so nothing around the word closes. */
@@ -47,6 +49,7 @@ export function SentenceSetting({
   onChange,
   typed = false,
   onStep,
+  onOpen,
   placeholder,
   onDone,
   onCancel,
@@ -70,7 +73,7 @@ export function SentenceSetting({
 
   if (!typed) {
     return (
-      <Menu open={open} onOpenChange={setOpen}>
+      <Menu open={open} onOpenChange={(next) => { if (next) onOpen?.(); setOpen(next); }}>
         <MenuTrigger disabled={disabled}>
           <button
             type="button"

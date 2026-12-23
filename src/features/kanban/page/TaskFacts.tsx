@@ -49,8 +49,12 @@ export function TaskFacts({ task, agents, columns, laneTitle, moveNote, onMove, 
   const cut = Boolean(changes['aria-disabled']);
   const now = useMinute();
   const [said, setSaid] = useState('');
-  const [labels, setLabels] = useState<string | null>(null);
+  // Null while nobody types. `base` is what the labels were when the typing began, or what somebody was shown since
+  const [labels, setLabels] = useState<{ text: string; base: string[] } | null>(null);
   const givenUp = useRef(false);
+  /** The task as it was when a menu opened: a choice is made against what stood there then. */
+  const seen = useRef(task);
+  const look = () => { seen.current = task; };
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -79,12 +83,19 @@ export function TaskFacts({ task, agents, columns, laneTitle, moveNote, onMove, 
       givenUp.current = false;
       return;
     }
-    const next = labelsIn(typed);
-    if (same(next, task.labels)) return setLabels(null);
-    const base = task.labels;
-    const saved = await save('labels', { labels: next }, (latest) => !same(latest.labels, base));
+    const next = labelsIn(typed.text);
+    if (same(next, typed.base) || same(next, task.labels)) {
+      setSaid('');
+      return setLabels(null);
+    }
+    const saved = await save('labels', { labels: next }, (latest) => !same(latest.labels, typed.base));
+    if (!alive.current) return;
     // What was typed stays in the field until it is saved
-    if (alive.current && saved.result === 'saved') setLabels(null);
+    if (saved.result === 'saved') setLabels((now) => (now && now.text !== typed.text ? { text: now.text, base: next } : null));
+    if (saved.result !== 'clash') return;
+    const theirs = saved.latest.labels;
+    setLabels({ text: typed.text, base: theirs });
+    setSaid(`Somebody ${theirs.length > 0 ? `set the labels to “${theirs.join(', ')}”` : 'took the labels away'} meanwhile. Press Enter in the field to keep yours, or Escape for theirs.`);
   };
 
   const priority = getTaskPriority(task.priority);
@@ -93,7 +104,12 @@ export function TaskFacts({ task, agents, columns, laneTitle, moveNote, onMove, 
     <PanelPart name="Details">
       <dl className="task-facts">
         <Fact name="Column">
-          <SentenceSetting label="Column" value={task.status} options={lanes} onChange={(status) => { if (status !== task.status) onMove(status); }} disabled={cut} />
+          <SentenceSetting label="Column" value={task.status} options={lanes} onOpen={look} disabled={cut} onChange={(status) => {
+            if (status === task.status) return;
+            // Somebody was faster: what the choice was made from is gone, as with a card that is moved on the board
+            if (seen.current.status !== task.status) setSaid(`Somebody moved the task to ${laneTitle(task.status)} meanwhile, so it stays there. Pick again to move it.`);
+            else onMove(status);
+          }} />
           {moveNote && <span className="type-small min-w-0">{moveNote}</span>}
         </Fact>
         <Fact name="Assigned to">
@@ -104,9 +120,11 @@ export function TaskFacts({ task, agents, columns, laneTitle, moveNote, onMove, 
               value={task.assignee ?? ''}
               options={people}
               disabled={cut}
+              onOpen={look}
               onChange={(next) => {
                 if (next === (task.assignee ?? '')) return;
-                void save('assignee', { assignee: next || null }, (latest) => latest.assignee !== task.assignee);
+                const { assignee } = seen.current;
+                void save('assignee', { assignee: next || null }, (latest) => latest.assignee !== assignee);
               }}
             />
           ) : personName}
@@ -117,9 +135,11 @@ export function TaskFacts({ task, agents, columns, laneTitle, moveNote, onMove, 
             value={priority}
             options={PRIORITIES}
             disabled={cut}
+            onOpen={look}
             onChange={(next) => {
               if (next === priority) return;
-              void save('priority', { priority: getTaskPriority(next) }, (latest) => latest.priority !== task.priority);
+              const { priority: before } = seen.current;
+              void save('priority', { priority: getTaskPriority(next) }, (latest) => latest.priority !== before);
             }}
           />
         </Fact>
@@ -128,13 +148,14 @@ export function TaskFacts({ task, agents, columns, laneTitle, moveNote, onMove, 
             typed
             label="Labels, separated by commas"
             placeholder="none yet"
-            value={labels ?? task.labels.join(', ')}
+            value={labels?.text ?? task.labels.join(', ')}
             disabled={cut}
-            onChange={setLabels}
+            onChange={(text) => setLabels((now) => ({ text, base: now?.base ?? task.labels }))}
             onDone={() => void saveLabels()}
             onCancel={() => {
               givenUp.current = labels !== null;
               setLabels(null);
+              setSaid('');
               if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
             }}
           />

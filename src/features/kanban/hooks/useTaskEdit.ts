@@ -14,9 +14,10 @@ export type EditResult =
 const MOST_TRIES = 4;
 
 /**
- * Saves one thing about a task. When somebody changed something else meanwhile, it is saved again on
- * top of that; when they changed the same thing, nothing is written and the caller keeps what was
- * typed beside what stands there now.
+ * Saves one thing about a task. When somebody changed something else meanwhile, it is saved on top of that;
+ * when they changed the same thing, nothing is written and the caller keeps what was typed beside what
+ * stands there now. `clashes` compares with what the change was made from. It is asked before the first try
+ * too: the page may have read the other change while one was typing, and then the server sees no conflict.
  */
 export function useTaskEdit(update: (id: string, payload: UpdateTaskPayload) => Promise<KanbanTask>, keep: (task: KanbanTask) => void) {
   // One after the other: the second save needs the version the first one returned
@@ -27,6 +28,7 @@ export function useTaskEdit(update: (id: string, payload: UpdateTaskPayload) => 
     const run = queue.current.then(async (): Promise<EditResult> => {
       const last = newest.current;
       let base = last && last.id === task.id && last.creationId === task.creationId && last.version > task.version ? last : task;
+      if (clashes(base)) return { result: 'clash', latest: base };
       for (let tries = 1; ; tries += 1) {
         try {
           const saved = await update(task.id, { ...changeOf(base), version: base.version, creationId: task.creationId ?? null });

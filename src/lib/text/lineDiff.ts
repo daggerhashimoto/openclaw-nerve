@@ -5,7 +5,7 @@
  * ends is not a file in which every line changed. Lines are counted as an editor counts them: a text
  * that ends with a line break has an empty last line.
  *
- * It finds the differences and does not draw them; `DiffView` and `NightChanges` do that.
+ * It finds the differences and does not draw them; `DiffView` and `FileChanges` do that.
  */
 
 import diff from 'diff-sequences';

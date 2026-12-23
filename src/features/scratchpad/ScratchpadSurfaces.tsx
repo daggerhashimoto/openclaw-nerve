@@ -3,6 +3,7 @@ import { NotebookPen } from 'lucide-react';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
 import { CaptureDialog } from './CaptureDialog';
 import { saveNotice, useNotes } from './notesStore';
+import { ToolButton } from '@/components/ui/ToolButton';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import type { Scratchpad } from './useScratchpad';
 import './scratchpad.css';
@@ -19,29 +20,27 @@ export function ScratchpadButton({ scratchpad }: { scratchpad: Scratchpad }) {
   const { phone, padOpen, openCapture, togglePad } = scratchpad;
   const label = phone ? 'New note' : 'Notes';
   return (
-    <button
-      type="button"
-      onClick={phone ? openCapture : togglePad}
+    <ToolButton
+      icon={NotebookPen}
+      label={label}
       title={phone ? label : 'Notes (⌘J writes a new one)'}
-      aria-label={label}
+      word={phone ? undefined : <span className="top-bar-word">Notes</span>}
+      className={phone ? undefined : 'top-bar-worded'}
+      onClick={phone ? openCapture : togglePad}
       aria-expanded={phone ? undefined : padOpen}
-      data-active={!phone && padOpen}
-      className="shell-icon-button shrink-0 px-0 lg:px-2.5"
-    >
-      <NotebookPen size={phone ? 16 : 14} aria-hidden="true" className="lg:hidden" />
-      <span className="hidden text-[0.867rem] font-normal text-muted-foreground lg:inline">Notes</span>
-    </button>
+    />
   );
 }
 
 /**
  * The open pad. Place it last in the main row, outside every view, so it stays open across them.
  * It stands beside the room where there is width for both and floats over its right end where
- * there is not. Chat already shares its width with two columns, so it needs a wider window.
+ * there is not. `columns` is what stands beside the chat already, in design pixels, and 0 in a view
+ * without columns: the chat keeps its least width.
  */
-export function ScratchpadPad({ scratchpad, inChat }: { scratchpad: Scratchpad; inChat: boolean }) {
+export function ScratchpadPad({ scratchpad, columns }: { scratchpad: Scratchpad; columns: number }) {
   const { phone, padOpen, closePad, openCapture, returnFocusRef } = scratchpad;
-  const beside = useMediaQuery(inChat ? '(min-width: 1600px)' : '(min-width: 1200px)');
+  const beside = useMediaQuery(`(min-width: ${columns > 0 ? Math.max(1600, columns + 480 + 384) : 1200}px)`);
   if (!padOpen) return null;
   return (
     <PanelErrorBoundary name="Notes">

@@ -327,7 +327,7 @@ describe('TabbedContentArea', () => {
     it('gives way to the conflict notice when the file also changed on disk', () => {
       render(renderArea('docs/guide.md', [{ ...failed, changedOnDisk: true }]));
 
-      expect(screen.getByRole('status')).toHaveTextContent('guide.md changed on disk.');
+      expect(screen.getByText(/^changed on disk\.$/).closest('[role="status"]')).toHaveTextContent('guide.md changed on disk.');
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
   });
@@ -397,7 +397,7 @@ describe('TabbedContentArea', () => {
       const handlers = { onOverwriteFile };
 
       const { rerender } = render(renderArea('docs/guide.md', [conflicted, clean], handlers));
-      expect(screen.getByRole('status')).toHaveTextContent('guide.md changed on disk.');
+      expect(screen.getByText(/^changed on disk\.$/).closest('[role="status"]')).toHaveTextContent('guide.md changed on disk.');
 
       rerender(renderArea('docs/clean.md', [conflicted, clean], handlers));
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
@@ -417,7 +417,7 @@ describe('TabbedContentArea', () => {
       const handlers = { onOverwriteFile, onReloadFile, onDismissDiskChange };
 
       render(renderArea('docs/other.md', [conflicted, otherConflicted], handlers));
-      expect(screen.getByRole('status')).toHaveTextContent('other.md changed on disk.');
+      expect(screen.getByText(/^changed on disk\.$/).closest('[role="status"]')).toHaveTextContent('other.md changed on disk.');
 
       fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
       fireEvent.click(screen.getByRole('button', { name: 'Reload' }));

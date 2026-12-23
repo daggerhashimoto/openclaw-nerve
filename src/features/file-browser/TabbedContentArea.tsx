@@ -9,10 +9,13 @@
 import { CanvasPanel } from '../canvas/CanvasPanel';
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { type ReactNode, lazy, Suspense, useRef, useState } from 'react';
-import { AlertTriangle, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Lamp } from '@/components/ui/Lamp';
+import { ToolButton } from '@/components/ui/ToolButton';
 import { fileTabId } from './fileTabId';
-import { NightTabs, NightFileBar } from './NightTabs';
 import { EditorTabBar } from './EditorTabBar';
+import { OpenFileBar } from './OpenFileBar';
 import { ImageViewer } from './ImageViewer';
 import { MarkdownDocumentView } from './MarkdownDocumentView';
 import { MediaViewer } from './MediaViewer';
@@ -24,10 +27,9 @@ import { BeadViewerTab, type BeadLinkTarget, type OpenBeadTab } from '@/features
 // Lazy-load CodeMirror editor: keeps it out of the initial bundle
 const FileEditor = lazy(() => import('./FileEditor'));
 
-const NightChanges = lazy(() => import('./NightChanges'));
+const FileChanges = lazy(() => import('./FileChanges'));
 
 interface TabbedContentAreaProps {
-  night?: boolean;
   linkNotice?: { path: string; error?: string } | null;
   onCancelLink?: () => void;
   onRevealFolder?: (path: string) => void;
@@ -74,19 +76,18 @@ export function TabbedContentArea({
   pathLinkAliases,
   chatPanel,
   visible = true,
-  night = false,
   linkNotice,
   onCancelLink,
   onRevealFolder,
 }: TabbedContentAreaProps) {
-  const Tabs = night ? NightTabs : EditorTabBar;
-  const selected = night ? openFiles.find(file => fileTabId(file.path) === activeTab) : undefined;
+  const selected = openFiles.find(file => fileTabId(file.path) === activeTab);
   const [previewTab, setPreviewTab] = useState<string | null>(null);
   const currentTab = JSON.stringify([workspaceAgentId, activeTab]);
   if (previewTab && (previewTab !== currentTab || !visible)) setPreviewTab(null);
   // A file that is loading or failed shows its editor, with the reason, instead of a preview.
   const previewable = (file: OpenFile) => /\.html?$/i.test(file.name) && activeTab === fileTabId(file.path) && visible &&
     !file.loading && !file.error;
+  const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   // Closing the preview puts focus back on its Preview button.
   const refocusPreview = useRef(false);
   const [comparison, setComparison] = useState<{ path: string; agentId: string } | null>(null);
@@ -106,34 +107,32 @@ export function TabbedContentArea({
 
   return (
     <div className="h-full flex flex-col min-h-0 min-w-0">
-      {/* Tab bar: only shown when files are open */}
-      {hasOpenTabs && (
-        <Tabs
-          activeTab={activeTab}
-          openFiles={openFiles}
-          openBeads={openBeads}
-          onSelectTab={onSelectTab}
-          onCloseTab={onCloseTab}
-        />
-      )}
+      <EditorTabBar
+        activeTab={activeTab}
+        openFiles={openFiles}
+        openBeads={openBeads}
+        onSelectTab={onSelectTab}
+        onCloseTab={onCloseTab}
+      />
 
       {selected && (
-        <NightFileBar
+        <OpenFileBar
           key={workspaceAgentId + ':' + selected.path}
           file={selected}
           comparing={comparing}
           onCompare={() => setComparison(comparing ? null : { path: selected.path, agentId: workspaceAgentId })}
           onSave={() => onSaveFile(selected.path)}
           onFolder={onRevealFolder}
+          slot={setBarSlot}
         />
       )}
 
       {/* Content area */}
       <div className="flex-1 min-h-0 relative">
-        {night && linkNotice && (
-          <div role="status" className="absolute inset-x-2 top-2 z-20 mx-auto flex w-fit max-w-[95%] items-center gap-2 rounded border border-border bg-popover px-3 py-2 text-sm nerve-menu-shadow">
+        {linkNotice && (
+          <div role="status" className="surface-float type-text absolute left-1/2 top-[0.8rem] z-20 flex max-w-[95%] -translate-x-1/2 items-center gap-[0.5333rem] py-[0.2667rem] pl-[1.0667rem] pr-[0.2667rem]">
             <span className="min-w-0 truncate" title={linkNotice.path}>{linkNotice.error ?? 'Opening'} {linkNotice.path}</span>
-            <button type="button" className="shell-icon-button shrink-0" aria-label={linkNotice.error ? 'Dismiss' : 'Cancel opening file'} onClick={onCancelLink}><X size={14} /></button>
+            <ToolButton icon={X} label={linkNotice.error ? 'Dismiss' : 'Cancel opening file'} onClick={onCancelLink} />
           </div>
         )}
         {/* Chat panel: always mounted, hidden when file tab is active */}
@@ -157,7 +156,7 @@ export function TabbedContentArea({
           >
             {comparing && selected === file && (
               <Suspense fallback={<LoadingStatus label="Comparing changes" fill />}>
-                <NightChanges file={file} />
+                <FileChanges file={file} />
               </Suspense>
             )}
             <div className={comparing && selected === file ? 'hidden' : 'h-full'}>
@@ -178,6 +177,7 @@ export function TabbedContentArea({
                   onOpenBeadId={onOpenBeadId}
                   pathLinkAliases={pathLinkAliases}
                   workspaceAgentId={workspaceAgentId}
+                  barSlot={barSlot}
                 />
               ) : (
                 <div className="flex h-full min-h-0 flex-col">
@@ -185,11 +185,11 @@ export function TabbedContentArea({
                     previewTab === currentTab
                       ? <CanvasPanel compact={false} path={file.path} agentId={workspaceAgentId}
                           close={() => { refocusPreview.current = true; setPreviewTab(null); }} />
-                      : <button type="button" className="self-start rounded-sm border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-60"
+                      : <Button size="small" className="m-[0.5333rem] self-start"
                           ref={element => { if (element && refocusPreview.current) { refocusPreview.current = false; element.focus(); } }}
                           disabled={file.dirty} onClick={() => setPreviewTab(currentTab)}>
                           {file.dirty ? 'Save to preview' : 'Preview'}
-                        </button>
+                        </Button>
                   )}
                   <div className={previewable(file) && previewTab === currentTab ? 'hidden' : 'min-h-0 flex-1'}>
                 <Suspense fallback={<LoadingStatus label="Loading editor" fill />}>
@@ -233,71 +233,36 @@ export function TabbedContentArea({
 
         {/* Conflict notice: keep the tab's edits (save over the disk) or take the disk version */}
         {conflictFile && (
-          <div data-night-save-notice={night || undefined}
-            role="status"
-            className="absolute bottom-4 left-1/2 z-20 flex min-h-9 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover py-1 pl-3 pr-1 text-[0.867rem] nerve-menu-shadow animate-fade-in"
-          >
-            <AlertTriangle size={14} className="shrink-0 text-destructive" aria-hidden="true" />
-            <span className="min-w-0 truncate text-foreground" title={conflictFile.path}>
-              <span className="font-medium">{conflictFile.name}</span> changed on disk.
+          <div role="status" className="file-notice surface-float type-text">
+            <Lamp state="error" />
+            <span className="min-w-0 break-words" title={conflictFile.path}>
+              <strong>{conflictFile.name}</strong> changed on disk.
             </span>
             {onOverwriteFile && (
-              <button
-                type="button"
-                className="inline-flex min-h-[var(--row-unit)] shrink-0 items-center rounded-[3px] border border-border px-2 text-[0.8rem] font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised"
-                title="Save your version over the one on disk"
-                onClick={() => onOverwriteFile(conflictFile.path)}
-              >
+              <Button size="small" title="Save your version over the one on disk" onClick={() => onOverwriteFile(conflictFile.path)}>
                 Keep mine
-              </button>
+              </Button>
             )}
             {onReloadFile && (
-              <button
-                type="button"
-                className="inline-flex min-h-[var(--row-unit)] shrink-0 items-center rounded-[3px] border border-border px-2 text-[0.8rem] font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised"
-                title="Replace your edits with the version on disk"
-                onClick={() => onReloadFile(conflictFile.path)}
-              >
+              <Button size="small" title="Replace your edits with the version on disk" onClick={() => onReloadFile(conflictFile.path)}>
                 Reload
-              </button>
+              </Button>
             )}
-            <button
-              type="button"
-              className="shell-icon-button shrink-0"
-              onClick={() => onDismissDiskChange?.(conflictFile.path)}
-              aria-label="Dismiss"
-            >
-              <X size={14} />
-            </button>
+            <ToolButton icon={X} label="Dismiss" onClick={() => onDismissDiskChange?.(conflictFile.path)} />
           </div>
         )}
 
         {/* Save failure notice: the edits are still in the tab, so the save can be tried again */}
         {saveFailedFile && (
-          <div data-night-save-notice={night || undefined}
-            role="alert"
-            className="absolute bottom-4 left-1/2 z-20 flex min-h-9 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover py-1 pl-3 pr-1 text-[0.867rem] nerve-menu-shadow animate-fade-in"
-          >
-            <AlertTriangle size={14} className="shrink-0 text-destructive" aria-hidden="true" />
-            <span className="min-w-0 truncate text-foreground" title={saveFailedFile.saveError}>
-              Could not save <span className="font-medium">{saveFailedFile.name}</span>: {saveFailedFile.saveError}
+          <div role="alert" className="file-notice surface-float type-text">
+            <Lamp state="error" />
+            <span className="min-w-0 break-words" title={saveFailedFile.saveError}>
+              Could not save <strong>{saveFailedFile.name}</strong>: {saveFailedFile.saveError}
             </span>
-            <button
-              type="button"
-              className="inline-flex min-h-[var(--row-unit)] shrink-0 items-center rounded-[3px] border border-border px-2 text-[0.8rem] font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised"
-              title="Try the save again"
-              onClick={() => onSaveFile(saveFailedFile.path)}
-            >
+            <Button size="small" title="Try the save again" onClick={() => onSaveFile(saveFailedFile.path)}>
               Retry
-            </button>
-            <button
-              type="button"
-              className="shell-icon-button shrink-0"
-              onClick={() => onDismissDiskChange?.(saveFailedFile.path)}
-              aria-label="Dismiss"
-            >
-              <X size={14} />
-            </button>
+            </Button>
+            <ToolButton icon={X} label="Dismiss" onClick={() => onDismissDiskChange?.(saveFailedFile.path)} />
           </div>
         )}
       </div>

@@ -34,9 +34,9 @@ function compare(saved: string, draft: string): string | Line[] {
   return rows;
 }
 
-export default function NightChanges({ file }: { file: Pick<OpenFile, 'content' | 'savedContent'> }) {
+export default function FileChanges({ file }: { file: Pick<OpenFile, 'content' | 'savedContent'> }) {
   const rows = useMemo(() => compare(file.savedContent, file.content), [file.savedContent, file.content]);
-  if (typeof rows === 'string') return <p className="p-4 text-muted-foreground" role="status">{rows}</p>;
+  if (typeof rows === 'string') return <p className="type-small p-[1.6rem]" role="status">{rows}</p>;
   const added = rows.filter(line => line.kind === 'add').length;
   const removed = rows.filter(line => line.kind === 'remove').length;
   const context = new Set<number>();
@@ -44,7 +44,7 @@ export default function NightChanges({ file }: { file: Pick<OpenFile, 'content' 
     if (line.kind !== 'same') for (let j = i - 3; j <= i + 3; j++) context.add(j);
   });
   return (
-    <section className="night-changes" aria-label="Changes since last save" tabIndex={0}>
+    <section className="file-changes" aria-label="Changes since last save" tabIndex={0}>
       <header>Since last save <span>+{added} added</span><span>−{removed} removed</span></header>
       {rows.map((line, i) => context.has(i) ? (
         <div key={i} data-change={line.kind}>

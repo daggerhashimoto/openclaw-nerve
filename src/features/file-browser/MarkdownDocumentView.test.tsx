@@ -51,6 +51,7 @@ describe('MarkdownDocumentView', () => {
   it('renders preview mode with light full-width gutters and no nested card', async () => {
     render(
       <MarkdownDocumentView
+        barSlot={document.body}
         file={file}
         onContentChange={vi.fn()}
         onSave={vi.fn()}
@@ -67,6 +68,7 @@ describe('MarkdownDocumentView', () => {
   it('uses a segmented button switcher to toggle between preview and edit', async () => {
     render(
       <MarkdownDocumentView
+        barSlot={document.body}
         file={file}
         onContentChange={vi.fn()}
         onSave={vi.fn()}
@@ -76,17 +78,17 @@ describe('MarkdownDocumentView', () => {
 
     expect(screen.queryByRole('tablist', { name: 'Document mode' })).toBeNull();
 
-    const previewButton = screen.getByRole('button', { name: 'Preview' });
-    const editButton = screen.getByRole('button', { name: 'Edit' });
+    const previewButton = screen.getByRole('radio', { name: 'Preview' });
+    const editButton = screen.getByRole('radio', { name: 'Edit' });
 
-    expect(previewButton).toHaveAttribute('aria-pressed', 'true');
-    expect(editButton).toHaveAttribute('aria-pressed', 'false');
+    expect(previewButton).toHaveAttribute('aria-checked', 'true');
+    expect(editButton).toHaveAttribute('aria-checked', 'false');
     expect(await screen.findByTestId('markdown-renderer')).toBeInTheDocument();
 
     fireEvent.click(editButton);
 
-    expect(editButton).toHaveAttribute('aria-pressed', 'true');
-    expect(previewButton).toHaveAttribute('aria-pressed', 'false');
+    expect(editButton).toHaveAttribute('aria-checked', 'true');
+    expect(previewButton).toHaveAttribute('aria-checked', 'false');
     expect(await screen.findByTestId('file-editor')).toBeInTheDocument();
   });
 
@@ -96,6 +98,7 @@ describe('MarkdownDocumentView', () => {
 
     render(
       <MarkdownDocumentView
+        barSlot={document.body}
         file={file}
         onContentChange={vi.fn()}
         onSave={vi.fn()}
@@ -125,6 +128,7 @@ describe('MarkdownDocumentView', () => {
   it('shows the loading state in preview mode instead of a blank markdown pane', () => {
     render(
       <MarkdownDocumentView
+        barSlot={document.body}
         file={{ ...file, loading: true, content: '' }}
         onContentChange={vi.fn()}
         onSave={vi.fn()}
@@ -141,6 +145,7 @@ describe('MarkdownDocumentView', () => {
 
     render(
       <MarkdownDocumentView
+        barSlot={document.body}
         file={{ ...file, error: 'boom' }}
         onContentChange={vi.fn()}
         onSave={vi.fn()}
@@ -156,6 +161,7 @@ describe('MarkdownDocumentView', () => {
   it('says a file over the size limit is too large to open and offers no Retry', () => {
     render(
       <MarkdownDocumentView
+        barSlot={document.body}
         file={{ ...file, error: 'File too large (1536KB, max 1MB)', errorStatus: 413 }}
         onContentChange={vi.fn()}
         onSave={vi.fn()}

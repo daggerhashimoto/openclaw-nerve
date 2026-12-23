@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { flattenVisibleFileTree } from './fileTreeRows';
+import { fileRowHeight, flattenVisibleFileTree } from './fileTreeRows';
 import type { TreeEntry } from './types';
 
 const tree: TreeEntry[] = [
@@ -54,5 +54,14 @@ describe('flattenVisibleFileTree', () => {
       'src/components',
       'src/components/Button.tsx',
     ]);
+  });
+});
+
+describe('fileRowHeight', () => {
+  it('grows with the text, and is never too small for a finger', () => {
+    expect(fileRowHeight(15, false)).toBe(30);
+    expect(fileRowHeight(24, false)).toBe(48);
+    expect(fileRowHeight(15, true)).toBe(44);
+    expect(fileRowHeight(24, true)).toBe(48);
   });
 });

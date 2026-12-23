@@ -1,10 +1,16 @@
 import type { TreeEntry } from './types';
 
-/**
- * Virtual row height: the shared 28px row unit (1.867rem at the default 15px base).
- * Kept in px because the virtual list positions rows in px.
- */
-export const FILE_TREE_ROW_HEIGHT = 28;
+/** A row's height in design pixels, one pixel at a text size of 15. */
+export const FILE_TREE_ROW_HEIGHT = 30;
+/** A finger needs this much, in real pixels. */
+const FINGER = 44;
+
+/** The height of a row on screen. The virtual list places its rows by it, so it is a number of pixels. */
+export function fileRowHeight(textSize: number, touch: boolean): number {
+  const height = Math.round((FILE_TREE_ROW_HEIGHT * textSize) / 15);
+  return touch ? Math.max(FINGER, height) : height;
+}
+
 export const FILE_TREE_OVERSCAN_ROWS = 8;
 export const MAX_VISIBLE_FILE_TREE_ROWS = 10_000;
 

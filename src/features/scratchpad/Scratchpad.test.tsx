@@ -59,7 +59,7 @@ function Shell({ palette = false }: { palette?: boolean }) {
       )}
       <button type="button" onClick={scratchpad.toggleCapture}>Shortcut</button>
       <ScratchpadButton scratchpad={scratchpad} />
-      <ScratchpadPad scratchpad={scratchpad} inChat />
+      <ScratchpadPad scratchpad={scratchpad} columns={608} />
       <ScratchpadCapture scratchpad={scratchpad} agentName="Kim" />
     </>
   );

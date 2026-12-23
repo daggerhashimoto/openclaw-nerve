@@ -5,11 +5,15 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { ChevronRight, EllipsisVertical, Loader2, Search, X } from 'lucide-react';
+import { ChevronRight, EllipsisVertical, Search, X } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { ToolButton } from '@/components/ui/ToolButton';
+import { WordButton } from '@/components/ui/WordButton';
 import { FileRenameInput } from './FileRenameInput';
 import { isComposing } from '@/lib/isComposing';
 import type { FileSearchResult, FileSearchState } from './hooks/useFileSearch';
 import type { TreeEntry } from './types';
+import { cn } from '@/lib/utils';
 import { opensInEditor } from './utils/fileTypes';
 
 /** The most the server accepts. */
@@ -122,15 +126,11 @@ export function FileSearch({ search, children, onOpen, onClose, ...row }: FileSe
   return (
     <>
       {isOpen && (
-        <div
-          role="search"
-          className="flex min-h-[var(--row-unit)] shrink-0 items-center gap-2 border-b border-border bg-card pl-3 pr-1"
-        >
-          {search.slow
-            ? <Loader2 size={14} className="shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
-            : <Search size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />}
-          <input
+        <div role="search" className="shrink-0 border-b border-border px-[0.8rem] py-[0.6667rem]" aria-busy={search.slow || undefined}>
+          <Input
             ref={inputRef}
+            size={32}
+            icon={Search}
             type="text"
             value={search.query}
             onChange={(event) => {
@@ -147,19 +147,13 @@ export function FileSearch({ search, children, onOpen, onClose, ...row }: FileSe
             enterKeyHint="search"
             maxLength={MAX_SEARCH_TEXT_LENGTH}
             spellCheck={false}
-            className={`min-w-0 flex-1 rounded-[3px] border border-input bg-background px-2 text-foreground outline-none transition-colors duration-[120ms] placeholder:text-muted-foreground focus-visible:border-ring ${
-              row.compact ? 'h-9 text-[16px]' : 'h-[1.467rem] text-[0.867rem]'
-            }`}
+            end={(
+              <>
+                {search.slow && <span className="type-small" aria-hidden="true">Searching</span>}
+                <ToolButton icon={X} label="Close search" title="Close (Escape)" className="-mr-[0.5333rem]" onClick={onClose} />
+              </>
+            )}
           />
-          <button
-            type="button"
-            onClick={onClose}
-            className="shell-icon-button shrink-0 px-0"
-            title="Close (Escape)"
-            aria-label="Close search"
-          >
-            <X size={14} />
-          </button>
           <span role="status" className="sr-only">
             {search.slow ? 'Searching' : answer && !pending ? describeCount(answer.total) : ''}
           </span>
@@ -170,25 +164,19 @@ export function FileSearch({ search, children, onOpen, onClose, ...row }: FileSe
         {coversTree && (
           <div
             ref={scrollRef}
-            className="absolute inset-0 overflow-y-auto overflow-x-hidden"
+            className="file-results"
             // Scrolling the results puts a touch keyboard away, which covers half of them.
             onTouchMove={() => inputRef.current?.blur()}
           >
             {failed ? (
-              <div role="alert" className="px-3 py-2 text-[0.8rem] text-destructive">
-                Could not search the workspace.
-                <button
-                  type="button"
-                  onClick={() => search.searchAgain()}
-                  className="mt-1 -ml-2 flex min-h-[var(--row-unit)] items-center rounded-[3px] px-2 text-[0.867rem] text-foreground transition-colors duration-[120ms] hover:bg-raised"
-                >
-                  Retry
-                </button>
+              <div role="alert" className="type-small px-[1.6rem] py-[0.8rem] text-red-text">
+                <p className="mb-[0.5333rem]">Could not search the workspace.</p>
+                <WordButton onClick={() => search.searchAgain()}>Retry</WordButton>
               </div>
             ) : answer && (
               <>
                 {answer.results.length > 0 && (
-                  <ul ref={listRef} aria-label="Search results" onKeyDown={handleListKeyDown}>
+                  <ul ref={listRef} aria-label="Search results" className="py-[0.5333rem]" onKeyDown={handleListKeyDown}>
                     {answer.results.map((result) => (
                       <FileSearchRow key={result.path} result={result} onOpen={onOpen} {...row} />
                     ))}
@@ -222,7 +210,7 @@ function FileSearchNotes({ answer, hiddenEntriesShown }: {
   if (total === 0 && !hiddenEntriesShown) notes.push('Hidden files are left out. You can show them in Settings.');
   if (total > 0 && notes.length === 0) return null;
   return (
-    <div className="space-y-1 px-3 py-2 text-[0.8rem] text-muted-foreground">
+    <div className="type-small space-y-[0.2667rem] px-[1.6rem] py-[0.8rem]">
       {total === 0 && <p className="text-foreground">No matching files or folders.</p>}
       {notes.map((note) => <p key={note}>{note}</p>)}
     </div>
@@ -254,38 +242,33 @@ function FileSearchRow({
   const entry = toTreeEntry(result);
   const isDir = entry.type === 'directory';
   const folder = entry.path.slice(0, -entry.name.length - 1);
-  // As in the tree: a chevron and more weight say folder.
-  const lead = isDir
-    ? <ChevronRight className="shrink-0 text-muted-foreground" size={14} />
-    : <span className="w-3.5 shrink-0" />;
-  const height = compact ? 'min-h-[4rem]' : 'min-h-[2.933rem]';
+  const lead = isDir && <span className="file-arrow" aria-hidden="true"><ChevronRight /></span>;
 
   return (
     <li
-      className={`flex items-center transition-colors duration-[120ms] hover:bg-raised ${selectedPath === entry.path ? 'bg-raised' : ''}`}
+      className="file-found"
+      data-picked={selectedPath === entry.path || undefined}
       onContextMenu={(event) => onContextMenu(entry, event)}
     >
       {renamingPath === entry.path ? (
-        <div className={`flex min-w-0 flex-1 items-center gap-1.5 px-2 ${height}`}>
+        <div className="file-found-main">
           {lead}
           <FileRenameInput value={renameValue} onChange={onRenameChange} onCommit={onRenameCommit} onCancel={onRenameCancel} />
         </div>
       ) : (
         <button
           type="button"
-          className={`flex min-w-0 flex-1 items-center gap-1.5 px-2 text-left focus-visible:outline-offset-[-2px] ${height} ${
-            isDir || opensInEditor(entry) ? '' : 'opacity-50'
-          }`}
+          className={cn('file-found-main focus-inside', !isDir && !opensInEditor(entry) && 'opacity-50')}
           title={entry.path}
           onClick={() => onOpen(entry)}
         >
           {lead}
           <span className="min-w-0 flex-1">
-            <span className={`block truncate text-[0.867rem] leading-5 text-foreground ${isDir ? 'font-medium' : ''}`}>
+            <span className="block truncate">
               <MarkedText text={entry.name} offset={entry.path.length - entry.name.length} matches={result.matches} />
             </span>
             {folder && (
-              <span className="block truncate text-[0.8rem] leading-4 text-muted-foreground">
+              <span className="type-small block truncate">
                 <MarkedText text={folder} offset={0} matches={result.matches} />
               </span>
             )}
@@ -294,17 +277,12 @@ function FileSearchRow({
       )}
       {/* On a wide touch screen, too: a long press opens no menu here. */}
       {renamingPath !== entry.path && (
-        <button
-          type="button"
-          className={`h-[44px] w-[44px] shrink-0 place-items-center rounded-[3px] p-0 text-muted-foreground transition-colors duration-[120ms] hover:text-foreground ${
-            compact ? 'grid' : 'hidden [@media(pointer:coarse)]:grid'
-          }`}
-          aria-label={`Open actions for ${entry.name}`}
-          title={`Open actions for ${entry.name}`}
+        <ToolButton
+          icon={EllipsisVertical}
+          label={`Open actions for ${entry.name}`}
+          className={compact ? undefined : 'hidden pointer-coarse:inline-flex'}
           onClick={(event) => onOpenActions(entry, event.currentTarget.getBoundingClientRect())}
-        >
-          <EllipsisVertical size={16} />
-        </button>
+        />
       )}
     </li>
   );

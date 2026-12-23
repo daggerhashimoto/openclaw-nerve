@@ -116,7 +116,7 @@ describe('FileTreePanel', () => {
       const onUserSelect = vi.fn();
       render(<FileTreePanel
         workspaceAgentId="main" onOpenFile={mockOnOpenFile} onUserSelect={onUserSelect}
-        collapsed={false} onCollapseChange={vi.fn()}
+        collapsed={false} onHide={vi.fn()}
         revealRequest={{ id: 1, path: 'package.json', kind: 'file', agentId: 'main' }}
       />);
       expect(defaultMockHook.revealPath).toHaveBeenCalledWith('package.json', 'file', 'main');
@@ -190,7 +190,7 @@ describe('FileTreePanel', () => {
   });
 
   describe('header display', () => {
-    it('shows "Workspace" when not using custom workspace', () => {
+    it('says Files, and no path for the usual workspace', () => {
       render(
         <FileTreePanel
           onOpenFile={mockOnOpenFile}
@@ -200,7 +200,7 @@ describe('FileTreePanel', () => {
         />
       );
 
-      expect(screen.getByText('Workspace')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Files' })).toBeInTheDocument();
     });
 
     it('shows custom root path when using custom workspace', () => {
@@ -222,7 +222,7 @@ describe('FileTreePanel', () => {
       );
 
       expect(screen.getByText('/home/user/custom-workspace')).toBeInTheDocument();
-      expect(screen.queryByText('Workspace')).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Files' })).toBeInTheDocument();
     });
 
     it('shows custom root path for different custom workspaces', () => {
@@ -250,7 +250,7 @@ describe('FileTreePanel', () => {
   describe('context menu add to chat', () => {
     it('keeps compact rows usable after a failed revalidation and offers a retry', () => {
       mockUseFileTree.mockReturnValue({ ...defaultMockHook, error: 'Failed to load file tree' });
-      render(<FileTreePanel workspaceAgentId="agent-a" onOpenFile={mockOnOpenFile} isCompactLayout collapsed={false} onCollapseChange={vi.fn()} />);
+      render(<FileTreePanel workspaceAgentId="agent-a" onOpenFile={mockOnOpenFile} isCompactLayout collapsed={false} onHide={vi.fn()} />);
       expect(screen.getByRole('alert')).toHaveTextContent('Could not refresh');
       const item = screen.getByText('package.json').closest('[role="treeitem"]');
       expect(item?.closest('[style*="height: 44px"]')).toBeTruthy();
@@ -269,7 +269,7 @@ describe('FileTreePanel', () => {
           onCloseOpenPaths={mockOnCloseOpenPaths}
           isCompactLayout={true}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -290,7 +290,7 @@ describe('FileTreePanel', () => {
           onCloseOpenPaths={mockOnCloseOpenPaths}
           isCompactLayout={true}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -313,7 +313,7 @@ describe('FileTreePanel', () => {
           onCloseOpenPaths={mockOnCloseOpenPaths}
           isCompactLayout={true}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -339,7 +339,7 @@ describe('FileTreePanel', () => {
           onCloseOpenPaths={mockOnCloseOpenPaths}
           isCompactLayout={true}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -368,7 +368,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -401,7 +401,7 @@ describe('FileTreePanel', () => {
       Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
         configurable: true,
         get() {
-          return this.classList.contains('bg-popover') ? 40 : 0;
+          return this.classList.contains('menu') ? 40 : 0;
         },
       });
 
@@ -415,7 +415,7 @@ describe('FileTreePanel', () => {
             onRemapOpenPaths={mockOnRemapOpenPaths}
             onCloseOpenPaths={mockOnCloseOpenPaths}
             collapsed={false}
-            onCollapseChange={vi.fn()}
+            onHide={vi.fn()}
           />
         );
 
@@ -426,7 +426,7 @@ describe('FileTreePanel', () => {
         });
         fireEvent.pointerUp(row, { pointerType: 'touch', clientX: 210, clientY: 300, pointerId: 1 });
 
-        const menu = screen.getByText('Add to chat').closest('.bg-popover') as HTMLElement;
+        const menu = screen.getByText('Add to chat').closest('[role="menu"]') as HTMLElement;
         expect(menu).toHaveStyle({ left: '210px', top: '260px' });
       } finally {
         if (originalOffsetHeight) {
@@ -450,7 +450,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -477,7 +477,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -507,7 +507,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -536,7 +536,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -566,7 +566,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -592,7 +592,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -619,7 +619,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -642,7 +642,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -663,7 +663,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -693,7 +693,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -716,7 +716,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -743,7 +743,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -852,7 +852,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -867,7 +867,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -963,7 +963,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -979,7 +979,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1124,7 +1124,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1141,7 +1141,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1225,7 +1225,7 @@ describe('FileTreePanel', () => {
       );
 
       // Initially shows "Workspace"
-      expect(screen.getByText('Workspace')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Files' })).toBeInTheDocument();
 
       // Update hook to return custom workspace
       mockUseFileTree.mockReturnValue({
@@ -1246,7 +1246,7 @@ describe('FileTreePanel', () => {
       );
 
       expect(screen.getByText('/new/custom/path')).toBeInTheDocument();
-      expect(screen.queryByText('Workspace')).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Files' })).toBeInTheDocument();
     });
   });
 
@@ -1259,7 +1259,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
           fileChanges={[{ path: 'docs/shared.md', agentId: 'agent-a', sequence: 1 }]}
         />
       );
@@ -1274,7 +1274,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
           fileChanges={[{ path: 'docs/shared.md', agentId: 'agent-b', sequence: 2 }]}
         />
       );
@@ -1291,7 +1291,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
           fileChanges={[{ path: 'docs/shared.md', agentId: 'agent-a', sequence: 1 }]}
         />
       );
@@ -1306,7 +1306,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
           fileChanges={[{ path: 'docs/shared.md', agentId: 'agent-a', sequence: 2 }]}
         />
       );
@@ -1323,7 +1323,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
           fileChanges={fileChanges}
         />
       );
@@ -1369,7 +1369,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
           fileChanges={[{ path: 'docs/shared.md', agentId: 'agent-a', sequence: 1 }]}
         />
       );
@@ -1383,7 +1383,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
           fileChanges={[{ path: 'docs/shared.md', agentId: 'agent-a', sequence: 1 }]}
         />
       );
@@ -1401,7 +1401,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
           resyncRequest={resyncRequest}
         />
       );
@@ -1444,7 +1444,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1462,7 +1462,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1492,7 +1492,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1503,7 +1503,7 @@ describe('FileTreePanel', () => {
       fireEvent.dragOver(targetRow, { dataTransfer });
 
       expect(sourceRow.className).toContain('opacity-50');
-      expect(targetRow.className).toContain('ring-muted-foreground');
+      expect(targetRow).toHaveAttribute('data-drop');
 
       rerender(
         <FileTreePanel
@@ -1512,12 +1512,12 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
       expect(screen.getByTitle('README.md').className).not.toContain('opacity-50');
-      expect(screen.getByTitle('src').className).not.toContain('ring-muted-foreground');
+      expect(screen.getByTitle('src')).not.toHaveAttribute('data-drop');
     });
   });
 
@@ -1554,7 +1554,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1579,7 +1579,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1633,7 +1633,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1649,7 +1649,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1701,7 +1701,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1718,7 +1718,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1763,7 +1763,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1800,7 +1800,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1831,7 +1831,7 @@ describe('FileTreePanel', () => {
           onPathChangeStart={onPathChangeStart}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1887,7 +1887,7 @@ describe('FileTreePanel', () => {
           onPathChangeStart={onPathChangeStart}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={vi.fn()}
+          onHide={vi.fn()}
         />
       );
 
@@ -1904,10 +1904,10 @@ describe('FileTreePanel', () => {
   });
 
   describe('Mobile collapse behavior', () => {
-    const mockOnCollapseChange = vi.fn();
+    const mockOnHide = vi.fn();
 
     beforeEach(() => {
-      mockOnCollapseChange.mockClear();
+      mockOnHide.mockClear();
     });
 
     it('renders normally when not collapsed', () => {
@@ -1919,7 +1919,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={mockOnCollapseChange}
+          onHide={mockOnHide}
           isCompactLayout={false}
         />
       );
@@ -1928,45 +1928,21 @@ describe('FileTreePanel', () => {
       expect(screen.getByText('package.json')).toBeInTheDocument();
     });
 
-    it('hides completely on desktop when collapsed', () => {
+    it('stays as it is while it is put away, so the column can slide out and come back as it was', () => {
       mockUseFileTree.mockReturnValue(defaultMockHook);
-
-      const { container } = render(
+      const panel = (collapsed: boolean) => (
         <FileTreePanel
           onOpenFile={mockOnOpenFile}
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
-          collapsed={true}
-          onCollapseChange={mockOnCollapseChange}
-          isCompactLayout={false}
+          collapsed={collapsed}
+          onHide={mockOnHide}
         />
       );
-
-      // Reopen control lives in the chat header, so the panel itself should disappear.
-      expect(screen.queryByText('src')).not.toBeInTheDocument();
-      expect(screen.queryByText('package.json')).not.toBeInTheDocument();
-      expect(container.firstChild).toBeNull();
-    });
-
-    it('hides completely on mobile when collapsed', () => {
-      mockUseFileTree.mockReturnValue(defaultMockHook);
-
-      const { container } = render(
-        <FileTreePanel
-          onOpenFile={mockOnOpenFile}
-          onRemapOpenPaths={mockOnRemapOpenPaths}
-          onCloseOpenPaths={mockOnCloseOpenPaths}
-          collapsed={true}
-          onCollapseChange={mockOnCollapseChange}
-          isCompactLayout={true}
-        />
-      );
-
-      // Should render nothing (completely hidden)
-      expect(screen.queryByText('src')).not.toBeInTheDocument();
-      expect(screen.queryByText('package.json')).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /open file explorer/i })).not.toBeInTheDocument();
-      expect(container.firstChild).toBeNull();
+      const { rerender } = render(panel(false));
+      const row = screen.getByTitle('package.json');
+      rerender(panel(true));
+      expect(screen.getByTitle('package.json')).toBe(row);
     });
 
     it('renders normally on mobile when expanded', () => {
@@ -1978,7 +1954,7 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={mockOnCollapseChange}
+          onHide={mockOnHide}
           isCompactLayout={true}
         />
       );
@@ -1988,7 +1964,7 @@ describe('FileTreePanel', () => {
       expect(screen.getByText('package.json')).toBeInTheDocument();
     });
 
-    it('calls onCollapseChange when the close button is clicked', () => {
+    it('hides with its button', () => {
       mockUseFileTree.mockReturnValue(defaultMockHook);
 
       render(
@@ -1997,48 +1973,15 @@ describe('FileTreePanel', () => {
           onRemapOpenPaths={mockOnRemapOpenPaths}
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
-          onCollapseChange={mockOnCollapseChange}
+          onHide={mockOnHide}
           isCompactLayout={false}
         />
       );
 
-      const collapseButton = screen.getByRole('button', { name: /close file explorer/i });
+      const collapseButton = screen.getByRole('button', { name: 'Hide files' });
       fireEvent.click(collapseButton);
 
-      expect(mockOnCollapseChange).toHaveBeenCalledWith(true);
-    });
-
-    it('hides completely on desktop when collapsed prop changes', () => {
-      mockUseFileTree.mockReturnValue(defaultMockHook);
-
-      const { container, rerender } = render(
-        <FileTreePanel
-          onOpenFile={mockOnOpenFile}
-          onRemapOpenPaths={mockOnRemapOpenPaths}
-          onCloseOpenPaths={mockOnCloseOpenPaths}
-          collapsed={false}
-          onCollapseChange={mockOnCollapseChange}
-          isCompactLayout={false}
-        />
-      );
-
-      // Initially should show normal width
-      expect(screen.getByText('src')).toBeInTheDocument();
-
-      // Collapse should fully hide the panel. Reopen lives in the chat header.
-      rerender(
-        <FileTreePanel
-          onOpenFile={mockOnOpenFile}
-          onRemapOpenPaths={mockOnRemapOpenPaths}
-          onCloseOpenPaths={mockOnCloseOpenPaths}
-          collapsed={true}
-          onCollapseChange={mockOnCollapseChange}
-          isCompactLayout={false}
-        />
-      );
-
-      expect(screen.queryByText('src')).not.toBeInTheDocument();
-      expect(container.firstChild).toBeNull();
+      expect(mockOnHide).toHaveBeenCalledOnce();
     });
   });
 });

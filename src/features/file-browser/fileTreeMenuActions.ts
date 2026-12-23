@@ -1,9 +1,9 @@
 import type { LucideIcon } from 'lucide-react';
-import { Paperclip, Pencil, RotateCcw, Trash2 } from 'lucide-react';
+import { FolderInput, Paperclip, Pencil, RotateCcw, Trash2 } from 'lucide-react';
 import type { TreeEntry } from './types';
 
 export interface FileTreeMenuAction {
-  id: 'restore' | 'add-to-chat' | 'rename' | 'trash';
+  id: 'restore' | 'add-to-chat' | 'rename' | 'move' | 'trash';
   label: string;
   icon: LucideIcon;
   destructive?: boolean;
@@ -17,6 +17,8 @@ export interface FileTreeMenuActionOptions {
   onRestore: () => void;
   onAddToChat: () => void;
   onRename: () => void;
+  /** Starts a move without dragging: the folder is picked next. */
+  onMove?: () => void;
   onTrash: () => void;
 }
 
@@ -56,6 +58,15 @@ export function buildFileTreeMenuActions(
       label: 'Rename',
       icon: Pencil,
       onSelect: options.onRename,
+    });
+  }
+
+  if (options.onMove && path !== '.trash') {
+    actions.push({
+      id: 'move',
+      label: 'Move to a folder',
+      icon: FolderInput,
+      onSelect: options.onMove,
     });
   }
 

@@ -23,6 +23,12 @@ export function NotKnownYet({ sources, offline, lostSince }: Pick<DeskBoardProps
   return <p className="desk-clear type-small" role="status">{loading ?? 'Nothing is known to wait on you.'}</p>;
 }
 
+/** While rows are there already: which sources may still add to them. */
+export function StillReading({ sources, offline, lostSince }: Pick<DeskBoardProps, 'sources' | 'offline' | 'lostSince'>) {
+  const loading = offline || lostSince !== null ? undefined : loadingWords(sources);
+  return loading ? <p className="desk-still-reading type-small" role="status">{loading}</p> : null;
+}
+
 /** Under the rows: all failures at once, those that were seen, and what was set aside. */
 export function UnderNeeds({ now, failingLive, markAllSeen, seenFailing, parked, bringBack, toggle, viewOf }: Pick<DeskBoardProps,
   'now' | 'failingLive' | 'markAllSeen' | 'seenFailing' | 'parked' | 'bringBack' | 'toggle' | 'viewOf'>) {

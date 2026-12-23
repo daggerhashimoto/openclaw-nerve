@@ -63,9 +63,10 @@ export function ItemDetails({ item, view, now, summary, summaryAwaited, onComman
   return (
     <div data-testid="attention-evidence" className={cn('desk-details', large && 'is-large')}>
       {kind === 'approval' && detail.command && <CommandText key={detail.command} onEnd={onCommandEnd}>{detail.command}</CommandText>}
-      {kind === 'approval' && (detail.warning
-        ? <p>{detail.warning}</p>
-        : place && <p className="type-small">Runs {place.cwd && <>in <code>{place.cwd}</code></>}{place.cwd && place.host && ' '}{place.host && <>on {place.host}</>}</p>)}
+      {kind === 'approval' && detail.warning && <p>{detail.warning}</p>}
+      {place && (
+        <p className="type-small">Runs {place.cwd && <>in <code>{place.cwd}</code></>}{place.cwd && place.host && ' '}{place.host && <>on {place.host}</>}</p>
+      )}
       {kind === 'review' && large && <p>Ready for your review.</p>}
       {detail.error && kind !== 'cron-recovered' && <p className={cn('desk-error', failed && 'text-red-text')}>{detail.error}</p>}
       {next && <p className="type-small">{next}</p>}

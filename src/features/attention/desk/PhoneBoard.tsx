@@ -12,7 +12,7 @@ import { NeedsList } from './NeedsList';
 import { NewReplies } from './NewReplies';
 import { SentFold } from './SentFold';
 import { SourceNotes } from './SourceNotes';
-import { NothingWaits, NotKnownYet, SinceYouLooked, UnderNeeds } from './UnderNeeds';
+import { NothingWaits, NotKnownYet, StillReading, SinceYouLooked, UnderNeeds } from './UnderNeeds';
 import { Working } from './Working';
 
 /** With this many things waiting, what stands under them is drawn a frame later, so that they are there at once. */
@@ -64,6 +64,7 @@ export function PhoneBoard(props: DeskBoardProps) {
             <h2 id="attention-needs-you" tabIndex={-1} className="sr-only">Needs you</h2>
             <NewPill arrivals={arrivals} showNew={showNew} />
             {(clear || settled) && (empty || settled) && <NothingWaits working={working} />}
+            {!empty && <StillReading sources={sources} offline={offline} lostSince={lostSince} />}
             {empty && !clear && <NotKnownYet sources={sources} offline={offline} lostSince={lostSince} />}
             <NeedsList {...props} shown={shown} held={false} />
             <UnderNeeds {...props} parked={[]} />

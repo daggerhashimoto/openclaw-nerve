@@ -524,6 +524,10 @@
     box-shadow: inset 2px 0 0 0 var(--color-live);
   }
 
+  .desk-still-reading {
+    padding: calc(14 * var(--u)) var(--desk-side) 0;
+  }
+
   /* Nothing is waiting */
   .desk-clear {
     padding: calc(36 * var(--u)) var(--desk-side) calc(40 * var(--u));

@@ -16,7 +16,7 @@ import { NeedsList } from './NeedsList';
 import { NewReplies } from './NewReplies';
 import { SentFold } from './SentFold';
 import { SourceNotes } from './SourceNotes';
-import { NothingWaits, NotKnownYet, SinceYouLooked, UnderNeeds } from './UnderNeeds';
+import { NothingWaits, NotKnownYet, SinceYouLooked, StillReading, UnderNeeds } from './UnderNeeds';
 import { CronLinks, UpNext } from './UpNext';
 import { Working } from './Working';
 
@@ -85,6 +85,7 @@ export function DeskBoard(props: DeskBoardProps) {
             <h2 id="attention-needs-you" tabIndex={-1} className="sr-only">Needs you</h2>
             <NewPill arrivals={arrivals} showNew={showNew} />
             {(clear || settled) && (empty || settled) && <NothingWaits working={working} />}
+            {!empty && <StillReading sources={sources} offline={offline} lostSince={lostSince} />}
             {empty && !clear && <NotKnownYet sources={sources} offline={offline} lostSince={lostSince} />}
             <NeedsList {...props} shown={shown} held={inLeft} />
             {replies && <NewReplies now={now} {...replies} />}

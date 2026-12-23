@@ -17,19 +17,21 @@ interface OptionListProps extends ComponentProps<'div'> {
   labelWidth?: number;
   /** Prints the hard shadow, as the large question on the Desk does. */
   print?: boolean;
+  /** The descriptions stand under their labels at every width, as on a task's page. */
+  stacked?: boolean;
 }
 
 /**
  * Options in one frame. Up and Down (Home, End) move through the rows, Space and Enter pick. The
  * keys 1 to 9 belong to whoever owns the question: listen for them there with numberKeyOf().
  */
-export function OptionList({ label, multiple = false, size = 50, print = false, labelWidth, className, style, onKeyDown, children, ...props }: OptionListProps) {
+export function OptionList({ label, multiple = false, size = 50, print = false, stacked = false, labelWidth, className, style, onKeyDown, children, ...props }: OptionListProps) {
   const ref = useRef<HTMLDivElement>(null);
 
   function move(event: KeyboardEvent<HTMLDivElement>) {
     onKeyDown?.(event);
     if (event.defaultPrevented) return;
-    const rows = Array.from(ref.current?.querySelectorAll<HTMLElement>('.option:not(:disabled)') ?? []);
+    const rows = Array.from(ref.current?.querySelectorAll<HTMLElement>('button.option:not(:disabled)') ?? []);
     const at = rows.indexOf(document.activeElement as HTMLElement);
     if (at < 0) return;
     const to = {
@@ -52,6 +54,7 @@ export function OptionList({ label, multiple = false, size = 50, print = false, 
         className={cn('option-list', className)}
         data-size={size}
         data-print={print ? '' : undefined}
+        data-stacked={stacked ? '' : undefined}
         style={labelWidth === undefined ? style : ({ ...style, '--option-label': labelWidth } as CSSProperties)}
         onKeyDown={move}
         {...props}

@@ -600,6 +600,14 @@ html[data-theme="light"] {
     min-height: calc(44 * var(--u));
     padding: calc(6 * var(--u)) calc(14 * var(--u)) calc(6 * var(--u)) calc(12 * var(--u));
   }
+  .option-list[data-stacked] .option:not(label) {
+    grid-template-columns: calc(22 * var(--u)) minmax(0, 1fr);
+    row-gap: calc(2 * var(--u));
+    padding-block: calc(12 * var(--u));
+  }
+  .option-list[data-stacked] .option > :nth-child(3) {
+    grid-column: 2;
+  }
   .option + .option {
     border-top: 1px solid var(--color-border);
   }

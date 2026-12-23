@@ -93,12 +93,23 @@ export interface KeptDraft {
   asked: string;
   drafts: PromptDrafts;
   step: number;
+  /** The words among it, for when the question does not come back. */
+  left?: LeftAnswer;
+}
+
+/** Words the operator wrote for a question that ended without them, and the chats it stood in. Never a private answer. */
+export interface LeftAnswer {
+  sessionKey?: string;
+  requesterSessionKey?: string;
+  text: string;
 }
 
 export interface QuestionsState {
   prompts: Record<string, QuestionPrompt>;
   /** Half-written answers by question id, from a drop of the line until the gateway says which questions still wait. */
   kept?: Record<string, KeptDraft>;
+  /** Written answers by question id whose question is over, until the message box of its chat takes them. */
+  left?: Record<string, LeftAnswer>;
   /** Private fields outlive both resolved-prompt eviction and pending-list recovery. */
   historyRedactions?: QuestionRedaction[];
   drafts: Record<string, PromptDrafts>;
@@ -417,6 +428,31 @@ export function routeTypedMessage(
   return { drafts: next, filled };
 }
 
+/**
+ * What stands in a question's own answer, read the way a typed message is: an option's number or
+ * label picks it, and `1: …` lines answer several questions. Null when the words are the answer as
+ * they stand. Something read differently is shown to the operator before it is sent.
+ */
+export function readTypedAnswer(
+  prompt: QuestionPrompt,
+  drafts: PromptDrafts | undefined,
+  index: number,
+): { drafts: PromptDrafts; filled: string[] } | null {
+  const question = prompt.questions[index];
+  const draft = question && drafts?.[question.questionId];
+  if (!draft?.freeText.trim() || question.isSecret) return null;
+  // Words for another question do not stay in this one
+  const without = { ...drafts, [question.questionId]: { ...draft, freeText: '' } };
+  const routed = routeTypedMessage(prompt, without, index, draft.freeText);
+  const here = routed.drafts[question.questionId];
+  const onlyHere = routed.filled.every((id) => id === question.questionId);
+  if (onlyHere && here.selected.length === 0) return null;
+  if (!question.multiSelect || !onlyHere) return routed;
+  // Several answers are allowed, so what is typed joins what is picked
+  const selected = [...draft.selected, ...here.selected.filter((value) => !draft.selected.includes(value))];
+  return { drafts: { ...routed.drafts, [question.questionId]: { ...here, selected } }, filled: routed.filled };
+}
+
 // ─── State transitions ──────────────────────────────────────────────────────
 
 function withoutKey<T>(map: Record<string, T>, key: string): Record<string, T> {
@@ -432,6 +468,33 @@ function retainPrivacy(state: QuestionsState, removed: QuestionPrompt[]): Questi
   return redactions.length
     ? { ...state, historyRedactions: [...(state.historyRedactions ?? []), ...redactions] }
     : state;
+}
+
+/** The operator's own words in a request, without private answers and without the agent's defaults. */
+function writtenIn(questions: QuestionItem[], drafts: PromptDrafts | undefined): string {
+  return questions.flatMap((question) => {
+    const text = drafts?.[question.questionId]?.freeText.trim();
+    return text && !question.isSecret && text !== initialDraft(question).freeText.trim() ? [text] : [];
+  }).join('\n\n');
+}
+
+function leftOf({ questions, sessionKey, requesterSessionKey }: QuestionPrompt, drafts: PromptDrafts | undefined): LeftAnswer | undefined {
+  const text = writtenIn(questions, drafts);
+  return text ? { sessionKey, requesterSessionKey, text } : undefined;
+}
+
+function withLeft(state: QuestionsState, id: string, left: LeftAnswer | undefined): QuestionsState {
+  return left ? { ...state, left: { ...state.left, [id]: left } } : state;
+}
+
+/** A request ended without the answer the operator was writing: their words wait for the chat's message box. */
+function keepWritten(state: QuestionsState, prompt: QuestionPrompt): QuestionsState {
+  return state.submitting[prompt.id] ? state : withLeft(state, prompt.id, leftOf(prompt, state.drafts[prompt.id]));
+}
+
+/** The message box has taken the words. */
+export function takeLeft(state: QuestionsState, id: string): QuestionsState {
+  return state.left && id in state.left ? { ...state, left: withoutKey(state.left, id) } : state;
 }
 
 /** Drop the oldest ended prompts so summaries do not grow without bound. */
@@ -468,13 +531,14 @@ export function suspendPending(state: QuestionsState, keepDrafts: boolean): Ques
       asked: askedAs(p),
       drafts: Object.fromEntries(open.map((q) => [q.questionId, state.drafts[p.id][q.questionId]])),
       step: state.steps[p.id] ?? 0,
+      left: leftOf(p, state.drafts[p.id]),
     }];
   });
   return {
     ...EMPTY_QUESTIONS_STATE,
     prompts: Object.fromEntries(all.filter((p) => p.status !== 'pending').map((p) => [p.id, { ...p, requesterSessionKey: undefined }])),
     historyRedactions: [...(state.historyRedactions ?? []), ...stale.flatMap(questionRedactions)],
-    ...(keepDrafts ? { kept: { ...state.kept, ...Object.fromEntries(written) } } : {}),
+    ...(keepDrafts ? { kept: { ...state.kept, ...Object.fromEntries(written) }, left: state.left } : {}),
   };
 }
 
@@ -500,8 +564,9 @@ export function applyRequested(state: QuestionsState, prompt: QuestionPrompt): Q
   if (prompt.status !== 'pending') return state;
   const kept = state.kept?.[prompt.id];
   const back = kept?.asked === askedAs(prompt) ? kept : undefined;
+  const sameChats = kept?.left?.sessionKey === prompt.sessionKey && kept?.left?.requesterSessionKey === prompt.requesterSessionKey;
   return {
-    ...withoutKept(state, prompt.id),
+    ...withLeft(withoutKept(state, prompt.id), prompt.id, back || !sameChats ? undefined : kept?.left),
     prompts: { ...state.prompts, [prompt.id]: prompt },
     drafts: state.drafts[prompt.id] ? state.drafts : { ...state.drafts, [prompt.id]: { ...initialDrafts(prompt), ...back?.drafts } },
     steps: prompt.id in state.steps ? state.steps : { ...state.steps, [prompt.id]: back?.step ?? 0 },
@@ -515,9 +580,10 @@ export function applyResolved(
   nowMs: number,
 ): QuestionsState {
   // It can end before the new connection has listed it: nothing is left to answer then.
-  state = withoutKept(state, event.id);
+  state = withLeft(withoutKept(state, event.id), event.id, state.kept?.[event.id]?.left);
   const prompt = state.prompts[event.id];
   if (!prompt || (prompt.status !== 'pending' && !prompt.locallyExpired)) return state;
+  state = keepWritten(state, prompt);
   const ended: QuestionPrompt = {
     ...prompt,
     locallyExpired: event.status === 'local-expiry',
@@ -568,11 +634,13 @@ export function applyPendingList(
   }
   for (const prompt of Object.values(next.prompts)) {
     if (prompt.status === 'pending' && !listedIds.has(prompt.id) && !arrivedDuringList.has(prompt.id)) {
-      next = dropPrompt(next, prompt.id);
+      next = dropPrompt(keepWritten(next, prompt), prompt.id);
     }
   }
-  // What the list does not hand back is gone, or is put another way now.
-  return next.kept ? { ...next, kept: undefined } : next;
+  if (!next.kept) return next;
+  // What the list does not hand back is gone, but the operator's words are not.
+  for (const [id, kept] of Object.entries(next.kept)) next = withLeft(next, id, kept.left);
+  return { ...next, kept: undefined };
 }
 
 /** A missing prompt leaves the dock. Its privacy flags still apply to a later history read. */
@@ -658,6 +726,11 @@ export function redactionsForSession(state: QuestionsState, sessionKey: string):
     ...(state.historyRedactions ?? []).filter((r) => promptBelongsTo(r, sessionKey)),
     ...Object.values(state.prompts).filter((p) => promptBelongsTo(p, sessionKey)).flatMap(questionRedactions),
   ];
+}
+
+/** Words left over from questions of a chat that ended while the operator was writing. */
+export function leftForSession(state: QuestionsState, sessionKey: string): { id: string; text: string }[] {
+  return Object.entries(state.left ?? {}).flatMap(([id, left]) => (promptBelongsTo(left, sessionKey) ? [{ id, text: left.text }] : []));
 }
 
 /** Ended prompts for a session, in the order they ended: the transcript's summaries. */

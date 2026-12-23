@@ -1,0 +1,79 @@
+/* The controls of a question, wherever it stands: the message box, a task's page, the Desk.
+   --u is one design pixel. */
+@layer components {
+  .ask-place {
+    margin-right: calc(10 * var(--u));
+  }
+  .ask-requests {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    align-self: center;
+    margin-block: calc(-6 * var(--u));
+    white-space: nowrap;
+  }
+  .ask-options {
+    display: flex;
+    flex-direction: column;
+    gap: calc(8 * var(--u));
+  }
+  .ask-options > p,
+  .ask-notes > p {
+    margin: 0;
+  }
+  /* The own answer is a row of the frame: a number key and a field that grows */
+  .ask-own {
+    grid-template-columns: calc(22 * var(--u)) minmax(0, 1fr);
+    cursor: text;
+  }
+  .ask-own:focus-within {
+    background-color: var(--color-picked);
+  }
+  .ask-own-text {
+    display: block;
+    width: 100%;
+    max-height: calc(160 * var(--u));
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font-family: var(--font-sans);
+    font-size: calc(14 * var(--u));
+    line-height: calc(20 * var(--u));
+    letter-spacing: var(--track-text);
+    color: var(--color-heading);
+    resize: none;
+    outline: none;
+    field-sizing: content;
+  }
+  .ask-own-text::placeholder {
+    color: var(--color-muted-foreground);
+    opacity: 1;
+  }
+  .ask-notes {
+    display: flex;
+    flex-direction: column;
+    gap: calc(4 * var(--u));
+    overflow-wrap: anywhere;
+  }
+  .ask-notes > p:has(> .tool) {
+    display: flex;
+    align-items: flex-start;
+    gap: calc(8 * var(--u));
+  }
+  .ask-notes .tool {
+    margin-block: calc(-6 * var(--u));
+  }
+  .ask-form {
+    display: flex;
+    flex-direction: column;
+    gap: calc(14 * var(--u));
+    min-width: 0;
+    outline: none;
+  }
+  .ask-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(8 * var(--u));
+  }
+}

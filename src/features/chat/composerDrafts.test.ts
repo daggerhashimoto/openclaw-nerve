@@ -19,13 +19,13 @@ describe('composer recovery', () => {
   it('restores unsent text only in its own room and clears it on sign-out', async () => {
     const draft = composerDraftFor('agent:a:main');
     draft.update({ text: 'unsent\nnotes', stagedAttachments: [file('sensitive filename')] });
-    composerDraftFor('agent:b:main').update({ text: 'secret', answering: 'question', privateAnswer: true });
+    composerDraftFor('agent:b:main').update({ text: 'an answer', answering: 'question' });
     composerDraftFor('agent:c:main').update({ text: 'possibly delivered', sending: true });
     composerDraftFor('agent:d:main').update({ text: 'unknown', unknown: { text: 'unknown', voice: false, sentIds: new Set(), sendKey: 'x' } });
     window.dispatchEvent(new Event('pagehide'));
     const saved = sessionStorage.getItem('nerve:chat-drafts');
     expect(saved).toContain('unsent');
-    expect(saved).not.toMatch(/sensitive filename|secret|possibly delivered|unknown/);
+    expect(saved).not.toMatch(/sensitive filename|an answer|possibly delivered|unknown/);
     vi.resetModules();
     const restored = await import('./composerDrafts');
     expect(restored.composerDraftFor('agent:b:main').read().text).toBe('');

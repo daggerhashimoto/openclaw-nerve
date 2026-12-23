@@ -5,7 +5,7 @@ import { useExecApprovals, type EndedApproval, type ExecApprovalsState } from '@
 import { useNativeApprovals } from '@/features/attention/useNativeApprovals';
 import { useGateway } from '@/contexts/GatewayContext';
 import { pendingForSession, type QuestionPrompt } from '@/features/questions/questionModel';
-import { useQuestionsContext } from '@/features/questions/QuestionsContext';
+import { useAskedQuestions } from '@/features/questions/QuestionsContext';
 import type { TranscriptWaits } from '../transcript/run';
 
 /** A press that can fail: null when it went through, otherwise why not. */
@@ -55,13 +55,12 @@ const NO_QUESTIONS: readonly QuestionPrompt[] = [];
 
 /** The questions and the OKs of any chat, open or not. The shared stores keep them current while `active`. */
 export function useChatNeeds(sessionKey: string, active: boolean): ChatNeeds {
-  const questions = useQuestionsContext();
+  const questions = useAskedQuestions();
   const { connectionState } = useGateway();
   const disconnected = connectionState !== 'connected';
   const { approvals, ended, forget, reload } = useExecApprovals({ active, connected: !disconnected });
   const { plugins } = useNativeApprovals(active);
-  const state = questions?.state;
-  const asked = useMemo(() => (state && sessionKey ? pendingForSession(state, sessionKey) : NO_QUESTIONS), [state, sessionKey]);
+  const asked = useMemo(() => (questions && sessionKey ? pendingForSession(questions, sessionKey) : NO_QUESTIONS), [questions, sessionKey]);
   const waiting = useMemo(() => approvalsOfChat(sessionKey, approvals, plugins.rows), [sessionKey, approvals, plugins.rows]);
   const over = useMemo(() => ended.filter(({ approval }) => approval.sessionKey === sessionKey), [ended, sessionKey]);
   const commands = useMemo(() => ({ forget, reload }), [forget, reload]);

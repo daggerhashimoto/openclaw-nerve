@@ -17,7 +17,7 @@ export function useRunFailure(sessionKey: string, { active, running, failedTurn,
   onOpenCron?: (id: string) => void;
 }): RunFailure | null {
   const { sessions, busyState, agentStatus } = useSessionContext();
-  const cron = useCronFailure(sessionKey, active, onOpenCron);
+  const cron = useCronFailure(sessionKey, { active, running, onOpenCron });
   const type = getSessionType(sessionKey);
   const ofCron = type === 'cron' || type === 'cron-run';
   const session = ofCron ? undefined : sessions.find((row) => getSessionKey(row) === sessionKey);

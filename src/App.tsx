@@ -99,7 +99,7 @@ import { buildCallBackOpening, buildIncomingCallOpening } from '@/features/calls
 import type { CallRequest } from '@/features/calls/types';
 import { notesStore, ScratchpadButton, ScratchpadCapture, ScratchpadPad, useScratchpad } from '@/features/scratchpad';
 import type { ServerEvent } from '@/hooks/useServerEvents';
-import { useQuestionsContext } from '@/features/questions/QuestionsContext';
+import { useAskedQuestions } from '@/features/questions/QuestionsContext';
 import { questionTranscript } from '@/features/questions/questionSummaryRows';
 import { sessionsAwaitingAnswer } from '@/features/questions/questionModel';
 import { transcriptWaits, useChatNeeds } from '@/features/chat/box/needs';
@@ -247,14 +247,9 @@ export default function App({ onLogout }: AppProps) {
 
   // OpenClaw ask_user questions: open in the message box, summaries in the transcript,
   // and the agents column lit for every session whose agent waits on an answer.
-  const questions = useQuestionsContext();
-  const questionState = questions?.state;
-  const knownQuestions = questions?.known;
+  const asked = useAskedQuestions();
   // What the screen shows: while the line is down, the questions as they were when it dropped
-  const shownQuestions = useMemo(
-    () => questionState && { ...questionState, prompts: knownQuestions ?? questionState.prompts },
-    [questionState, knownQuestions],
-  );
+  const shownQuestions = useMemo(() => (asked ? { ...asked, prompts: asked.known } : undefined), [asked]);
   const awaitingSessions = useMemo(
     () => (shownQuestions ? sessionsAwaitingAnswer(shownQuestions) : NO_AWAITING_SESSIONS),
     [shownQuestions],

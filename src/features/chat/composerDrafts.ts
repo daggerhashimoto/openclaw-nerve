@@ -26,7 +26,6 @@ interface Snapshot {
   stagedAttachments: StagedAttachment[];
   attachmentError: string | null;
   answering?: string;
-  privateAnswer?: boolean;
   recordings?: ReadonlyMap<string, { text: string; secret: boolean }>;
   sending: boolean;
   staging: number;
@@ -167,7 +166,7 @@ function rememberDraft(room: string, draft: Snapshot, missingFiles: boolean) {
   const drafts = savedDrafts();
   // Question answers never become ordinary chat text on reload. Uncertain sends
   // must not look like fresh messages. File objects and URLs stay in memory.
-  if (!draft.text.trim() || draft.text.length > MAX_TEXT || draft.privateAnswer || draft.answering || draft.unknown || draft.sending) {
+  if (!draft.text.trim() || draft.text.length > MAX_TEXT || draft.answering || draft.unknown || draft.sending) {
     if (drafts.delete(room)) flushDrafts();
     return;
   }
@@ -220,7 +219,6 @@ export function reconcileComposerDelivery(room: string, rows: readonly ChatMsg[]
   draft.update({
     unknown: undefined, text: remaining,
     answering: remaining ? snapshot.answering : undefined,
-    privateAnswer: Boolean(remaining && snapshot.privateAnswer),
   });
 }
 

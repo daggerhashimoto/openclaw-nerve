@@ -715,7 +715,7 @@ export function promptBelongsTo(prompt: Pick<QuestionPrompt, 'sessionKey' | 'req
 }
 
 /** Pending prompts for a session, oldest first. */
-export function pendingForSession(state: QuestionsState, sessionKey: string): QuestionPrompt[] {
+export function pendingForSession(state: Pick<QuestionsState, 'prompts'>, sessionKey: string): QuestionPrompt[] {
   return Object.values(state.prompts)
     .filter((p) => p.status === 'pending' && promptBelongsTo(p, sessionKey))
     .sort((a, b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id));
@@ -723,7 +723,7 @@ export function pendingForSession(state: QuestionsState, sessionKey: string): Qu
 
 /** Sessionless prompts protect matching history wherever they could appear in the dock.
  * Unlike summary insertion, privacy does not require an outcome or an explicit room. */
-export function redactionsForSession(state: QuestionsState, sessionKey: string): QuestionRedaction[] {
+export function redactionsForSession(state: Pick<QuestionsState, 'prompts' | 'historyRedactions'>, sessionKey: string): QuestionRedaction[] {
   return [
     ...(state.historyRedactions ?? []).filter((r) => promptBelongsTo(r, sessionKey)),
     ...Object.values(state.prompts).filter((p) => promptBelongsTo(p, sessionKey)).flatMap(questionRedactions),
@@ -736,14 +736,14 @@ export function leftForSession(state: QuestionsState, sessionKey: string): { id:
 }
 
 /** Ended prompts for a session, in the order they ended: the transcript's summaries. */
-export function resolvedForSession(state: QuestionsState, sessionKey: string): QuestionPrompt[] {
+export function resolvedForSession(state: Pick<QuestionsState, 'prompts'>, sessionKey: string): QuestionPrompt[] {
   return Object.values(state.prompts)
     .filter((p) => p.status !== 'pending' && !!p.sessionKey && promptBelongsTo(p, sessionKey))
     .sort((a, b) => (a.resolvedAtMs ?? 0) - (b.resolvedAtMs ?? 0));
 }
 
 /** Sessions with a prompt waiting on the operator: a blocked agent shows in the agents column. */
-export function sessionsAwaitingAnswer(state: QuestionsState): Record<string, boolean> {
+export function sessionsAwaitingAnswer(state: Pick<QuestionsState, 'prompts'>): Record<string, boolean> {
   const out: Record<string, boolean> = {};
   for (const prompt of Object.values(state.prompts)) {
     if (prompt.status === 'pending') for (const key of promptSessions(prompt)) out[key] = true;

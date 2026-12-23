@@ -28,6 +28,7 @@ import { WorkspaceTabs, type TabLamps } from './WorkspaceTabs';
 import { CronsTab, ConfigTab } from './tabs';
 import { useCrons } from './hooks/useCrons';
 import { useSettings } from '@/contexts/SettingsContext';
+import { fetchAhead } from '@/pwa/quietImport';
 import type { Memory } from '@/types';
 import type { FileTreeChangeEvent } from '@/features/file-browser';
 
@@ -176,7 +177,7 @@ export function WorkspacePanel({
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      for (const load of [loadMemoryTab, loadTasksTab]) void load().catch(() => {});
+      void fetchAhead([loadMemoryTab, loadTasksTab]);
     }, FETCH_TABS_AFTER_MS);
     return () => clearTimeout(timer);
   }, []);

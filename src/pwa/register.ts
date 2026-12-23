@@ -10,7 +10,9 @@
 import { Workbox } from 'workbox-window';
 import { isNerveAndroidApp } from './nerveAndroid';
 import { readOnlineStatus } from './online';
+import { isFetchingAhead } from './quietImport';
 import { reloadPage } from './reload';
+import { holdsTypedText, watchTypedText } from './typedText';
 
 export type ServiceWorkerStatus = 'idle' | 'update-available' | 'applying';
 
@@ -67,6 +69,11 @@ function recoverFromMissingChunk(): void {
   if (buildReplaced) reloadOntoNewBuild();
 }
 
+/** A reload nobody asked for must not cost what somebody has written, and code fetched ahead of its use can wait. */
+function mayReloadUnasked(): boolean {
+  return !isFetchingAhead() && !holdsTypedText();
+}
+
 function reloadAfterActivation(): void {
   // A dirty editor may veto navigation. The worker is already active, so the
   // remaining action in this document is a direct reload, even after Cancel.
@@ -80,10 +87,12 @@ function reloadAfterActivation(): void {
  * update the server has only the new hashed names, so the running page's next
  * lazy view 404s. Reload once onto the new build. Not while offline, and at
  * most once in 30 seconds (the stamp survives the reload in sessionStorage),
- * so a chunk that keeps failing shows the error page instead of looping.
+ * so a chunk that keeps failing shows the error page instead of looping. Nor
+ * while typed text stands on the page: the view that failed says so, and its
+ * Try again or the operator's own reload come after the text is safe.
  */
 function reloadOntoNewBuild(): void {
-  if (!readOnlineStatus()) return;
+  if (!readOnlineStatus() || !mayReloadUnasked()) return;
   try {
     const last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_STORAGE_KEY));
     if (last && Date.now() - last < CHUNK_RELOAD_GUARD_MS) return;
@@ -113,6 +122,7 @@ function recoverWithoutWorker(): void {
  */
 export function registerServiceWorker(): void {
   if (workbox) return;
+  watchTypedText();
 
   const hasServiceWorker =
     typeof navigator !== 'undefined' && 'serviceWorker' in navigator;

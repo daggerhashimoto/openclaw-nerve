@@ -4,6 +4,7 @@ import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { TextFileProblem } from './FileProblem';
 import type { OpenFile } from './types';
+import { fetchAhead } from '@/pwa/quietImport';
 
 const MarkdownRenderer = lazy(() =>
   import('@/features/markdown/MarkdownRenderer').then((module) => ({
@@ -46,7 +47,7 @@ export function MarkdownDocumentView({
   // Start the editor shell alongside the selected document. Background tabs and
   // ordinary chat never need it. On a failed preload, Edit can still retry.
   useEffect(() => {
-    if (active && mode === 'preview' && !file.error) void loadEditor().catch(() => {});
+    if (active && mode === 'preview' && !file.error) void fetchAhead([loadEditor]);
   }, [active, mode, file.error]);
 
   return (

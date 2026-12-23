@@ -33,23 +33,31 @@ export function useWorkspaceFiles(agentId: string, { active = true, changes }: {
   const [answer, setAnswer] = useState<Answer>(() => ({ agentId, listing: listings.get(agentId) ?? null, error: null }));
   if (answer.agentId !== agentId) setAnswer({ agentId, listing: listings.get(agentId) ?? null, error: null });
   const connection = useGatewayRouteEpoch();
+  /** Reads are numbered. `noted` is the last one that was asked for before somebody made or found a file. */
   const request = useRef(0);
+  const noted = useRef(0);
 
   const read = useCallback(async () => {
     if (!agentId) return;
-    const mine = ++request.current;
-    let next: Omit<Answer, 'agentId'>;
-    try {
-      const res = await fetch(`/api/workspace?${new URLSearchParams({ agentId })}`);
-      const data = await res.json().catch(() => null) as { ok?: boolean; files?: { key: string; exists: boolean }[]; remoteWorkspace?: boolean; error?: string } | null;
-      if (!res.ok || !data?.ok || !Array.isArray(data.files)) throw new Error(data?.error || `HTTP ${res.status}`);
-      const files = Object.fromEntries(data.files.map((file) => [file.key, file.exists]));
-      next = { listing: { files, remote: data.remoteWorkspace === true }, error: null };
-      listings.set(agentId, { files, remote: data.remoteWorkspace === true });
-    } catch (err) {
-      next = { listing: listings.get(agentId) ?? null, error: (err as Error).message };
+    for (;;) {
+      const mine = ++request.current;
+      let next: Omit<Answer, 'agentId'>;
+      try {
+        const res = await fetch(`/api/workspace?${new URLSearchParams({ agentId })}`);
+        const data = await res.json().catch(() => null) as { ok?: boolean; files?: { key: string; exists: boolean }[]; remoteWorkspace?: boolean; error?: string } | null;
+        if (!res.ok || !data?.ok || !Array.isArray(data.files)) throw new Error(data?.error || `HTTP ${res.status}`);
+        const files = Object.fromEntries(data.files.map((file) => [file.key, file.exists]));
+        next = { listing: { files, remote: data.remoteWorkspace === true }, error: null };
+      } catch (err) {
+        next = { listing: listings.get(agentId) ?? null, error: (err as Error).message };
+      }
+      if (mine !== request.current) return;
+      // It may not know the file that was made meanwhile
+      if (mine <= noted.current) continue;
+      if (next.listing) listings.set(agentId, next.listing);
+      setAnswer({ agentId, ...next });
+      return;
     }
-    if (mine === request.current) setAnswer({ agentId, ...next });
   }, [agentId]);
 
   useEffect(() => {
@@ -61,6 +69,7 @@ export function useWorkspaceFiles(agentId: string, { active = true, changes }: {
   const note = useCallback((key: string, exists: boolean) => {
     const listing = listings.get(agentId);
     if (!listing || listing.files[key] === exists) return;
+    noted.current = request.current;
     const next = { ...listing, files: { ...listing.files, [key]: exists } };
     listings.set(agentId, next);
     setAnswer((now) => (now.agentId === agentId ? { ...now, listing: next } : now));

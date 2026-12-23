@@ -157,7 +157,7 @@ export function PanelPart({ name, margin, className, children, ...props }: Panel
   return (
     <section className={cn('panel-part', className)} {...props}>
       <div className="panel-margin">
-        <h3 className="type-card panel-part-name">{name}</h3>
+        <h3 className="type-card panel-part-name leading-[1.8667rem]">{name}</h3>
         {margin}
       </div>
       <div className="min-w-0">{children}</div>

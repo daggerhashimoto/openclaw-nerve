@@ -229,7 +229,6 @@
     min-width: 0;
   }
   .panel-part-name {
-    line-height: calc(28 * var(--u));
     overflow-wrap: anywhere;
   }
   .panel-title {

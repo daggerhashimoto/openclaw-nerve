@@ -85,7 +85,7 @@ export function StatusBar({
 
       <span className="ml-auto flex shrink-0 items-center gap-[0.8rem]">
         <UpdateBadge />
-        <span className="type-mono max-sm:hidden">v{__APP_VERSION__}</span>
+        <span className="status-version type-mono">v{__APP_VERSION__}</span>
       </span>
     </div>
   );

@@ -44,7 +44,7 @@ export function ContextMeter({ used, limit }: ContextMeterProps) {
       aria-valuetext={tooltipText}
       title={tooltipText}
     >
-      <span className="max-[480px]:sr-only">Context</span>
+      <span className="context-word">Context</span>
       <span className="context-line">
         <span className={fillClass} style={{ width: `${percent}%` }} />
       </span>

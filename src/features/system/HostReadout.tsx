@@ -38,7 +38,7 @@ export function HostReadout({ onOpen, performanceMode = false }: HostReadoutProp
       onClick={onOpen}
       title={`${spoken}.${diskNote}${stale ? ' Last reading, update failed.' : ''} Click for host details.`}
       aria-label={`System resources${stale ? ' (last reading, update failed)' : ''}: ${spoken}. Open host details.`}
-      className={`reach focus-inside inline-flex shrink-0 cursor-pointer items-center gap-[1.0667rem] rounded-[0.2667rem] hover:text-heading max-sm:hidden${stale ? ' opacity-70' : ''}`}
+      className={`status-host reach focus-inside inline-flex shrink-0 cursor-pointer items-center gap-[1.0667rem] rounded-[0.2667rem] hover:text-heading${stale ? ' opacity-70' : ''}`}
     >
       {parts.map((part) => {
         const level = resourceLevel(part.percent);

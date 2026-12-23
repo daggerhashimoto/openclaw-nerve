@@ -2185,7 +2185,7 @@ export default function App({ onLogout }: AppProps) {
       {/* Not on a phone's Desk: the room is short, and the shell's own padding keeps the Desk clear of
           the home indicator. The context belongs to the open chat, so it shows with the chat. */}
       {!(isCompactLayout && viewMode === 'attention') && (
-        <div data-testid="statusbar-slot" className="boot-panel shrink-0" style={{ transitionDelay: '200ms' }}>
+        <div data-testid="statusbar-slot" className="status-place boot-panel" style={{ transitionDelay: '200ms' }}>
           <StatusBar
             connectionState={connectionState}
             contextTokens={viewMode === 'chat' ? contextTokens : undefined}

@@ -141,7 +141,7 @@ describe('StatusBar', () => {
       const readout = await screen.findByRole('button', { name: /System resources/ });
       expect(readout).toHaveTextContent('CPU 23%RAM 61%Disk 48%');
       expect(fetchMock).toHaveBeenCalledWith('/api/system/resources?view=summary', expect.anything());
-      expect(readout).toHaveClass('max-sm:hidden');
+      expect(readout).toHaveClass('status-host');
 
       fireEvent.click(readout);
       expect(onOpenResources).toHaveBeenCalledTimes(1);

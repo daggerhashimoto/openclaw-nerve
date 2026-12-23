@@ -228,6 +228,23 @@
       scrollbar-width: none;
     }
   }
+  /* The largest text on the smallest screens */
+  @container top-bar (max-width: 21rem) {
+    .top-bar-row {
+      padding-inline: calc(6 * var(--u)) 0;
+    }
+    .view-tab {
+      padding-inline: calc(2 * var(--u));
+      letter-spacing: -0.05em;
+    }
+    .fleet-counts {
+      gap: calc(6 * var(--u));
+      padding-right: 0;
+    }
+    .fleet-count {
+      gap: calc(4 * var(--u));
+    }
+  }
 
   /* === The columns === */
   .frame-columns {
@@ -445,6 +462,10 @@
   }
 
   /* === Status bar: 33 with the rule above it === */
+  .status-place {
+    container: status-bar / inline-size;
+    flex: none;
+  }
   .status-bar {
     display: flex;
     flex: none;
@@ -473,13 +494,31 @@
       width var(--motion-state) var(--motion-ease),
       background-color var(--motion-state) var(--motion-ease);
   }
-  @media (max-width: 640px) {
+  @container status-bar (max-width: 42.6rem) {
     .status-bar {
       gap: calc(14 * var(--u));
       padding-inline: calc(12 * var(--u));
     }
     .context-line {
       width: calc(40 * var(--u));
+    }
+    :is(.status-version, .status-host) {
+      display: none;
+    }
+  }
+  /* The word stays for screen readers */
+  @container status-bar (max-width: 32rem) {
+    .context-word {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+  @container status-bar (max-width: 18rem) {
+    .context-line {
+      display: none;
     }
   }
 

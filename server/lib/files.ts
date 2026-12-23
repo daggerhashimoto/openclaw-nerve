@@ -108,9 +108,11 @@ export type VersionedSave =
   | { ok: true; mtime: number }
   | ({ ok: false; status: 409 | 500 } & SaveConflict);
 
-// Two windows that save the same version at the same moment would both pass the check, and the later
-// write would drop the earlier one. One save at a time, whichever route it comes through.
-const saveInTurn = createMutex();
+/**
+ * Runs one save at a time, whichever route it comes through. Two windows that save the same version at
+ * the same moment would both pass the check, and the later write would drop the earlier one.
+ */
+export const saveInTurn = createMutex();
 
 /**
  * Save a text file over the version the caller read, and return the new version.

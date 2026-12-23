@@ -133,6 +133,23 @@ describe('a press on something that has just come up', () => {
 });
 
 describe('a press on something that moved', () => {
+  it('does nothing when room above it was given up a moment ago, which only a style tells', async () => {
+    const above = region('above', 0);
+    const below = region('below', 300);
+    partOf(above).style.minHeight = '300px';
+    root.append(partOf(above), partOf(below));
+    await noticed();
+    wait(1200);
+    partOf(above).style.minHeight = '';
+    lay(partOf(below), 40);
+    await noticed();
+    click(below, { y: 60 });
+    expect(pressed).not.toHaveBeenCalled();
+    wait(1200);
+    click(below, { y: 60 });
+    expect(pressed).toHaveBeenCalledTimes(1);
+  });
+
   it('does nothing where something else stood a moment ago, and works where it stood itself', async () => {
     const above = region('above', 0);
     const below = region('below', 40);

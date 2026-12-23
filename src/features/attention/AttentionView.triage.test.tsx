@@ -394,6 +394,19 @@ describe('keyboard triage', () => {
     expect(urls()).toEqual(['/api/kanban/proposals/p1/reject']);
   });
 
+  it('u takes back one decision, however long it is held', () => {
+    board();
+    renderView();
+    plate().focus();
+    press('a');
+    toggleOf('Write release notes').focus();
+    press('x');
+    expect(screen.getAllByTestId('attention-receipt')).toHaveLength(2);
+    press('u');
+    fireEvent.keyDown(document.activeElement!, { key: 'u', repeat: true });
+    expect(screen.getAllByTestId('attention-receipt')).toHaveLength(1);
+  });
+
   it('a retries a failure, e marks one seen', async () => {
     setSources({ tasks: [failedTask(), failedTask({ id: 'f2', title: 'Rotate the logs' })] });
     renderView();

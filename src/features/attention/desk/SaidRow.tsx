@@ -44,7 +44,8 @@ export function SaidRow({ entry, navHead = false, className }: SaidRowProps) {
     <LineRow
       data-testid="attention-receipt"
       data-receipt-key={entry.key}
-      data-stands={`said ${entry.id}`}
+      // "Send it" comes up where a second ago nothing but Undo was
+      data-stands={`said ${entry.id} ${unsent ? 'unsent' : 'undo'}`}
       className={className}
       mark={<RowKey person={agent} state="off" />}
       said={said}
@@ -85,6 +86,7 @@ export function FailedRow({ failure, onSeen }: { failure: FailedAction; onSeen: 
   return (
     <LineRow
       data-testid="attention-failed"
+      data-stands={`failed ${failure.key} ${failure.error}`}
       mark={<RowKey person={person(failure.item.ownerId)} state="error" />}
       said={failedOf(failure)}
       action={(

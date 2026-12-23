@@ -25,7 +25,7 @@ function show(sight: Sight, open = true) {
     return (
       <InDesk>
         <TriageProvider value={triage}>
-          <GroupRow fold={fold} sight={sight} onToggle={press.toggle} onReveal={press.reveal} onAll={press.all}>rows</GroupRow>
+          <GroupRow open={fold.items.length} fold={fold} sight={sight} onToggle={press.toggle} onReveal={press.reveal} onAll={press.all}>rows</GroupRow>
         </TriageProvider>
       </InDesk>
     );

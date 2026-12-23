@@ -137,7 +137,8 @@ export function useBoardKeys({
       }
       if (key === 'u') {
         handled();
-        h.undo();
+        // One press takes back one decision, however long it is held
+        if (!event.repeat) h.undo();
         return;
       }
       const inItem = Boolean(target?.closest('[data-nav-key]'));

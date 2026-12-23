@@ -144,7 +144,8 @@ export function watchPresses(root: HTMLElement | null): (() => void) | undefined
 
   look(root);
   const mutations = new MutationObserver(change);
-  mutations.observe(root, { subtree: true, childList: true, characterData: true, attributeFilter: [STANDS] });
+  // The height that a part keeps or gives up is written on it as a style
+  mutations.observe(root, { subtree: true, childList: true, characterData: true, attributeFilter: [STANDS, 'style'] });
   const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(change);
   sizes?.observe(root);
   root.addEventListener('pointerdown', press, true);

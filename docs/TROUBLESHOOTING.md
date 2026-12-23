@@ -98,9 +98,9 @@ PORT=3090 npm start
 
 ### Login page says "Unable to connect to server"
 
-**Symptom:** The login page shows "Unable to connect to server".
+**Symptom:** The login page shows "Nerve does not answer. Try again in a moment."
 
-**Cause:** The browser could not reach Nerve, or a proxy in front of Nerve answered with a 5xx error. A 4xx reply that is not JSON shows "Login failed" instead.
+**Cause:** The browser could not reach Nerve, or a proxy in front of Nerve answered with a 5xx error. A 4xx reply that is not JSON shows "You could not be signed in." instead.
 
 **Fix:** Check that Nerve is running and reachable at the address in the browser, then check the proxy's error log.
 
@@ -169,7 +169,7 @@ unset NERVE_AUTH
 - Check the gateway is running: `openclaw gateway status`
 - The server uses `GATEWAY_TOKEN`, falling back to `OPENCLAW_GATEWAY_TOKEN`.
 - For trusted clients (loopback, or signed in with auth on) on the official gateway URL, `/api/connect-defaults` returns `serverSideAuth: true`; the dialog hides the token field and Nerve injects the token itself.
-- For a custom gateway URL or an untrusted client, enter the token in the dialog's "Gateway token" field.
+- For a custom gateway URL or an untrusted client, enter the token in the window's **Token** field.
 
 ### "Signal lost. Reconnecting." notice
 
@@ -354,8 +354,8 @@ The server log has the details under `[crons]` and `[gateway-rpc]`.
 
 **Check in order:**
 
-1. **Sound on?** Settings, Audio, **Sounds and spoken replies** must be on. It is off by default and controls the chimes too. (**UI sound volume** affects only the interface chimes, not TTS.)
-2. **Provider:** Settings, Audio, **TTS provider**.
+1. **Sound on?** Settings, Audio, **Sounds and spoken replies** must be on. It is off by default and controls the chimes too. (**Volume of sounds** affects only the chimes, not spoken replies.)
+2. **Provider:** Settings, Audio, **Read by**.
 3. **API key present?**
    - OpenAI: `OPENAI_API_KEY`
    - Replicate: `REPLICATE_API_TOKEN`
@@ -419,7 +419,7 @@ The server log has the details under `[crons]` and `[gateway-rpc]`.
 
 **Causes and fixes:**
 
-- **Local STT:** `Speech model not found at <path>. Re-run the installer or set STT_PROVIDER=openai with an OPENAI_API_KEY.` The model file is missing. Pick the model in Settings, Audio, **STT model** to download it, or re-run the installer. Check with `ls ~/.nerve/models/` (the default `base` model is `ggml-base.bin`).
+- **Local STT:** `Speech model not found at <path>. Re-run the installer or set STT_PROVIDER=openai with an OPENAI_API_KEY.` The model file is missing. Pick the model in Settings, Audio, **Speech to text** to download it, or re-run the installer. Check with `ls ~/.nerve/models/` (the default `base` model is `ggml-base.bin`).
 - **Local STT:** `ffmpeg not found. ...` Install `ffmpeg` (`apt install ffmpeg` or `brew install ffmpeg`).
 - **OpenAI STT:** set `STT_PROVIDER=openai` and `OPENAI_API_KEY` in `.env`.
 
@@ -440,7 +440,7 @@ The server log has the details under `[crons]` and `[gateway-rpc]`.
 
 **Fix:**
 
-1. Set the language in Settings, Audio, **Language**. There is no auto-detect mode.
+1. Set the language in Settings, Audio, **You speak**. There is no auto-detect mode.
 2. For local STT, use `base` or `small` instead of `tiny`.
 3. Use a multilingual model (`tiny`, `base`, `small`).
 4. The language is saved as `NERVE_LANGUAGE` in `.env` (legacy `LANGUAGE` is still read but deprecated).
@@ -471,7 +471,7 @@ The server log has the details under `[crons]` and `[gateway-rpc]`.
 **Fix:**
 
 - Grant microphone permission.
-- Toggle it off and on in Settings, Audio, **Wake word**, or with "Toggle Wake Word" in the command palette (Cmd+K).
+- Toggle it off and on in Settings, Audio, **Wake word**, or with "Wake word, on or off" in the command palette (Cmd+K).
 - Check the browser console for speech recognition errors.
 
 ---

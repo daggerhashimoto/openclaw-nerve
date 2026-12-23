@@ -1052,7 +1052,7 @@ Results are cached per range and time zone for 60 seconds, and for 30 seconds wh
 
 All memory routes accept an optional `agentId` scope: a query parameter on every route, or a body field on `POST`, `PUT` and `DELETE`. If omitted, Nerve uses `main`. An id is 1 to 64 characters of lowercase letters, digits, hyphens and underscores, starting with a letter or digit (the ids OpenClaw gives agents). Anything else returns 400 with `{ "ok": false, "error": "Invalid agentId" }`.
 
-Files for `main` come from `MEMORY_PATH` and `MEMORY_DIR` (defaults `~/.openclaw/workspace/MEMORY.md` and `~/.openclaw/workspace/memory/`). Other agents use the workspace configured for them in the OpenClaw config. If that workspace is not on the local filesystem (or `NERVE_WORKSPACE_REMOTE=true`), `GET /api/memories`, `GET /api/memories/section`, `POST /api/memories`, `PUT /api/memories/section` and `DELETE /api/memories` read and write `MEMORY.md` through the gateway instead. Daily files are always local-only.
+Files for `main` come from `MEMORY_PATH` and `MEMORY_DIR` (defaults `~/.openclaw/workspace/MEMORY.md` and `~/.openclaw/workspace/memory/`). Other agents use the workspace configured for them in the OpenClaw config. If that workspace is not on the local filesystem (or `NERVE_WORKSPACE_REMOTE=true`), `GET /api/memories`, `GET /api/memories/text`, `GET /api/memories/section`, `POST /api/memories`, `PUT /api/memories/section` and `DELETE /api/memories` read and write `MEMORY.md` through the gateway instead. Daily files are always local-only.
 
 Error bodies on these routes are JSON `{ "ok": false, "error": "..." }`.
 
@@ -1079,6 +1079,60 @@ Returns parsed memory data from `MEMORY.md` (sections + bullet and numbered item
 ```
 
 `section` entries come from `## ` headings in `MEMORY.md`, and `item` entries from the bullet or numbered lines under them, with bold markers and backticks removed. `daily` entries are the `## ` headings of the newest `*.md` files in the memory directory (newest first), with `date` taken from the file name. A file with no `## ` heading, such as notes written as bullets under a `# 2026-05-10` heading, gives one `daily` entry for the whole file, titled by its `# ` heading when that opens the file and by the file name otherwise. Files that give no entry (empty, or a `# ` heading alone) are skipped, so the entries cover up to 7 days. A missing file or directory just yields fewer entries.
+
+### `GET /api/memories/text`
+
+Returns `MEMORY.md` and the daily files as they are written. Nothing in a text is changed: no trimming, no other line ends.
+
+**Rate limit:** General (60/min)
+
+**Query parameters:**
+
+| Param | Type | Required | Description |
+|-------|------|----------|-------------|
+| `agentId` | `string` | No | Workspace agent id. Defaults to `main` |
+| `from` | `string` | No | The oldest day to send, as `YYYY-MM-DD`. All files of that day and of every later day are sent. Without it, the newest 14 daily files are |
+
+**Response:**
+
+```json
+{
+  "ok": true,
+  "memory": "# MEMORY.md\n\n## Launch\n- Signups close at 1,284.\n",
+  "days": [
+    { "date": "2026-11-23", "file": "2026-11-23", "content": "## Morning\n- Drafted the retro.\n" },
+    { "date": "2026-11-23", "file": "2026-11-23-standup", "content": "- Two people were ill.\n" },
+    { "date": null, "file": "people", "content": "- Atlas looks after the launch.\n" }
+  ],
+  "older": true,
+  "daily": "ok"
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `memory` | `string` or `null` | The text of `MEMORY.md`, or `null` when there is no such file |
+| `days` | `array` | One entry per file of the memory directory, the newest day first. A day can have several files. Files without a date come last and are sent whatever `from` says; they do not count towards the 14. A missing directory gives an empty list |
+| `days[].date` | `string` or `null` | The date the file name starts with, or `null` when it starts with none |
+| `days[].file` | `string` | The file name without `.md`. Send it as `date` to the other memory routes |
+| `days[].content` | `string` | The text of the file, up to 100,000 bytes |
+| `days[].cut` | `true` | Only there when the file is longer than that and `content` is its beginning. A character is never cut in two |
+| `older` | `boolean` | There are older daily files than the ones sent. Ask for them with an earlier `from` |
+| `daily` | `string` | `ok`, or `unavailable` when the workspace is on the gateway: then only `MEMORY.md` can be read and `days` is empty |
+
+Only files whose name ends in `.md` and has no characters but letters, digits, `.`, `_` and `-` are read. The answer is never longer than 2,000,000 bytes. When the next file would not fit, it and everything after it is left out and `older` is `true`.
+
+A gateway that cannot read files gives the answer described under [Not available on this gateway](#not-available-on-this-gateway).
+
+**Errors:** a file that cannot be read fails the whole request, so an answer with `ok: true` never misses one quietly.
+
+| Status | Body `error` | Condition |
+|--------|--------------|-----------|
+| 400 | `Invalid from date` | `from` is not a day of the calendar written as `YYYY-MM-DD` |
+| 400 | `Invalid agentId` | Invalid `agentId` |
+| 413 | `MEMORY.md is too large to show (max 2MB)` | `MEMORY.md` alone does not fit into the answer |
+| 500 | `Could not read MEMORY.md. Try again.`, `Could not read memory/<file>.md. Try again.` or `Could not read the memory folder. Try again.` | A local read failed |
+| 502 | `Could not read MEMORY.md. Try again.` | The gateway read failed |
 
 ### `GET /api/memories/section`
 
@@ -1978,7 +2032,7 @@ Reads a workspace file by key. For a local workspace, Nerve reads the file from 
 { "ok": true, "content": "# SOUL.md\n\nYou are...", "mtime": 1771355007542 }
 ```
 
-`mtime` is the version of the text. Send it as `expectedMtime` with [`PUT /api/files/write`](#put-apifileswrite) to save over that version and no later one, as the Config tab does. It is `null` when the gateway offered a text for a file that a local workspace does not have yet.
+`mtime` is the version of the text. Send it as `expectedMtime` with [`PUT /api/workspace/:key`](#put-apiworkspacekey) or [`PUT /api/files/write`](#put-apifileswrite) (the Config tab uses the second) to save over that version and no later one. It is `null` when the gateway offered a text for a file that a local workspace does not have yet.
 
 When the content came from the gateway, the response also contains `"remoteWorkspace": true`. It also contains `"readOnly": true` when a save of the file cannot happen: the workspace is not on the Nerve host and the connected gateway lists its methods without `agents.files.set`. When the gateway cannot hand out the file at all, see [Not available on this gateway](#not-available-on-this-gateway).
 
@@ -1996,7 +2050,7 @@ A missing local `CHAT_PATH_LINKS.json` is recreated and returned instead of a 40
 
 ### `PUT /api/workspace/:key`
 
-Writes content to a workspace file, over whatever is there: it compares no version. To keep what somebody else wrote since you read the file, use [`PUT /api/files/write`](#put-apifileswrite). The parent directory is created if needed. `CHAT_PATH_LINKS.json` is stored as sent; its content is not validated as JSON.
+Writes content to a workspace file. With `expectedMtime` it saves over the version you read and over no other, so what somebody else wrote since is kept. Without it the content goes over whatever is there. The parent directory is created if needed. `CHAT_PATH_LINKS.json` is stored as sent; its content is not validated as JSON.
 
 **Rate limit:** General (60/min)
 
@@ -2009,21 +2063,24 @@ Writes content to a workspace file, over whatever is there: it compares no versi
 **Request body:**
 
 ```json
-{ "content": "# Updated content\n\nNew text here.", "agentId": "research" }
+{ "content": "# Updated content\n\nNew text here.", "expectedMtime": 1771355007542, "agentId": "research" }
 ```
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `content` | `string` | Yes | New file contents. At most 100,000 characters |
+| `content` | `string` | Yes | New file contents. At most 100,000 bytes |
+| `expectedMtime` | `number` or `null` | No | `mtime` from the last read or save. `0` or `null` says that there was no file: then one made since is not overwritten. Anything else is ignored |
 | `agentId` | `string` | No | Workspace agent id. Falls back to the `agentId` query parameter, then `main` |
 
 **Response:**
 
 ```json
-{ "ok": true }
+{ "ok": true, "mtime": 1771355107000 }
 ```
 
-When the write went through the gateway, the response is `{ "ok": true, "remoteWorkspace": true }`.
+`mtime` is the version just saved. Send it as `expectedMtime` with the next save.
+
+When the write went through the gateway, the response also contains `"remoteWorkspace": true`. The server compares `expectedMtime` with the gateway timestamp and sends the hash of the text it compared, so the gateway refuses the write if the file changes in between. `mtime` is then the gateway timestamp, or `null` when the text was saved but its version could not be read. Send that `null` as it is: the next save then asks instead of overwriting. When the gateway stored the text in a form of its own (Hermes does this with `USER.md`), `content` is the text it stored.
 
 **Errors:**
 
@@ -2033,7 +2090,10 @@ When the write went through the gateway, the response is `{ "ok": true, "remoteW
 | 400 | `{ "ok": false, "error": "Invalid agent id: <id>" }` | `agentId` fails the id rule |
 | 400 | `{ "ok": false, "error": "Unknown file key" }` | `key` is not one of the valid keys |
 | 400 | `{ "ok": false, "error": "Missing content field" }` | `content` is not a string |
-| 400 | `{ "ok": false, "error": "Content too large (max 100KB)" }` | `content` is longer than 100,000 characters |
+| 400 | `{ "ok": false, "error": "Content too large (max 100KB)" }` | `content` is longer than 100,000 bytes |
+| 409 | `{ "ok": false, "error": "File was modified since you loaded it", "currentMtime": <number> }` | The file is another version than `expectedMtime`, or `expectedMtime` said there was none and there is one now. Nothing was written. `currentMtime` is missing when the gateway refused the write and did not say its version |
+| 409 | `{ "ok": false, "error": "File was deleted since you loaded it" }` | `expectedMtime` was sent and the file no longer exists |
+| 500 | `{ "ok": false, "error": "Could not check the file before saving." }` | The version of a local file could not be read. Nothing was written |
 | 500 | `{ "ok": false, "error": "Failed to write file" }` | Local or gateway write failed |
 
 ---
@@ -4422,7 +4482,7 @@ A gateway lists the methods it takes in its connect reply. When a route needs a 
 
 `missing` names what is not there: a gateway method, `tool:<name>` (only from a gateway that lists its methods without `tools.invoke`, that is, one with no tools at all), or `openclaw-cli`. Tell this answer apart by `code`, not by the status, because the status depends on the request:
 
-- **200** for a read the page makes on its own: `GET /api/crons`, `GET /api/crons/:id/runs`, `GET /api/gateway/models`, `GET /api/tokens`, `GET /api/workspace/:key`, `GET /api/skills`, `POST /api/attention/summaries` and `POST /api/attention/day-summary`. "This gateway does not offer that" is a complete answer to a read, and a browser logs every non-2xx response as a console error.
+- **200** for a read the page makes on its own: `GET /api/crons`, `GET /api/crons/:id/runs`, `GET /api/gateway/models`, `GET /api/tokens`, `GET /api/memories/text`, `GET /api/workspace/:key`, `GET /api/skills`, `POST /api/attention/summaries` and `POST /api/attention/day-summary`. "This gateway does not offer that" is a complete answer to a read, and a browser logs every non-2xx response as a console error.
 - **501** for a request that carries out something the operator asked for: cron changes and runs, `POST /api/gateway/session-patch`, `POST /api/model-settings`, `POST /api/gateway/restart`, `PUT /api/workspace/:key`, `POST /api/memories`, `POST /api/kanban/tasks/:id/execute` and the voice-call routes. The action did not happen, and a client must not read that as success.
 - `GET /api/sessions/media` also answers **501**, though the page reads it on its own: a 200 from it is image bytes.
 

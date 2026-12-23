@@ -42,7 +42,7 @@ export const AgentsTable = memo(function AgentsTable({ shows }: { shows: (settin
       <div className="models-head">
         <h2 className="type-card">Agents</h2>
         {COLUMNS.map(({ kind, label }) => (
-          <button key={kind} type="button" className="models-column type-small focus-inside" title={`Select ${label.toLowerCase()} for every agent`} onClick={() => pickColumn(kind, label)}>
+          <button key={kind} type="button" className="models-column focus-inside" title={`Select ${label.toLowerCase()} for every agent`} onClick={() => pickColumn(kind, label)}>
             {label}
           </button>
         ))}
@@ -75,7 +75,7 @@ export const AgentsTable = memo(function AgentsTable({ shows }: { shows: (settin
               if (setting) return <Cell key={kind} setting={setting} label={label} row={row} column={column} />;
               return (
                 <span key={kind} className={cn('models-cell', id === null && 'models-cell-none')} data-label={label}>
-                  {id !== null && <span className="models-effort type-small" data-follows="true">No chat yet</span>}
+                  {id !== null && <span className="models-effort" data-follows="true">No chat yet</span>}
                 </span>
               );
             })}

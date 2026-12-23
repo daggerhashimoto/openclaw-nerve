@@ -55,8 +55,8 @@ export const CronsTable = memo(function CronsTable({ shows, finding }: { shows: 
       <div className="models-head">
         <h2 className="type-card">Crons <span className="type-mono ml-[0.2667rem]">{active.length}</span></h2>
         <span />
-        <span className="models-column models-cron-when type-small">Runs</span>
-        <span className="models-column type-small">Model and effort</span>
+        <span className="models-column models-cron-when">Runs</span>
+        <span className="models-column">Model and effort</span>
       </div>
       {rows.length === 0 && <p className="models-foot type-small">No active cron runs an agent.</p>}
       {rows.map((setting, index) => {

@@ -23,11 +23,11 @@ export function PlaceValues({ setting }: { setting: Setting }) {
   const effortText = effort ?? (model === null ? null : isSub ? 'the chat’s effort' : 'its own effort');
   return (
     <>
-      <span className="models-model type-mono" data-follows={modelFrom !== key} data-moves={moves.model}>
+      <span className="models-model" data-follows={modelFrom !== key} data-moves={moves.model}>
         {model === null ? (isSub ? 'Same as the chat' : 'No model') : modelName(board, model)}
       </span>
       {effortText && (
-        <span className="models-effort type-small" data-follows={effortFrom !== key} data-moves={moves.effort}>
+        <span className="models-effort" data-follows={effortFrom !== key} data-moves={moves.effort}>
           {effort && <EffortBars effort={effort} levels={effortModel(board, key, drafts)?.levels} />}
           {effortText}
         </span>

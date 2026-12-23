@@ -87,7 +87,7 @@ export function Setter({ settings, as, moved, saving, onPick, onClose, onOpenCha
                 <span className="models-stack" aria-hidden="true">
                   {Array.from({ length: effortHeight(level) }, (_, index) => <i key={index} />)}
                 </span>
-                <span className="type-small">{level === 'persistent' ? 'persist' : level}</span>
+                <span className="models-step-word">{level === 'persistent' ? 'persist' : level}</span>
               </label>
             ))}
           </div>

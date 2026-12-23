@@ -66,15 +66,29 @@
     min-width: 0;
     padding-bottom: calc(28 * var(--u));
   }
+  /* With room for both, each column scrolls by itself, and the rule between them stands still */
+  .models-view[data-width='wide'] .models-scroll {
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
+  }
   .models-view[data-width='wide'] .models-columns {
+    position: relative;
+    flex: 1 1 auto;
     grid-template-columns: minmax(0, 1fr) calc(400 * var(--u));
+    min-height: 0;
+  }
+  .models-view[data-width='wide'] :is(.models-tables, .models-side) {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: auto;
   }
   .models-view[data-width='wide'] .models-side {
     border-inline-start: 1px solid var(--color-border);
   }
-  .models-view[data-width='wide'] .models-side > * {
-    position: sticky;
-    top: 0;
+  .models-node {
+    left: calc(100% - 400 * var(--u) + 0.5px);
   }
 
   /* A head of 48 with the rule under it, on one line across tables and models */
@@ -118,6 +132,12 @@
   }
   .models-crons > .models-row:has(+ [data-leads='true']) {
     padding-bottom: calc(5 * var(--u));
+  }
+  /* The type classes set a color of their own, so words that change theirs are set here */
+  :is(.models-column, .models-effort, .models-step-word) {
+    font-size: calc(13 * var(--u));
+    line-height: calc(20 * var(--u));
+    color: var(--color-muted-foreground);
   }
   .models-column {
     min-height: calc(28 * var(--u));
@@ -181,6 +201,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: calc(12 * var(--u));
+    line-height: calc(20 * var(--u));
+    letter-spacing: 0;
     color: var(--color-heading);
   }
   .models-effort {
@@ -233,9 +257,7 @@
     color: var(--color-muted-foreground);
   }
   .models-cron-when {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    text-wrap: pretty;
   }
   .models-cron-flag {
     display: none;
@@ -244,14 +266,14 @@
   .models-cron-values {
     display: flex;
     align-items: center;
-    gap: calc(12 * var(--u));
+    gap: calc(8 * var(--u));
   }
   .models-cron-values > .models-model {
     flex: 1;
   }
   .models-cron-values > .models-effort {
     flex: none;
-    width: calc(88 * var(--u));
+    width: calc(84 * var(--u));
   }
   .models-foot {
     display: flex;
@@ -359,7 +381,7 @@
     background-color: var(--color-picked);
     box-shadow: inset 0 -2px 0 0 var(--color-live);
   }
-  .models-step:has(:checked) > .type-small {
+  .models-step:has(:checked) > .models-step-word {
     color: var(--color-heading);
   }
   .models-stack {

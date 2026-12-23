@@ -14,7 +14,7 @@ function UsedModel({ use: { ref, keys } }: { use: ModelUse }) {
   return (
     <>
       <span className="models-used-line">
-        <span className="models-model type-mono">{modelName(board, ref)}</span>
+        <span className="models-model">{modelName(board, ref)}</span>
         <span className="models-used-harness type-small">{board.twins.has(ref) ? ref : harness}</span>
         <span className="type-mono">{keys.length}</span>
       </span>
@@ -145,7 +145,7 @@ export function ModelPicker({ settings, model, onPick }: ModelPickerProps) {
               {shown && models.map((entry) => (
                 <label key={entry.id} className="models-option" title={entry.id}>
                   <input type="radio" name="models-all" className="sr-only" checked={model === entry.id} onChange={() => onPick(entry.id)} />
-                  <span className="models-model type-mono">{modelDisplay(entry).name}</span>
+                  <span className="models-model">{modelDisplay(entry).name}</span>
                   {board.twins.has(entry.id) && <>{' '}<span className="models-used-harness type-small">{entry.id}</span></>}
                 </label>
               ))}

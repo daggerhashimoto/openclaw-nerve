@@ -3,6 +3,7 @@ import { Search } from 'lucide-react';
 import './models.css';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { RuleNode } from '@/components/ui/Diamond';
 import { Lamp } from '@/components/ui/Lamp';
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { WordButton } from '@/components/ui/WordButton';
@@ -37,10 +38,12 @@ const REFRESH_MS = 60_000;
 /** The gateway can still be finding models when it is first asked. */
 const FOLLOW_UP_MS = [3_000, 10_000] as const;
 
-/** Room for the tables and the setter side by side; under it the setter comes in over the room's end. */
-const WIDE_PX = 1200;
+/** Room for the tables and the setter side by side, in design pixels; under it the setter comes in over the room's end. */
+const WIDE = 1200;
 /** Under this the tables stack and the setter comes up from the bottom. */
-const PHONE_PX = 560;
+const PHONE = 560;
+/** The text size a design pixel is measured at. */
+const DESIGN_TEXT = 15;
 
 type Width = 'wide' | 'drawer' | 'phone';
 const NOTHING_HOT: ReadonlySet<string> = new Set();
@@ -56,21 +59,24 @@ interface ModelsViewProps {
   onUnsaved?: (count: number) => void;
 }
 
-/** How much room the view has, from its own width: the notes pad can stand beside it. */
+/** How much room the view has, from its own width: the notes pad can stand beside it, and a larger text needs more. */
 function useRoomWidth(room: React.RefObject<HTMLElement | null>): Width {
   const [width, setWidth] = useState<Width>('wide');
   useLayoutEffect(() => {
     const element = room.current;
     if (!element) return;
     const measure = () => {
-      const px = element.clientWidth;
+      const text = parseFloat(getComputedStyle(document.documentElement).fontSize) || DESIGN_TEXT;
+      const space = (element.clientWidth * DESIGN_TEXT) / text;
       // Hidden behind another view: whatever it reports then is not its width.
-      if (px > 0) setWidth(px >= WIDE_PX ? 'wide' : px >= PHONE_PX ? 'drawer' : 'phone');
+      if (space > 0) setWidth(space >= WIDE ? 'wide' : space >= PHONE ? 'drawer' : 'phone');
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    // The head is sized by the text, so it says when that changes
+    if (element.firstElementChild) observer.observe(element.firstElementChild);
     return () => observer.disconnect();
   }, [room]);
   return width;
@@ -344,19 +350,22 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
     [board, drafts, picked, hot, nameOf, lettersOf, isLive, pick, setHot],
   );
 
+  // Both forms have the same elements at their root, so the one that is measured stays the same
   if (!context || !board) {
     return (
-      <div ref={root} className="models-view" data-width={width}>
-        <header className="models-strip paper-wash" data-column-head=""><h1 className="type-heading">Models</h1></header>
-        {state.unavailable ? <GatewayUnavailable what="model settings" className="px-[1.6rem] py-[1.6rem] text-left" />
-          : state.error ? (
-            <div role="alert" className="models-empty">
-              <p className="type-title flex items-baseline gap-[0.7333rem]"><Lamp state="error" />The model settings did not load</p>
-              <p className="type-small">{state.error}</p>
-              <Button variant="main" onClick={() => { void store.load({ again: true }); }}>Retry</Button>
-            </div>
-          ) : <LoadingStatus label="Loading model settings" fill />}
-      </div>
+      <BoardContext.Provider value={context}>
+        <div ref={root} className="models-view" data-width={width}>
+          <header className="models-strip paper-wash" data-column-head=""><h1 className="type-heading">Models</h1></header>
+          {state.unavailable ? <GatewayUnavailable what="model settings" className="px-[1.6rem] py-[1.6rem] text-left" />
+            : state.error ? (
+              <div role="alert" className="models-empty">
+                <p className="type-title flex items-baseline gap-[0.7333rem]"><Lamp state="error" />The model settings did not load</p>
+                <p className="type-small">{state.error}</p>
+                <Button variant="main" onClick={() => { void store.load({ again: true }); }}>Retry</Button>
+              </div>
+            ) : <LoadingStatus label="Loading model settings" fill />}
+        </div>
+      </BoardContext.Provider>
     );
   }
 
@@ -437,6 +446,7 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
           {view?.partial && <p className="models-partial type-small">Nerve has no admin access to this gateway, so some values may be missing here.</p>}
           <div className="models-columns">
             {width === 'wide' ? [tables, side] : [side, tables]}
+            {width === 'wide' && <RuleNode className="models-node top-[-0.5px]" />}
           </div>
         </div>
         {!isOver && bar}

@@ -1,10 +1,11 @@
-import { useId, useRef, type ReactNode, type Ref } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { NumberKey, Option, OptionList } from '@/components/ui/Options';
 import { TimeLeft } from '@/components/ui/TimeLeft';
 import { ToolButton } from '@/components/ui/ToolButton';
 import { WordButton } from '@/components/ui/WordButton';
+import { useLeave } from '@/hooks/useLeave';
 import { cn } from '@/lib/utils';
 import './questions.css';
 import { optionValue } from './questionModel';
@@ -71,9 +72,14 @@ interface QuestionOptionsProps extends Shown {
 export function QuestionOptions({ control, size = 50, labelWidth, stacked, print, own, className }: QuestionOptionsProps) {
   const { question, draft, busy, pick } = control;
   const multiple = Boolean(question.multiSelect);
+  const list = useRef<HTMLDivElement>(null);
+  const home = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => { home.current = list.current?.closest<HTMLElement>(`[${QUESTION_ATTRIBUTE}]`) ?? null; }, []);
+  // The options go with every step. The keys of the next question need the focus to stay in it.
+  useLeave(list, () => { if (home.current?.isConnected) home.current.focus({ preventScroll: true }); });
   if (question.options.length === 0 && !own) return null;
   return (
-    <div className={cn('ask-options', className)}>
+    <div ref={list} className={cn('ask-options', className)}>
       {multiple && <p className="type-small">Choose any that apply.</p>}
       <OptionList label={question.question} multiple={multiple} size={size} labelWidth={labelWidth} stacked={stacked} print={print}>
         {question.options.map((option, index) => (
@@ -160,6 +166,10 @@ export function QuestionForm({
   useQuestionKeys(root, control, { everywhere, enabled: keys, onOwn: () => own.current?.focus() });
   const { prompt, question, at, busy, answered } = control;
   const last = control.mainLabel === 'Submit answer';
+  useLayoutEffect(() => {
+    // Next waits for an answer again, and a button that rests has no keys
+    if (root.current?.contains(document.activeElement) && document.activeElement?.matches(':disabled')) root.current.focus({ preventScroll: true });
+  }, [prompt.id, at]);
   return (
     <section
       ref={root}

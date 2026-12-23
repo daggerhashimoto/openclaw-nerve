@@ -46,6 +46,34 @@ describe('QuestionForm', () => {
     expect(screen.getByRole('radio', { name: /Evenings/ })).toBeChecked();
   });
 
+  it('keeps the focus in the question from step to step, so that the keys go on working', async () => {
+    const gateway = await show([lifestyleRecord()]);
+    const form = screen.getByRole('region');
+    const press = (key: string, more = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...more });
+    screen.getByRole('radio', { name: /Mornings/ }).focus();
+    press('2');
+    await waitFor(() => expect(form).toHaveFocus());
+    expect(question()).toBe('What should a glance tell you?');
+    press('1');
+    press('3');
+    // Next rests on the last question until it has an answer
+    screen.getByRole('button', { name: 'Next' }).focus();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(question()).toBe('Which tuna is it?');
+    expect(form).toContainElement(document.activeElement as HTMLElement);
+    press('1');
+    press('Enter', { ctrlKey: true });
+    await waitFor(() => expect(gateway.sent()).toEqual([{ id: 'q-1', answers: { answers: { use_moment: ['Evenings'], glance_job: ['Weather', 'commute_time'], tuna_identity: ['Skipjack'] } } }]));
+  });
+
+  it('sends a private answer with Enter', async () => {
+    const gateway = await show([lifestyleRecord({ questions: [{ questionId: 'key', question: 'What is the key?', isSecret: true, options: [] }] })]);
+    const field = screen.getByLabelText('Your answer');
+    fireEvent.input(field, { target: { value: 'not for anybody' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(gateway.sent()).toEqual([{ id: 'q-1', answers: { answers: { key: ['not for anybody'] } } }]));
+  });
+
   it('switches several answers on and off, and text adds to them', async () => {
     const gateway = await show([lifestyleRecord({ questions: [lifestyleRecord().questions[1]] })]);
     const weather = screen.getByRole('checkbox', { name: /Weather/ });

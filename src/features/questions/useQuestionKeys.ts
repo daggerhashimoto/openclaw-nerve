@@ -15,8 +15,8 @@ interface QuestionKeys {
 }
 
 /**
- * The keys of a question: 1 to 9 pick an option unless somebody is typing, Enter on a picked option
- * or on the question itself goes on, and so does Ctrl or Command with Enter from anywhere in it.
+ * The keys of a question: 1 to 9 pick an option unless somebody is typing. Enter goes on from a picked
+ * option, a private answer or the question itself, and Ctrl or Command with Enter from anywhere in it.
  */
 export function useQuestionKeys(root: RefObject<HTMLElement | null>, control: QuestionControl | null, { everywhere = false, enabled = true, onOwn }: QuestionKeys = {}): void {
   const latest = useRef({ control, onOwn });
@@ -43,8 +43,9 @@ export function useQuestionKeys(root: RefObject<HTMLElement | null>, control: Qu
       }
       if (event.key !== 'Enter' || !inside || event.shiftKey || event.altKey) return;
       const held = event.metaKey || event.ctrlKey;
-      const picked = target?.matches('[role="radio"][aria-checked="true"]');
-      if (!held && !picked && target !== root.current) return;
+      // A private answer is one line, so Enter has nothing else to do in it
+      const done = target?.matches('[role="radio"][aria-checked="true"], input[type="password"]');
+      if (!held && !done && target !== root.current) return;
       event.preventDefault();
       current.next();
     }

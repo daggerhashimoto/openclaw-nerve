@@ -32,6 +32,11 @@
   .ask-own:focus-within {
     background-color: var(--color-picked);
   }
+  /* As the options above it */
+  .ask-own:has(:disabled) {
+    cursor: default;
+    opacity: 0.42;
+  }
   .ask-own-text {
     display: block;
     width: 100%;

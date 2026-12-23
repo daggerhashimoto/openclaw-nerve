@@ -1,0 +1,78 @@
+/* A command or a plugin's request that waits for an OK, in the message box and on the Desk.
+   --u is one design pixel. */
+@layer components {
+  .command-text {
+    box-sizing: border-box;
+    max-width: 100%;
+    /* Eight lines, then it scrolls */
+    max-height: calc(181 * var(--u) + 2px);
+    margin: 0;
+    padding: calc(10 * var(--u)) calc(14 * var(--u)) calc(11 * var(--u));
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 2;
+    scrollbar-width: thin;
+  }
+  .ok {
+    display: flex;
+    flex-direction: column;
+    gap: calc(14 * var(--u));
+    min-width: 0;
+  }
+  .ok p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .ok-said {
+    white-space: pre-wrap;
+  }
+  .ok-said + .ok-said {
+    margin-top: calc(-8 * var(--u));
+  }
+  .ok-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(12 * var(--u)) calc(16 * var(--u));
+  }
+  .ok-facts {
+    display: flex;
+    flex: 1 1 calc(220 * var(--u));
+    flex-direction: column;
+    gap: calc(4 * var(--u));
+    min-width: 0;
+  }
+  .ok-facts code {
+    font-family: var(--font-mono);
+    font-size: 0.93em;
+    letter-spacing: 0;
+  }
+  .ok-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(8 * var(--u));
+  }
+  /* Allow once and the arrow beside it are one button in two parts */
+  .ok-allow {
+    display: inline-flex;
+  }
+  .ok-allow > .btn:first-child:not(:last-child) {
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+  }
+  .btn.ok-more {
+    width: calc(26 * var(--u));
+    margin-inline-start: -1px;
+    padding: 0;
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+    border-inline-start-color: var(--color-primary-edge);
+  }
+  .btn.ok-more:not([data-variant="main"]) {
+    border-inline-start-color: var(--color-edge-soft);
+  }
+}

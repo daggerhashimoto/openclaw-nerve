@@ -10,7 +10,7 @@
  * methods answers "unknown method"; then the source is off and the board works without it.
  */
 
-import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useGatewayLacks } from '@/lib/gatewayMethods';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
@@ -131,14 +131,42 @@ export function isUnsupportedError(error: unknown): boolean {
 
 type Rpc = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
-/** Sends one decision. Only `id` and `decision` go out: the gateway's params are a closed object. */
-export async function resolveApproval(rpc: Rpc | undefined, id: string, decision: ApprovalDecision): Promise<void> {
+/** How a request ended. `withdrawn`: denied because the operator asked for something else. `answered`: by somebody, nobody said how. */
+export type ApprovalEnd = 'allowed' | 'denied' | 'withdrawn' | 'expired' | 'answered';
+
+/** A request that is over, for the chat it stood in. */
+export interface EndedApproval {
+  approval: ExecApproval;
+  end: ApprovalEnd;
+  at: number;
+  /** Answered on this page, here or on the Desk, and not in another window. */
+  here: boolean;
+}
+
+/** What this page has answered, until the list no longer holds the request. */
+const answering = new Map<string, ApprovalEnd>();
+
+/**
+ * Sends one decision. Only `id` and `decision` go out: the gateway's params are a closed object.
+ * `as` says why, for the chat's own record.
+ */
+export async function resolveApproval(
+  rpc: Rpc | undefined, id: string, decision: ApprovalDecision, as: ApprovalEnd = decision === 'deny' ? 'denied' : 'allowed',
+): Promise<void> {
   if (typeof rpc !== 'function') throw new Error('Not connected');
-  await rpc('exec.approval.resolve', { id, decision });
+  answering.set(id, as);
+  try {
+    await rpc('exec.approval.resolve', { id, decision });
+  } catch (error) {
+    answering.delete(id);
+    throw error;
+  }
 }
 
 export interface ExecApprovalsState {
   approvals: ExecApproval[];
+  /** The latest requests that are over, oldest first. */
+  ended: readonly EndedApproval[];
   status: SourceStatus;
   /** Reads the list again now. */
   reload: () => void;
@@ -146,221 +174,209 @@ export interface ExecApprovalsState {
   forget: (id: string) => void;
 }
 
+type Snapshot = Pick<ExecApprovalsState, 'approvals' | 'ended' | 'status'>;
+type Subscribe = (handler: (event: GatewayEvent) => void) => () => void;
+
+const START: Snapshot = { approvals: [], ended: [], status: { state: 'loading' } };
+const MAX_ENDED = 50;
+
+/** One list for the whole page, so that the chat and the Desk always say the same. */
+let shared = START;
+let call: Rpc | undefined;
+/** Moves with every read that is asked for; an older one then has nothing to say any more. */
+let generation = 0;
+/** What events and answers changed while a read was in flight: newer than what it brings. */
+let changedMeanwhile: Set<string> | null = null;
+let expiry: ReturnType<typeof setTimeout> | undefined;
+const watchers = new Set<(next: Snapshot) => void>();
+
+const isOver = ({ expiresAt }: ExecApproval, now: number) => expiresAt !== undefined && expiresAt <= now;
+
+function publish(next: Snapshot, calmly = false): void {
+  shared = next;
+  const tell = () => { for (const watcher of [...watchers]) watcher(next); };
+  if (calmly) startTransition(tell);
+  else tell();
+  clearTimeout(expiry);
+  const ends = next.approvals.flatMap(({ expiresAt }) => (expiresAt === undefined ? [] : [expiresAt]));
+  if (ends.length > 0) expiry = setTimeout(dropExpired, Math.min(Math.max(0, Math.min(...ends) - Date.now()), 2_147_000_000));
+}
+
+function dropExpired(): void {
+  const now = Date.now();
+  const left = shared.approvals.filter((approval) => !isOver(approval, now));
+  publish(left.length === shared.approvals.length ? shared : { ...shared, approvals: left, ended: endedWith(left, now) });
+}
+
+/** The record of ended requests, with those that `next` no longer holds. */
+function endedWith(next: ExecApproval[], now: number, told?: { id: string; end: ApprovalEnd }): readonly EndedApproval[] {
+  const gone = shared.approvals.filter(({ id }) => !next.some((approval) => approval.id === id));
+  if (gone.length === 0) return shared.ended;
+  const over = gone.map((approval): EndedApproval => {
+    const mine = answering.get(approval.id);
+    answering.delete(approval.id);
+    const end = mine ?? (told?.id === approval.id ? told.end : isOver(approval, now) ? 'expired' : 'answered');
+    return { approval, end, at: now, here: mine !== undefined };
+  });
+  return [...shared.ended, ...over].slice(-MAX_ENDED);
+}
+
+function remove(id: string, end: ApprovalEnd): void {
+  changedMeanwhile?.add(id);
+  const next = shared.approvals.filter((approval) => approval.id !== id);
+  if (next.length !== shared.approvals.length) publish({ ...shared, approvals: next, ended: endedWith(next, Date.now(), { id, end }) });
+}
+
+function endOf(decision: unknown): ApprovalEnd {
+  if (decision === 'deny') return 'denied';
+  return decision === 'allow-once' || decision === 'allow-always' ? 'allowed' : 'answered';
+}
+
+function hear(event: GatewayEvent): void {
+  if (event.event === 'exec.approval.requested') {
+    const entry = normalizeApproval(event.payload);
+    if (!entry) return;
+    changedMeanwhile?.add(entry.id);
+    publish({ ...shared, approvals: [...shared.approvals.filter(({ id }) => id !== entry.id), entry] });
+  } else if (event.event === 'exec.approval.resolved') {
+    const { id: raw, decision } = (event.payload ?? {}) as { id?: unknown; decision?: unknown };
+    const id = text(raw);
+    if (id) remove(id, endOf(decision));
+    readAgain();
+  }
+}
+
+async function read(force: boolean): Promise<void> {
+  if (readers === 0 || !call || !canPoll() || (!force && changedMeanwhile)) return;
+  const mine = ++generation;
+  const changed = new Set<string>();
+  changedMeanwhile = changed;
+  try {
+    const answer = await call('exec.approval.list', {});
+    if (mine !== generation) return;
+    const now = Date.now();
+    const fetched = normalizeApprovalList(answer, now).filter((entry) => !isOver(entry, now) && !changed.has(entry.id));
+    const newer = shared.approvals.filter((entry) => changed.has(entry.id) && !isOver(entry, now));
+    const next = [...fetched, ...newer];
+    const same = sameApprovals(shared.approvals, next);
+    if (same && !force && shared.status.state === 'live') return;
+    publish(
+      { approvals: same ? shared.approvals : next, ended: endedWith(next, now), status: { state: 'live', checkedAt: now } },
+      shared.status.state === 'loading',
+    );
+  } catch (error) {
+    if (mine !== generation) return;
+    if (isUnsupportedError(error)) {
+      if (shared.status.state !== 'off' || shared.approvals.length > 0) publish({ ...shared, approvals: [], status: OFF_STATUS });
+      return;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    if (shared.status.state !== 'error' || shared.status.error !== message) publish({ ...shared, status: { state: 'error', error: message } });
+  } finally {
+    if (mine === generation) changedMeanwhile = null;
+  }
+}
+
+const readAgain = () => { void read(true); };
+
+/** The views that want the list kept current. The first one starts the clock, the last one stops it. */
+let readers = 0;
+let stopClock: (() => void) | null = null;
+
+function keepCurrent(): () => void {
+  readers += 1;
+  if (readers === 1) stopClock = startClock();
+  return () => {
+    readers -= 1;
+    if (readers > 0) return;
+    stopClock?.();
+    stopClock = null;
+    generation += 1;
+    changedMeanwhile = null;
+  };
+}
+
+/** Reads now and every 30 seconds, and not at all while nobody can see it or the browser is offline. */
+function startClock(): () => void {
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const look = () => {
+    if (!canPoll()) {
+      if (timer !== null) clearInterval(timer);
+      timer = null;
+    } else if (timer === null) {
+      void read(false);
+      timer = setInterval(() => { void read(false); }, APPROVALS_POLL_MS);
+    }
+  };
+  look();
+  const unsubscribeOnline = subscribeToOnlineStatus(look);
+  document.addEventListener('visibilitychange', look);
+  return () => {
+    if (timer !== null) clearInterval(timer);
+    document.removeEventListener('visibilitychange', look);
+    unsubscribeOnline();
+  };
+}
+
+/** One pair of ears on each gateway, however many views show the list. */
+const ears = new Map<Subscribe, { views: number; stop: () => void }>();
+
+function listen(subscribe: Subscribe): () => void {
+  const known = ears.get(subscribe) ?? { views: 0, stop: subscribe(hear) };
+  known.views += 1;
+  ears.set(subscribe, known);
+  return () => {
+    known.views -= 1;
+    if (known.views > 0) return;
+    known.stop();
+    ears.delete(subscribe);
+  };
+}
+
+function watch(watcher: (next: Snapshot) => void): () => void {
+  watchers.add(watcher);
+  watcher(shared);
+  return () => {
+    watchers.delete(watcher);
+    // One view hands over to the next within the same turn. Without a next one, the list starts over.
+    queueMicrotask(() => {
+      if (watchers.size > 0) return;
+      clearTimeout(expiry);
+      answering.clear();
+      shared = START;
+    });
+  };
+}
+
 /**
- * Pending exec approvals while the board is open and the socket is up. Expired entries are
- * dropped on every read. `signal` changes (Refresh) read the list again. Polling pauses while
- * the tab is hidden or the browser is offline.
+ * The commands that wait for an OK, and those that were just answered. Every view reads the same
+ * list: the first active one starts the reading, which pauses while the tab is hidden or the browser
+ * is offline. Requests and answers land at once, on and off screen. `signal` changes (Refresh) read
+ * the list again.
  */
 export function useExecApprovals({ active, connected, signal }: { active: boolean; connected: boolean; signal?: unknown }): ExecApprovalsState {
   const gateway = useGateway() as Partial<ReturnType<typeof useGateway>>;
   const rpc = typeof gateway.rpc === 'function' ? gateway.rpc : undefined;
   const subscribe = typeof gateway.subscribe === 'function' ? gateway.subscribe : undefined;
-  const [approvals, setApprovals] = useState<ExecApproval[]>([]);
-  const approvalsRef = useRef<ExecApproval[]>(approvals);
-  const [status, setStatus] = useState<SourceStatus>(() => (rpc ? { state: 'loading' } : OFF_STATUS));
-  const statusRef = useRef(status);
-  useLayoutEffect(() => {
-    approvalsRef.current = approvals;
-    statusRef.current = status;
-  });
-  const [reloads, setReloads] = useState(0);
-  const rpcRef = useRef(rpc);
-  useEffect(() => { rpcRef.current = rpc; }, [rpc]);
-  const readRef = useRef<((force?: boolean) => void) | null>(null);
-  const inFlightChangesRef = useRef<Set<string> | null>(null);
-  const prevReloadsRef = useRef(reloads);
-  const prevSignalRef = useRef(signal);
-
-  const reload = useCallback(() => setReloads((n) => n + 1), []);
-  const forget = useCallback((id: string) => {
-    inFlightChangesRef.current?.add(id);
-    setApprovals((prev) => {
-      const next = prev.filter((approval) => approval.id !== id);
-      if (next.length === prev.length) return prev;
-      approvalsRef.current = next;
-      return next;
-    });
-  }, []);
-
   // A gateway that listed its methods without exec.approval.list has no approvals: the source is
   // off from the start and nothing is polled, as when the list is refused.
   const listAbsent = useGatewayLacks('exec.approval.list');
   const hasRpc = Boolean(rpc) && !listAbsent;
+  const reading = active && connected && hasRpc;
+
+  const [snapshot, setSnapshot] = useState(shared);
+  useEffect(() => watch(setSnapshot), []);
+  useEffect(() => { if (rpc) call = rpc; }, [rpc]);
+  useEffect(() => (reading ? keepCurrent() : undefined), [reading]);
+  useEffect(() => (subscribe && hasRpc ? listen(subscribe) : undefined), [subscribe, hasRpc]);
+
+  const lastSignal = useRef(signal);
   useEffect(() => {
-    if (!active || !connected || !hasRpc) {
-      readRef.current = null;
-      return;
-    }
-    let cancelled = false;
-    let inFlight = false;
-    let requestGen = 0;
-    let id: ReturnType<typeof setInterval> | null = null;
-    let paused = false;
+    if (signal === lastSignal.current) return;
+    lastSignal.current = signal;
+    if (reading) readAgain();
+  }, [reading, signal]);
 
-    const read = async (force = false) => {
-      const call = rpcRef.current;
-      if (cancelled || !call || !canPoll()) return;
-      if (!force && inFlight) return;
-      const gen = ++requestGen;
-      const changed = new Set<string>();
-      inFlightChangesRef.current = changed;
-      inFlight = true;
-      try {
-        const answer = await call('exec.approval.list', {});
-        if (cancelled || gen !== requestGen) return;
-        const now = Date.now();
-        const fetched = normalizeApprovalList(answer, now).filter((entry) => entry.expiresAt === undefined || entry.expiresAt > now);
-        // Preserve per-ID event/mutation changes that arrived while this read was in flight.
-        const currentById = new Map(approvalsRef.current.map((entry) => [entry.id, entry] as const));
-        const next: ExecApproval[] = [];
-        const seenIds = new Set<string>();
-        for (const entry of fetched) {
-          if (changed.has(entry.id)) {
-            const current = currentById.get(entry.id);
-            if (current && (current.expiresAt === undefined || current.expiresAt > now)) {
-              next.push(current);
-              seenIds.add(current.id);
-            }
-          } else {
-            next.push(entry);
-            seenIds.add(entry.id);
-          }
-        }
-        for (const changedId of changed) {
-          if (seenIds.has(changedId)) continue;
-          const current = currentById.get(changedId);
-          if (current && (current.expiresAt === undefined || current.expiresAt > now)) {
-            next.push(current);
-            seenIds.add(current.id);
-          }
-        }
-        const isInitial = statusRef.current.state === 'loading';
-        const dataChanged = !sameApprovals(approvalsRef.current, next);
-        const stamp = statusRef.current.state !== 'live' || dataChanged || force;
-        if (dataChanged || stamp) {
-          if (dataChanged) approvalsRef.current = next;
-          const nextStatus: SourceStatus | null = stamp ? { state: 'live', checkedAt: now } : null;
-          if (nextStatus) statusRef.current = nextStatus;
-          const commit = () => {
-            if (dataChanged) setApprovals(next);
-            if (nextStatus) setStatus(nextStatus);
-          };
-          if (isInitial) {
-            startTransition(commit);
-          } else {
-            commit();
-          }
-        }
-      } catch (error) {
-        if (cancelled || gen !== requestGen) return;
-        if (isUnsupportedError(error)) {
-          if (approvalsRef.current.length > 0) {
-            approvalsRef.current = [];
-            setApprovals([]);
-          }
-          if (statusRef.current.state !== 'off') {
-            statusRef.current = OFF_STATUS;
-            setStatus(OFF_STATUS);
-          }
-        } else {
-          const message = error instanceof Error ? error.message : String(error);
-          if (statusRef.current.state !== 'error' || statusRef.current.error !== message) {
-            const nextStatus: SourceStatus = { state: 'error', error: message };
-            statusRef.current = nextStatus;
-            setStatus(nextStatus);
-          }
-        }
-      } finally {
-        if (gen === requestGen) {
-          inFlight = false;
-          if (inFlightChangesRef.current === changed) inFlightChangesRef.current = null;
-        }
-      }
-    };
-
-    readRef.current = (force = false) => { void read(force); };
-
-    const stop = () => {
-      if (id !== null) {
-        clearInterval(id);
-        id = null;
-      }
-      paused = true;
-    };
-
-    const start = () => {
-      if (id !== null) return;
-      paused = false;
-      void read(false);
-      id = setInterval(() => { void read(false); }, APPROVALS_POLL_MS);
-    };
-
-    if (canPoll()) start();
-    else paused = true;
-
-    const onVisibility = () => {
-      if (!isPageVisible()) {
-        stop();
-      } else if (paused && canPoll()) {
-        start();
-      }
-    };
-    const unsubscribeOnline = subscribeToOnlineStatus((online) => {
-      if (!online) {
-        stop();
-      } else if (paused && canPoll()) {
-        start();
-      }
-    });
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      cancelled = true;
-      readRef.current = null;
-      inFlightChangesRef.current = null;
-      if (id !== null) clearInterval(id);
-      document.removeEventListener('visibilitychange', onVisibility);
-      unsubscribeOnline();
-    };
-  }, [active, connected, hasRpc]);
-
-  useEffect(() => {
-    const reloadsChanged = reloads !== prevReloadsRef.current;
-    const signalChanged = signal !== prevSignalRef.current;
-    prevReloadsRef.current = reloads;
-    prevSignalRef.current = signal;
-    if (!active || !connected || !hasRpc || (!reloadsChanged && !signalChanged)) return;
-    readRef.current?.(true);
-  }, [active, connected, hasRpc, reloads, signal]);
-
-  // A request lands at once; a resolve (from here, a channel or another client) reads the list again.
-  // Off screen too: a Desk that comes back with an old list would hold the approval behind "1 new".
-  useEffect(() => {
-    if (!subscribe || !hasRpc) return;
-    return subscribe((event: GatewayEvent) => {
-      if (event.event === 'exec.approval.requested') {
-        const entry = normalizeApproval(event.payload);
-        if (!entry) return;
-        inFlightChangesRef.current?.add(entry.id);
-        setApprovals((prev) => {
-          const next = [...prev.filter((approval) => approval.id !== entry.id), entry];
-          approvalsRef.current = next;
-          return next;
-        });
-      } else if (event.event === 'exec.approval.resolved') {
-        const id = text((event.payload as { id?: unknown } | undefined)?.id);
-        if (id) {
-          inFlightChangesRef.current?.add(id);
-          setApprovals((prev) => {
-            const next = prev.filter((approval) => approval.id !== id);
-            if (next.length === prev.length) return prev;
-            approvalsRef.current = next;
-            return next;
-          });
-        }
-        setReloads((n) => n + 1);
-      }
-    });
-  }, [subscribe, hasRpc]);
-
-  return { approvals, status: hasRpc ? status : OFF_STATUS, reload, forget };
+  const forget = useCallback((id: string) => remove(id, 'answered'), []);
+  return { ...snapshot, status: hasRpc ? snapshot.status : OFF_STATUS, reload: readAgain, forget };
 }

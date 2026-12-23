@@ -6,7 +6,7 @@ export function LoadingStatus({ label, fill = false }: { label: string; fill?: b
     <div
       role="status"
       aria-atomic="true"
-      className={`nerve-loading flex min-h-[var(--row-unit)] min-w-0 items-center gap-2 px-3 text-[0.8rem] text-muted-foreground ${fill ? 'h-full flex-1 justify-center' : ''}`}
+      className={`nerve-loading type-small flex min-h-[2.1333rem] min-w-0 items-center gap-[0.6667rem] px-[1.0667rem] ${fill ? 'h-full flex-1 justify-center' : ''}`}
     >
       <Lamp state="live" />
       <span className="truncate">{label}</span>

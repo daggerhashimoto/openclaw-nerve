@@ -18,6 +18,7 @@ import { InlineSelect } from '@/components/ui/InlineSelect';
 import { Input, TextBox } from '@/components/ui/input';
 import { Keycap } from '@/components/ui/Keycap';
 import { Lamp } from '@/components/ui/Lamp';
+import { Meter } from '@/components/ui/Meter';
 import { Menu, MenuCheck, MenuChoice, MenuChoices, MenuContent, MenuItem, MenuLabel, MenuRule, MenuTrigger } from '@/components/ui/Menu';
 import { NumberKey, Option, OptionList } from '@/components/ui/Options';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/Popover';
@@ -25,6 +26,7 @@ import { SentenceSetting } from '@/components/ui/SentenceSetting';
 import { Step, StepLine, Steps } from '@/components/ui/Steps';
 import { Switch } from '@/components/ui/switch';
 import { Table } from '@/components/ui/Table';
+import { TabStrip } from '@/components/ui/TabStrip';
 import { Toast } from '@/components/ui/Toast';
 import { ToolButton } from '@/components/ui/ToolButton';
 import { WordButton } from '@/components/ui/WordButton';
@@ -47,6 +49,17 @@ function Group({ name, children }: { name: string; children: ReactNode }) {
       <h2 className="type-card">{name}</h2>
       <div className="parts-states">{children}</div>
     </section>
+  );
+}
+
+const STRIP = [{ id: 'link', name: 'Connection' }, { id: 'sound', name: 'Audio' }, { id: 'look', name: 'Appearance', disabled: true }] as const;
+
+function TabsOnARule() {
+  const [open, setOpen] = useState<(typeof STRIP)[number]['id']>('link');
+  return (
+    <div className="flex h-[2.9333rem] w-full border-b border-border">
+      <TabStrip label="A strip of tabs" tabs={STRIP} active={open} onChange={setOpen} />
+    </div>
   );
 }
 
@@ -93,6 +106,7 @@ export function PartsStates() {
         <State name="quiet"><Button variant="quiet">Keep it</Button></State>
         <State name="28"><Button size="small">Clear</Button></State>
         <State name="with the focus"><span className="parts-focus"><Button>Skip</Button></span></State>
+        <State name="stays on"><Button aria-pressed>Speaker</Button></State>
       </Group>
       <Group name="Tool, word, keycap">
         <State name="tool"><ToolButton icon={Paperclip} label="Attach files" /></State>
@@ -217,6 +231,14 @@ export function PartsStates() {
             <Switch checked={false} onCheckedChange={() => undefined} disabled aria-label="Off, off limits" />
           </span>
         </State>
+      </Group>
+      <Group name="Tabs on a rule, meter, range">
+        <State name="tab strip" wide><TabsOnARule /></State>
+        {(['ran', 'info', 'operator', 'red'] as const).map((tone, index) => (
+          <State key={tone} name={`meter, ${tone}`}><span className="w-[8rem]"><Meter percent={[34, 24, 82, 96][index]} tone={tone} /></span></State>
+        ))}
+        <State name="range"><input type="range" className="range" defaultValue={60} aria-label="Volume" /></State>
+        <State name="range at 0"><input type="range" className="range" defaultValue={0} data-off="" aria-label="Volume, off" /></State>
       </Group>
       <Group name="Fields">
         <State name="32"><Input className="parts-field" defaultValue="Daily brief" aria-label="Name" /></State>

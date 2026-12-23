@@ -104,6 +104,11 @@ html[data-theme="light"] {
     background-color: var(--color-primary-hover);
     border-color: var(--color-primary-hover);
   }
+  /* A button that stays on: tinted, with a blue lower edge, as a picked part of a choice */
+  .btn[aria-pressed="true"]:not([data-variant="main"]) {
+    background-color: var(--color-picked);
+    box-shadow: inset 0 -2px 0 0 var(--color-live);
+  }
   .btn[data-variant="danger"] {
     color: var(--color-red-text);
   }
@@ -780,6 +785,59 @@ html[data-theme="light"] {
     opacity: 0.42;
   }
 
+  /* === Tabs: words that stand on a rule, with a diamond on it under the open one ===
+     The row reaches 5 below the rule, so the diamond is not cut off where the row scrolls. */
+  .tab-strip {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    align-self: stretch;
+    min-width: 0;
+    margin-bottom: calc(-5 * var(--u));
+    padding-bottom: calc(5 * var(--u));
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+  .tab-strip-tab {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    padding: 0 calc(12 * var(--u));
+    border: 0;
+    background: none;
+    font-size: calc(14 * var(--u));
+    line-height: calc(20 * var(--u));
+    color: var(--color-muted-foreground);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color var(--motion-touch) var(--motion-ease);
+  }
+  .tab-strip-tab:is(:hover, [aria-selected="true"]) {
+    color: var(--color-heading);
+  }
+  .tab-strip-tab:disabled {
+    cursor: default;
+    opacity: 0.42;
+    color: var(--color-muted-foreground);
+  }
+  .tab-strip-tab:focus-visible {
+    border-radius: calc(12 * var(--u));
+    outline-offset: calc(-8 * var(--u));
+  }
+  .tab-strip-mark {
+    position: absolute;
+    bottom: calc(1.5 * var(--u) - 0.5px);
+    left: 0;
+    width: calc(7 * var(--u));
+    height: calc(7 * var(--u));
+    background-color: var(--color-info);
+    transform: translateX(var(--tab-at, 0)) rotate(45deg);
+    pointer-events: none;
+  }
+  .tab-strip-mark[data-moves] {
+    transition: transform var(--motion-tab) var(--motion-ease);
+  }
+
   /* === Switch === */
   .switch {
     display: inline-flex;
@@ -825,6 +883,60 @@ html[data-theme="light"] {
   .switch:disabled {
     cursor: default;
     opacity: 0.42;
+  }
+
+  /* === Meter: how full something is === */
+  .meter {
+    width: 100%;
+    height: calc(3 * var(--u));
+    overflow: hidden;
+    background-color: var(--color-border);
+  }
+  .meter > span {
+    display: block;
+    height: 100%;
+    transition:
+      width var(--motion-state) var(--motion-ease),
+      background-color var(--motion-state) var(--motion-ease);
+  }
+
+  /* === Range: a line with a lamp on it that slides === */
+  .range {
+    --range-lamp: var(--color-live);
+    appearance: none;
+    width: calc(120 * var(--u));
+    height: calc(28 * var(--u));
+    margin: 0;
+    border-radius: calc(2 * var(--u));
+    background: transparent;
+    cursor: pointer;
+  }
+  .range[data-off] {
+    --range-lamp: var(--color-muted-foreground);
+  }
+  .range::-webkit-slider-runnable-track {
+    height: calc(3 * var(--u));
+    background: var(--color-border);
+  }
+  .range::-moz-range-track {
+    height: calc(3 * var(--u));
+    background: var(--color-border);
+  }
+  .range::-webkit-slider-thumb {
+    appearance: none;
+    width: calc(8 * var(--u));
+    height: calc(14 * var(--u));
+    margin-top: calc(-5.5 * var(--u));
+    border: 0;
+    border-radius: 1px;
+    background: var(--range-lamp);
+  }
+  .range::-moz-range-thumb {
+    width: calc(8 * var(--u));
+    height: calc(14 * var(--u));
+    border: 0;
+    border-radius: 1px;
+    background: var(--range-lamp);
   }
 
   /* === Field === */
@@ -1213,6 +1325,8 @@ html[data-theme="light"] {
     color: var(--color-muted-foreground);
   }
   .menu-item:is(:hover, :focus-visible, [data-highlighted]) {
+    /* Small words on the tint lean toward the ink, so they stay readable */
+    --color-muted-foreground: color-mix(in srgb, var(--muted-foreground) 65%, var(--color-foreground));
     background-color: var(--color-hover);
     color: var(--color-heading);
     outline: none;
@@ -1290,12 +1404,18 @@ html[data-theme="light"] {
     .select,
     .choice-part,
     .menu-item,
+    .range,
+    .tab-strip-tab,
     .option-list[data-size] .option {
       min-height: 44px;
     }
     .tool {
       min-width: 44px;
       min-height: 44px;
+    }
+    /* A finger presses no keys */
+    :is(.btn, .btn-face) > .keycap {
+      display: none;
     }
     /* Below 16px a phone zooms the page when a field takes the focus */
     .field,

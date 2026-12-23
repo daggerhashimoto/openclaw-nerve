@@ -10,7 +10,7 @@ const WEEKS = 5;
 const TURN = 4;
 
 interface MonthPickerProps {
-  /** 2026-12-02. */
+  /** 2026-12-02. Empty while no day is picked. */
   value: string;
   now: number;
   onChange: (date: string) => void;
@@ -24,7 +24,7 @@ export function MonthPicker({ value, now, onChange }: MonthPickerProps) {
   const start = mondayOf(today);
   const weeksFrom = (date: string) => Math.round((noonOf(mondayOf(date)) - noonOf(start)) / (7 * 86_400_000));
   // The page that has the picked day, in steps of the arrows
-  const [first, setFirst] = useState(() => Math.max(0, weeksFrom(value) < WEEKS ? 0 : Math.floor(weeksFrom(value) / TURN) * TURN));
+  const [first, setFirst] = useState(() => (!value || weeksFrom(value) < WEEKS ? 0 : Math.floor(weeksFrom(value) / TURN) * TURN));
   const grid = useRef<HTMLDivElement>(null);
   const days = Array.from({ length: WEEKS * 7 }, (_, i) => dateShifted(start, first * 7 + i));
   const reachable = days.includes(value) && value >= today ? value : days.find((date) => date >= today);

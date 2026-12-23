@@ -155,7 +155,8 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
     everyMs: sched.everyMs as number | undefined,
     anchorMs: typeof sched.anchorMs === 'number' && Number.isFinite(sched.anchorMs) ? sched.anchorMs : undefined,
     staggerMs: typeof sched.staggerMs === 'number' && Number.isFinite(sched.staggerMs) ? sched.staggerMs : undefined,
-    at: sched.at as string | undefined,
+    // Older gateways may keep it as a number
+    at: typeof sched.at === 'number' ? String(sched.at) : sched.at as string | undefined,
     // Payload
     payloadKind: payload.kind === 'systemEvent' || payload.kind === 'command' || payload.kind === 'script' ? payload.kind : 'agentTurn',
     command: Array.isArray(payload.argv) ? payload.argv.join(' ') : typeof payload.script === 'string' ? payload.script : undefined,

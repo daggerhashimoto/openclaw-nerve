@@ -67,6 +67,7 @@ export function CronWhenFields({ draft, update, now, zone, serverZone, tried, on
       label="Time"
       typed
       value={draft.time}
+      placeholder="08:00"
       invalid={shown !== null && !time}
       describedBy={describedBy}
       onChange={(text) => update({ time: text.replace(/[^\d:.]/g, '').slice(0, 5) })}
@@ -99,7 +100,8 @@ export function CronWhenFields({ draft, update, now, zone, serverZone, tried, on
       {draft.when === 'every' && <Interval draft={draft} update={update} invalid={shown !== null} describedBy={describedBy} />}
       {draft.when === 'once' && (
         <>
-          <p className="cron-said" onBlur={evenTime}>Once, on {formatDay(noonOf(draft.date), now)} at {timeSetting}</p>
+          <p className="cron-said" onBlur={evenTime}>Once, on {draft.date ? formatDay(noonOf(draft.date), now) : 'a day you pick'} at {timeSetting}</p>
+          {kept && !draft.date && <p className="type-small">Nerve cannot read the date it has now, and leaves it as it is until you pick another one.</p>}
           <MonthPicker value={draft.date} now={now} onChange={(date) => update({ date })} />
         </>
       )}

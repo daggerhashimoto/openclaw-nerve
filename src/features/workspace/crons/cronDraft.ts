@@ -29,7 +29,7 @@ export interface CronDraft {
   /** As typed. */
   count: string;
   unit: IntervalUnit;
-  /** 2026-12-02, on the reader's calendar. */
+  /** 2026-12-02, on the reader's calendar. Empty, as `time` is, while the cron has a date that cannot be read here. */
   date: string;
   expr: string;
   tz: string;
@@ -103,7 +103,7 @@ export function draftOf(opened: CronJob, now: number, form: CronForm = cronFormO
   const blank = newDraft(now);
   const days = form.scheduleKind === 'cron' ? daysOfExpression(form.expr) : null;
   const every = form.scheduleKind === 'every' ? intervalOf(Number(form.everyMs)) : null;
-  const [date, time] = form.scheduleKind === 'at' && form.at ? form.at.split('T') : [blank.date, days ? clockOf(days.time) : blank.time];
+  const [date, time = ''] = form.scheduleKind === 'at' ? form.at.split('T') : [blank.date, days ? clockOf(days.time) : blank.time];
   const when: Record<NonNullable<CronForm['scheduleKind']>, When> = { cron: days ? 'days' : 'expression', every: 'every', at: 'once' };
   return {
     ...blank,
@@ -141,7 +141,8 @@ export function formOfDraft(draft: CronDraft): CronForm {
   } else if (draft.when === 'every') {
     form.everyMs = String(everyMsOf(Number(draft.count), draft.unit));
   } else if (draft.when === 'once') {
-    form.at = time ? `${draft.date}T${clockOf(time)}` : '';
+    // Neither of them: nobody touched a date that cannot be read here. Only one: not a date yet, and not the old one any more
+    form.at = time && draft.date ? `${draft.date}T${clockOf(time)}` : draft.date || draft.time ? 'incomplete' : '';
   }
   return form;
 }
@@ -242,6 +243,7 @@ export function scheduleProblem(draft: CronDraft, now: number): { text: string; 
     case 'once': {
       const time = typedTime(draft.time);
       if (!time) return blocked('Write the time as 08:00.');
+      if (!draft.date) return blocked('Pick a day.');
       return new Date(`${draft.date}T${clockOf(time)}`).getTime() > now ? null : blocked('That moment has passed. Pick a later one.');
     }
     default: return null;

@@ -8,6 +8,7 @@
 
 import { carryModelPin, splitModelPin } from '@/lib/modelRef';
 import type { CronJob } from './hooks/useCrons';
+import { instantOfAt } from './schedule';
 
 export type ScheduleKind = 'cron' | 'every' | 'at';
 export type PayloadKind = 'agentTurn' | 'systemEvent';
@@ -22,7 +23,7 @@ export interface CronForm {
   expr: string;
   tz: string;
   everyMs: string;
-  /** Local time to the minute, as the date field shows it. */
+  /** Local time to the minute, as the date field shows it. Empty for a date that cannot be read here. */
   at: string;
   /** Null for a job that runs no agent, such as a command. */
   payloadKind: PayloadKind | null;
@@ -58,9 +59,11 @@ function splitSendLine(message: string): { message: string; line: string; channe
   return { message: message.slice(0, match.index), line: match[0], channel: match[1].trim(), to: match[2].trim() };
 }
 
-function isoToLocal(iso: string | undefined): string {
-  const date = new Date(iso ?? '');
-  if (Number.isNaN(date.getTime())) return '';
+/** A one-time date as the gateway reads it, on this browser's clock. */
+function localTimeOf(at: string | undefined): string {
+  const instant = at === undefined ? null : instantOfAt(at);
+  if (instant === null) return '';
+  const date = new Date(instant);
   const pad = (n: number) => n.toString().padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
@@ -92,7 +95,7 @@ export function cronFormOf(job: CronJob | null): CronForm {
     expr: job.schedule || NEW_FORM.expr,
     tz: job.scheduleTz ?? '',
     everyMs: job.everyMs?.toString() ?? NEW_FORM.everyMs,
-    at: job.scheduleKind === 'at' ? isoToLocal(job.at) : '',
+    at: job.scheduleKind === 'at' ? localTimeOf(job.at) : '',
     payloadKind: job.payloadKind === 'agentTurn' || job.payloadKind === 'systemEvent' ? job.payloadKind : null,
     message: sent.message,
     model: splitModelPin(job.model).model,

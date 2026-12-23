@@ -848,6 +848,28 @@ describe('an edit', () => {
     expect(page().getByText(/^First run /)).toBeVisible();
   });
 
+  it('leaves a date alone that it cannot read, until another one is picked', async () => {
+    const crons = await openEdit(cron('Once', { schedule: { kind: 'at', at: 'next full moon' } }));
+    expect(page().getByText(/^Nerve cannot read the date it has now/)).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Time' })).toHaveValue('');
+    typeIn('Name', 'Renamed');
+    press('Save');
+    await settle();
+    expect(saved(crons)).toEqual([[{ name: 'Renamed' }, 'r1']]);
+
+    press('Edit');
+    typeIn('Time', '14:00');
+    expect(page().getByText('Pick a day.')).toBeVisible();
+    press('Save');
+    await settle();
+    expect(saved(crons)).toHaveLength(1);
+    const day = page().getAllByRole('button', { name: /^\w+day \d+ \w+/ }).filter((button) => !button.hasAttribute('disabled')).at(-1)!;
+    fireEvent.click(day);
+    press('Save');
+    await settle();
+    expect(saved(crons).at(-1)).toEqual([{ schedule: { kind: 'at', at: expect.stringMatching(/^2026-/) as string } }, 'r1']);
+  });
+
   it('counts in the unit of a cron that was set up elsewhere', async () => {
     await openEdit(cron('Fast', { schedule: { kind: 'every', everyMs: 45_000 } }));
     expect(screen.getByRole('textbox', { name: 'How many' })).toHaveValue('45');

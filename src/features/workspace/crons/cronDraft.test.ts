@@ -32,6 +32,11 @@ describe('an edit that changes nothing', () => {
     ['a date with seconds', { kind: 'at', at: '2030-01-15T09:30:42.123Z' }],
     ['a date without a zone', { kind: 'at', at: '2030-01-15T09:30:42' }],
     ['a date that has passed', { kind: 'at', at: '2020-01-15T09:30:42Z' }],
+    ['a date as digits', { kind: 'at', at: '1799999999999' }],
+    ['a date as a number', { kind: 'at', at: 1_799_999_999_999 }],
+    ['a date that nobody here can read', { kind: 'at', at: 'next full moon' }],
+    ['a date in a year of five digits', { kind: 'at', at: '+012026-01-01T00:00:00.000Z' }],
+    ['no date at all', { kind: 'at' }],
   ])('sends nothing for %s, and has nothing to complain about', (_, schedule) => {
     const raw = withSchedule(schedule);
     expect(sent(raw)).toEqual({ changes: {} });

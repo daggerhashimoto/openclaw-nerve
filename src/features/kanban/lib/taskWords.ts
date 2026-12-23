@@ -1,0 +1,40 @@
+/** The sentences of a task's page: where it stands, and what moving it would do. */
+import type { KanbanTask } from '../types';
+import type { TaskPerson } from './people';
+import { doneWhen, type TaskState } from './taskState';
+import { formatDate, daysFrom } from '@/lib/timeWords';
+
+export interface Standing {
+  text: string;
+  /** live: work under way. operator: it waits for you. failed: it broke. Nothing else has a color. */
+  tone?: 'live' | 'operator' | 'failed';
+}
+
+/** One sentence on where a task stands, under its title. */
+export function standingOf(task: KanbanTask, state: TaskState, person: TaskPerson, now: number): Standing {
+  const agent = person.kind === 'agent' ? person.name : null;
+  switch (state) {
+    case 'working': return { text: `${agent ?? 'An agent'} is working on it.`, tone: 'live' };
+    case 'asks': return { text: `${agent ?? 'The agent'} asks you something.`, tone: 'operator' };
+    case 'review': return { text: agent ? `${agent} is waiting for your review.` : 'It waits for your review.', tone: 'operator' };
+    case 'failed': return { text: `${agent ?? 'The agent'} did not finish it.`, tone: 'failed' };
+    case 'missing': return { text: `${agent ?? 'The agent'} finished, but the answer could not be read.`, tone: 'failed' };
+    case 'stopped': return { text: `${agent ?? 'The agent'} was stopped.` };
+    case 'done': {
+      if (task.status === 'cancelled') return { text: 'Called off.' };
+      const when = doneWhen(task, now);
+      return { text: `Done${when && ` ${when}`}${agent ? `, by ${agent}` : ''}.` };
+    }
+    default:
+      if (agent) return { text: 'Nobody is on it yet.' };
+      return { text: person.kind === 'you' ? 'This one is yours.' : 'Nobody has it yet.' };
+  }
+}
+
+/** When a task was added and by whom: "Today, by you", "20 November, by Forge". */
+export function addedWords(task: Pick<KanbanTask, 'createdAt' | 'createdBy'>, now: number, nameOf: (id: string) => string): string {
+  const days = daysFrom(task.createdAt, now);
+  const day = days === 0 ? 'Today' : days === -1 ? 'Yesterday' : formatDate(task.createdAt, now);
+  const by = task.createdBy === 'operator' ? 'you' : nameOf(task.createdBy.replace(/^agent:/, '').split(':')[0]);
+  return `${day}, by ${by}`;
+}

@@ -120,7 +120,7 @@
   }
   /* On a small phone with large text the icons say it, and the names stay for screen readers */
   @container panel (width < 22.667rem) {
-    .open-board {
+    :is(.open-board, .open-new-task) {
       font-size: 0;
     }
   }

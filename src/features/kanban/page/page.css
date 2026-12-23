@@ -9,6 +9,18 @@
     min-height: calc(100% + var(--room-below, 0px));
     padding-block: var(--room-above, 0px) var(--room-below, 0px);
   }
+  /* The button stands below the title where there is no room beside it */
+  @container panel (width < 22.667rem) {
+    .steady > .panel-title {
+      flex-wrap: wrap;
+    }
+    .steady > .panel-title > .flex-1 {
+      flex-basis: calc(100% - 52 * var(--u));
+    }
+    .steady > .panel-title > .flex-1 ~ * {
+      margin-inline-start: calc(52 * var(--u));
+    }
+  }
   .task-waits {
     padding: calc(26 * var(--u)) var(--panel-side) calc(28 * var(--u));
   }

@@ -35,6 +35,7 @@
     }
   }
   .task-card[data-form="low"] {
+    container: low-card / inline-size;
     padding: calc(9 * var(--u)) calc(6 * var(--u)) calc(12 * var(--u)) calc(11 * var(--u));
   }
   .task-card[data-form="low"][data-rest] {
@@ -62,6 +63,19 @@
   .card-words {
     flex: 1 1 auto;
     min-width: 0;
+  }
+  /* On a small phone with large text a button, a clock or a priority goes below the words */
+  @container low-card (width < 18rem) {
+    .card-row {
+      flex-wrap: wrap;
+    }
+    .card-words {
+      flex-basis: calc(100% - 76 * var(--u));
+    }
+    .card-words ~ :not(.card-grip) {
+      order: 1;
+      margin-inline-start: calc(40 * var(--u));
+    }
   }
   /* The title opens the task, and answers for the whole card */
   .card-open {

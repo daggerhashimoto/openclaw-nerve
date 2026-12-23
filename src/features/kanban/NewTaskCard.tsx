@@ -41,12 +41,14 @@ export function NewTaskCard({ agents, agentId, onAdd, onClose }: NewTaskCardProp
   const [adding, setAdding] = useState(false);
   const [failed, setFailed] = useState('');
   const field = useRef<HTMLInputElement>(null);
+  const card = useRef<HTMLDivElement>(null);
   const open = useRef(true);
 
   useEffect(() => {
     open.current = true;
     field.current?.focus({ preventScroll: true });
-    field.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    // The whole card, with its buttons
+    card.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     return () => { open.current = false; };
   }, []);
 
@@ -97,7 +99,7 @@ export function NewTaskCard({ agents, agentId, onAdd, onClose }: NewTaskCardProp
   };
 
   return (
-    <div className="new-task surface-plate" role="group" aria-label="New task" data-owns-escape="" onKeyDown={onKeyDown}>
+    <div ref={card} className="new-task surface-plate" role="group" aria-label="New task" data-owns-escape="" onKeyDown={onKeyDown}>
       <input
         ref={field}
         className="new-task-title"

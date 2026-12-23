@@ -178,7 +178,7 @@ export function TasksTab({ onOpenBoard, onOpenSession }: TasksTabProps) {
         <AgentKeys all label="Whose tasks to show" agents={keys} picked={who} onPick={setWho} />
         <PanelBarEnd>
           {onOpenBoard && <ToolButton icon={SquareKanban} label="Open board" word className="open-board" onClick={onOpenBoard} />}
-          <Button size="row" {...changes} onClick={startCreating}><Plus aria-hidden="true" />New task</Button>
+          <Button size="row" {...changes} className="open-new-task" onClick={startCreating}><Plus aria-hidden="true" />New task</Button>
         </PanelBarEnd>
       </PanelBar>
       <DndContext sensors={sensors} autoScroll={false} accessibility={SILENT} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={onDragCancel}>

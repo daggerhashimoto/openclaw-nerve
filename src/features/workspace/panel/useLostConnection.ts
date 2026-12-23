@@ -6,6 +6,8 @@ import { subscribeToOnlineStatus } from '@/pwa/online';
 const QUIET_MS = 7_000;
 const LOOK_MS = 2_500;
 const ANSWER_MS = 5_000;
+/** "Trying now." stands at least this long, or an attempt refused at once would look like no attempt. */
+const SEEN_MS = 800;
 /** Any answer will do. This one costs the server nothing. */
 const PROBE_URL = '/api/version';
 
@@ -88,11 +90,13 @@ export function useLostConnection(): LostConnection {
   // The attempt that a press started is over when it is counted, or when nothing came of it for a while
   if (asked && kept === null) setAsked(false);
   const failedAttempts = useRef(reconnectAttempt);
+  const askedAt = useRef(0);
   useEffect(() => {
     const failed = reconnectAttempt > failedAttempts.current;
     failedAttempts.current = reconnectAttempt;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the count is how the socket reports a failed attempt
-    if (failed) setAsked(false);
+    if (!failed) return;
+    const timer = setTimeout(() => setAsked(false), Math.max(0, askedAt.current + SEEN_MS - Date.now()));
+    return () => clearTimeout(timer);
   }, [reconnectAttempt]);
   useEffect(() => {
     if (!asked) return;
@@ -101,6 +105,7 @@ export function useLostConnection(): LostConnection {
   }, [asked]);
 
   const tryNow = useCallback(() => {
+    askedAt.current = Date.now();
     setAsked(true);
     if (connected) look();
     else retryNow();

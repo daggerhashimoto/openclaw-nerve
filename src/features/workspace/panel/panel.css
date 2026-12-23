@@ -15,7 +15,6 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    --panel-side: calc(24 * var(--u));
   }
 
   /* === Header: 60 with its rule of 1, level with the header of the chat === */
@@ -80,9 +79,6 @@
   .panel-whole {
     margin-inline-start: auto;
   }
-  .side-panel[data-tab="agents"] {
-    --panel-side: calc(20 * var(--u));
-  }
   .side-panel[data-tab="agents"] .panel-head {
     padding-inline-end: calc(8 * var(--u));
   }
@@ -101,7 +97,9 @@
     flex: 1 1 auto;
     min-height: 0;
   }
+  /* --panel-side is the room at the sides of everything on a page. Rows of a tab's own use it too. */
   .panel-tabpanel {
+    --panel-side: calc(24 * var(--u));
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
@@ -249,8 +247,8 @@
   }
 
   @container panel (width < 34.667rem) {
-    .side-panel:not([data-tab="agents"]) :is(.panel-bar, .panel-lead, .panel-part, .panel-title) {
-      padding-inline: calc(16 * var(--u));
+    .panel-tabpanel {
+      --panel-side: calc(16 * var(--u));
     }
     /* The search has a line of its own under the keys */
     .panel-bar:has(> .panel-search) {
@@ -268,6 +266,10 @@
       grid-template-columns: minmax(0, 1fr);
       row-gap: calc(6 * var(--u));
     }
+  }
+
+  .side-panel[data-tab="agents"] .panel-tabpanel {
+    --panel-side: calc(20 * var(--u));
   }
 
   /* === Not connected: all of it can be read. What would change something is dimmed. === */

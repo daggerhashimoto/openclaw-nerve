@@ -1,8 +1,13 @@
 import { useState } from 'react';
 
-/** The last value from before `hold` began: what was known when the line went, while it is gone. */
+/**
+ * What was known when `hold` began, for as long as it lasts. When a line drops, what came over it
+ * (questions, for one) is let go in the render after the one that says so, so the first render that
+ * holds still has it.
+ */
 export function useKept<T>(value: T, hold: boolean): T {
-  const [kept, setKept] = useState(value);
-  if (!hold && kept !== value) setKept(value);
-  return hold ? kept : value;
+  const [kept, setKept] = useState<{ value: T } | null>(null);
+  if (hold && !kept) setKept({ value });
+  if (!hold && kept) setKept(null);
+  return hold && kept ? kept.value : value;
 }

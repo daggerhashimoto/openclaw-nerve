@@ -3,5 +3,5 @@ export { PanelBack, PanelBar, PanelBarEnd, PanelLead, PanelPart, PanelScroll, Pa
 export { PanelPages } from './PanelPages';
 export { usePanel, usePanelLoad, usePanelPage, useChanges, type PanelPage, type PanelRequest } from './panelContext';
 export { PANEL_WORDS, type PanelLoad, type PanelSource, type PanelWords } from './panelLoad';
-export { publishSignals, usePanelSignals } from './signals';
+export { failingCrons, publishSignals, taskSignals, usePanelSignals } from './signals';
 export { loadReason } from './loadReason';

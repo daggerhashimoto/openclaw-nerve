@@ -90,7 +90,7 @@ describe('useLostConnection', () => {
     expect(result.current.since).toBeNull();
   });
 
-  it('says that it tries until the attempt has failed', () => {
+  it('says that it tries until the attempt has failed, and long enough to be seen', async () => {
     Object.assign(gateway, { connectionState: 'reconnecting', lostAt: T0, reconnectAttempt: 4 });
     const { result, rerender } = renderHook(useLostConnection);
     act(() => result.current.tryNow());
@@ -101,6 +101,8 @@ describe('useLostConnection', () => {
     expect(result.current.trying).toBe(true);
     gateway.reconnectAttempt = 1;
     rerender();
+    expect(result.current.trying).toBe(true);
+    await advance(800);
     expect(result.current.trying).toBe(false);
   });
 });

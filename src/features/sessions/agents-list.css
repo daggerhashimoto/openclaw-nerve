@@ -155,8 +155,9 @@
     padding-inline-end: calc(8 * var(--u));
   }
   .row-menu {
+    align-self: stretch;
     width: max(calc(32 * var(--u)), 44px);
-    height: 100%;
+    height: auto;
     margin-inline-end: calc(4 * var(--u));
   }
   .agents-row:has(> .row-menu) .row-main {

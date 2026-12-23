@@ -129,8 +129,10 @@ describe('SessionList live rows', () => {
       awaitingSessions: { [asks]: true },
     };
     const { update } = renderList(props);
-    // The questions of a dropped connection are gone at once, and nothing runs any more as far as anyone knows
-    update({ awaitingSessions: {}, sessions: [MAIN, { sessionKey: asks, label: 'Compare' }] }, Date.now());
+    const cut = Date.now();
+    update({}, cut);
+    // The questions of a dropped connection go right after it, and nothing runs any more as far as anyone knows
+    update({ awaitingSessions: {}, sessions: [MAIN, { sessionKey: asks, label: 'Compare' }] }, cut);
     expect(screen.getByText('asks you')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('Not connected since 10:26This is how things were then. Nerve keeps trying.');
     act(() => { vi.advanceTimersByTime(60_000); });

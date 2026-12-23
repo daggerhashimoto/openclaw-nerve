@@ -257,3 +257,20 @@ describe('theme contrast, shadows, hljs, and performance mode', () => {
     for (const base of baseRules) expect(touchRule).toBeGreaterThan(base);
   });
 });
+
+describe('one place for colors and one weight', () => {
+  const root = path.join(process.cwd(), 'src');
+  const files = (fs.readdirSync(root, { recursive: true }) as string[])
+    .filter((file) => /\.(css|tsx?)$/.test(file) && !/\.test\.|^test\//.test(file))
+    .map((file) => ({ file, code: fs.readFileSync(path.join(root, file), 'utf8').replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '') }));
+  const those = (found: RegExp) => files.filter(({ code }) => found.test(code)).map(({ file }) => file);
+
+  it('keeps every color value in themes.ts, besides the mark and the sample of a chart', () => {
+    expect(those(/#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b|\b(?:rgb|hsl)a?\(/i).sort())
+      .toEqual(['components/NerveLogo.tsx', 'features/markdown/barsSample.ts', 'lib/themes.ts']);
+  });
+
+  it('asks nowhere for a heavier weight', () => {
+    expect(those(/\bfont-(?:medium|semibold|bold|extrabold|black)\b|font-weight:\s*[5-9]00/)).toEqual([]);
+  });
+});

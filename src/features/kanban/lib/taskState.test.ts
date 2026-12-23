@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { makeTask, running } from '../testTasks';
-import { doneWhen, dueWords, firstSentence, lightOf, plainWords, reasonOf, taskAgentId, taskState, waitsNote, workedBefore } from './taskState';
+import { doneWhen, dueWords, firstSentence, lightOf, openingOf, plainWords, reasonOf, taskAgentId, taskState, waitsNote, workedBefore } from './taskState';
 import { addedWords, standingOf } from './taskWords';
 
 const NOW = new Date(2026, 10, 23, 10, 26).getTime();
@@ -90,6 +90,13 @@ describe('text of a task on a card', () => {
     expect(firstSentence('Switched to v1.2 of it. Twenty runs pass.')).toBe('Switched to v1.2 of it');
     expect(firstSentence('Does it work? Yes.')).toBe('Does it work?');
     expect(firstSentence('No end here')).toBe('No end here');
+  });
+
+  it('opens a result with its words, never with its code', () => {
+    expect(openingOf('Twenty runs pass.\n\n```diff\n- old\n+ new\n```\nDone.').trim()).toBe('Twenty runs pass.');
+    expect(openingOf('```\ncode\n```').trim()).toBe('code');
+    expect(openingOf('x'.repeat(5000))).toHaveLength(1000);
+    expect(openingOf('')).toBe('');
   });
 });
 

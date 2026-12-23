@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StepLine, type StepState } from '@/components/ui/Steps';
 import { useSessionContext } from '@/contexts/SessionContext';
 import type { ProgressStep, StepState as PlanState } from '@/features/progress/cardModel';
 import { useProgressCard } from '@/features/progress/useProgressCard';
 import { RunRetryText } from '@/features/sessions/RunRetryText';
 import { isGranularLive } from '@/lib/paneState';
+import { useOnScreen } from './hooks/useOnScreen';
 import { liveWords } from './lib/taskWords';
 import type { TaskRunLink } from './types';
 
@@ -24,19 +25,6 @@ function remember(sessionKey: string, steps: readonly ProgressStep[]) {
   lastPlans.delete(sessionKey);
   lastPlans.set(sessionKey, steps);
   if (lastPlans.size > MOST_PLANS) lastPlans.delete(lastPlans.keys().next().value ?? '');
-}
-
-/** Whether an element is on screen, or close to it. */
-function useOnScreen() {
-  const element = useRef<HTMLDivElement>(null);
-  const [seen, setSeen] = useState(typeof IntersectionObserver === 'undefined');
-  useEffect(() => {
-    if (!element.current || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver((entries) => setSeen(entries.some((entry) => entry.isIntersecting)), { rootMargin: '80px' });
-    observer.observe(element.current);
-    return () => observer.disconnect();
-  }, []);
-  return { element, seen };
 }
 
 /** Asks for the plan as long as it is on screen, and hands it up. It draws nothing. */
@@ -62,7 +50,7 @@ function LiveStep({ run }: { run: TaskRunLink }) {
 
 /** The steps of a run lying on their line, with the name of the current one. */
 export function CardSteps({ run, stopping = false }: { run: TaskRunLink; stopping?: boolean }) {
-  const { element, seen } = useOnScreen();
+  const { element, seen } = useOnScreen<HTMLDivElement>();
   const key = run.childSessionKey;
   const [steps, setSteps] = useState<readonly ProgressStep[]>(() => (key && lastPlans.get(key)) || []);
   const at = steps.findIndex((step) => step.status === 'in_progress');

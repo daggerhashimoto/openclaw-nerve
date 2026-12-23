@@ -6,6 +6,8 @@ import { RowClock } from '@/features/sessions/RowClock';
 import type { PaneState } from '@/lib/paneState';
 import { cn } from '@/lib/utils';
 import { CardSteps } from './CardSteps';
+import { useOnScreen } from './hooks/useOnScreen';
+import { useReviewResult } from './hooks/useReviewResult';
 import { useTaskQuestions } from './hooks/useTaskQuestions';
 import type { TaskMoves } from './hooks/useTaskMoves';
 import type { TaskPerson } from './lib/people';
@@ -42,8 +44,6 @@ export interface KanbanCardProps {
   onOpen: (task: ShownTask, event: MouseEvent | KeyboardEvent) => void;
   /** What the buttons do. Without it the card only shows, and only Answer is left. */
   moves?: Pick<TaskMoves, 'approve' | 'start' | 'readAgain'>;
-  /** The second line of a low card in Review: the first sentence of the result. */
-  result?: string;
   /** The titles a low card names after "Waits for". */
   waitsFor?: string;
   /** The task whose page stands beside the list. */
@@ -91,7 +91,7 @@ function Priority({ task, face }: { task: ShownTask; face: 'type-mono' | 'type-s
   return <span className={cn(face, 'shrink-0', !low && face === 'type-mono' && 'text-heading')}>{word}</span>;
 }
 
-function CardFace({ task, person, form = 'tall', onOpen, moves, result, waitsFor, picked, grip, hand, question, className }: FaceProps) {
+function CardFace({ task, person, form = 'tall', onOpen, moves, waitsFor, picked, grip, hand, question, className }: FaceProps) {
   const now = useMinute();
   const state = taskState(task, question !== undefined);
   const effect = hand?.effect ?? null;
@@ -134,7 +134,7 @@ function CardFace({ task, person, form = 'tall', onOpen, moves, result, waitsFor
   );
 
   if (form === 'low') {
-    const line = lowLine({ state, task, reason, question, result, waitsFor });
+    const line = lowLine({ state, reason, question, waitsFor });
     return (
       <article ref={grip?.holdCard} className={cn('task-card surface-plate', className)} {...frame} {...grip?.listeners}>
         <div className="card-row">
@@ -143,6 +143,7 @@ function CardFace({ task, person, form = 'tall', onOpen, moves, result, waitsFor
             <h4>{title}</h4>
             {steps}
             {line && <p className={cn('type-small truncate', line.failed && 'text-red-text')} title={line.text}>{line.text}</p>}
+            {!line && state === 'review' && <ResultWords task={task} form="low" />}
           </div>
           {!rests && (state === 'waiting' || state === 'stopped' || getTaskPriority(task.priority) === 'low') && <Priority task={task} face="type-small" />}
           {rests && task.completedAt && <span className="type-small shrink-0">{doneWhen(task, now, true)}</span>}
@@ -166,7 +167,7 @@ function CardFace({ task, person, form = 'tall', onOpen, moves, result, waitsFor
         {grip && <Grip title={task.title} hold={grip.holdGrip} helpId={grip.helpId} />}
       </div>
       <h3>{title}</h3>
-      {!rests && words && <p className={cn('card-about type-small', reason && 'text-red-text')} title={reason ?? undefined}>{words}</p>}
+      {!reason && state === 'review' ? <ResultWords task={task} form="tall" /> : !rests && words && <p className={cn('card-about type-small', reason && 'text-red-text')} title={reason ?? undefined}>{words}</p>}
       {steps}
       <div className="card-foot">
         {person.kind === 'agent' && <TaskKey person={person} state={light} size={22} />}
@@ -188,17 +189,26 @@ function CardFace({ task, person, form = 'tall', onOpen, moves, result, waitsFor
   );
 }
 
+/**
+ * What came out of a task that waits for a review: two lines of it on a tall card, its first sentence
+ * on a low one. The room for it is there before it is, so nothing moves when it comes.
+ */
+function ResultWords({ task, form }: { task: ShownTask; form: 'tall' | 'low' }) {
+  const { element, seen } = useOnScreen<HTMLParagraphElement>();
+  const result = useReviewResult(task, seen);
+  const look = form === 'low' ? 'type-small truncate' : 'card-about type-small';
+  if (result === null) return <p ref={element} className={look} data-waits="" aria-hidden="true">&nbsp;</p>;
+  const words = form === 'low' ? firstSentence(result) : plainWords(result) || plainWords(task.descriptionPreview ?? task.description);
+  return words ? <p className={look} title={form === 'low' ? words : undefined}>{words}</p> : null;
+}
+
 /** The line under a low card's title. */
-function lowLine({ state, task, reason, question, result, waitsFor }: {
-  state: TaskState; task: ShownTask; reason: string | null; question?: string; result?: string; waitsFor?: string;
+function lowLine({ state, reason, question, waitsFor }: {
+  state: TaskState; reason: string | null; question?: string; waitsFor?: string;
 }): { text: string; failed?: boolean } | null {
   if (reason) return { text: reason, failed: true };
   if (question) return { text: question };
   if (state === 'stopped') return { text: 'Stopped' };
-  if (state === 'review') {
-    const said = firstSentence(result ?? task.result);
-    return said ? { text: said } : null;
-  }
   if (state === 'waiting' && waitsFor) return { text: `Waits for ${waitsFor}` };
   return null;
 }

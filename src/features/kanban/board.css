@@ -100,6 +100,9 @@
     overflow: hidden;
     overflow-wrap: anywhere;
   }
+  .card-about[data-waits] {
+    min-height: calc(39 * var(--u));
+  }
   .card-steps {
     display: flex;
     align-items: center;
@@ -505,4 +508,12 @@
       display: none;
     }
   }
+}
+/* Outside the layer, to win over what a type class brings: half pixels, as the cards are drawn */
+.lane-head .type-card {
+  line-height: calc(22.5 * var(--u));
+}
+.task-card .type-small:not(.card-asks) {
+  line-height: calc(19.5 * var(--u));
+  letter-spacing: calc(-0.35 * var(--u));
 }

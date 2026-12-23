@@ -269,3 +269,8 @@
 .task-text .markdown-content li + li {
   margin-top: calc(6 * var(--u));
 }
+/* Half a pixel off the type class, as it is drawn */
+.task-facts .type-small {
+  line-height: calc(19.5 * var(--u));
+  letter-spacing: calc(-0.35 * var(--u));
+}

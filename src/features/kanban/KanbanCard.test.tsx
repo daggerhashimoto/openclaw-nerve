@@ -6,6 +6,7 @@ import type { ProgressStep } from '@/features/progress/cardModel';
 import type { GranularAgentState } from '@/types';
 import { KanbanCard, type KanbanCardProps } from './KanbanCard';
 import type { TaskPerson } from './lib/people';
+import { resetReviewResults } from './hooks/useReviewResult';
 import { makeTask, running } from './testTasks';
 
 const world = vi.hoisted(() => ({
@@ -47,6 +48,7 @@ function draw(props: Partial<KanbanCardProps> = {}) {
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
   Object.assign(world, { prompts: [], steps: null, asked: [], agentStatus: {} });
+  resetReviewResults();
 });
 
 describe('a card on the board', () => {
@@ -196,7 +198,7 @@ describe('a card on the board', () => {
 
 describe('a low card', () => {
   it.each([
-    ['the first sentence of a result', { task: makeTask({ status: 'review' }), result: 'Twenty runs pass. And more.' }, 'Twenty runs pass'],
+    ['the first sentence of a result', { task: makeTask({ status: 'review', result: 'Twenty runs pass. And more.' }) }, 'Twenty runs pass'],
     ['a stopped run', { task: makeTask({ run: { ...running, status: 'aborted' as const } }) }, 'Stopped'],
     ['a failed run', { task: makeTask({ run: { ...running, status: 'error' as const, error: 'No answer.' } }) }, 'No answer.'],
     ['what it waits for', { task: makeTask({ unresolvedPrerequisiteCount: 1 }), waitsFor: 'Write the docs' }, 'Waits for Write the docs'],
@@ -215,5 +217,49 @@ describe('a low card', () => {
     world.prompts = [prompt('agent:ada:subagent:1')];
     draw({ form: 'low', task: working, moves: undefined });
     expect(screen.getByRole('button', { name: 'Answer' })).toBeInTheDocument();
+  });
+});
+
+describe('the result on a card in Review', () => {
+  const reviewed = makeTask({ status: 'review', assignee: 'agent:ada', descriptionPreview: 'Fix the test.', resultAt: 5 });
+  const answers = (result: string | null) => vi.fn((_url: string) => Promise.resolve(
+    new Response(JSON.stringify(result === null ? { error: 'not_found' } : { ...reviewed, result }), { status: result === null ? 404 : 200 }),
+  ));
+
+  it('is read once for every view, and stands in place of what was asked', async () => {
+    const fetched = answers('**Fake timers** now. Twenty runs pass.\n\n```diff\n- old\n```');
+    vi.stubGlobal('fetch', fetched);
+    const view = draw({ task: reviewed });
+    // Its room is there before it is
+    expect(view.card.querySelector('[data-waits]')).toBeInTheDocument();
+    expect(await screen.findByText('Fake timers now. Twenty runs pass.')).toBeInTheDocument();
+    expect(view.card).not.toHaveTextContent('Fix the test.');
+    view.unmount();
+    draw({ task: reviewed, form: 'low' });
+    expect(screen.getByText('Fake timers now')).toBeInTheDocument();
+    expect(fetched.mock.calls.map(([url]) => url)).toEqual(['/api/kanban/tasks/one']);
+    vi.unstubAllGlobals();
+  });
+
+  it('is asked for only when the card is on screen', async () => {
+    let seen: (entries: { isIntersecting: boolean }[]) => void = () => {};
+    vi.stubGlobal('IntersectionObserver', class { constructor(tell: typeof seen) { seen = tell; } observe() {} disconnect() {} });
+    const fetched = answers('Done.');
+    vi.stubGlobal('fetch', fetched);
+    draw({ task: reviewed });
+    expect(fetched).not.toHaveBeenCalled();
+    act(() => seen([{ isIntersecting: true }]));
+    expect(await screen.findByText('Done.')).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
+  it('leaves what was asked when there is none, or none can be read', async () => {
+    vi.stubGlobal('fetch', answers(null));
+    const view = draw({ task: reviewed });
+    expect(await screen.findByText('Fix the test.')).toBeInTheDocument();
+    view.unmount();
+    draw({ task: makeTask({ status: 'review', descriptionPreview: 'Look at it.' }) });
+    expect(screen.getByText('Look at it.')).toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 });

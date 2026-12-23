@@ -113,6 +113,15 @@ export function plainWords(markdown: string | undefined): string {
     .trim();
 }
 
+/** More than two lines of a card ever show. */
+const OPENING = 1000;
+
+/** What a result opens with: its words up to the first block of code. */
+export function openingOf(result: string): string {
+  const words = result.split(/^[ \t]*(?:```|~~~)/m).find((part) => part.trim()) ?? '';
+  return words.slice(0, OPENING);
+}
+
 /** The first sentence of a result, for the one line a low card has. */
 export function firstSentence(markdown: string | undefined): string {
   const text = plainWords(markdown);

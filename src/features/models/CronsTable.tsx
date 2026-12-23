@@ -53,7 +53,7 @@ export const CronsTable = memo(function CronsTable({ shows, finding }: { shows: 
   return (
     <section className="models-table models-crons" aria-label="Crons">
       <div className="models-head">
-        <h2 className="type-card">Crons <span className="type-mono ml-[0.2667rem]">{active.length}</span></h2>
+        <h3 className="type-card">Crons <span className="type-mono ml-[0.2667rem]">{active.length}</span></h3>
         <span />
         <span className="models-column models-cron-when">Runs</span>
         <span className="models-column">Model and effort</span>

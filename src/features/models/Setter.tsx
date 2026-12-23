@@ -71,10 +71,10 @@ export function Setter({ settings, as, moved, saving, onPick, onClose, onOpenCha
     <section className="models-setter" data-drafted={isDrafted} data-follows={follows && canFollow.length > 0} aria-label={`${who}, ${what}`}>
       <div className="models-setter-head">
         {agentId && <AgentKey name={who} letters={lettersOf(agentId)} decorative />}
-        <h2 className="flex min-w-0 flex-1 items-baseline gap-[0.5333rem]">
+        <h3 className="flex min-w-0 flex-1 items-baseline gap-[0.5333rem]">
           <span className={cn('truncate', as?.isModel ? 'type-reading text-heading' : 'type-title')}>{who}</span>
           <span className="type-small truncate">{what}</span>
-        </h2>
+        </h3>
         <ToolButton icon={X} label="Close" title="Close (Esc)" onClick={onClose} />
       </div>
       <p className={cn('models-note type-small', moved && 'text-live-text')} role={moved ? 'status' : undefined}>{note()}</p>

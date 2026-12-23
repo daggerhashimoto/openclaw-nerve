@@ -1,4 +1,4 @@
-/** What the parts of the Models view share: the board, the drafts on it and how its agents read. */
+/** What the parts of Models share: the board, the drafts on it and how its agents read. */
 
 import { createContext, useContext } from 'react';
 import type { AgentNamer, Board, Drafts, Setting } from './settings';

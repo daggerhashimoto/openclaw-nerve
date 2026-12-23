@@ -49,13 +49,13 @@ type Width = 'wide' | 'drawer' | 'phone';
 const NOTHING_HOT: ReadonlySet<string> = new Set();
 
 interface ModelsViewProps {
-  /** The view is on screen. It stays mounted while another one is, so drafts and the selection last. */
-  active: boolean;
+  /** Where the store is kept, so that changes nobody saved outlive the page. Without it they go with the page. */
+  keep?: { current: ModelsStore | null };
   /** What another part of Nerve wants selected. Applied once per nonce. */
   request?: OpenSettingsRequest | null;
   onOpenChat: (sessionKey: string) => void;
   onOpenCron: (cronId: string) => void;
-  /** How many changes wait to be saved. */
+  /** How many changes wait to be saved. Heard by the store from its first moment on. */
   onUnsaved?: (count: number) => void;
 }
 
@@ -90,9 +90,14 @@ function leaveBar(): void {
 
 const panesIn = (element: HTMLElement | null) => [...element?.querySelectorAll<HTMLElement>('[data-place]') ?? []];
 
-/** Every model and effort in the fleet, on one page: who runs on what, and the way to change it. */
-export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onUnsaved }: ModelsViewProps) {
-  const [store] = useState(() => new ModelsStore());
+function storeIn(keep: ModelsViewProps['keep'], onUnsaved: ModelsViewProps['onUnsaved']): ModelsStore {
+  if (!keep) return new ModelsStore(onUnsaved);
+  return (keep.current ??= new ModelsStore(onUnsaved));
+}
+
+/** Every model and effort in the fleet, on one page: who runs on what, and the way to change it. It is the Models tab of Settings. */
+export function ModelsView({ keep, request = null, onOpenChat, onOpenCron, onUnsaved }: ModelsViewProps) {
+  const [store] = useState(() => storeIn(keep, onUnsaved));
   const state = useSyncExternalStore(store.subscribe, store.get, store.get);
   const { view, drafts } = state;
   const { sessions, busyState, agentStatus, agentName, refreshSessions } = useSessionContext();
@@ -104,7 +109,6 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   // ── Reading ──
   const epoch = useGatewayRouteEpoch();
   useEffect(() => {
-    if (!active) return;
     const refresh = (after: number) => {
       if (document.visibilityState !== 'hidden' && Date.now() - store.readAt > after) void store.load();
     };
@@ -116,9 +120,9 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [active, epoch, store]);
+  }, [epoch, store]);
 
-  const unsettled = active && view?.settled === false;
+  const unsettled = view?.settled === false;
   const followUps = useRef(0);
   useEffect(() => {
     if (!unsettled) return;
@@ -174,7 +178,7 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   /** Without room for the setter beside the tables, clicks collect places first and it opens when asked. */
   const [collects, setCollects] = useState(false);
   const isCollecting = collects && width !== 'wide';
-  const isOver = active && isOpen && width !== 'wide' && !isCollecting;
+  const isOver = isOpen && width !== 'wide' && !isCollecting;
 
   const pick = useCallback<BoardContextValue['pick']>((keys, as = null, withModifier = false) => {
     const add = withModifier || isCollecting;
@@ -213,7 +217,7 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
     setCollects(false);
     returnFocus();
   }, [returnFocus]);
-  useBackHandler(active && (isOpen || isCollecting), close);
+  useBackHandler(isOpen || isCollecting, close);
 
   // The setter takes the focus when it covers the room, and when a place was opened from the keyboard.
   const viaKeyboard = useRef(false);
@@ -254,10 +258,10 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   }, [searchedRequest, store]);
   const scrolledTo = useRef<number | null>(null);
   useEffect(() => {
-    if (!active || !reveal || scrolledTo.current === reveal.nonce) return;
+    if (!reveal || scrolledTo.current === reveal.nonce) return;
     scrolledTo.current = reveal.nonce;
     root.current?.querySelector(`[data-setting="${CSS.escape(reveal.key)}"]`)?.scrollIntoView?.({ block: 'center' });
-  }, [active, reveal]);
+  }, [reveal]);
 
   // ── Changing ──
   // A pane that changes models slides from the old one's row to the new one's.
@@ -294,18 +298,8 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
     returnFocus();
   }, [returnFocus, store]);
 
-  const unsaved = drafts.size;
-  useEffect(() => { onUnsaved?.(unsaved); }, [onUnsaved, unsaved]);
-  useEffect(() => {
-    if (unsaved === 0) return;
-    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', ask);
-    return () => window.removeEventListener('beforeunload', ask);
-  }, [unsaved]);
-
   // ── Keys ──
   useEffect(() => {
-    if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target;
       if (event.defaultPrevented || event.isComposing || !(target instanceof HTMLElement)) return;
@@ -332,7 +326,7 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [active, close, isCollecting, isOpen, isOver, query, save]);
+  }, [close, isCollecting, isOpen, isOver, query, save]);
 
   // ── The page ──
   const words = query.trim().toLowerCase();
@@ -355,7 +349,7 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
     return (
       <BoardContext.Provider value={context}>
         <div ref={root} className="models-view" data-width={width}>
-          <header className="models-strip paper-wash" data-column-head=""><h1 className="type-heading">Models</h1></header>
+          <header className="models-strip"><p className="type-small">Every model and effort in the fleet</p></header>
           {state.unavailable ? <GatewayUnavailable what="model settings" className="px-[1.6rem] py-[1.6rem] text-left" />
             : state.error ? (
               <div role="alert" className="models-empty">
@@ -412,9 +406,8 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   return (
     <BoardContext.Provider value={context}>
       <div ref={root} className="models-view" data-width={width}>
-        <header className="models-strip paper-wash" data-column-head="" inert={isOver} onFocus={rememberFocus}>
+        <header className="models-strip" inert={isOver} onFocus={rememberFocus}>
           <div className="models-title">
-            <h1 className="type-heading">Models</h1>
             {state.error ? (
               <p role="alert" className="type-small text-red-text">
                 These settings did not refresh. {state.error}{' '}

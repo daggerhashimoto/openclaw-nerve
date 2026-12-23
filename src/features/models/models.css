@@ -1,8 +1,8 @@
 /*
- * The Models view: every model and effort in the fleet on one ruled page. The agents and the crons
+ * The Models tab of Settings: every model and effort in the fleet on one ruled page. The agents and the crons
  * share one grid, so their columns stand under each other; the models stand beside them behind a
- * rule. How much room there is comes from the view's own width (data-width), because the notes can
- * stand beside it: `wide` has the setter beside the tables, `drawer` lets it in over the end of the
+ * rule. How much room there is comes from the view's own width (data-width), because it stands in the
+ * narrow page at the edge or in the whole window: `wide` has the setter beside the tables, `drawer` lets it in over the end of the
  * page, `phone` stacks the tables and brings it up from the bottom.
  */
 @layer components {
@@ -43,6 +43,15 @@
   }
   :is(.models-search, .models-find) input::-webkit-search-cancel-button {
     display: none;
+  }
+
+  /* In Settings the tab has said the name, so the head is one line with what is there and a way to find it */
+  .settings-fill .models-strip {
+    min-height: 0;
+    padding-block: calc(12 * var(--u));
+  }
+  .settings-fill .models-view[data-width='phone'] {
+    --models-side: calc(24 * var(--u));
   }
 
   /* === The page: tables, and what they run on beside them === */
@@ -605,16 +614,18 @@
   }
   .models-view[data-width='phone'] .models-who {
     width: 100%;
-    min-height: max(calc(44 * var(--u)), 44px);
+    min-height: calc(40 * var(--u));
   }
   .models-view[data-width='phone'] .models-cell {
     display: grid;
     grid-template-columns: calc(84 * var(--u)) minmax(0, 1fr) auto;
     align-items: center;
     gap: calc(10 * var(--u));
-    width: 100%;
-    min-height: max(calc(44 * var(--u)), 44px);
-    padding-inline: 0;
+    /* The fill and the ring of a place stand 8 out on both sides, so its words line up with the page */
+    width: calc(100% + 16 * var(--u));
+    min-height: calc(36 * var(--u));
+    margin-inline: calc(-8 * var(--u));
+    padding-inline: calc(8 * var(--u));
   }
   .models-view[data-width='phone'] .models-cell-none {
     display: none;
@@ -680,6 +691,9 @@
   }
   @media (pointer: coarse) {
     :is(.models-who, .models-cron, .models-fold, .models-option, button.models-column) {
+      min-height: 44px;
+    }
+    .models-view[data-width='phone'] :is(.models-who, .models-cell) {
       min-height: 44px;
     }
   }

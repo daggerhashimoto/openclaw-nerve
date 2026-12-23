@@ -61,7 +61,6 @@ const {
 } = vi.hoisted(() => {
   const settingsContext = {
     kanbanVisible: true,
-    modelsVisible: false,
     commandPaletteButtonVisible: true,
     performanceMode: false,
     showSystemResources: false,
@@ -230,7 +229,6 @@ vi.mock('@/contexts/SettingsContext', () => ({
     setTheme: vi.fn(),
     setFont: vi.fn(),
     kanbanVisible: settingsContext.kanbanVisible,
-    modelsVisible: settingsContext.modelsVisible,
     commandPaletteButtonVisible: settingsContext.commandPaletteButtonVisible,
     performanceMode: settingsContext.performanceMode,
     showSystemResources: settingsContext.showSystemResources,
@@ -386,7 +384,6 @@ vi.mock('@/components/TopBar', () => ({
     mobilePanelButtonsVisible,
     sessionsPanel,
     workspacePanel,
-    showModelsView,
     unsavedModels,
     back,
     only,
@@ -399,11 +396,10 @@ vi.mock('@/components/TopBar', () => ({
     viewMode?: string;
     onSettings?: () => void;
     extraActions?: ReactNode;
-    onViewModeChange?: (mode: 'attention' | 'chat' | 'kanban' | 'models') => void;
+    onViewModeChange?: (mode: 'attention' | 'chat' | 'kanban') => void;
     mobilePanelButtonsVisible?: boolean;
     sessionsPanel?: ReactNode | ((closePanel: () => void) => ReactNode);
     workspacePanel?: ReactNode | ((closePanel: () => void) => ReactNode);
-    showModelsView?: boolean;
     unsavedModels?: number;
   }) => {
     // The compact Sessions dropdown, open from the start; its closePanel shuts it as the real bar's does
@@ -420,7 +416,7 @@ vi.mock('@/components/TopBar', () => ({
         {back && <button type="button" onClick={back.onClick}>{back.label}</button>}
         <button type="button" data-testid="show-failed" aria-pressed={only === 'failed'} onClick={() => onShowOnly?.('failed')}>Failed count</button>
         <button type="button" onClick={() => onViewModeChange?.('attention')}>Attention chip</button>
-        {showModelsView && <button type="button" onClick={() => onViewModeChange?.('models')}>Models chip, {unsavedModels} not saved</button>}
+        <span data-testid="unsaved-models">{unsavedModels}</span>
         {mobilePanelButtonsVisible && workspaceOpen && typeof workspacePanel === 'function' && (
           <div data-testid="topbar-workspace-panel">{workspacePanel(() => setWorkspaceOpen(false))}</div>
         )}
@@ -561,10 +557,11 @@ vi.mock('@/features/sessions/SpawnAgentDialog', () => ({
 }));
 
 vi.mock('@/features/settings/SettingsDrawer', () => ({
-  SettingsDrawer: ({ open, onClose, focus }: { open: boolean; onClose: () => void; focus?: { id: number; section: string } | null }) => (open ? (
+  SettingsDrawer: ({ open, onClose, focus, models }: { open: boolean; onClose: () => void; focus?: { id: number; section: string } | null; models?: ReactNode }) => (open ? (
     <div role="dialog" aria-modal="true" aria-label="Settings">
       <span data-testid="settings-focus">{focus ? `${focus.section}:${focus.id}` : 'none'}</span>
       <button type="button" onClick={onClose}>Close settings</button>
+      {focus?.section === 'models' && models}
     </div>
   ) : null),
 }));
@@ -578,13 +575,14 @@ vi.mock('@/features/command-palette/CommandPalette', () => ({
 }));
 
 vi.mock('@/features/models/ModelsView', () => ({
-  // What is typed here stands for changes nobody saved yet: it is gone when the view is.
-  ModelsView: ({ active, request, onUnsaved }: { active: boolean; request: object | null; onUnsaved: (count: number) => void }) => (
-    <div data-testid="models-view" data-active={active} data-request={JSON.stringify(request)}>
-      <input aria-label="A change" onChange={(event) => onUnsaved(event.target.value.length)} />
+  // What is typed here stands for changes nobody saved yet: it is kept where the app says.
+  ModelsView: ({ keep, request, onUnsaved }: { keep: { current: unknown }; request: object | null; onUnsaved: (count: number) => void }) => (
+    <div data-testid="models-view" data-request={JSON.stringify(request)}>
+      <input aria-label="A change" defaultValue={String(keep.current ?? '')} onChange={(event) => { keep.current = event.target.value; onUnsaved(event.target.value.length); }} />
     </div>
   ),
 }));
+
 
 vi.mock('@/features/sessions/SessionList', () => ({
   SessionList: ({ onSelect, onSpawn, onRemoveAgent, onOpenModels }: {
@@ -2300,46 +2298,55 @@ describe('App compact Sessions panel', () => {
   });
 });
 
-describe('App Models view', () => {
+describe('App Models in Settings', () => {
   beforeEach(() => {
     localStorage.clear();
     seedChatLanding();
-    settingsContext.modelsVisible = true;
-    onTestFinished(() => { settingsContext.modelsVisible = false; });
   });
   const request = () => JSON.parse(screen.getByTestId('models-view').dataset.request ?? 'null');
 
   it.each([
     ['the Sessions dropdown', 'topbar-sessions-panel', 'Models of Bravo', { agentId: 'bravo' }],
     ['the Workspace dropdown', 'topbar-workspace-panel', 'Model of a cron', { cronId: 'c1' }],
-  ])('opens from %s and closes that, so it is not left over the view', async (_from, panel, button, target) => {
+  ])('opens from %s and closes that, so it is not left under Settings', async (_from, panel, button, target) => {
     mockViewport(true);
     render(<App />);
     fireEvent.click(await within(screen.getByTestId(panel)).findByRole('button', { name: button }));
-    expect(await screen.findByTestId('models-view')).toHaveAttribute('data-active', 'true');
+    expect(within(await screen.findByRole('dialog', { name: 'Settings' })).getByTestId('settings-focus')).toHaveTextContent('models:1');
+    expect(await screen.findByTestId('models-view')).toBeInTheDocument();
     expect(request()).toMatchObject(target);
     expect(screen.queryByTestId(panel)).not.toBeInTheDocument();
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
   });
 
-  it('keeps changes nobody saved yet while another view is open and while Settings hides it', async () => {
+  it('opens from a link, over the view that was open', async () => {
     mockViewport(false);
-    const { rerender } = render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Models chip, 0 not saved' }));
+    window.history.replaceState(null, '', '/?view=models');
+    render(<App />);
+    expect(await screen.findByTestId('models-view')).toBeInTheDocument();
+    expect(request()).toBeNull();
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
+    expect(window.location.search).toBe('');
+  });
+
+  it('keeps changes nobody saved yet when Settings closes, and asks before the page is left', async () => {
+    mockViewport(false);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Models of Bravo' }));
     fireEvent.change(await screen.findByLabelText('A change'), { target: { value: 'x' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Chat chip' }));
-    expect(screen.getByTestId('models-view')).toHaveAttribute('data-active', 'false');
-    fireEvent.click(screen.getByRole('button', { name: 'Models chip, 1 not saved' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }));
+    expect(screen.queryByTestId('models-view')).not.toBeInTheDocument();
+    expect(screen.getByTestId('unsaved-models')).toHaveTextContent('1');
+    const leaving = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(true);
 
-    settingsContext.modelsVisible = false;
-    rerender(<App />);
-    await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
-    expect(screen.queryByRole('button', { name: /^Models chip/ })).not.toBeInTheDocument();
-    expect(screen.getByTestId('models-view')).toHaveAttribute('data-active', 'false');
-
-    settingsContext.modelsVisible = true;
-    rerender(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Models chip, 1 not saved' }));
-    expect(screen.getByLabelText('A change')).toHaveValue('x');
+    fireEvent.click(screen.getByRole('button', { name: 'Models of Bravo' }));
+    expect(await screen.findByLabelText('A change')).toHaveValue('x');
+    fireEvent.change(screen.getByLabelText('A change'), { target: { value: '' } });
+    const free = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(free);
+    expect(free.defaultPrevented).toBe(false);
   });
 });
 

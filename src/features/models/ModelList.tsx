@@ -37,7 +37,7 @@ export function InUse() {
   const { board, drafts, pick, setHot } = useBoard();
   return (
     <section aria-label="In use">
-      <div className="models-head"><h2 className="type-card">In use</h2></div>
+      <div className="models-head"><h3 className="type-card">In use</h3></div>
       <div className="models-used">
         {modelsInUse(board, drafts).map((use) => {
           const { ref, keys } = use;

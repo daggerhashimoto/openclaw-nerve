@@ -77,7 +77,7 @@ interface CronsTabProps {
   crons: CronsState;
   /** Opens a chat beside the panel: the one of a run. */
   onOpenSession?: (sessionKey: string) => void;
-  /** Opens a cron's model and effort in the Models view. */
+  /** Opens a cron's model and effort under Models in Settings. */
   onOpenModels?: (cronId: string) => void;
 }
 

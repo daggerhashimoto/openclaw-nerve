@@ -19,7 +19,6 @@ import {
 import type { ViewMode } from "@/features/command-palette/commands";
 import type { TokenData, TokenRange } from "@/types";
 import { Diamond } from "@/components/ui/Diamond";
-import { Lamp } from "@/components/ui/Lamp";
 import { ToolButton } from "@/components/ui/ToolButton";
 import { FleetCounts } from "./FleetCounts";
 import { Wordmark } from "./Wordmark";
@@ -102,9 +101,7 @@ interface TopBarProps {
   onViewModeChange?: (mode: ViewMode) => void;
   /** Whether the Tasks/Kanban view toggle should be shown. */
   showKanbanView?: boolean;
-  /** Whether the Models view toggle should be shown. */
-  showModelsView?: boolean;
-  /** Model changes nobody saved yet: the Models chip lights while another view is open. */
+  /** Model changes nobody saved yet: a lamp stands beside Settings, where they wait. */
   unsavedModels?: number;
   /** What waits, failed and works. Left out until something has been counted. */
   fleet?: Counts;
@@ -129,7 +126,6 @@ const VIEWS = [
   { mode: "attention", name: "Desk" },
   { mode: "chat", name: "Chat" },
   { mode: "kanban", name: "Tasks" },
-  { mode: "models", name: "Models" },
 ] as const satisfies readonly { mode: ViewMode; name: string }[];
 
 /**
@@ -150,7 +146,6 @@ export function TopBar({
   viewMode = "chat",
   onViewModeChange,
   showKanbanView = true,
-  showModelsView = false,
   unsavedModels = 0,
   fleet,
   only = null,
@@ -292,9 +287,7 @@ export function TopBar({
     if (mobilePanelButtonsVisible && sessionsPanel) setActivePanel("sessions");
   };
 
-  const views = VIEWS.filter(({ mode }) => (
-    (mode !== "kanban" || showKanbanView) && (mode !== "models" || showModelsView)
-  ));
+  const views = VIEWS.filter(({ mode }) => mode !== "kanban" || showKanbanView);
 
   return (
     <div className="top-bar">
@@ -312,7 +305,6 @@ export function TopBar({
           <nav aria-label="Views" className="top-bar-views">
             {views.map(({ mode, name }) => {
               const open = viewMode === mode;
-              const unsaved = mode === "models" && unsavedModels > 0 && !open;
               const action = `Switch to ${name.toLowerCase()} view`;
               return (
                 <button
@@ -320,14 +312,13 @@ export function TopBar({
                   type="button"
                   className="view-tab"
                   onClick={() => onViewModeChange(mode)}
-                  title={unsaved ? `${name} view, with changes not saved` : `${name} view`}
-                  aria-label={unsaved ? `${action}, changes not saved` : action}
+                  title={`${name} view`}
+                  aria-label={action}
                   aria-pressed={open}
                   aria-current={open ? "page" : undefined}
                   data-active={open}
                 >
                   {name}
-                  {unsaved && <Lamp state="operator" />}
                   {open && <Diamond state="picked" className="view-mark" />}
                 </button>
               );
@@ -396,9 +387,10 @@ export function TopBar({
 
           <ToolButton
             icon={Settings}
-            label="Open settings"
-            title="Settings"
+            label={unsavedModels > 0 ? "Open settings, models not saved" : "Open settings"}
+            title={unsavedModels > 0 ? "Settings, with changes to models that are not saved" : "Settings"}
             className="top-bar-settings"
+            data-unsaved={unsavedModels > 0 || undefined}
             onClick={onSettings}
           />
         </div>

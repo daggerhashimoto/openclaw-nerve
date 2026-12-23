@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { cn } from '@/lib/utils';
+import { Lamp } from './Lamp';
 
 export interface StripTab<Id extends string> {
   id: Id;
   name: string;
   disabled?: boolean;
+  /** Something in it waits for the operator, in a few words: "not saved". */
+  waits?: string;
 }
 
 interface TabStripProps<Id extends string> {
@@ -66,7 +69,7 @@ export function TabStrip<Id extends string>({ label, tabs, active, onChange, idO
 
   return (
     <div ref={list} className={cn('tab-strip', className)} role="tablist" aria-label={label} onKeyDown={press}>
-      {tabs.map(({ id, name, disabled }) => (
+      {tabs.map(({ id, name, disabled, waits }) => (
         <button
           key={id}
           type="button"
@@ -80,6 +83,7 @@ export function TabStrip<Id extends string>({ label, tabs, active, onChange, idO
           onClick={() => onChange(id)}
         >
           {name}
+          {waits && <Lamp state="operator" label={waits} />}
         </button>
       ))}
       <span ref={mark} className="tab-strip-mark" aria-hidden="true" />

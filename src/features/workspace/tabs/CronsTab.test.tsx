@@ -336,7 +336,7 @@ describe('one cron', () => {
     expect(page().getByText('Run history could not be read.')).toBeVisible();
   });
 
-  it('names the model a cron pins, and opens it in the Models view', async () => {
+  it('names the model a cron pins, and opens it in Models', async () => {
     learnModels([{ id: 'anthropic/claude-haiku-5-5', label: 'haiku', name: 'Claude Haiku 5.5', levels: ['low', 'high'] }]);
     const onOpenModels = vi.fn();
     const pinned = cron('Price watcher', { payload: { kind: 'agentTurn', message: 'Look.', model: 'anthropic/claude-haiku-5-5@anthropic:default', thinking: 'low' } });

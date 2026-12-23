@@ -1,5 +1,5 @@
 /**
- * What runs on which model, and how hard it thinks: the rules behind the Models view, without React.
+ * What runs on which model, and how hard it thinks: the rules behind Models, without React.
  *
  * Everything that can be set is one {@link Setting} with its own choice, saved or drafted. What it
  * runs on follows from OpenClaw's own order, which is not the same for every kind:

@@ -224,7 +224,7 @@ The app accepts one navigation link after the auth gate mounts it:
 | Desk | `/?view=desk` (or `attention`) | `/desk` (or `/attention`) |
 | Chat | `/?view=chat` | `/chat` |
 | Tasks | `/?view=tasks` | `/tasks` |
-| Models | `/?view=models` | `/models` |
+| Models, in Settings | `/?view=models` | `/models` |
 | Session | `/?session=<sessionKey>` | `/session/<sessionKey>` |
 | Task | `/?task=<taskId>` | `/task/<taskId>` |
 | Proposal | `/?proposal=<proposalId>` | (query only) |

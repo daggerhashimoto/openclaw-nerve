@@ -28,7 +28,23 @@
     justify-content: space-between;
     padding: calc(12 * var(--u)) calc(16 * var(--u)) calc(4 * var(--u)) var(--settings-side);
   }
+  .settings-tools {
+    display: flex;
+    gap: calc(2 * var(--u));
+  }
+  /* For the table of Models, where a window is wider than the page */
+  .settings-page[data-whole] {
+    width: 100%;
+  }
+  @media (width < 48rem) {
+    .settings-whole {
+      display: none;
+    }
+  }
   .settings-tabs {
+    /* The mark under the open tab stands half over what is below */
+    position: relative;
+    z-index: 1;
     display: flex;
     flex: none;
     height: calc(44 * var(--u));
@@ -48,6 +64,11 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-gutter: auto;
+  }
+  /* Models brings its own head and scrolls by itself */
+  .settings-fill {
+    flex: 1 1 auto;
+    min-height: 0;
   }
   .settings-foot {
     display: flex;

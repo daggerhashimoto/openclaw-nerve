@@ -1,5 +1,5 @@
 /**
- * Model settings API routes, for the Models view
+ * Model settings API routes, for Models in Settings
  *
  * GET  /api/model-settings: every model and effort that can be set, and the models to pick from
  * POST /api/model-settings: save a list of changes, each answered on its own

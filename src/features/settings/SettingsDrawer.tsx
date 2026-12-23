@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useCallback, useRef, useState } from 'react';
-import { X, LogOut } from 'lucide-react';
+import { useEffect, useLayoutEffect, useCallback, useRef, useState, type ReactNode } from 'react';
+import { X, LogOut, Maximize2, Minimize2 } from 'lucide-react';
 import { ConnectionSettings } from './ConnectionSettings';
 import { AudioSettings } from './AudioSettings';
 import { AppearanceSettings } from './AppearanceSettings';
@@ -20,8 +20,12 @@ import type { STTInputMode, STTProvider } from '@/contexts/SettingsContext';
 interface SettingsDrawerProps {
   open: boolean;
   onClose: () => void;
-  /** Open on a given tab (Host from status bar, Connection from palette). Each new id moves the tab once. */
-  focus?: { id: number; section: 'host' | 'advanced' } | null;
+  /** Open on a given tab (Host from status bar, Connection from palette, Models from an agent). Each new id moves the tab once. */
+  focus?: { id: number; section: 'host' | 'advanced' | 'models' } | null;
+  /** The page of the Models tab. Without it, on a gateway that cannot, the tab is not there. */
+  models?: ReactNode;
+  /** Changes to models that nobody saved yet. */
+  unsavedModels?: number;
   // Connection settings
   gatewayUrl: string;
   gatewayToken: string;
@@ -57,7 +61,7 @@ interface SettingsDrawerProps {
   gatewayRestarting?: boolean;
 }
 
-type SettingsCategory = 'advanced' | 'audio' | 'appearance' | 'app' | 'host';
+type SettingsCategory = 'advanced' | 'models' | 'audio' | 'appearance' | 'app' | 'host';
 type LegacySettingsCategory = SettingsCategory | 'audio-input' | 'voice-output';
 
 const SETTINGS_CATEGORY_KEY = 'nerve:settings-category';
@@ -67,12 +71,13 @@ function normalizeSavedCategory(value: string | null): SettingsCategory | null {
   const raw = value as LegacySettingsCategory | null;
   if (!raw) return null;
   if (raw === 'audio-input' || raw === 'voice-output') return 'audio';
-  if (raw === 'advanced' || raw === 'audio' || raw === 'appearance' || raw === 'app' || raw === 'host') return raw;
+  if (raw === 'advanced' || raw === 'models' || raw === 'audio' || raw === 'appearance' || raw === 'app' || raw === 'host') return raw;
   return null;
 }
 
 const SETTINGS_CATEGORIES = [
   { id: 'advanced', name: 'Connection' },
+  { id: 'models', name: 'Models' },
   { id: 'audio', name: 'Audio' },
   { id: 'appearance', name: 'Appearance' },
   { id: 'app', name: 'App' },
@@ -93,6 +98,8 @@ export function SettingsDrawer({
   open,
   onClose,
   focus = null,
+  models,
+  unsavedModels = 0,
   gatewayUrl,
   gatewayToken,
   onUrlChange,
@@ -146,8 +153,16 @@ export function SettingsDrawer({
       return 'advanced';
     }
   });
-  const currentCategory: SettingsCategory = isConnected || WITHOUT_GATEWAY.has(activeCategory) ? activeCategory : 'advanced';
-  const tabs = SETTINGS_CATEGORIES.map((tab) => ({ ...tab, disabled: !isConnected && !WITHOUT_GATEWAY.has(tab.id) }));
+  const isThere = (id: SettingsCategory) => id !== 'models' || Boolean(models);
+  const currentCategory: SettingsCategory = isThere(activeCategory) && (isConnected || WITHOUT_GATEWAY.has(activeCategory)) ? activeCategory : 'advanced';
+  const tabs = SETTINGS_CATEGORIES.filter((tab) => isThere(tab.id)).map((tab) => ({
+    ...tab,
+    disabled: !isConnected && !WITHOUT_GATEWAY.has(tab.id),
+    waits: tab.id === 'models' && unsavedModels > 0 && currentCategory !== 'models' ? 'not saved' : undefined,
+  }));
+  /** Models is a table: it can have the whole window. */
+  const [wantsWhole, setWantsWhole] = useState(false);
+  const whole = wantsWhole && currentCategory === 'models';
 
   // External focus requests (status bar Host readout, command palette Connection settings) move the
   // tab once per request id, so picking another tab afterwards still works.
@@ -221,12 +236,13 @@ export function SettingsDrawer({
     if (!open) return;
 
     previousFocusRef.current = document.activeElement as HTMLElement | null;
-    document.addEventListener('keydown', handleKeyDown);
+    // On the window, after everything inside had its turn with the key: Models closes its setter first
+    window.addEventListener('keydown', handleKeyDown);
     document.addEventListener('keydown', handleTabKey);
     // Focus the close button when drawer opens
     closeButtonRef.current?.focus();
     return () => {
-      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('keydown', handleTabKey);
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
@@ -249,10 +265,21 @@ export function SettingsDrawer({
         aria-labelledby="settings-title"
         tabIndex={-1}
         className="settings-page pt-safe pr-safe pb-safe"
+        data-whole={whole || undefined}
       >
         <div className="settings-head">
           <h2 id="settings-title" className="type-title">Settings</h2>
-          <ToolButton ref={closeButtonRef} icon={X} label="Close settings" title="Close (Esc)" onClick={onClose} />
+          <div className="settings-tools">
+            {currentCategory === 'models' && (
+              <ToolButton
+                className="settings-whole"
+                icon={whole ? Minimize2 : Maximize2}
+                label={whole ? 'Back to the side' : 'Use the whole window'}
+                onClick={() => setWantsWhole(!whole)}
+              />
+            )}
+            <ToolButton ref={closeButtonRef} icon={X} label="Close settings" title="Close (Esc)" onClick={onClose} />
+          </div>
         </div>
         <div className="settings-tabs">
           <TabStrip label="Settings categories" tabs={tabs} active={currentCategory} onChange={setActiveCategory} idOf={tabId} panelOf={() => PANEL_ID} />
@@ -265,8 +292,10 @@ export function SettingsDrawer({
             role="tabpanel"
             aria-labelledby={tabId(currentCategory)}
             data-settings-section={currentCategory}
-            className="settings-scroll"
+            className={currentCategory === 'models' ? 'settings-fill' : 'settings-scroll'}
           >
+            {currentCategory === 'models' && models}
+
             {currentCategory === 'audio' && (
               <AudioSettings
                 section="all"

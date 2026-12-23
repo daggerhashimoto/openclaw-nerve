@@ -35,7 +35,7 @@ function serve(view: ModelSettingsView | { status: number; body: unknown }, answ
   return { saves, state };
 }
 
-const props = { active: true, onOpenChat: vi.fn(), onOpenCron: vi.fn(), onUnsaved: vi.fn() };
+const props = { onOpenChat: vi.fn(), onOpenCron: vi.fn(), onUnsaved: vi.fn() };
 const show = async (extra: Partial<React.ComponentProps<typeof ModelsView>> = {}) => {
   const view = render(<ModelsView {...props} {...extra} />);
   await screen.findByRole('heading', { name: 'Agents' });
@@ -132,13 +132,15 @@ describe('ModelsView', () => {
 
   it('says so when a place changed under a draft', async () => {
     const { state } = serve(fleet());
-    const { rerender } = await show();
+    const keep = { current: null };
+    const { unmount } = await show({ keep });
     await userEvent.click(place('Kim, Default: Claude Opus 5.6, xhigh'));
     await userEvent.click(setter().getByRole('radio', { name: 'low' }));
     state.view = fleet((view) => { view.agents[0].main.model = HAIKU; });
-    rerender(<ModelsView {...props} active={false} />);
+    // Settings was closed and is opened again later: the change is still there
+    unmount();
     vi.setSystemTime(Date.now() + 60_000);
-    rerender(<ModelsView {...props} active />);
+    await show({ keep });
     expect(await screen.findByText('Kim, Default: Changed elsewhere to Claude Haiku 5.5, high. Your change is still waiting.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save anyway' })).toBeInTheDocument();
     vi.useRealTimers();
@@ -196,11 +198,12 @@ describe('ModelsView', () => {
 
   it('goes on looking for it when the gateway cannot be read, unless something else is picked by hand', async () => {
     const { state } = serve(fleet());
-    const { rerender } = await show();
+    const keep = { current: null };
+    let { rerender, unmount } = await show({ keep });
     const withNew = fleet((view) => { view.crons!.push({ ...view.crons![0], id: 'new', name: 'Brand new' }); });
     const ask = async (nonce: number) => {
       state.view = { status: 502, body: { ok: false, error: 'Gateway connection closed' } };
-      rerender(<ModelsView {...props} request={{ nonce, cronId: 'new' }} />);
+      rerender(<ModelsView {...props} keep={keep} request={{ nonce, cronId: 'new' }} />);
       await screen.findByRole('alert');
     };
     await ask(7);
@@ -210,8 +213,8 @@ describe('ModelsView', () => {
 
     state.view = fleet();
     vi.setSystemTime(Date.now() + 60_000);
-    rerender(<ModelsView {...props} active={false} />);
-    rerender(<ModelsView {...props} />);
+    unmount();
+    ({ rerender, unmount } = await show({ keep }));
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Kim, Brand new/ })).not.toBeInTheDocument());
     await ask(8);
     await userEvent.click(place(/^Gizmo, Default/));

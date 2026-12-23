@@ -6,7 +6,7 @@ import type { Session } from '@/types';
 import { getSessionKey } from '@/types';
 import { getRootAgentId, getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
 
-export type ViewMode = 'attention' | 'chat' | 'kanban' | 'models';
+export type ViewMode = 'attention' | 'chat' | 'kanban';
 
 export interface CommandActions {
   onNewSession: () => void;
@@ -25,8 +25,8 @@ export interface CommandActions {
   onSetViewMode?: (mode: ViewMode) => void;
   /** Opens the Attention view on its Today digest. */
   onOpenToday?: () => void;
-  /** Whether the Models view is there to go to. */
-  canShowModels?: boolean;
+  /** Opens Models in Settings. Without it the palette does not offer it. */
+  onOpenModels?: () => void;
   /** Opens Tasks with its create task dialog open. Without it the palette offers no Create task. */
   onCreateTask?: () => void;
   canShowKanban?: boolean;
@@ -185,11 +185,11 @@ export function createCommands(actions: CommandActions): Command[] {
         keywords: ['open chat view', 'conversation'],
       },
     ] : []),
-    ...(actions.onSetViewMode && actions.canShowModels ? [{
+    ...(actions.onOpenModels ? [{
       id: 'open-models',
-      label: 'Go to Models',
-      action: () => actions.onSetViewMode!('models'),
-      category: 'navigation' as const,
+      label: 'Open Models in Settings',
+      action: actions.onOpenModels,
+      category: 'settings' as const,
       keywords: ['open models view', 'effort', 'thinking', 'default model', 'subagents', 'crons'],
     }] : []),
     // Kanban commands
@@ -263,7 +263,7 @@ export function createSessionCommands(
   });
 }
 
-/** One command per agent to change what it runs on: its settings in the Models view. */
+/** One command per agent to change what it runs on: its places under Models in Settings. */
 export function createModelCommands(agents: ReadonlyArray<{ id: string; name: string }>, onOpenModels: (agentId: string) => void): Command[] {
   return agents.map(({ id, name }) => ({
     id: `models-${id}`,

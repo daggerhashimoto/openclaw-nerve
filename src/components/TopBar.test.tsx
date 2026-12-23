@@ -381,21 +381,12 @@ describe('TopBar', () => {
     expect(screen.getByRole('button', { name: /toggle usage panel/i })).not.toHaveTextContent('$');
   });
 
-  it('offers the Models view when asked to, and marks changes that wait there while another view is open', () => {
-    const onViewModeChange = vi.fn();
-    const { unmount } = render(<TopBar onSettings={() => {}} tokenData={null} viewMode="chat" onViewModeChange={onViewModeChange} />);
-    expect(screen.queryByRole('button', { name: 'Switch to models view' })).not.toBeInTheDocument();
-    unmount();
-
-    const bar = (viewMode: 'chat' | 'models', unsavedModels: number) => (
-      <TopBar onSettings={() => {}} tokenData={null} viewMode={viewMode} onViewModeChange={onViewModeChange} showModelsView unsavedModels={unsavedModels} />
-    );
-    const { rerender } = render(bar('chat', 0));
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to models view' }));
-    expect(onViewModeChange).toHaveBeenCalledWith('models');
-    rerender(bar('chat', 2));
-    expect(screen.getByRole('button', { name: 'Switch to models view, changes not saved' }).querySelector('.lamp')).toHaveAttribute('data-state', 'operator');
-    rerender(bar('models', 2));
-    expect(screen.getByRole('button', { name: 'Switch to models view' })).toBeInTheDocument();
+  it('has no view for Models, and marks Settings while changes to models wait there', () => {
+    const bar = (unsavedModels: number) => <TopBar onSettings={() => {}} tokenData={null} viewMode="chat" onViewModeChange={() => {}} showKanbanView unsavedModels={unsavedModels} />;
+    const { rerender } = render(bar(0));
+    expect(within(screen.getByRole('navigation', { name: 'Views' })).getAllByRole('button').map((tab) => tab.textContent)).toEqual(['Desk', 'Chat', 'Tasks']);
+    expect(screen.getByRole('button', { name: 'Open settings' })).toBeInTheDocument();
+    rerender(bar(2));
+    expect(screen.getByRole('button', { name: 'Open settings, models not saved' })).toHaveAttribute('data-unsaved');
   });
 });

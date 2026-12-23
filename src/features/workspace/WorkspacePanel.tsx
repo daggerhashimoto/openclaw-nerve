@@ -116,7 +116,7 @@ interface WorkspacePanelProps {
   onOpenBoard?: () => void;
   /** Open a chat beside the panel. */
   onOpenSession?: (sessionKey: string) => void;
-  /** Open a cron's model and effort in the Models view. */
+  /** Open a cron's model and effort under Models in Settings. */
   onOpenCronModels?: (cronId: string) => void;
   /** Switch to a tab from outside (and, for crons, focus one row). Each new `nonce` is applied once. */
   focusRequest?: { tab: PanelTab; cronId?: string; memory?: { agent: string; item: Memory }; nonce: number } | null;

@@ -42,7 +42,7 @@ interface CronPageProps {
   onToggle: (id: string, enabled: boolean) => void;
   onDelete: (job: CronJob) => void;
   onOpenChat?: (sessionKey: string) => void;
-  /** Opens its model and effort in the Models view. */
+  /** Opens its model and effort under Models in Settings. */
   onOpenModels?: (id: string) => void;
 }
 
@@ -158,7 +158,7 @@ function CronTask({ job, agent, onOpenModels }: Pick<CronPageProps, 'job' | 'age
   );
 }
 
-/** ", with Claude Haiku 5.5, thinking low": only what the cron sets itself. The model leads to the Models view. */
+/** ", with Claude Haiku 5.5, thinking low": only what the cron sets itself. The model leads to Models in Settings. */
 function CronModel({ job, onOpen }: { job: CronJob; onOpen?: (id: string) => void }) {
   const ref = splitModelPin(job.model).model || null;
   const known = useKnownModel(ref);

@@ -1,4 +1,4 @@
-/** A small fleet for the Models view's tests. */
+/** A small fleet for the tests of Models. */
 
 import type { ModelSettingsView, SettingsModel } from './types';
 

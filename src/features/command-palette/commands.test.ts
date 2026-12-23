@@ -243,12 +243,12 @@ describe('createCommands view commands', () => {
 });
 
 describe('models commands', () => {
-  it('goes to the Models view only where it is offered', () => {
-    const onSetViewMode = vi.fn();
-    const find = (canShowModels: boolean) => createCommands({ ...noopActions(), onSetViewMode, canShowModels }).find((c) => c.id === 'open-models');
-    expect(find(false)).toBeUndefined();
-    find(true)?.action();
-    expect(onSetViewMode).toHaveBeenCalledWith('models');
+  it('opens Models in Settings only where it is offered', () => {
+    const onOpenModels = vi.fn();
+    const find = (open?: () => void) => createCommands({ ...noopActions(), onOpenModels: open }).find((c) => c.id === 'open-models');
+    expect(find()).toBeUndefined();
+    find(onOpenModels)?.action();
+    expect(onOpenModels).toHaveBeenCalledOnce();
   });
 
   it('sets one agent\'s model by its name', () => {

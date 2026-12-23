@@ -11,6 +11,7 @@ describe('app deep links', () => {
   it('reads view, session, task and proposal targets from the query', () => {
     expect(parseAppDeepLink('?view=desk')).toEqual({
       view: 'attention',
+      settings: null,
       sessionKey: null,
       taskId: null,
       proposalId: null,
@@ -23,7 +24,8 @@ describe('app deep links', () => {
     expect(parseAppDeepLink('?task=kb-123')).toMatchObject({ taskId: 'kb-123' });
     expect(parseAppDeepLink('?proposal=p-9')).toMatchObject({ proposalId: 'p-9' });
     expect(parseAppDeepLink('?view=tasks')).toMatchObject({ view: 'kanban' });
-    expect(parseAppDeepLink('?view=models')).toMatchObject({ view: 'models' });
+    // Models is a tab of Settings, over whatever view opens
+    expect(parseAppDeepLink('?view=models')).toMatchObject({ view: null, settings: 'models' });
     expect(parseAppDeepLink('?view=board')).toMatchObject({ view: 'kanban' });
     // Every declared alias stays valid, in any case and with surrounding spaces.
     expect(parseAppDeepLink('?view=task')).toMatchObject({ view: 'kanban' });
@@ -42,6 +44,7 @@ describe('app deep links', () => {
     // A rejected view does not stop a real target in the same link.
     expect(parseAppDeepLink('?view=constructor&task=kb-1')).toEqual({
       view: null,
+      settings: null,
       sessionKey: null,
       taskId: 'kb-1',
       proposalId: null,
@@ -54,7 +57,7 @@ describe('app deep links', () => {
     expect(parseAppDeepLink('', '/desk')).toMatchObject({ view: 'attention' });
     expect(parseAppDeepLink('', '/attention')).toMatchObject({ view: 'attention' });
     expect(parseAppDeepLink('', '/tasks')).toMatchObject({ view: 'kanban' });
-    expect(parseAppDeepLink('', '/models')).toMatchObject({ view: 'models' });
+    expect(parseAppDeepLink('', '/models')).toMatchObject({ view: null, settings: 'models' });
     expect(parseAppDeepLink('', '/kanban')).toMatchObject({ view: 'kanban' });
     expect(parseAppDeepLink('', '/session/agent%3Amain%3Amain')).toMatchObject({
       sessionKey: 'agent:main:main',

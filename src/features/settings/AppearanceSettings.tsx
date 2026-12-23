@@ -23,7 +23,6 @@ export function AppearanceSettings({ tell }: AppearanceSettingsProps) {
     showHiddenWorkspaceEntries, toggleShowHiddenWorkspaceEntries,
     commandPaletteButtonVisible, toggleCommandPaletteButtonVisible,
     kanbanVisible, toggleKanbanVisible,
-    modelsVisible, toggleModelsVisible,
     performanceMode, togglePerformanceMode,
     showSystemResources, toggleShowSystemResources,
     theme, setTheme, font, setFont, fontSize, setFontSize, applyAppearance,
@@ -101,7 +100,6 @@ export function AppearanceSettings({ tell }: AppearanceSettingsProps) {
 
       <SettingsPart name="On screen">
         <SwitchRow label="Tasks" hint="The board, and its tab in the side panel." checked={kanbanVisible} onChange={toggleKanbanVisible} />
-        <SwitchRow label="Models" hint="Every model and effort on one page, beside Tasks." checked={modelsVisible} onChange={toggleModelsVisible} />
         <SwitchRow label="Commands in the message box" hint="A button for the list that ⌘K opens." checked={commandPaletteButtonVisible} onChange={toggleCommandPaletteButtonVisible} />
         <SwitchRow label="Hidden files" hint="Files also lists names that start with a dot." checked={showHiddenWorkspaceEntries} onChange={toggleShowHiddenWorkspaceEntries} />
         <SwitchRow label="Host in the status bar" hint="CPU, memory and disk of the machine Nerve runs on. Press them for more." checked={showSystemResources} onChange={toggleShowSystemResources} />

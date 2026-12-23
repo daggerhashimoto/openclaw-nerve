@@ -40,7 +40,7 @@ export const AgentsTable = memo(function AgentsTable({ shows }: { shows: (settin
   return (
     <section className="models-table" aria-label="Agents">
       <div className="models-head">
-        <h2 className="type-card">Agents</h2>
+        <h3 className="type-card">Agents</h3>
         {COLUMNS.map(({ kind, label }) => (
           <button key={kind} type="button" className="models-column focus-inside" title={`Select ${label.toLowerCase()} for every agent`} onClick={() => pickColumn(kind, label)}>
             {label}

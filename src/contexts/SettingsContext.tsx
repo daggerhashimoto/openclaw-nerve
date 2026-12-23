@@ -57,9 +57,6 @@ interface SettingsContextValue {
   setEditorFontSize: (size: number) => void;
   kanbanVisible: boolean;
   toggleKanbanVisible: () => void;
-  /** Offer the Models view and the ways into it. */
-  modelsVisible: boolean;
-  toggleModelsVisible: () => void;
   performanceMode: boolean;
   togglePerformanceMode: () => void;
   /** Show the host's CPU, memory and disk in the status bar (off by default). */
@@ -70,7 +67,6 @@ interface SettingsContextValue {
 const SettingsContext = createContext<SettingsContextValue | null>(null);
 const FONT_REFRESH_STORAGE_KEY = 'nerve:font-refresh-20261031';
 const KANBAN_VISIBILITY_STORAGE_KEY = 'nerve:workspace:kanban-visible';
-const MODELS_VISIBILITY_STORAGE_KEY = 'nerve:models-visible';
 const COMMAND_PALETTE_BUTTON_STORAGE_KEY = 'nerve:showChatboxCommandPaletteButton';
 const LEGACY_TOPBAR_COMMAND_PALETTE_BUTTON_STORAGE_KEY = 'nerve:showTopBarCommandPaletteButton';
 const LEGACY_COMPACT_COMMAND_PALETTE_BUTTON_STORAGE_KEY = 'nerve:showFloatingCommandPaletteButton';
@@ -200,7 +196,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     const saved = readStorage(KANBAN_VISIBILITY_STORAGE_KEY);
     return saved !== 'false';
   });
-  const [modelsVisible, setModelsVisible] = useState(() => readStorage(MODELS_VISIBILITY_STORAGE_KEY) !== 'false');
   const [performanceMode, setPerformanceMode] = useState(isPerformanceModePreferenceEnabled);
   const [showSystemResources, setShowSystemResources] = useState(isSystemResourcesPreferenceEnabled);
   const { speak } = useTTS(soundEnabled, ttsProvider, ttsModel || undefined);
@@ -455,14 +450,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const toggleModelsVisible = useCallback(() => {
-    setModelsVisible(prev => {
-      const next = !prev;
-      writeStorage(MODELS_VISIBILITY_STORAGE_KEY, String(next));
-      return next;
-    });
-  }, []);
-
   const togglePerformanceMode = useCallback(() => {
     const next = !performanceMode;
     try {
@@ -524,8 +511,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     setEditorFontSize,
     kanbanVisible,
     toggleKanbanVisible,
-    modelsVisible,
-    toggleModelsVisible,
     performanceMode,
     togglePerformanceMode,
     showSystemResources,
@@ -541,7 +526,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     commandPaletteButtonVisible, toggleCommandPaletteButtonVisible,
     theme, setTheme, applyAppearance, font, setFont,
     fontSize, setFontSize, editorFontSize, setEditorFontSize, kanbanVisible, toggleKanbanVisible,
-    modelsVisible, toggleModelsVisible,
     performanceMode, togglePerformanceMode, showSystemResources, toggleShowSystemResources,
   ]);
 

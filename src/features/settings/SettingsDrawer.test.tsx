@@ -104,6 +104,54 @@ describe('SettingsDrawer Host tab', () => {
   });
 });
 
+describe('Models in Settings', () => {
+  beforeEach(() => {
+    vi.stubGlobal('__APP_VERSION__', '1.6.0');
+    localStorage.clear();
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('is a tab only where there is a page for it', () => {
+    localStorage.setItem('nerve:settings-category', 'models');
+    const { rerender } = renderDrawer();
+    expect(screen.queryByRole('tab', { name: 'Models' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Connection', selected: true })).toBeInTheDocument();
+
+    rerender(drawer({ models: <p>Every model</p> }));
+    expect(screen.getByRole('tab', { name: 'Models', selected: true })).toBeInTheDocument();
+    expect(screen.getByText('Every model')).toBeInTheDocument();
+  });
+
+  it('can have the whole window, and no other tab can', () => {
+    renderDrawer({ models: <p>Every model</p>, focus: { id: 1, section: 'models' } });
+    const page = screen.getByRole('dialog', { name: 'Settings' });
+    fireEvent.click(screen.getByRole('button', { name: 'Use the whole window' }));
+    expect(page).toHaveAttribute('data-whole');
+    fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }));
+    expect(page).not.toHaveAttribute('data-whole');
+    expect(screen.queryByRole('button', { name: 'Use the whole window' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Models' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the side' }));
+    expect(page).not.toHaveAttribute('data-whole');
+  });
+
+  it('marks the tab while changes wait there, and stays open when Escape was used inside', () => {
+    const onClose = vi.fn();
+    const inside = (event: KeyboardEvent) => event.preventDefault();
+    renderDrawer({ models: <p>Every model</p>, unsavedModels: 2, onClose });
+    expect(within(screen.getByRole('tab', { name: /Models/ })).getByRole('img', { name: 'not saved' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /Models/ }));
+    expect(screen.queryByRole('img', { name: 'not saved' })).toBeNull();
+    // The page listens later than Settings does, and still has its turn first
+    document.addEventListener('keydown', inside);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    document.removeEventListener('keydown', inside);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
 describe('SettingsDrawer Escape', () => {
   const pressEscape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
 

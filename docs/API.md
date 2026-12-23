@@ -1514,7 +1514,7 @@ HTTP fallback for **model changes** when the frontend cannot apply `sessions.pat
 
 ### `GET /api/model-settings`
 
-Every model and effort an operator can set, for the Models view: everyone's defaults, each agent's default, main chat and subagents, and the crons that run an agent. Nothing else from the config, no prompt and no account leaves the server.
+Every model and effort an operator can set, for Models in Settings: everyone's defaults, each agent's default, main chat and subagents, and the crons that run an agent. Nothing else from the config, no prompt and no account leaves the server.
 
 **Rate Limit:** General (60/min)
 

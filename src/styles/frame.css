@@ -156,6 +156,16 @@
     width: calc(16 * var(--u));
     height: calc(16 * var(--u));
   }
+  .top-bar-settings[data-unsaved]::after {
+    content: '';
+    position: absolute;
+    top: calc(4 * var(--u));
+    right: calc(3 * var(--u));
+    width: calc(5 * var(--u));
+    height: calc(8 * var(--u));
+    border-radius: 1px;
+    background-color: var(--color-operator);
+  }
   /* A tool that is a word where there is room for words, and an icon where there is not */
   .top-bar-worded > svg {
     display: none;
@@ -187,7 +197,7 @@
       margin-left: calc(4 * var(--u));
     }
   }
-  @container top-bar (max-width: 58rem) {
+  @container top-bar (max-width: 53.3333rem) {
     .fleet-words {
       display: none;
     }

@@ -11,9 +11,9 @@ Related: [PWA install, service worker and offline policy](./PWA.md),
 
 | Area | Behavior |
 |------|----------|
-| Safe areas | `viewport-fit=cover` and `env(safe-area-inset-*)`: the shell pads the top bar, composer and status bar; the settings/task drawers, compact file drawer, dialogs, lightbox, command palette and voice-call screen pad their own fixed edges. |
+| Safe areas | `viewport-fit=cover` and `env(safe-area-inset-*)`: the shell pads the top bar, composer and status bar; the settings drawer, compact file drawer, dialogs, lightbox, command palette and voice-call screen pad their own fixed edges. |
 | Dynamic viewport | `100dvh` replaces `100vh` on the shell, login/loading/error screens, dialogs and the voice-call overlay. The viewport also opts into `interactive-widget=resizes-content`, so Android shrinks the layout for the soft keyboard and the composer stays on screen. |
-| Hardware back | One history guard is kept while a surface is open. Back closes, in order: dialogs/lightbox → settings/task/file drawers and top-bar panels → command palette/search/proposal inbox/slash menu → the return path to the Desk (a session opened from it goes back there) → a full-area view (Desk/Tasks) back to Chat. At the root no guard is kept, so back leaves the PWA. |
+| Hardware back | One history guard is kept while a surface is open. Back closes, in order: dialogs/lightbox → the settings and file drawers, the page of a task and top-bar panels → command palette/search/proposal inbox/slash menu → the return path to the Desk (a session opened from it goes back there) → a full-area view (Desk/Tasks) back to Chat. At the root no guard is kept, so back leaves the PWA. |
 | Connectivity | An explicit **Offline. The gateway is unreachable and messages will not send.** banner while `navigator.onLine` is false; the existing gateway reconnecting banner (with attempt count) takes over when the browser is online but the socket is not. |
 | Sends while offline | The composer keeps the draft and attachments and says **You are offline. This message was not sent.** It never queues a message and never shows one as delivered. A send the Gateway refuses marks the bubble **Not sent** and adds a `Send error:` system line. |
 | Gallery and camera | One attach button opens the system file picker. The input takes `*/*` (images included) when inline uploads are enabled and the Gateway advertises attachment limits, or when file-reference or two-mode uploads are enabled, and `image/*` otherwise. It allows multiple files and has no `capture` attribute; the available sources, including any camera entry, depend on the Android system chooser. Staged cards show the file name and human-readable size; over-limit files show the named limit in a `role="alert"` line. |
@@ -50,7 +50,7 @@ activity.
 | 7 | Look at the top bar and composer in portrait. | No content under the status bar or gesture bar; no clipped Send button. |
 | 8 | Rotate to landscape, then back. | Top bar, composer and status bar reflow; left/right notch insets are not covered; no horizontal scrollbar. Open the voice-call screen in landscape too: its close button and header clear the notch. |
 | 9 | Open Settings (right drawer). | Drawer starts below the status bar, ends above the gesture bar; its header and last row are fully reachable. |
-| 10 | Open Tasks, then a task (right drawer). | Same safe-area behavior; the close button is tappable. |
+| 10 | Open Tasks, then a task (its page covers the board). | Same safe-area behavior; All tasks is tappable. |
 | 11 | Open the compact file drawer (folders icon in chat). | Drawer starts under the top bar (safe area included) and its bottom is above the status bar. |
 | 12 | Open an image attachment (lightbox). | Image controls are inside the safe area; the image is not under the notch. |
 
@@ -73,8 +73,8 @@ Run these with the app standalone, not in a Chrome tab.
 | # | Step | Expected |
 |---|------|----------|
 | 20 | Open Settings, press back. | Settings closes; the app stays. |
-| 21 | Open a task drawer, press back. | Drawer closes; the board stays. |
-| 22 | Open a task drawer with unsaved edits, press back. | The same discard confirmation as the close button appears. |
+| 21 | Open a task, press back. | Its page closes; the board stays. |
+| 22 | Type into what is asked or under Your call of a task, press back, open the task again. | Its page closes without a question, and what was typed is still there. |
 | 23 | Open an image lightbox, press back. | Lightbox closes; chat stays. |
 | 24 | Open the command palette, press back. | Palette closes; chat stays. |
 | 25 | Open the compact file drawer, press back. | Drawer closes; chat stays. |
@@ -133,10 +133,10 @@ Use links that are **not** in the manifest `start_url`; they are entry points.
 |---|------|----------|
 | 49 | Open `/?view=desk` (or the older `/?view=attention`). | The Desk opens. |
 | 50 | Open `/?session=<sessionKey>` (URL-encode a key such as `agent:main:main`). | Chat opens on that session once the list loads; the query disappears from the address bar. |
-| 51 | Open `/?task=<taskId>`. | Tasks opens and the task drawer opens (the board fetches the task if it is beyond the first page). |
+| 51 | Open `/?task=<taskId>`. | Tasks opens at the task's page (the board fetches the task if it is beyond the first page). |
 | 52 | Open `/tasks` then `/session/<key>` as paths. | Same targets; the path is rewritten to `/` after the link is taken. |
 | 53 | Open any of the above while signed out. | Login page first; after login the target opens. |
-| 54 | Open a link that lands on a view other than Chat (`/?view=attention`, `/attention`, `/tasks`, `/?task=<taskId>`, `/?proposal=<proposalId>`), then press back. | The view returns to Chat (or the drawer closes first), not out of the PWA. |
+| 54 | Open a link that lands on a view other than Chat (`/?view=attention`, `/attention`, `/tasks`, `/?task=<taskId>`, `/?proposal=<proposalId>`), then press back. | The view returns to Chat (or the task's page closes first), not out of the PWA. |
 | 55 | Open a link that lands on Chat (`/?session=<sessionKey>`, `/session/<key>`, `/?view=chat`, `/chat`), then press back with nothing open. | Chat is the root, so back leaves the PWA, the same as row 29. |
 
 ## Deferred / not included

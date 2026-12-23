@@ -19,7 +19,7 @@ The agent-facing reference, with the syntax, limits and a copy-paste example for
 | Voice replies | `[tts:...]` | Browser | Chat replies | [TTS markers](#tts-markers) |
 | Kanban markers | `[kanban:create]` / `[kanban:update]` | Server | Results of kanban task runs only | [Kanban markers](#kanban-markers) |
 
-"Anywhere markdown renders" means chat, the kanban task drawer, the bead viewer and markdown documents in the file browser. Chart markers, image galleries and map embeds belong to chat only. All of this is for the web chat (the `webchat` channel). On Telegram, WhatsApp and other channels an agent has to write plain markdown, which the skill says.
+"Anywhere markdown renders" means chat, a task's page on the board, the bead viewer and markdown documents in the file browser. Chart markers, image galleries and map embeds belong to chat only. All of this is for the web chat (the `webchat` channel). On Telegram, WhatsApp and other channels an agent has to write plain markdown, which the skill says.
 
 Not rendered: Mermaid and other diagram languages, raw HTML other than the two disclosure tags, remote image URLs (Nerve's content security policy loads images only from its own origin), and ordinary Google Maps links as maps.
 

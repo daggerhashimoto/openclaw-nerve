@@ -3807,7 +3807,7 @@ Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the tas
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `expectedRunKey` | `string` | No | The `run.sessionKey` of the run to stop. If the task has another run by now, nothing is stopped and the response is 409. Without it, the current run is stopped, whichever it is. Desk and the task drawer always send the key they show |
+| `expectedRunKey` | `string` | No | The `run.sessionKey` of the run to stop. If the task has another run by now, nothing is stopped and the response is 409. Without it, the current run is stopped, whichever it is. The Desk always sends the key it shows. The board stops a run by moving its card out of In progress |
 | `note` | `string` | No | Abort reason (max 5000 chars). Added to `feedback` as `operator` |
 
 **Response:** The updated `KanbanTask` object with `status: "todo"`.

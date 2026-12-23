@@ -181,7 +181,7 @@ visible; the slash menu and dialog maxima use `dvh` so they still fit.
 registered. Back pops the guard, closes the top handler, and puts the guard back while
 more surfaces remain. At the root no guard exists, so back leaves the PWA normally.
 
-`useBackHandler` is used by Settings, the task drawer, the compact file drawer, top-bar
+`useBackHandler` is used by Settings, the page of a task, the compact file drawer, top-bar
 panels, the command palette, the search bar, the proposal inbox, the slash-command
 menu and the confirmation dialogs. Radix
 `DialogContent` registers itself while its dialog is open, so every dialog built on it
@@ -220,7 +220,7 @@ The app accepts one navigation link after the auth gate mounts it:
 
 The link is read once and removed with `replaceState`; unrelated query parameters (the
 call deep link's `call`/`action`) are preserved. A session link waits for the session
-list, then switches; a task/proposal link opens the board drawer. The manifest
+list, then switches; a task/proposal link opens the task's page on the board. The manifest
 `start_url` remains `/`, so a normal launch is never forced into a shared target. A
 share target is **not** included (it needs a `share_target` manifest entry, a
 service-worker `POST /share-target` handler and a composer handoff; it is a separate

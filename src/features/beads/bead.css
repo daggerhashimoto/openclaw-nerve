@@ -1,0 +1,56 @@
+/* A bead beside the chat: one ruled page, as the pages of the side panel. Names stand in the margin. */
+@layer components {
+  .bead-page {
+    height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: auto;
+    container: bead / inline-size;
+  }
+  .bead-title {
+    padding: calc(26 * var(--u)) calc(24 * var(--u)) calc(24 * var(--u));
+  }
+  .bead-part {
+    display: grid;
+    grid-template-columns: calc(120 * var(--u)) minmax(0, calc(648 * var(--u)));
+    gap: calc(16 * var(--u));
+    padding: calc(18 * var(--u)) calc(24 * var(--u)) calc(20 * var(--u));
+    border-top: 1px solid var(--color-border);
+  }
+  .bead-link {
+    display: flex;
+    align-items: center;
+    gap: calc(14 * var(--u));
+    width: calc(100% + 20 * var(--u));
+    margin-inline: calc(-10 * var(--u));
+    padding: calc(8 * var(--u)) calc(10 * var(--u));
+    border-radius: calc(4 * var(--u));
+    text-align: start;
+    cursor: pointer;
+    transition: background-color var(--motion-touch) var(--motion-ease);
+  }
+  .bead-link:hover:not(:disabled) {
+    background-color: var(--color-hover);
+  }
+  .bead-link:disabled {
+    cursor: default;
+  }
+  .bead-link:disabled > svg {
+    display: none;
+  }
+  .bead-link > svg {
+    flex: none;
+    width: calc(14 * var(--u));
+    height: calc(14 * var(--u));
+    color: var(--color-muted-foreground);
+  }
+  @container bead (width < 34.667rem) {
+    .bead-part {
+      grid-template-columns: minmax(0, 1fr);
+      gap: calc(6 * var(--u));
+    }
+    :is(.bead-part, .bead-title) {
+      padding-inline: calc(16 * var(--u));
+    }
+  }
+}

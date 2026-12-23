@@ -8,7 +8,7 @@ export function PreviewAction({ href }: { href: string }) {
   const path = htmlPath(href);
   if (!open || !path) return null;
   return (
-    <Button size="small" className="ml-2"
+    <Button size="small" className="ml-[0.5333rem] align-middle"
       onClick={event => href === demoTiming.path ? open(event.currentTarget) : open(event.currentTarget, path)}>
       Preview
     </Button>

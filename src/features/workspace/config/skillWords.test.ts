@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Skill, SkillMissing } from '../hooks/useSkills';
-import { matchesSkill, needsOf, reasonInAList, reasonsNotReady, sourceOf } from './skillWords';
+import { matchesSkill, needsOf, reasonsNotReady, sourceOf } from './skillWords';
 
 const skill = (rest: Partial<Skill> = {}): Skill => ({
   name: 'video', description: 'Pulls still pictures out of a video', emoji: '', eligible: false, disabled: false, blockedByAllowlist: false,
@@ -36,12 +36,6 @@ describe('why a skill is not ready', () => {
   it('is never left empty, and never said of one that is ready', () => {
     expect(reasonsNotReady(skill())).toEqual(['The gateway does not say why']);
     expect(reasonsNotReady(skill({ eligible: true, missing: { bins: ['ffmpeg'] } }))).toEqual([]);
-  });
-
-  it('says whose it is in a line about several skills, where the reason names nothing', () => {
-    expect(reasonInAList(skill({ missing: { bins: ['ffmpeg'] } }))).toBe('ffmpeg is not installed');
-    expect(reasonInAList(skill({ name: 'notes', missing: { os: ['darwin'] } }))).toBe('notes: only runs on macOS');
-    expect(reasonInAList(skill({ name: 'weather', disabled: true }))).toBe('weather: turned off in the config');
   });
 });
 

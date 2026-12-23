@@ -3,8 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createChatPathLinksTemplate } from '@/features/chat/chatPathLinks';
 import type { FileTreeChangeEvent } from '@/features/file-browser';
+import { loadMarkdown } from '../config/loadMarkdown';
 import { resetTextDrafts } from '../editor';
 import { openEditor, stubTextLayout, typeInto } from '../editor/editorTesting';
+import { loadTextEditor } from '../editor/loadTextEditor';
 import { resetSkills } from '../hooks/useSkills';
 import { resetWorkspaceFiles } from '../hooks/useWorkspaceFiles';
 import { PanelContext, ShownContext, type PanelValue } from '../panel/panelContext';
@@ -131,9 +133,11 @@ async function editSoul(typed: string, instead?: string) {
 const SOUL = '# Soul\n\nPlain and short.\n\n## How you work\n\n- Check the data.\n';
 
 describe('ConfigTab', () => {
-  beforeAll(() => {
+  // Parts that load late are here before the first test: a busy machine needs more than a second for them
+  beforeAll(async () => {
     stubTextLayout();
     Element.prototype.scrollIntoView = () => {};
+    await Promise.all([loadMarkdown(), loadTextEditor()]);
   });
   beforeEach(() => {
     localStorage.clear();
@@ -163,7 +167,7 @@ describe('ConfigTab', () => {
       expect(screen.queryByRole('button', { name: 'Create SOUL.md' })).toBeNull();
       go();
       expect(await screen.findByRole('heading', { name: 'Alpha runs on two files and one skill' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'One not ready SPEECH_API_KEY is not set' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'One not ready speech' })).toBeInTheDocument();
     });
 
     it('says who else has files, and shows theirs', async () => {

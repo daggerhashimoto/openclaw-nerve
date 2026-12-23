@@ -10,7 +10,6 @@ import type { PanelLoad } from '../panel/panelLoad';
 import { useTextDraft } from '../editor';
 import type { useSkills } from '../hooks/useSkills';
 import { CONFIG_GROUPS, configDraftKind, configPageId, type ConfigFile } from '../tabs/configFiles';
-import { reasonInAList } from './skillWords';
 
 interface FileRowProps {
   file: ConfigFile;
@@ -49,7 +48,7 @@ function SkillsPart({ skills, here, pageId, onOpen }: { skills: ReturnType<typeo
   const notReady = skills.skills.filter((skill) => !skill.eligible);
   const rows = [
     { name: `${capitalized(numberWord(ready.length))} ready`, about: namesAndMore(ready.map((skill) => skill.name), 4), show: ready.length > 0 },
-    { name: `${capitalized(numberWord(notReady.length))} not ready`, about: namesAndMore(notReady.map(reasonInAList), 2), show: notReady.length > 0 },
+    { name: `${capitalized(numberWord(notReady.length))} not ready`, about: namesAndMore(notReady.map((skill) => skill.name), 4), show: notReady.length > 0 },
   ].filter((row) => row.show);
   let said: React.ReactNode = null;
   if (skills.unavailable) said = 'The gateway you are connected to does not offer them.';

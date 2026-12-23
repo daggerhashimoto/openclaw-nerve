@@ -23,13 +23,6 @@ export function reasonsNotReady(skill: Skill): string[] {
   return reasons.length > 0 ? reasons : ['The gateway does not say why'];
 }
 
-/** The first reason in a line about several skills. One that does not name a thing says whose it is. */
-export function reasonInAList(skill: Skill): string {
-  const [reason] = reasonsNotReady(skill);
-  const named = [...(skill.missing?.bins ?? []), ...(skill.missing?.anyBins ?? []), ...(skill.missing?.env ?? []), ...(skill.missing?.config ?? [])].some((name) => reason.includes(name));
-  return named ? reason : `${skill.name}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
-}
-
 export interface SkillNeed {
   /** Names of programs, variables and settings. */
   names: string[];

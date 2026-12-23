@@ -204,7 +204,15 @@
       padding-inline: calc(12 * var(--u)) calc(6 * var(--u));
     }
     .top-bar-mark {
+      position: relative;
       height: max(calc(48 * var(--u)), 44px);
+    }
+    /* The mark is 22 wide. A finger finds it over the room beside it, too. */
+    .top-bar-mark::after {
+      content: '';
+      position: absolute;
+      inset-block: 0;
+      inset-inline: calc(-12 * var(--u));
     }
     .top-bar-views {
       order: 3;

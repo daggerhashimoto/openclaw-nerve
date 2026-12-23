@@ -46,13 +46,14 @@ type PanelConfig = {
 };
 
 const PANEL_CONFIG: Record<Exclude<PanelId, null> | "default", PanelConfig> = {
+  // The two lists of the side panel are drawn for the bare sheet, so the sheet is their ground here too
   sessions: {
-    boxClass: "w-[29.333rem] max-w-[calc(100vw-1.067rem)]",
+    boxClass: "bg-background w-[29.333rem] max-w-[calc(100vw-1.067rem)]",
     heightClass: "max-h-[70dvh] opacity-100",
     contentClass: "max-h-[65dvh] overflow-y-auto",
   },
   workspace: {
-    boxClass: "w-[40rem] max-w-[calc(100vw-1.067rem)]",
+    boxClass: "bg-background w-[40rem] max-w-[calc(100vw-1.067rem)]",
     heightClass: "max-h-[75dvh] opacity-100",
     contentClass: "h-[70dvh] max-h-[70dvh] overflow-hidden",
   },
@@ -249,6 +250,10 @@ export function TopBar({
     function handleKey(e: KeyboardEvent) {
       if (e.key !== "Escape" || e.defaultPrevented || isModalDialogOpen()) return;
       e.preventDefault();
+      // What had the focus in the panel goes with it, so the button that opened it takes it back
+      if (panelRef.current?.contains(document.activeElement)) {
+        buttonsRef.current?.querySelector<HTMLElement>('[aria-controls="topbar-panel"][aria-expanded="true"]')?.focus();
+      }
       setActivePanel(null);
     }
     document.addEventListener("keydown", handleKey);

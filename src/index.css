@@ -90,7 +90,7 @@
     isolation: isolate;
   }
   /* Serif and mono are not tracked */
-  :is(code, pre, kbd, samp, .font-mono, .font-serif, .font-display, .cockpit-code, .cockpit-kbd, .code-lang, .nerve-fleet-words, .nerve-nameplate, .cm-editor) {
+  :is(code, pre, kbd, samp, .font-mono, .font-serif, .font-display, .cockpit-code, .cockpit-kbd, .code-lang, .nerve-nameplate, .cm-editor) {
     letter-spacing: 0;
   }
   :focus-visible {
@@ -228,15 +228,10 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   0%, 100% { opacity: 1; }
   50% { opacity: 0; }
 }
-@keyframes status-flash {
-  0% { background-color: var(--color-raised); }
-  100% { background-color: transparent; }
-}
 
 .animate-pulse-dot { animation: pulse-dot 1.2s steps(2, jump-none) infinite; }
 .animate-blink { animation: blink 1s step-end infinite; }
 .animate-alive { animation: blink 1s step-end infinite; }
-.animate-status-flash { animation: status-flash 0.3s var(--switch-ease); }
 
 /* Send, and every other hand-made main button: the look of .btn[data-variant="main"] */
 .send-btn {
@@ -257,17 +252,10 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   to { opacity: 1; transform: translateY(0); }
 }
 .animate-slide-down { animation: slide-down 0.18s var(--arrive-ease); }
-
-/* Settings drawer slide-in */
-@keyframes slide-in-right {
-  from { transform: translateX(100%); }
-  to { transform: translateX(0); }
-}
 @keyframes fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-.animate-slide-in-right { animation: slide-in-right 0.26s var(--arrive-ease); }
 .animate-fade-in { animation: fade-in 0.16s var(--switch-ease); }
 
 /* Search highlight */
@@ -296,12 +284,6 @@ html[data-performance="on"] .meta-swap-out { display: none; }
 
 /* === Shell === */
 @layer components {
-
-.shell-panel {
-  background: var(--color-card);
-  border: 0;
-  border-radius: 0 !important;
-}
 
 .shell-chip {
   display: inline-flex;
@@ -363,80 +345,16 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   background: var(--color-hover);
 }
 
-/* Former eyebrow label: kept only as plain secondary text, never above a heading */
-.cockpit-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.8rem;
-  color: var(--color-muted-foreground);
-}
-
-.cockpit-title {
-  font-family: var(--font-serif);
-  font-size: calc(18.4 * var(--u));
-  letter-spacing: 0;
-  line-height: calc(24 * var(--u));
-  color: var(--color-heading);
-}
-
-.cockpit-copy {
-  font-size: 0.867rem;
-  line-height: 1.55;
-  color: var(--color-muted-foreground);
-}
-
-.cockpit-divider {
-  height: 1px;
-  width: 100%;
-  background: var(--color-border);
-}
-
-.cockpit-surface {
-  border: 1px solid var(--color-border);
-  border-radius: 4px;
-  background: var(--color-card);
-}
-
-.cockpit-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 4px;
-  border: 1px solid var(--color-border);
-  background: var(--color-card);
-  transition: background-color var(--switch-duration) var(--switch-ease);
-}
-
-.cockpit-row:hover {
-  background: var(--color-raised);
-}
-
-.cockpit-row[data-tone="danger"] {
-  border-color: color-mix(in srgb, var(--color-destructive) 40%, var(--color-border));
-}
-
 @media (max-width: 640px) {
   .shell-chip,
-  .shell-icon-button,
-  .cockpit-toolbar-button {
+  .shell-icon-button {
     min-height: 44px;
   }
   .shell-icon-button {
     min-width: 44px;
   }
 
-  .cockpit-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-    padding: 12px;
-  }
-
-  .cockpit-input,
-  .cockpit-select,
-  .cockpit-textarea {
+  .cockpit-input {
     font-size: 16px;
   }
 
@@ -450,12 +368,6 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   }
 }
 
-.cockpit-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
 .cockpit-field-label {
   font-size: 0.867rem;
   color: var(--color-heading);
@@ -467,9 +379,7 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   color: var(--color-muted-foreground);
 }
 
-.cockpit-input,
-.cockpit-select,
-.cockpit-textarea {
+.cockpit-input {
   width: 100%;
   min-width: 0;
   border-radius: calc(4 * var(--u));
@@ -480,38 +390,19 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   outline: none;
 }
 
-.cockpit-input,
-.cockpit-select {
+.cockpit-input {
   min-height: 2.133rem;
   padding: 0 10px;
   font-size: 0.867rem;
 }
 
-.cockpit-textarea {
-  min-height: 120px;
-  padding: 8px 10px;
-  font-size: 0.867rem;
-  line-height: 1.55;
-  resize: vertical;
-}
-
-.cockpit-input::placeholder,
-.cockpit-textarea::placeholder {
+.cockpit-input::placeholder {
   color: var(--color-muted-foreground);
 }
 
-.cockpit-input:focus-visible,
-.cockpit-select:focus-visible,
-.cockpit-textarea:focus-visible {
+.cockpit-input:focus-visible {
   border-color: var(--color-info);
   outline: none;
-}
-
-.cockpit-input-mono,
-.cockpit-select-mono,
-.cockpit-code {
-  font-family: var(--font-mono);
-  font-size: 0.867rem;
 }
 
 .cockpit-note {
@@ -583,78 +474,6 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   color: var(--color-muted-foreground);
 }
 
-.cockpit-toolbar-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: var(--row-unit);
-  padding: 0 10px;
-  border-radius: calc(4 * var(--u));
-  border: 1px solid var(--color-edge-soft);
-  background: var(--color-sheet);
-  box-shadow: inset 0 -2px 0 0 var(--color-control-edge);
-  color: var(--color-heading);
-  font-size: 0.867rem;
-  transition:
-    background-color var(--switch-duration) var(--switch-ease),
-    border-color var(--switch-duration) var(--switch-ease),
-    color var(--switch-duration) var(--switch-ease);
-}
-
-.cockpit-toolbar-button:hover {
-  background: var(--color-hover);
-  border-color: var(--color-edge);
-}
-
-.cockpit-toolbar-button[data-active="true"] {
-  background: var(--color-hover);
-  border-color: var(--color-edge);
-}
-
-.cockpit-toolbar-button[data-tone="danger"] {
-  color: var(--color-red-text);
-}
-
-.cockpit-toolbar-button[data-tone="danger"]:hover {
-  border-color: color-mix(in srgb, var(--color-destructive) 50%, var(--color-border));
-  background: color-mix(in srgb, var(--color-destructive) 8%, transparent);
-}
-
-.cockpit-command-shell {
-  border: 1px solid var(--color-plate-line);
-  border-radius: calc(4 * var(--u));
-  background: var(--color-popover);
-  box-shadow: var(--shadow-float);
-  overflow: hidden;
-}
-
-.cockpit-command-section {
-  padding: 8px 12px 4px;
-  font-size: 0.8rem;
-  color: var(--color-muted-foreground);
-}
-
-.cockpit-command-item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 2.133rem;
-  padding: 4px 12px;
-  text-align: left;
-  transition: background-color var(--switch-duration) var(--switch-ease);
-}
-
-.cockpit-command-item:hover {
-  background: var(--color-hover);
-}
-
-.cockpit-command-item[data-active="true"] {
-  background: var(--color-picked);
-  color: var(--color-heading);
-}
-
 /* === Plates and the brand === */
 
 /* Wordmark: the lowercase "nerve" lockup in IBM Plex Mono, identical in every
@@ -668,26 +487,6 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   font-style: normal;
   font-display: swap;
 }
-.nerve-brand-pane {
-  width: 0.8rem;
-  height: 1.133rem;
-  margin-top: 1px;
-}
-/* The fleet in words beside the wordmark: counts stay quiet until something is working or waiting */
-.nerve-fleet-words {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: 2px;
-  padding-left: 12px;
-  border-left: 1px solid var(--color-border);
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-muted-foreground);
-  white-space: nowrap;
-}
-
 
 /* Nameplate: the open room's name in the chat header, set in the display face */
 .nerve-nameplate {
@@ -1628,106 +1427,6 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   box-shadow: inset 0 0 0 1px var(--color-info);
 }
 
-/* The login page: the sign at 1.867rem over the ground, one plate for the password, a red lamp on a
-   failed line. */
-.nerve-login .nerve-wordmark {
-  font-size: 1.867rem;
-  gap: 12px;
-}
-.nerve-login .nerve-brand-pane {
-  width: 1.2rem;
-  height: 1.7rem;
-  margin-top: 2px;
-}
-.nerve-login-window {
-  box-shadow: inset 0 0 0 1px var(--color-plate-line), var(--shadow-rest);
-}
-.nerve-login-window .nerve-window {
-  box-shadow: none;
-}
-
-/* Settings: a drawer that prints its shadow; inside, headings in sentence case and rows separated by
-   rules, never boxed. */
-.nerve-drawer {
-  background-color: var(--color-card);
-  box-shadow: inset 1px 0 0 var(--color-border), var(--shadow-float);
-}
-.nerve-drawer .seg-track {
-  background: var(--color-background);
-}
-.settings-heading {
-  font-size: 0.867rem;
-  line-height: 1.3;
-  color: var(--color-heading);
-}
-.settings-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 2px;
-  border-bottom: 1px solid var(--color-border);
-}
-.settings-row:last-child {
-  border-bottom: 0;
-}
-/* A range in a settings row: a native input (keyboard and touch come from the platform) drawn as
-   a track with a lamp for its thumb, blue like the switch and grey at 0. */
-.settings-range {
-  --range-thumb: var(--color-live);
-  -webkit-appearance: none;
-  appearance: none;
-  width: 7.5rem;
-  height: var(--row-unit);
-  margin: 0;
-  background: transparent;
-  cursor: pointer;
-}
-.settings-range[data-off] {
-  --range-thumb: var(--color-muted-foreground);
-}
-.settings-range::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 2px;
-  background: var(--color-raised);
-}
-.settings-range::-moz-range-track {
-  height: 4px;
-  border-radius: 2px;
-  background: var(--color-raised);
-}
-.settings-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: calc(8 * var(--u));
-  height: calc(12 * var(--u));
-  margin-top: calc((4px - 12 * var(--u)) / 2);
-  border: 0;
-  border-radius: 1px;
-  background: var(--range-thumb);
-  transition: background-color var(--switch-duration) var(--switch-ease);
-}
-.settings-range::-moz-range-thumb {
-  width: calc(8 * var(--u));
-  height: calc(12 * var(--u));
-  border: 0;
-  border-radius: 1px;
-  background: var(--range-thumb);
-  transition: background-color var(--switch-duration) var(--switch-ease);
-}
-@media (max-width: 640px) {
-  .settings-range {
-    height: 44px;
-  }
-}
-
-@media (max-width: 640px) {
-  .settings-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-  }
-}
-
 /* iA Writer Quattro S, self-hosted (SIL Open Font License, public/fonts/ia-writer-quattro/LICENSE.md),
    upright and italic at the one weight there is. */
 @font-face {
@@ -1743,11 +1442,6 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   font-weight: 400;
   font-style: italic;
   font-display: swap;
-}
-
-/* Printed, never glass: a scrim dims what lies behind it without blurring it */
-.nerve-scrim {
-  backdrop-filter: none;
 }
 
 /* The window's ground carries the faint grain; what lies on it does not */

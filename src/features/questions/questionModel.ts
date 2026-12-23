@@ -20,7 +20,7 @@ export interface QuestionOption {
   description?: string;
   /** The value the answer carries; the label when absent. */
   value?: string;
-  /** The agent's recommended choice: its label ended in "(Recommended)", which the label no longer shows. */
+  /** The agent's recommended choice: its label ended in "(Recommended)", which the label no longer shows, or it came picked. */
   recommended?: boolean;
 }
 
@@ -91,6 +91,8 @@ export function questionRedactions(prompt: QuestionPrompt): QuestionRedaction[] 
 export interface KeptDraft {
   /** The question as it was put then (see askedAs). */
   asked: string;
+  /** Its fields and chats, for what is written on while the line is down. */
+  prompt: Pick<QuestionPrompt, 'questions' | 'sessionKey' | 'requesterSessionKey'>;
   drafts: PromptDrafts;
   step: number;
   /** The words among it, for when the question does not come back. */
@@ -178,11 +180,12 @@ function parseQuestion(raw: unknown): QuestionItem | null {
   const defaults = Array.isArray(raw.defaultAnswers) && raw.defaultAnswers.every((v) => typeof v === 'string')
     ? raw.defaultAnswers as string[]
     : undefined;
+  const preferred = new Set(defaults);
   return {
     questionId,
     header: typeof raw.header === 'string' ? raw.header : '',
     question,
-    options: privateField ? [] : options,
+    options: privateField ? [] : options.map((option) => (preferred.has(optionValue(option)) ? { ...option, recommended: true } : option)),
     ...(raw.multiSelect === true ? { multiSelect: true } : {}),
     ...(raw.allowEmpty === true ? { allowEmpty: true } : {}),
     ...(raw.answerFormat === 'lines' ? { answerFormat: 'lines' as const } : {}),
@@ -327,7 +330,10 @@ export function buildResolveParams(
   return { id: prompt.id, answers: { answers: buildAnswerMap(prompt, drafts) } };
 }
 
-/** Choose or toggle an option. A single-select pick replaces the choice and clears typed text. */
+/**
+ * Choose an option, or toggle it where several may be chosen. A single-select pick replaces the choice and
+ * clears typed text. Picked again it stays picked: whoever presses the option the agent prefers wants it.
+ */
 export function toggleOption(question: QuestionItem, draft: QuestionDraft | undefined, value: string): QuestionDraft {
   const current = draft ?? { selected: [], freeText: '' };
   if (question.multiSelect) {
@@ -336,7 +342,17 @@ export function toggleOption(question: QuestionItem, draft: QuestionDraft | unde
       : [...current.selected, value];
     return { selected, freeText: current.freeText };
   }
-  return { selected: current.selected.length === 1 && current.selected[0] === value ? [] : [value], freeText: '' };
+  return { selected: [value], freeText: '' };
+}
+
+/**
+ * The same by its number key. An option that came picked is not taken away by it: nobody can tell from the
+ * key whether they meant to pick it or to let go of it. A press on the option itself still does that.
+ */
+export function pickByKey(question: QuestionItem, draft: QuestionDraft | undefined, value: string): QuestionDraft {
+  const current = draft ?? { selected: [], freeText: '' };
+  if (question.multiSelect && current.selected.includes(value) && question.defaultAnswers?.includes(value)) return current;
+  return toggleOption(question, current, value);
 }
 
 /** Type a free-text answer. On a single-select question typed text replaces the chosen option. */

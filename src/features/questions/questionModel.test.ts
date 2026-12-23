@@ -14,6 +14,7 @@ import {
   initialDraft,
   outcomeWords,
   parseQuestionRecord,
+  pickByKey,
   parseQuestionResolved,
   pendingForSession,
   resolvedForSession,
@@ -130,6 +131,25 @@ describe('drafts and answers', () => {
     expect(answersForQuestion(multi, d)).toEqual(['Weather', 'commute_time', 'Tide times']);
     d = toggleOption(multi, d, 'Weather');
     expect(answersForQuestion(multi, d)).toEqual(['commute_time', 'Tide times']);
+  });
+
+  it('never takes a pick away when it is picked again', () => {
+    const picked = toggleOption(single, undefined, 'Evenings');
+    expect(toggleOption(single, picked, 'Evenings').selected).toEqual(['Evenings']);
+    expect(pickByKey(single, picked, 'Evenings').selected).toEqual(['Evenings']);
+    const preferred = { ...multi, defaultAnswers: ['Weather'] };
+    const start = initialDraft(preferred);
+    expect(pickByKey(preferred, start, 'Weather').selected).toEqual(['Weather']);
+    expect(pickByKey(preferred, start, 'commute_time').selected).toEqual(['Weather', 'commute_time']);
+    expect(pickByKey(preferred, pickByKey(preferred, start, 'commute_time'), 'commute_time').selected).toEqual(['Weather']);
+    // A press on the option itself lets go of it
+    expect(toggleOption(preferred, start, 'Weather').selected).toEqual([]);
+  });
+
+  it('says of an option that comes picked that the agent prefers it', () => {
+    const options = [{ label: 'Small' }, { label: 'Large', value: 'l' }];
+    const [question] = prompt({ questions: [{ questionId: 'q', header: '', question: 'How big?', options, defaultAnswers: ['l'] }] }).questions;
+    expect(question.options.map(({ recommended }) => recommended)).toEqual([undefined, true]);
   });
 
   it('splits a lines answer into one value per line', () => {

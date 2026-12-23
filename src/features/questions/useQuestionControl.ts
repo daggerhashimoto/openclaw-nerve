@@ -41,7 +41,7 @@ export interface QuestionControl {
   /** The words of the main button. */
   mainLabel: 'Next' | 'Submit answer';
   /** Pick an option by its place, from 1. A single answer goes on to the next question by itself. */
-  pick: (number: number) => void;
+  pick: (number: number, byKey?: boolean) => void;
   write: (text: string) => void;
   /** Speech for this question: it joins the own answer and stands to be checked. False when it cannot. */
   hear: (text: string) => boolean;
@@ -89,13 +89,14 @@ export function useQuestionControl(prompts: readonly QuestionPrompt[], { selecte
     error: state.errors[id] ?? null,
     missing: prompt.questions.filter((q) => !isQuestionAnswered(q, drafts?.[q.questionId])).length,
     mainLabel: last ? 'Submit answer' : 'Next',
-    pick(number) {
+    pick(number, byKey) {
       const option = question.options[number - 1];
       if (!option || busy) return;
       const value = optionValue(option);
       if (notice) api.dismissNotice(id);
-      api.toggleOption(id, question.questionId, value);
-      if (!question.multiSelect && !last && !draft.selected.includes(value)) api.setStep(id, at + 1);
+      if (byKey) api.toggleOption(id, question.questionId, value, true);
+      else api.toggleOption(id, question.questionId, value);
+      if (!question.multiSelect && !last) api.setStep(id, at + 1);
     },
     write(text) {
       if (notice) api.dismissNotice(id);

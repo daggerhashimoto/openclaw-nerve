@@ -177,6 +177,20 @@ describe('QuestionForm', () => {
     expect(await screen.findByText('Nothing asked')).toBeInTheDocument();
   });
 
+  it('never takes the option the agent prefers away by its key or a press, and goes on from it', async () => {
+    const preferred = { ...lifestyleRecord().questions[0], defaultAnswers: ['Mornings (Recommended)'] };
+    await show([lifestyleRecord({ questions: [preferred, lifestyleRecord().questions[1]] })]);
+    const first = question();
+    expect(screen.getByRole('radio', { checked: true })).toHaveTextContent('Recommended.');
+    fireEvent.keyDown(form(), { key: '1' });
+    expect(question()).not.toBe(first);
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByRole('radio', { checked: true }));
+    expect(question()).not.toBe(first);
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('radio', { checked: true })).toHaveTextContent('Recommended.');
+  });
+
   it('says which option the agent prefers, without the suffix', async () => {
     await show([single()]);
     const mornings = screen.getByRole('radio', { name: /Mornings/ });

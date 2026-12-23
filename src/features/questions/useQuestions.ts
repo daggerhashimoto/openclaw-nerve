@@ -20,6 +20,7 @@ import {
   parseQuestionRecord,
   parseQuestionResolved,
   pendingForSession,
+  pickByKey,
   readTypedAnswer,
   routeTypedMessage,
   setFreeText as setFreeTextDraft,
@@ -62,7 +63,7 @@ export interface QuestionsApi {
   listed?: boolean;
   state: QuestionsState;
   /** Choose or toggle an option on a pending question. */
-  toggleOption: (promptId: string, questionId: string, value: string) => void;
+  toggleOption: (promptId: string, questionId: string, value: string, byKey?: boolean) => void;
   /** Type the free-text ("Other") answer. */
   setFreeText: (promptId: string, questionId: string, text: string) => void;
   setStep: (promptId: string, step: number) => void;
@@ -239,11 +240,11 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   }, [nextExpiry, update]);
 
   // ── Drafts ──
-  const toggleOption = useCallback((promptId: string, questionId: string, value: string) => {
+  const toggleOption = useCallback((promptId: string, questionId: string, value: string, byKey = false) => {
     update((s) => {
       const question = s.prompts[promptId]?.questions.find((q) => q.questionId === questionId);
       if (!question) return s;
-      return updateDraft(s, promptId, questionId, toggleOptionDraft(question, s.drafts[promptId]?.[questionId], value));
+      return updateDraft(s, promptId, questionId, (byKey ? pickByKey : toggleOptionDraft)(question, s.drafts[promptId]?.[questionId], value));
     });
   }, [update]);
 

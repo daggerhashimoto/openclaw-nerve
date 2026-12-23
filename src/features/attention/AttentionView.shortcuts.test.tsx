@@ -347,11 +347,11 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     expect(document.activeElement).toBe(document.body);
     fireEvent.keyDown(document.body, { key: '1' });
     expect(toggleSpy).toHaveBeenCalledTimes(1);
-    expect(toggleSpy).toHaveBeenLastCalledWith('q1', 'opt1', 'all');
+    expect(toggleSpy).toHaveBeenLastCalledWith('q1', 'opt1', 'all', true);
 
     fireEvent.keyDown(document.body, { key: '2' });
     expect(toggleSpy).toHaveBeenCalledTimes(2);
-    expect(toggleSpy).toHaveBeenLastCalledWith('q1', 'opt1', 'two');
+    expect(toggleSpy).toHaveBeenLastCalledWith('q1', 'opt1', 'two', true);
 
     // Focusing inside the lead card and pressing 1 should still fire exactly once (no double-toggle)
     const cards = screen.getAllByTestId('attention-question-card');
@@ -361,7 +361,7 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     });
     fireEvent.keyDown(leadHeading, { key: '1' });
     expect(toggleSpy).toHaveBeenCalledTimes(3);
-    expect(toggleSpy).toHaveBeenLastCalledWith('q1', 'opt1', 'all');
+    expect(toggleSpy).toHaveBeenLastCalledWith('q1', 'opt1', 'all', true);
 
     // Focusing the second question, once it is open, picks there and not in the lead
     const secondHeading = cards[1].querySelector<HTMLElement>('[data-nav-head]')!;
@@ -371,7 +371,7 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     });
     fireEvent.keyDown(secondHeading, { key: '1' });
     expect(toggleSpy).toHaveBeenCalledTimes(4);
-    expect(toggleSpy).toHaveBeenLastCalledWith('q2', 'opt2', 'staging');
+    expect(toggleSpy).toHaveBeenLastCalledWith('q2', 'opt2', 'staging', true);
   });
 
   it('phone: pressing 1 from document body selects option 1 on lead ask_user card and skips collapsed cards', () => {
@@ -396,7 +396,7 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     expect(document.activeElement).toBe(document.body);
     fireEvent.keyDown(document.body, { key: '1' });
     expect(toggleSpy).toHaveBeenCalledTimes(1);
-    expect(toggleSpy).toHaveBeenCalledWith('q1', 'opt1', 'all');
+    expect(toggleSpy).toHaveBeenCalledWith('q1', 'opt1', 'all', true);
 
     // Focusing the collapsed second question's Answer button does not fire 1-9
     const answerBtn = screen.getByRole('button', { name: 'Answer' });
@@ -491,7 +491,7 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     // Once overlays are closed and focus is on body, 1 selects option 1
     fireEvent.keyDown(document.body, { key: '1' });
     expect(toggleSpy).toHaveBeenCalledTimes(1);
-    expect(toggleSpy).toHaveBeenCalledWith('q1', 'opt1', 'all');
+    expect(toggleSpy).toHaveBeenCalledWith('q1', 'opt1', 'all', true);
   });
 
   it('g n, g s, and g t avoid smooth scrolling under prefers-reduced-motion: reduce and keep smooth otherwise', () => {

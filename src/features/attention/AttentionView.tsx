@@ -1017,9 +1017,8 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
         const option = question.options[index];
         if (!option) return index === question.options.length && focusOwnAnswer(card);
         const value = optionValue(option);
-        const chosen = questions.state.drafts[prompt.id]?.[question.questionId]?.selected.includes(value);
-        questions.toggleOption(prompt.id, question.questionId, value);
-        if (!question.multiSelect && !chosen && step < prompt.questions.length - 1) questions.setStep(prompt.id, step + 1);
+        questions.toggleOption(prompt.id, question.questionId, value, true);
+        if (!question.multiSelect && step < prompt.questions.length - 1) questions.setStep(prompt.id, step + 1);
         return true;
       },
       undo: () => undo(),

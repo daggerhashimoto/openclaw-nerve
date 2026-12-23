@@ -127,13 +127,13 @@
   }
   /* An hour the time now would touch has no width. How near that is depends on the width of a cell */
   .cron-hours > span:not([data-now]) {
-    --clear: calc(28 * var(--u));
+    --clear: calc(32 * var(--u));
     max-width: calc((var(--far, 48) * var(--cell) - var(--clear)) * 999);
     overflow: hidden;
   }
   /* The first and the last hour reach inwards */
   .cron-hours > span[data-end] {
-    --clear: calc(40 * var(--u));
+    --clear: calc(44 * var(--u));
   }
   .cron-hours > [data-end="first"] {
     transform: none;

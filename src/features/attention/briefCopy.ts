@@ -5,6 +5,7 @@
  */
 
 import { timeAgo } from '@/lib/formatting';
+import { formatClock, formatDayClock } from '@/lib/timeWords';
 import type { AttentionBrief, AttentionItem, AttentionSource } from './types';
 
 const SOURCE_ORDER: AttentionSource[] = ['tasks', 'proposals', 'approvals', 'asks', 'crons', 'sessions'];
@@ -16,19 +17,13 @@ const SOURCE_NAMES: Record<AttentionSource, string> = {
   approvals: 'Approvals',
   asks: 'Chats',
 };
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+export { formatClock, formatDayClock };
 
 type SourceState = 'loading' | 'live' | 'error' | 'off';
 
 /** The error a socket-fed source carries while the gateway is lost. */
 export const NOT_CONNECTED = 'not connected';
-
-/** Local 24-hour `HH:MM`. */
-export function formatClock(ts: number): string {
-  const date = new Date(ts);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
 
 function sameLocalDay(a: number, b: number): boolean {
   const first = new Date(a);
@@ -36,12 +31,6 @@ function sameLocalDay(a: number, b: number): boolean {
   return first.getFullYear() === second.getFullYear()
     && first.getMonth() === second.getMonth()
     && first.getDate() === second.getDate();
-}
-
-/** `HH:MM` when `ts` falls on the same local day as `now`, otherwise `Sat 07:57`. */
-export function formatDayClock(ts: number, now: number): string {
-  const clock = formatClock(ts);
-  return sameLocalDay(ts, now) ? clock : `${WEEKDAYS[new Date(ts).getDay()]} ${clock}`;
 }
 
 /** `at HH:MM` when `ts` is today, otherwise `Sat 07:57`. */

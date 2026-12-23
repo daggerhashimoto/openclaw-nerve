@@ -179,6 +179,15 @@ describe('what the box is for', () => {
     expect(screen.getByText('The model was busy.')).toBeInTheDocument();
     expect(blue()).toEqual(['Send']);
   });
+
+  it('has the lamps only while it works, and lets go of them the moment performance mode is on', async () => {
+    const { change } = await show();
+    expect(screen.queryByTestId('lamp-strip')).toBeNull();
+    change({ isGenerating: true, intervention: running() });
+    expect(screen.getByTestId('lamp-strip')).toBeInTheDocument();
+    change({ isGenerating: true, intervention: running(), performanceMode: true });
+    expect(screen.queryByTestId('lamp-strip')).toBeNull();
+  });
 });
 
 describe('a task to review', () => {
@@ -476,6 +485,18 @@ describe('a private answer', () => {
     expect(screen.getByLabelText('Private answer')).toHaveFocus();
     gateway.over('q', 'cancelled');
     expect(field()).toHaveFocus();
+  });
+
+  it('is not carried over to the next private question', async () => {
+    const { gateway } = await show({}, [asks([code, { ...code, questionId: 'pin', question: 'And the PIN?' }])]);
+    const secret = () => screen.getByLabelText('Private answer') as HTMLInputElement;
+    fireEvent.input(secret(), { target: { value: 'first secret' } });
+    fireEvent.keyDown(secret(), { key: 'Enter' });
+    expect(await screen.findByText('And the PIN?')).toBeInTheDocument();
+    expect(secret().value).toBe('');
+    fireEvent.input(secret(), { target: { value: 'second secret' } });
+    fireEvent.keyDown(secret(), { key: 'Enter' });
+    await waitFor(() => expect(gateway.sent()).toEqual([{ id: 'q', answers: { answers: { code: ['first secret'], pin: ['second secret'] } } }]));
   });
 });
 

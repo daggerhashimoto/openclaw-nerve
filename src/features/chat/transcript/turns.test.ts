@@ -157,6 +157,11 @@ describe('buildTurns', () => {
 });
 
 describe('turnAsMarkdown', () => {
+  it('gives a chart as it was written, and not as it is drawn', () => {
+    const chart = 'Here:\n\n```bars\n{"items":[{"label":"a","value":1}]}\n```';
+    expect(turnAsMarkdown(buildTurns([ask('go'), reply(chart)])[0])).toBe(chart);
+  });
+
   it('gives the answers without the steps', () => {
     const [turn] = buildTurns([ask('go'), call(), reply('**One**'), call(), reply('- two')]);
     expect(turnAsMarkdown(turn)).toBe('**One**\n\n- two');

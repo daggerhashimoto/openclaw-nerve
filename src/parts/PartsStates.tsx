@@ -235,7 +235,7 @@ export function PartsStates() {
       <Group name="Tabs on a rule, meter, range">
         <State name="tab strip" wide><TabsOnARule /></State>
         {(['ran', 'info', 'operator', 'red'] as const).map((tone, index) => (
-          <State key={tone} name={`meter, ${tone}`}><span className="w-[8rem]"><Meter percent={[34, 24, 82, 96][index]} tone={tone} /></span></State>
+          <State key={tone} name={`meter, ${tone}`}><span style={{ display: 'block', width: '8rem' }}><Meter percent={[34, 24, 82, 96][index]} tone={tone} /></span></State>
         ))}
         <State name="range"><input type="range" className="range" defaultValue={60} aria-label="Volume" /></State>
         <State name="range at 0"><input type="range" className="range" defaultValue={0} data-off="" aria-label="Volume, off" /></State>

@@ -32,6 +32,14 @@ interface UseWebSocketReturn {
    * rights. A line that drops and comes back as it was leaves it alone.
    */
   viewerEpoch: number;
+  /**
+   * When the gateway was last heard, from the drop of an accepted connection until the next one is
+   * accepted; null otherwise. A line can hang for a while before it closes, so this is the last frame
+   * that came, not the moment the page noticed.
+   */
+  lostAt: number | null;
+  /** When the last frame of the accepted connection came, or null before the first one. */
+  heardAt: () => number | null;
   nativeAttention: NativeAttention | null;
   interventionAccess: InterventionAccess | null;
   connect: (url: string, token: string) => Promise<void>;
@@ -120,6 +128,9 @@ export function useWebSocket(): UseWebSocketReturn {
     setViewerEpoch((epoch) => epoch + 1);
   }, []);
   const [connectionState, setConnectionState] = useState<ConnectionState>('disconnected');
+  const [lostAt, setLostAt] = useState<number | null>(null);
+  const heardAtRef = useRef<number | null>(null);
+  const heardAt = useCallback(() => heardAtRef.current, []);
   const [connectError, setConnectError] = useState('');
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const [attachmentPolicy, setAttachmentPolicy] = useState<GatewayAttachmentPolicy | null>(null);
@@ -295,6 +306,10 @@ export function useWebSocket(): UseWebSocketReturn {
           return;
         }
 
+        // The attempts that fail after a drop leave the time of the drop alone
+        const heard = heardAtRef.current ?? Date.now();
+        setLostAt((lost) => lost ?? heard);
+
         // Attempt auto-reconnect (paused while browser reports offline; online event resumes immediately)
         const attempt = ++reconnectAttemptRef.current;
         setReconnectAttempt(attempt);
@@ -379,6 +394,8 @@ export function useWebSocket(): UseWebSocketReturn {
         let msg: GatewayMessage;
         try { msg = JSON.parse(ev.data) as GatewayMessage; } catch { return; }
         lastFrameAt = Date.now();
+        // The frames of a handshake that may still be refused are not the gateway's word on anything
+        if (connectRejectRef.current === null) heardAtRef.current = lastFrameAt;
 
         if (msg.type === 'event' && msg.event === 'connect.challenge') {
           const id = String(++reqIdRef.current);
@@ -416,6 +433,8 @@ export function useWebSocket(): UseWebSocketReturn {
               hasConnectedRef.current = true;
               setReconnectAttempt(0);
               setConnectError('');
+              heardAtRef.current = lastFrameAt;
+              setLostAt(null);
               // The limits and the method list are a snapshot of this connection: each connect replaces them.
               // So do the routes' "not available" answers, from the second connect reply on: the gateway may
               // be another one now. Answers given before the first reply belong to the first connection.
@@ -539,6 +558,8 @@ export function useWebSocket(): UseWebSocketReturn {
     publishGatewayAnnouncesCapabilities(false);
     forgetGatewayRouteAnswers();
     setMethods(null);
+    heardAtRef.current = null;
+    setLostAt(null);
     forgetViewer();
     setConnectionState('disconnected');
   }, [clearConnectTimeout, clearReconnectTimeout, forgetViewer, invalidateConnection, rejectPending, settleConnectFailure]);
@@ -553,6 +574,8 @@ export function useWebSocket(): UseWebSocketReturn {
     clearReconnectTimeout();
     reconnectAttemptRef.current = 0;
     setReconnectAttempt(0);
+    heardAtRef.current = null;
+    setLostAt(null);
     forgetViewer();
     return doConnect(url, token, false);
   }, [doConnect, clearReconnectTimeout, forgetViewer]);
@@ -589,5 +612,5 @@ export function useWebSocket(): UseWebSocketReturn {
     };
   }, [clearReconnectTimeout, retryNow]);
 
-  return { connectionState, connectionEpoch, viewerEpoch, interventionAccess: connectionState === 'connected' ? interventionAccess : null, nativeAttention: connectionState === 'connected' ? nativeAttention : null, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods, isPollDeferred };
+  return { connectionState, connectionEpoch, viewerEpoch, lostAt, heardAt, interventionAccess: connectionState === 'connected' ? interventionAccess : null, nativeAttention: connectionState === 'connected' ? nativeAttention : null, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods, isPollDeferred };
 }

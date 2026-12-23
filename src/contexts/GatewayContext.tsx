@@ -12,6 +12,10 @@ interface GatewayContextValue {
   connectionEpoch: number;
   /** Moves when what is kept of the gateway must go at once; a dropped line leaves it alone. See useWebSocket. */
   viewerEpoch?: number;
+  /** When the gateway was last heard, while an accepted connection is gone; else null. See useWebSocket. */
+  lostAt?: number | null;
+  /** When the last frame came. It moves without a render: read it when it is needed. */
+  heardAt?: () => number | null;
   interventionAccess?: ReturnType<typeof useWebSocket>['interventionAccess'];
   nativeAttention?: ReturnType<typeof useWebSocket>['nativeAttention'];
   connect: (url: string, token: string) => Promise<void>;
@@ -67,7 +71,7 @@ function saveConfig(url: string, token: string) {
 }
 
 export function GatewayProvider({ children }: { children: ReactNode }) {
-  const { connectionState, connectionEpoch, viewerEpoch = 0, interventionAccess, nativeAttention, connect: wsConnect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null, methods = null, isPollDeferred = neverDeferred } = useWebSocket();
+  const { connectionState, connectionEpoch, viewerEpoch = 0, lostAt = null, heardAt, interventionAccess, nativeAttention, connect: wsConnect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null, methods = null, isPollDeferred = neverDeferred } = useWebSocket();
   const [statusModel, setStatusModel] = useState('--');
   const [statusThinking, setStatusThinking] = useState('');
   const [sessionModel, setSessionModel] = useState('--');
@@ -162,6 +166,8 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     connectionState,
     connectionEpoch,
     viewerEpoch,
+    lostAt,
+    heardAt,
     nativeAttention,
     interventionAccess,
     connect,
@@ -179,7 +185,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     isVisibleRef,
     subscribe,
   }), [
-    connectionState, connectionEpoch, viewerEpoch, interventionAccess, nativeAttention, connect, disconnect, retryNow, rpc, connectError,
+    connectionState, connectionEpoch, viewerEpoch, lostAt, heardAt, interventionAccess, nativeAttention, connect, disconnect, retryNow, rpc, connectError,
     reconnectAttempt, attachmentPolicy, methods, model, thinking, reportSessions, isPollDeferred, subscribe,
     // isVisibleRef is a stable ref — no need to track
   ]);

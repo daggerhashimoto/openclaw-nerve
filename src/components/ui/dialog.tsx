@@ -97,11 +97,14 @@ function DialogContent({
   children,
   showCloseButton = true,
   onEscapeKeyDown,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
   const back = React.useContext(DialogBackContext)
+  const opener = React.useRef<Element | null>(null)
   // A parent can render DialogContent inside a closed Dialog (Radix then renders nothing),
   // so the handler follows the root's open state, not this component's lifetime.
   useBackHandler(Boolean(back?.open && back.close), () => back?.close?.(), BACK_PRIORITY_OVERLAY)
@@ -118,6 +121,20 @@ function DialogContent({
           className
         )}
         {...props}
+        onOpenAutoFocus={(event) => {
+          // Called before the focus moves into the window
+          opener.current = document.activeElement
+          onOpenAutoFocus?.(event)
+        }}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event)
+          if (event.defaultPrevented) return
+          // Radix gives the focus back to a DialogTrigger only, and most windows here are opened by state
+          event.preventDefault()
+          // Whatever closed the window may have put the focus somewhere already
+          if (document.activeElement && document.activeElement !== document.body) return
+          if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus()
+        }}
         onEscapeKeyDown={(event) => {
           // The dialog hears Escape before anything inside it. A picker whose list is showing
           // (InlineSelect, a combobox) closes on this Escape instead, and the dialog stays open.

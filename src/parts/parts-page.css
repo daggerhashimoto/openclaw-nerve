@@ -218,3 +218,14 @@ html:has(.parts-page) {
 .parts-pad {
   padding: calc(10 * var(--u));
 }
+.parts-panels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(24 * var(--u));
+}
+.parts-panel {
+  display: flex;
+  flex: none;
+  height: calc(420 * var(--u));
+  border: 1px solid var(--color-border);
+}

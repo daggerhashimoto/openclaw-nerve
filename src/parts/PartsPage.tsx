@@ -8,6 +8,7 @@ import { applyTheme, themeNames, themes, type ThemeName } from '@/lib/themes';
 import { Choice } from '@/components/ui/Choice';
 import { Switch } from '@/components/ui/switch';
 import { PartsSheet } from './PartsSheet';
+import { PartsPanel } from './PartsPanel';
 import { PartsStates } from './PartsStates';
 import './parts-page.css';
 
@@ -47,6 +48,7 @@ export function PartsPage() {
         <Switch checked={still} onCheckedChange={setStill} aria-label="Hold still" />
       </div>
       <PartsStates />
+      <PartsPanel />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import type { Dispatch, PointerEventHandler, RefObject, SetStateAction } from 'react';
+import type { Dispatch, FocusEventHandler, PointerEventHandler, RefObject, SetStateAction } from 'react';
 import type { QuestionPrompt } from '@/features/questions/questionModel';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { ParkedItem } from '../buildBoard';
@@ -49,7 +49,9 @@ export interface DeskBoardProps extends NeedsProps {
   active: boolean;
   /** The column the pointer is over: its rows keep their places. */
   pointed: DeskColumn | null;
-  area: { onPointerOver: PointerEventHandler; onPointerLeave: PointerEventHandler };
+  /** The column the focus is in. */
+  focused: DeskColumn | null;
+  area: { onPointerOver: PointerEventHandler; onPointerLeave: PointerEventHandler; onFocus: FocusEventHandler; onBlur: FocusEventHandler };
   chat: string | null;
   closeChat: () => void;
   isAnswered: (promptId: string) => boolean;
@@ -85,7 +87,7 @@ export interface DeskBoardProps extends NeedsProps {
   lostSince: number | null;
   notes: React.ComponentProps<typeof SourceNotes>;
   head: Omit<React.ComponentProps<typeof DeskHead>, 'children'>;
-  slots: Omit<WorkingProps, 'now' | 'held' | 'fresh'>;
+  slots: Omit<WorkingProps, 'now' | 'held' | 'still' | 'fresh'>;
   askBox: React.ComponentProps<typeof AskBox>;
   keysOpen: boolean;
   closeKeys: () => void;

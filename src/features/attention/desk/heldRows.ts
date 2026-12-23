@@ -76,8 +76,9 @@ export function useHeldRows<T extends { key: string }>(rows: readonly T[], held:
 }
 
 /**
- * How high each row stands, for as long as the pointer is over the list: what stands in the place of a row
- * has to be as high, or everything below it would move. The rows say their key with `data-held-key`.
+ * How high each row stands, for as long as the pointer or the focus is in the column: what stands in the
+ * place of a row has to be as high, or everything below it would move. The rows say their key with
+ * `data-held-key`, and a line that stands for one with `data-line`.
  */
 export function useHeldHeights(list: RefObject<HTMLElement | null>, held: boolean): (key: string) => number | undefined {
   const [cell] = useState(() => createCommittedCell<ReadonlyMap<string, number>>(new Map()));
@@ -100,17 +101,24 @@ export function useHeldHeights(list: RefObject<HTMLElement | null>, held: boolea
 
 export type DeskColumn = 'left' | 'right';
 
+function columnOf(target: EventTarget | null): DeskColumn | null {
+  const column = target instanceof Element ? target.closest<HTMLElement>('[data-column]')?.dataset.column : undefined;
+  return column === 'left' || column === 'right' ? column : null;
+}
+
 /**
- * The column a mouse or a pen is over. A finger is gone when it lifts, so it holds nothing. The columns
- * name themselves with `data-column`, so that going from one part of a column to the next is no leaving.
+ * The column a mouse or a pen is over, and the one the focus is in. A finger is gone when it lifts, so it
+ * holds nothing. The columns name themselves with `data-column`, so that going from one part of a column to
+ * the next is no leaving.
  */
-export function usePointerColumn() {
+export function useDeskColumns() {
   const [column, setColumn] = useState<DeskColumn | null>(null);
+  const [focused, setFocused] = useState<DeskColumn | null>(null);
   const onPointerOver = useCallback((event: React.PointerEvent) => {
-    if (event.pointerType === 'touch' || !(event.target instanceof Element)) return;
-    const over = event.target.closest<HTMLElement>('[data-column]')?.dataset.column;
-    setColumn(over === 'left' || over === 'right' ? over : null);
+    if (event.pointerType !== 'touch' && event.target instanceof Element) setColumn(columnOf(event.target));
   }, []);
   const onPointerLeave = useCallback(() => setColumn(null), []);
-  return { column, area: { onPointerOver, onPointerLeave } };
+  const onFocus = useCallback((event: React.FocusEvent) => setFocused(columnOf(event.target)), []);
+  const onBlur = useCallback((event: React.FocusEvent) => setFocused(columnOf(event.relatedTarget)), []);
+  return { column, focused, area: { onPointerOver, onPointerLeave, onFocus, onBlur } };
 }

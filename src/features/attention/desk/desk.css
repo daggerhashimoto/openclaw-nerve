@@ -341,8 +341,7 @@
   .desk-list > :first-child > .desk-item {
     border-top: 0;
   }
-  .desk-lead + .desk-list > .desk-item:first-child,
-  .desk-lead + .desk-list > :first-child > .desk-item {
+  .desk-first + .desk-list > :first-child > .desk-item {
     border-top: 1px solid var(--color-border);
   }
   .desk-row {
@@ -504,6 +503,10 @@
   }
   .desk-said-list {
     padding: 0 var(--desk-side) calc(14 * var(--u)) calc(var(--desk-side) + 40 * var(--u)) !important;
+  }
+  /* What was large or open is held in its height by its line, and lets go of it calmly */
+  .desk-slot[data-line] {
+    transition: min-height var(--motion-fold) var(--motion-ease);
   }
   .desk-item[data-leaving] {
     animation: desk-leave var(--motion-fold) var(--motion-ease) both;

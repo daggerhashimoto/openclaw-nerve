@@ -40,7 +40,7 @@ import { answerWindowMs, batchReceiptText, receiptText, useDeferredActions, type
 import { DeskBoard } from './desk/DeskBoard';
 import { DeskEnvProvider, type DeskEnv } from './desk/deskEnv';
 import type { DeskBoardProps } from './desk/boardProps';
-import { usePointerColumn } from './desk/heldRows';
+import { useDeskColumns } from './desk/heldRows';
 import type { LaterControl } from './desk/LaterMenu';
 import { PhoneBoard } from './desk/PhoneBoard';
 import { deskRows } from './desk/rows';
@@ -510,7 +510,7 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
   }, [activeQuestions, pendingQuestions]);
 
   // ─── What stands large ────────────────────────────────────────────────────
-  const { column, area } = usePointerColumn();
+  const { column, focused, area } = useDeskColumns();
   // Nothing is held in its place before everything was read once
   const pointed = !compact && !settling && column === 'left';
   const waitingFirst = [
@@ -1046,7 +1046,7 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
   const props: DeskBoardProps = {
     // What was set aside or marked as seen leaves the list without a word once it is known
     active, now, rows, lead, epoch: `${decideEpoch}:${shown}:${laterList.status.state === 'loading'}:${seenStatus.state === 'loading'}`,
-    pointed: compact || settling ? null : column, area,
+    pointed: compact || settling ? null : column, focused: compact ? null : focused, area,
     chat, closeChat, answerQuestion, skipQuestion, isAnswered,
     questionsHeld: !connected,
     errorOf: deferred.errorOf,

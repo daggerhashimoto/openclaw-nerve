@@ -21,13 +21,15 @@ interface NeedsListProps extends NeedsProps {
   shown: readonly HeldRow<DeskRow>[];
   /** The pointer is over the column. */
   held: boolean;
+  /** The pointer or the focus is in the column: what stands there keeps its height. */
+  still: boolean;
 }
 
 /** What needs the operator: the first thing large, the others as rows. */
 export function NeedsList(props: NeedsListProps) {
   const {
-    now, shown, held, lead, viewOf, laterFor, swipeFor, summaryFor, toggle, toggleKey, revealKeys, isOpen, pendingOf, answered,
-    approveAll, answerQuestion, skipQuestion, questionsHeld, errorOf, jumpOf,
+    now, shown, held, still, lead, viewOf, laterFor, swipeFor, summaryFor, toggle, toggleKey, revealKeys, isOpen, pendingOf, answered,
+    approveAll, answerQuestion, skipQuestion, questionsHeld, errorOf, clearError, handled, jumpOf,
   } = props;
   const { person, compact } = useDeskEnv();
   // Which commands of a group are in view whole, as their rows measured it
@@ -56,6 +58,13 @@ export function NeedsList(props: NeedsListProps) {
         onSight={inGroup ? onSight : undefined}
       />
     );
+  };
+
+  /** What came of an action whose line is still there: the words of the press, unless something else happened. */
+  const outcomeOf = (entry: PendingAction): Said | undefined => {
+    const receipt = handled.find(({ id, outcome }) => id === entry.id && outcome === 'done');
+    if (!receipt) return entry.batch ? { strong: 'None of these went through.' } : undefined;
+    return receipt.text && receipt.text !== entry.receipt ? { strong: `${receipt.text}.` } : saidOf(entry, person(entry.item.ownerId)?.name, entry.createdAt);
   };
 
   const draw = ({ key, row, gone }: HeldRow<DeskRow>) => {
@@ -114,16 +123,20 @@ export function NeedsList(props: NeedsListProps) {
   useLayoutEffect(() => { changedAt.current = performance.now(); }, [signature]);
   const [first, ...rest] = shown;
   const isLarge = first && !first.gone && first.key === lead;
-  // What stood large folds into its line at once; a row keeps its height until the pointer has left
+  // The line in the place of what was open or large is as high as that was, until the pointer and the focus have left
   const list = useRef<HTMLDivElement>(null);
-  const heightOf = useHeldHeights(list, held);
+  const heightOf = useHeldHeights(list, still);
   const slot = (entry: HeldRow<DeskRow>) => {
     const line = entry.gone || entry.row.type === 'said';
-    const height = line ? heightOf(entry.key) : undefined;
-    return <div key={entry.key} data-held-key={entry.key} data-line={line || undefined} style={height ? { minHeight: height } : undefined}>{draw(entry)}</div>;
+    return (
+      <div key={entry.key} data-held-key={entry.key} data-line={line || undefined} className="desk-slot" style={line ? { minHeight: (entry.gone && !held ? 0 : heightOf(entry.key)) ?? 0 } : undefined}>
+        {draw(entry)}
+      </div>
+    );
   };
   return (
     <div
+      ref={list}
       data-nav-group="work"
       onClickCapture={(event) => {
         if (event.detail < 2 || performance.now() - changedAt.current > SETTLE_MS) return;
@@ -131,8 +144,8 @@ export function NeedsList(props: NeedsListProps) {
         event.stopPropagation();
       }}
     >
-      {isLarge && draw(first)}
-      <div ref={list} className="desk-list">{(isLarge ? rest : shown).map(slot)}</div>
+      {isLarge && <div data-held-key={first.key} className="desk-first">{draw(first)}</div>}
+      <div className="desk-list">{(isLarge ? rest : shown).map(slot)}</div>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { AgentKey } from '@/components/ui/AgentKey';
 import { Button } from '@/components/ui/button';
@@ -34,6 +34,8 @@ const SHOWN = 6;
 const LYING = 8;
 /** No chat is listed yet (a new gateway): the default agent is there all the same, and the box reaches it. */
 const NO_CHATS_YET = 'Your agent is ready. Ask it something to start.';
+
+const noSubscribe = () => () => {};
 
 const NO_TASK: AttentionItem = {
   key: '', source: 'tasks', sourceId: '', kind: 'task-running', section: 'progress', title: '', updatedAt: 0,
@@ -235,6 +237,8 @@ export interface WorkingProps {
   now: number;
   /** The pointer is over the column: nothing in it may move. */
   held: boolean;
+  /** The pointer or the focus is in it: what stands there keeps its height. */
+  still: boolean;
   /** Changes when the list may take a new order. */
   fresh: unknown;
   /** The agents are still being read, or could not be: nothing is said about who runs. */
@@ -247,14 +251,15 @@ export interface WorkingProps {
 }
 
 /** The work under way: every run under a rule, the first one open, and who is at rest at the end. */
-export const Working = memo(function Working({ board, now, held, fresh, unknown, statusOf, onSteer, canSteer, lastActive }: WorkingProps) {
-  const { compact, person } = useDeskEnv();
+export const Working = memo(function Working({ board, now, held, still, fresh, unknown, statusOf, onSteer, canSteer, lastActive }: WorkingProps) {
+  const { compact, person, actions: { deferred } } = useDeskEnv();
+  useSyncExternalStore(deferred?.subscribe ?? noSubscribe, () => deferred?.version() ?? 0);
   const [picked, setPicked] = useState<string | null | undefined>(undefined);
   const [all, setAll] = useState(false);
   const runs = useMemo(() => runsOf(board), [board]);
   const rows = useHeldRows(runs, held, fresh);
   const list = useRef<HTMLDivElement>(null);
-  const heightOf = useHeldHeights(list, held);
+  const heightOf = useHeldHeights(list, still);
   const live = rows.filter(({ gone }) => !gone);
   // The first one is open until somebody opens another, or closes it. Under the pointer no other one opens by itself
   const [openCell] = useState(() => createCommittedCell<{ fresh: unknown; key?: string }>({ fresh }));
@@ -273,13 +278,19 @@ export const Working = memo(function Working({ board, now, held, fresh, unknown,
       <h2 id="attention-slots-title" tabIndex={-1} className="type-card desk-column-title">Working</h2>
       <span data-testid="attention-slots-count" className="sr-only">{board.slotCount}</span>
       <div ref={list}>
-        {shown.map(({ key, row, gone }) => (
-          <div key={key} data-held-key={key} data-line={gone || undefined} style={gone ? { minHeight: heightOf(key) } : undefined}>
-            {gone
-              ? <LineRow data-leaving={!held || undefined} mark={<RowKey person={person(row.slot.agentId)} name={row.group.name} state="off" />} said={{ strong: 'Ended.', rest: row.slot.title }} />
-              : <RunArticle run={row} open={key === open} onToggle={toggle} now={now} status={row.slot.sessionKey ? statusOf(row.slot.sessionKey) : undefined} onSteer={steerFor(row.slot.agentId)} />}
-          </div>
-        ))}
+        {shown.map(({ key, row, gone }) => {
+          const stop = row.slot.stopItem?.key;
+          // A run that was stopped or has ended leaves a line, as high as the run stood
+          const line = gone || Boolean(stop && deferred?.pendingOf(stop));
+          const stopped = stop !== undefined && deferred?.sentOf(stop)?.action === 'stop';
+          return (
+            <div key={key} data-held-key={key} data-line={line || undefined} className="desk-slot" style={line ? { minHeight: (gone && !held ? 0 : heightOf(key)) ?? 0 } : undefined}>
+              {gone
+                ? <LineRow data-leaving={!held || undefined} mark={<RowKey person={person(row.slot.agentId)} name={row.group.name} state="off" />} said={{ strong: stopped ? 'Stopped.' : 'Ended.', rest: row.slot.title }} />
+                : <RunArticle run={row} open={key === open} onToggle={toggle} now={now} status={row.slot.sessionKey ? statusOf(row.slot.sessionKey) : undefined} onSteer={steerFor(row.slot.agentId)} />}
+            </div>
+          );
+        })}
       </div>
       {rows.length > shown.length && <p className="desk-run-more"><WordButton onClick={() => setAll(true)}>{rows.length - shown.length} more</WordButton></p>}
       {all && rows.length > SHOWN + 1 && <p className="desk-run-more"><WordButton onClick={() => setAll(false)}>Show fewer</WordButton></p>}

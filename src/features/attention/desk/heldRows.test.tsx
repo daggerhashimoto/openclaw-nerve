@@ -1,7 +1,7 @@
-import { act, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { holdRows, useHeldHeights, useHeldRows, type HeldRow } from './heldRows';
+import { holdRows, useDeskColumns, useHeldHeights, useHeldRows, type HeldRow } from './heldRows';
 
 const rows = (...keys: string[]) => keys.map((key) => ({ key }));
 const shape = (held: readonly HeldRow<{ key: string }>[]) => held.map(({ key, gone }) => (gone ? `(${key})` : key));
@@ -61,5 +61,29 @@ describe('the height of a row that is gone', () => {
     rerender(<List held={false} gone />);
     expect(screen.getByTestId('row').style.minHeight).toBe('');
     size.mockRestore();
+  });
+});
+
+describe('the column of the pointer and of the focus', () => {
+  function Desk() {
+    const { column, focused, area } = useDeskColumns();
+    return (
+      <div {...area}>
+        <div data-column="left"><button type="button">Allow</button></div>
+        <div data-column="right"><button type="button">Stop</button></div>
+        <p>{`${column} ${focused}`}</p>
+      </div>
+    );
+  }
+
+  it('are known apart, and a finger holds nothing', () => {
+    render(<Desk />);
+    fireEvent.pointerOver(screen.getByText('Allow'), { pointerType: 'touch' });
+    expect(screen.getByText('null null')).toBeInTheDocument();
+    fireEvent.pointerOver(screen.getByText('Allow'), { pointerType: 'mouse' });
+    act(() => screen.getByText('Stop').focus());
+    expect(screen.getByText('left right')).toBeInTheDocument();
+    act(() => screen.getByText('Stop').blur());
+    expect(screen.getByText('left null')).toBeInTheDocument();
   });
 });

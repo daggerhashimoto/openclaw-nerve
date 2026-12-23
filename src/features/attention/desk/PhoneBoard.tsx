@@ -66,13 +66,13 @@ export function PhoneBoard(props: DeskBoardProps) {
             {(clear || settled) && (empty || settled) && <NothingWaits working={working} />}
             {!empty && <StillReading sources={sources} offline={offline} lostSince={lostSince} />}
             {empty && !clear && <NotKnownYet sources={sources} offline={offline} lostSince={lostSince} />}
-            <NeedsList {...props} shown={shown} held={false} />
+            <NeedsList {...props} shown={shown} held={false} still={false} />
             <UnderNeeds {...props} parked={[]} />
           </section>
           {replies && <NewReplies now={now} {...replies} />}
           {below && (
             <>
-              <Working {...slots} now={now} held={false} fresh={epoch} />
+              <Working {...slots} now={now} held={false} still={false} fresh={epoch} />
               <DoneToday today={today} now={now} offline={offline}>
                 <SentFold receipts={handled} />
                 <ChatsToday today={today} now={now} />

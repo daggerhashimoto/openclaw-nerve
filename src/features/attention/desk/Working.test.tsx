@@ -1,7 +1,9 @@
 import type { ComponentProps } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDeferredActions, UNDO_WINDOW_MS } from '../deferredActions';
 import type { AgentSlotGroup, WorkingSlot, WorkingSlotsBoard } from '../slots/buildWorkingSlots';
+import type { AttentionItem } from '../types';
 import type { DeskEnv } from './deskEnv';
 import { InDesk } from './InDesk';
 import { testEnv } from './testEnv';
@@ -23,7 +25,7 @@ const IDLE = [{ key: 'scout', agentId: 'scout', name: 'Scout', open: { type: 'se
 
 type Props = ComponentProps<typeof Working>;
 function view(over: Partial<Props>, env: DeskEnv = testEnv()) {
-  const props: Props = { board: board([]), now: NOW, held: false, fresh: 0, unknown: false, statusOf: () => undefined, onSteer: vi.fn(), canSteer: () => true, ...over };
+  const props: Props = { board: board([]), now: NOW, held: false, still: over.held ?? false, fresh: 0, unknown: false, statusOf: () => undefined, onSteer: vi.fn(), canSteer: () => true, ...over };
   return <InDesk env={env}><Working {...props} /></InDesk>;
 }
 const runs = () => screen.getAllByTestId('working-slot');
@@ -118,6 +120,36 @@ describe('a run that ends under the pointer', () => {
     const { rerender } = render(view({ board: two, held: true }));
     rerender(view({ board: left, held: true, fresh: 1 }));
     expect(openRuns()).toEqual(['Notes']);
+  });
+});
+
+describe('a run that is stopped', () => {
+  it('leaves a line as high as it stood, so that nothing comes up under the pointer', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function height(this: HTMLElement) {
+      return { height: this.querySelector('[data-open]') ? 320 : 69 } as DOMRect;
+    });
+    const stopItem: AttentionItem = {
+      key: 'tasks:t1:running', source: 'tasks', sourceId: 't1', kind: 'task-running', section: 'progress', title: 'Audit', ownerId: 'forge', updatedAt: NOW,
+      priority: 'normal', freshness: 'live', open: null, detail: {},
+    };
+    const deferred = createDeferredActions({ send: async () => {} });
+    const runsNow = board([group('forge', 'Forge', [slot('Audit', 20, { stopItem }), slot('Notes', 5)])]);
+    const env = testEnv({ actions: { kanbanEnabled: true, onDone: vi.fn(), connected: true, deferred } });
+    const { rerender } = render(view({ board: runsNow, held: true }, env));
+    const place = () => screen.getByText(/Audit/).closest<HTMLElement>('[data-held-key]')!;
+
+    act(() => { deferred.commit(stopItem, 'stop'); });
+    expect(place()).toHaveTextContent('Stopped. Forge ends its run of Audit.');
+    expect(place().style.minHeight).toBe('320px');
+
+    // Sent, and the run is gone from the list: still the same line, in its place
+    await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS); });
+    rerender(view({ board: board([group('forge', 'Forge', [slot('Notes', 5)])]), held: true }, env));
+    expect(place()).toHaveTextContent('Stopped. Audit');
+    expect(place().style.minHeight).toBe('320px');
+    // It lets go of its height once the pointer has left
+    rerender(view({ board: board([group('forge', 'Forge', [slot('Notes', 5)])]) }, env));
+    expect(place().style.minHeight).toBe('0');
   });
 });
 

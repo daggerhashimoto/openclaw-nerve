@@ -41,7 +41,7 @@ export function Announcer({ children }: { children: string }) {
 /** The two columns. Their parts are cells of one grid, so that the rules on both sides meet at any length. */
 export function DeskBoard(props: DeskBoardProps) {
   const {
-    active, now, rows, epoch, pointed, area, chat, closeChat, answerQuestion, isAnswered, clear, settled, working, arrivals, showNew, replies,
+    active, now, rows, epoch, pointed, focused, area, chat, closeChat, answerQuestion, isAnswered, clear, settled, working, arrivals, showNew, replies,
     handled, today, crons, cronsKnown, cronsOff, sources, offline, lostSince, notes, head, slots, askBox, keysOpen, closeKeys, announcement, rootRef, usedPointer,
   } = props;
   const inLeft = pointed === 'left';
@@ -87,7 +87,7 @@ export function DeskBoard(props: DeskBoardProps) {
             {(clear || settled) && (empty || settled) && <NothingWaits working={working} />}
             {!empty && <StillReading sources={sources} offline={offline} lostSince={lostSince} />}
             {empty && !clear && <NotKnownYet sources={sources} offline={offline} lostSince={lostSince} />}
-            <NeedsList {...props} shown={shown} held={inLeft} />
+            <NeedsList {...props} shown={shown} held={inLeft} still={inLeft || focused === 'left'} />
             {replies && <NewReplies now={now} {...replies} />}
             <UnderNeeds {...props} />
           </section>
@@ -105,7 +105,7 @@ export function DeskBoard(props: DeskBoardProps) {
             <>
               <div data-column="right" className="desk-right desk-row-1">
                 <RuleNode className="left-[-0.5px] top-[-0.5px]" />
-                <div className="desk-right-sticky"><Working {...slots} now={now} held={pointed === 'right'} fresh={epoch} /></div>
+                <div className="desk-right-sticky"><Working {...slots} now={now} held={pointed === 'right'} still={pointed === 'right' || focused === 'right'} fresh={epoch} /></div>
               </div>
               <div data-column="right" className="desk-right desk-row-2">
                 <RuleNode className="left-[-0.5px] top-[-0.5px]" />

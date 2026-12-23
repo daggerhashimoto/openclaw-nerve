@@ -32,6 +32,12 @@ export function middayOf(date: string): number {
   return new Date(year, month - 1, day, 12).getTime();
 }
 
+/** Under a week stands its Monday, without a year, which has no room there. The days say it in full. */
+export function weekWords(monday: string): string {
+  const midday = middayOf(monday);
+  return formatDate(midday, midday, 'short');
+}
+
 /** The Monday of the last week on the strip that shows a day: the one there is, or the nearest that does. */
 export function lastWeekFor(day: string | null, lastWeek: string): string {
   if (day === null) return lastWeek;

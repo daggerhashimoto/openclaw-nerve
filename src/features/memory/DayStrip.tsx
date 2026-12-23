@@ -1,8 +1,7 @@
 /** Five weeks of notes as cells. A lit cell is a day with something in it, and a taller one has more. */
 
 import type { ComponentProps } from 'react';
-import { formatDate } from '@/lib/timeWords';
-import { dayWords, middayOf, stripWeeks } from './dayStrip';
+import { dayWords, stripWeeks, weekWords } from './dayStrip';
 
 interface DayStripProps extends ComponentProps<'div'> {
   /** The Monday of the last week. */
@@ -47,7 +46,7 @@ export function DayStrip({ lastWeek, counts, open, lit, searching, now, onPick, 
               );
             })}
           </div>
-          <span className="type-mono">{formatDate(middayOf(monday), now, 'short')}</span>
+          <span className="type-mono">{weekWords(monday)}</span>
         </div>
       ))}
     </div>

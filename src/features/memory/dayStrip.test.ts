@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, dateAt, dayWords, lastWeekFor, middayOf, mondayOf, stripWeeks } from './dayStrip';
+import { addDays, dateAt, dayWords, lastWeekFor, middayOf, mondayOf, stripWeeks, weekWords } from './dayStrip';
 
 const NOW = new Date(2026, 10, 23, 10, 26).getTime();
 
@@ -17,6 +17,11 @@ describe('the days of the strip', () => {
     expect(mondayOf('2026-11-29')).toBe('2026-11-23');
     expect(mondayOf('2026-11-23')).toBe('2026-11-23');
     expect(dateAt(middayOf('2026-10-25'))).toBe('2026-10-25');
+  });
+
+  it('names a week by its Monday, also in January when that was last year', () => {
+    expect(weekWords('2026-12-28')).toBe('28 Dec');
+    expect(dayWords('2026-12-31', middayOf('2027-01-05')).full).toBe('Thursday 31 December 2026');
   });
 
   it('moves only as far as a day needs that is not on it', () => {

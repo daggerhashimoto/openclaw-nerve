@@ -1074,9 +1074,30 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
   }
+  /* The field has a row of its own, with who gets it and Send below: beside them large letters leave it no width */
+  .desk[data-compact] .desk-ask-plate {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    row-gap: 0;
+    padding-bottom: calc(6 * var(--u));
+  }
+  .desk[data-compact] .desk-ask-who {
+    justify-self: start;
+    max-width: 100%;
+    overflow: hidden;
+  }
   .desk[data-compact] .desk-ask-text {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    padding-inline: calc(6 * var(--u));
     /* Under 16 a phone zooms in as the field takes the focus */
     font-size: 16px;
+  }
+  .desk[data-compact] .desk-ask-text ~ * {
+    grid-column: 2;
+  }
+  .desk[data-compact] .desk-ask-text ~ .desk-ask-send {
+    grid-column: 3;
   }
   .desk[data-compact] .desk-line-detail {
     padding-inline-start: 0;

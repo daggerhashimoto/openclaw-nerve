@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ParkedItem } from '../buildBoard';
 import { DISMISS_STAMP } from '../later';
@@ -19,8 +19,11 @@ function OnTheDesk({ control, hints = false }: { control: Partial<LaterControl>;
   const full: LaterControl = { itemKey: KEY, setOpen: (open) => laterMenu.setOpen(KEY, open), now: NOW, ...control };
   return (
     <TriageProvider value={triage}>
-      <LaterMenu control={full} />
-      <DismissWord control={full} />
+      <div data-nav-key={KEY}>
+        <button type="button" data-nav-head="">The row</button>
+        <LaterMenu control={full} />
+        <DismissWord control={full} />
+      </div>
     </TriageProvider>
   );
 }
@@ -42,6 +45,13 @@ describe('Later', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /Tomorrow/ }));
     expect(choose).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('gives the focus to the row when it is closed, as the word it hangs on is gone by then', async () => {
+    render(<OnTheDesk control={{ choose: vi.fn() }} />);
+    fireEvent.keyDown(screen.getByRole('button', { name: /Later/ }), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'The row' })).toHaveFocus());
   });
 
   it('shows Dismiss beside it only where the item can be dismissed, and runs it without opening the menu', () => {

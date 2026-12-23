@@ -450,19 +450,13 @@
   }
   /* The same words where there is no pointer, in the open row */
   .desk-touch-words {
-    display: none;
+    display: inline-flex;
     align-items: center;
     gap: calc(18 * var(--u));
-  }
-  .desk[data-compact] .desk-touch-words {
-    display: inline-flex;
   }
   @media (hover: none) {
     .desk-lead .desk-quiet,
     .desk-run .desk-quiet {
-      display: inline-flex;
-    }
-    .desk-touch-words {
       display: inline-flex;
     }
   }

@@ -2,7 +2,7 @@ import type { ComponentProps } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createComposer, createExpandedStore, TriageProvider, type Triage } from '../triage';
+import { createComposer, createExpandedStore, createLaterMenuStore, TriageProvider, type Triage } from '../triage';
 import type { AttentionItem } from '../types';
 import { InDesk } from './InDesk';
 import { ItemRow } from './ItemRow';
@@ -15,13 +15,15 @@ const command = (text: string, warning?: string): AttentionItem => ({
   detail: { command: text, sessionKey: 'agent:forge:main', decisions: ['allow-once', 'deny'], ...(warning ? { warning } : {}) },
 });
 
-function OneRow({ item, onSight }: { item: AttentionItem; onSight?: ComponentProps<typeof ItemRow>['onSight'] }) {
+function OneRow({ item, onSight, choose }: { item: AttentionItem; onSight?: ComponentProps<typeof ItemRow>['onSight']; choose?: () => void }) {
   const [expanded] = useState(createExpandedStore);
-  const [triage] = useState<Triage>(() => ({ composer: createComposer(), expanded, register: () => () => {}, hintKey: null, hints: false, undo: () => {} }));
+  const [laterMenu] = useState(createLaterMenuStore);
+  const later = choose && { itemKey: item.key, setOpen: (open: boolean) => laterMenu.setOpen(item.key, open), choose, now: NOW };
+  const [triage] = useState<Triage>(() => ({ composer: createComposer(), laterMenu, expanded, register: () => () => {}, hintKey: null, hints: false, undo: () => {} }));
   return (
     <InDesk env={testEnv()}>
       <TriageProvider value={triage}>
-        <ItemRow item={item} view={{ reason: '', isNew: false }} now={NOW} onToggle={(one) => expanded.toggle(one.key)} onSight={onSight} />
+        <ItemRow item={item} view={{ reason: '', isNew: false }} now={NOW} onToggle={(one) => expanded.toggle(one.key)} onSight={onSight} later={later} />
       </TriageProvider>
     </InDesk>
   );
@@ -73,5 +75,24 @@ describe('a command in a row', () => {
     // Nothing is cut off in the open row here, so its end was seen
     expect(screen.getByTestId('attention-row-detail')).toHaveTextContent('rm -rf build');
     expect(allow()).toBeInTheDocument();
+  });
+});
+
+describe('Later in a row', () => {
+  it.each([['with a pointer', false], ['without one', true]])('has its one menu in the closed and in the open row, %s', (_, noPointer) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: noPointer && query === '(hover: none)', addEventListener: () => {}, removeEventListener: () => {} }));
+    const choose = vi.fn();
+    render(<OneRow item={command('npm test')} choose={choose} />);
+    const open = () => fireEvent.keyDown(screen.getByRole('button', { name: 'Later' }), { key: 'Enter' });
+    open();
+    expect(screen.getAllByRole('menuitem')).toHaveLength(4);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    fireEvent.click(screen.getByTestId('attention-row'));
+    expect(screen.getByTestId('attention-row-detail').contains(screen.getByRole('button', { name: 'Later' }))).toBe(noPointer);
+    open();
+    expect(screen.getAllByRole('menuitem')).toHaveLength(4);
+    fireEvent.click(screen.getByRole('menuitem', { name: /In 1 hour/ }));
+    expect(choose).toHaveBeenCalledTimes(1);
   });
 });

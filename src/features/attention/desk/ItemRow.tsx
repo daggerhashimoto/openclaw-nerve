@@ -2,6 +2,7 @@ import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { WordButton } from '@/components/ui/WordButton';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { commandFitsRow } from '../approvalCommand';
 import { runItemCommand } from '../itemCommands';
 import { openLabel, type ItemView } from '../itemPresentation';
@@ -76,6 +77,7 @@ export const ItemRow = memo(function ItemRow({
 }: ItemRowProps) {
   const env = useDeskEnv();
   const { actions, onOpen, person, showChat, compact } = env;
+  const noPointer = useMediaQuery('(hover: none)');
   const open = useExpandedKey(item.key, false);
   const readSummary = useTriage()?.readSummary;
   const { sessionKey } = item.detail;
@@ -155,6 +157,8 @@ export const ItemRow = memo(function ItemRow({
   const openWord = !refuses && !openMain && !(primary && locked && !open) && (
     <WordButton onClick={toggle}>{open ? 'Close' : 'Open'}</WordButton>
   );
+  // Drawn once: two of a menu that share their state close each other
+  const quietBelow = open && (compact || noPointer);
   const quiet = (
     <>
       {later && !answered && <LaterMenu control={later} />}
@@ -183,7 +187,7 @@ export const ItemRow = memo(function ItemRow({
       wrapHead={swipe && ((head) => <SwipeRow config={swipe}>{head}</SwipeRow>)}
       controls={(
         <>
-          {!compact && <span className="desk-quiet" data-testid="attention-row-quiet">{quiet}</span>}
+          {!compact && !quietBelow && <span className="desk-quiet" data-testid="attention-row-quiet">{quiet}</span>}
           {!compact && refuses && <ActionWord state={state} action={refuses} />}
           {!compact && openWord}
           <span className="desk-row-main" data-testid="attention-row-main">{button}</span>
@@ -200,7 +204,7 @@ export const ItemRow = memo(function ItemRow({
               <Button size="row" disabled={reply.busy} aria-expanded={reply.open} onClick={() => reply.setOpen(!reply.open)}>Reply<KeyHint show={hints} k="r" /></Button>
             )}
             {!openMain && openSource}
-            <span className="desk-touch-words">{quiet}</span>
+            {quietBelow && <span className="desk-touch-words">{quiet}</span>}
             <ShowChat sessionKey={sessionKey} size="row" />
           </div>
           {state.noteOpen ? <BackNote state={state} /> : reply.open && reply.field()}

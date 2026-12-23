@@ -351,7 +351,8 @@ await pass(0);
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     await pass(0);
 expect(screen.queryByRole('menu')).toBeNull();
-    expect(document.activeElement).toBe(within(lead).getByRole('button', { name: 'Later' }));
+    // Later itself is out of sight again without the focus, so the item has it
+    expect(document.activeElement).toBe(lead);
   });
 
   it('the plate offers Later among its quiet actions', async () => {

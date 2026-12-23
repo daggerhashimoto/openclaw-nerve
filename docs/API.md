@@ -1052,7 +1052,9 @@ Results are cached per range and time zone for 60 seconds, and for 30 seconds wh
 
 All memory routes accept an optional `agentId` scope: a query parameter on every route, or a body field on `POST`, `PUT` and `DELETE`. If omitted, Nerve uses `main`. An id is 1 to 64 characters of lowercase letters, digits, hyphens and underscores, starting with a letter or digit (the ids OpenClaw gives agents). Anything else returns 400 with `{ "ok": false, "error": "Invalid agentId" }`.
 
-Files for `main` come from `MEMORY_PATH` and `MEMORY_DIR` (defaults `~/.openclaw/workspace/MEMORY.md` and `~/.openclaw/workspace/memory/`). Other agents use the workspace configured for them in the OpenClaw config. If that workspace is not on the local filesystem (or `NERVE_WORKSPACE_REMOTE=true`), `GET /api/memories`, `GET /api/memories/text`, `GET /api/memories/section`, `POST /api/memories`, `PUT /api/memories/section` and `DELETE /api/memories` read and write `MEMORY.md` through the gateway instead. Daily files are always local-only.
+Files for `main` come from `MEMORY_PATH` and `MEMORY_DIR` (defaults `~/.openclaw/workspace/MEMORY.md` and `~/.openclaw/workspace/memory/`). Other agents use the workspace configured for them in the OpenClaw config. If that workspace is not on the local filesystem (or `NERVE_WORKSPACE_REMOTE=true`), `GET /api/memories`, `GET` and `PUT /api/memories/text`, `GET /api/memories/section`, `POST /api/memories`, `PUT /api/memories/section` and `DELETE /api/memories` read and write `MEMORY.md` through the gateway instead. Daily files are always local-only.
+
+`PUT /api/memories/text`, `POST /api/memories` and `DELETE /api/memories` change only what they name. Every other byte of the file stays, also blank lines, spaces at the end of a line, and line ends of both kinds in one file. A file that is not valid UTF-8 could not be written back unchanged, so they refuse it with 422. For `GET /api/memories`, `POST` and `DELETE`, nothing in a fenced code block is a heading or a bullet, and neither is a `## ` indented by four spaces or more. A fence that nothing closes is an ordinary line.
 
 Error bodies on these routes are JSON `{ "ok": false, "error": "..." }`.
 
@@ -1134,6 +1136,59 @@ A gateway that cannot read files gives the answer described under [Not available
 | 500 | `Could not read MEMORY.md. Try again.`, `Could not read memory/<file>.md. Try again.` or `Could not read the memory folder. Try again.` | A local read failed |
 | 502 | `Could not read MEMORY.md. Try again.` | The gateway read failed |
 
+### `PUT /api/memories/text`
+
+Replaces a range of `MEMORY.md` or of a daily file, and leaves every other byte as it is. The server knows nothing of sections here: send the range you read with [`GET /api/memories/text`](#get-apimemoriestext).
+
+**Rate limit:** General (60/min)
+
+**Request body:**
+
+```json
+{
+  "file": "2026-11-23-standup",
+  "at": 11,
+  "baseContent": "- Drafted the retro.",
+  "content": "- Sent the retro."
+}
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `file` | `string` or `null` | Yes | `days[].file` from the read, or `null` for `MEMORY.md` |
+| `at` | `number` | Yes | Where the range starts in the text the read sent, in UTF-16 units (an index into a JavaScript string) |
+| `baseContent` | `string` | Yes | The text you read there. Empty only when `at` is `0` and the whole file is empty, so to insert a line, send a line beside it as `baseContent` and both as `content` |
+| `content` | `string` | Yes | The text to put there. Empty takes the range out. It is written as sent, so use the line ends that stand around the range |
+| `agentId` | `string` | No | Workspace agent id. Falls back to the `agentId` query parameter, then `main` |
+
+**Response:**
+
+```json
+{ "ok": true, "file": "2026-11-23-standup", "content": "## Morning\n- Sent the retro.\n" }
+```
+
+`content` is the whole text of the file as it is now, with what others changed elsewhere in it, so there is no need to read again. A daily file over 100,000 bytes comes with `cut: true` and its beginning, as in the read. When the gateway stored the text in a form of its own (Hermes does this with `MEMORY.md`), `content` is the text it stored.
+
+Broadcasts a `memory.changed` SSE event (`{ "source": "api", "action": "update", "file": "2026-11-23-standup.md", "agentId": "..." }`). When `content` equals `baseContent`, nothing is written and no event is sent.
+
+**Errors:** nothing is written in any of these cases.
+
+| Status | Body `error` | Condition |
+|--------|--------------|-----------|
+| 400 | First validation message, for example `Invalid filename` or `Content too long` | Invalid body. `baseContent` and `content` take at most 2,000,000 characters each |
+| 400 | `Invalid agentId` | Invalid `agentId` |
+| 400 | `baseContent can only be empty when the whole file is` | `baseContent` is empty and the file is not, or is not any more: read again |
+| 400 | `This part of the file was cut off when it was read, so it cannot be changed here` | The range reaches past what the read sent of a daily file with `cut`, or takes in its last line and that line was sent in part |
+| 400 | `The range or the new text cuts a character in two` | The save would leave half of a surrogate pair, such as half an emoji |
+| 404 | `File not found` | There is no such file. This route never makes one |
+| 409 | `The text changed since you read it` | The file does not read `baseContent` at `at`. It is not looked for anywhere else: read again |
+| 409 | `MEMORY.md changed while it was being saved. Try again.` | The gateway refused the write because the file changed after the server compared it |
+| 413 | `The file would be too large (max 2MB)` | The read could no longer send the file |
+| 422 | `The file is not valid UTF-8, so saving would change other parts of it. Nothing was saved.` | The file has bytes that are not UTF-8 |
+| 422 | the gateway's reason | The gateway refused the write, for example after a content check |
+| 500 | `Failed to save the note` | The file could not be read or written |
+| 501 | `Daily memory files are not supported for remote workspaces`, with `"code": "REMOTE_WORKSPACE"` | A daily file of a workspace on the gateway |
+
 ### `GET /api/memories/section`
 
 Returns the raw markdown content of a specific section.
@@ -1173,7 +1228,7 @@ Returns the raw markdown content of a specific section.
 
 ### `POST /api/memories`
 
-Adds a bullet to the specified section of `MEMORY.md` and attempts to store it in the gateway’s vector database. A confirmed missing file can be created. A failed read stops the request before either write.
+Adds a bullet to the specified section of `MEMORY.md` and attempts to store it in the gateway’s vector database. A confirmed missing file can be created. A failed read stops the request before either write. The bullet goes behind the last line of the section and takes that line's line end. A section that does not exist yet is added at the end of the file.
 
 **Rate limit:** General (60/min)
 
@@ -1210,13 +1265,15 @@ The file write is what counts: if the gateway `memory_store` call fails, the err
 |--------|------|-----------|
 | 400 | `{ "ok": false, "error": "<first validation message>" }`, for example `Text is required` or `Text too long (max 10000 chars)` | Invalid body |
 | 400 | `{ "ok": false, "error": "Invalid agentId" }` | Invalid `agentId` |
-| 422 | `{ "ok": false, "error": "<the gateway's reason>" }` | The workspace is on the gateway and the gateway refused the write (for example a content check, a size limit, or the file changed since it was read) |
+| 409 | `{ "ok": false, "error": "MEMORY.md changed while it was being saved. Try again." }` | The workspace is on the gateway and the file changed during the save. Nothing was written |
+| 422 | `{ "ok": false, "error": "The file is not valid UTF-8, so saving would change other parts of it. Nothing was saved." }` | `MEMORY.md` has bytes that are not UTF-8 |
+| 422 | `{ "ok": false, "error": "<the gateway's reason>" }` | The workspace is on the gateway and the gateway refused the write (for example a content check or a size limit) |
 | 500 | `{ "ok": false, "error": "Failed to store memory" }`, or with `Failed to store memory (remote workspace)` as the message | Write failed |
 | 500 | `{ "error": "Internal server error" }` | Request body is not valid JSON |
 
 ### `PUT /api/memories/section`
 
-Replaces the content of an existing section. The `## <title>` heading is kept and everything up to the next `## ` heading is replaced.
+Replaces the content of an existing section. The `## <title>` heading is kept and everything up to the next `## ` heading is replaced. The save also tidies the rest of the file: double blank lines become one and all line ends become the same. Use [`PUT /api/memories/text`](#put-apimemoriestext) to change a note and nothing else.
 
 Send `baseContent`, the section text you loaded, to avoid overwriting lines someone else added in the meantime: the section is compared with it just before the write, and when it no longer matches, nothing is written and the answer is 409. Without `baseContent` the section is replaced unconditionally.
 
@@ -1290,10 +1347,11 @@ Deletes a memory entry from the file.
 |-------|------|----------|-------------|
 | `query` | `string` | Yes | Text to find (1 to 1000 chars). For items, matched exactly against the bullet text with bold markers and backticks removed. For sections, the section title. For a daily file with no `## ` heading, the `text` of its `daily` entry |
 | `type` | `"section" \| "item" \| "daily"` | No | What to delete. `section` and `daily` remove the heading and all its content; for a daily file with no `## ` heading, `daily` removes the whole file. Default: `item` |
+| `section` | `string` | No | For items: only look in the section with this title (max 200 chars) |
 | `date` | `string` | No | `YYYY-MM-DD`. Selects the daily file for `type: "daily"` and is ignored for other types. Without it, a `daily` request searches `MEMORY.md` |
 | `agentId` | `string` | No | Workspace agent id. Defaults to `main` |
 
-An `item` delete removes every bullet or numbered line in `MEMORY.md` that matches `query`.
+An `item` delete removes one line: the first bullet or numbered line in `MEMORY.md` that matches `query`, in the section `section` when that is sent. A `section` delete takes the first section with that title.
 
 **Response:**
 
@@ -1310,7 +1368,9 @@ An `item` delete removes every bullet or numbered line in `MEMORY.md` that match
 | 400 | First validation message, for example `Query is required` or `Query too long` | Invalid body |
 | 400 | `Invalid agentId` | Invalid `agentId` |
 | 404 | `Memory not found in MEMORY.md` or `Memory not found in memory/<date>.md` | Nothing matched, the file is missing, or `date` is invalid |
-| 422 | the gateway's reason | The workspace is on the gateway and the gateway refused the write (for example a content check, a size limit, or the file changed since it was read) |
+| 409 | `MEMORY.md changed while it was being saved. Try again.` | The workspace is on the gateway and the file changed during the save. Nothing was deleted |
+| 422 | `The file is not valid UTF-8, so saving would change other parts of it. Nothing was saved.` | The file has bytes that are not UTF-8 |
+| 422 | the gateway's reason | The workspace is on the gateway and the gateway refused the write (for example a content check or a size limit) |
 | 500 | `Failed to delete memory` | Unexpected error |
 
 A request body that is not valid JSON returns 500 with `{ "error": "Internal server error" }`.
@@ -4483,7 +4543,7 @@ A gateway lists the methods it takes in its connect reply. When a route needs a 
 `missing` names what is not there: a gateway method, `tool:<name>` (only from a gateway that lists its methods without `tools.invoke`, that is, one with no tools at all), or `openclaw-cli`. Tell this answer apart by `code`, not by the status, because the status depends on the request:
 
 - **200** for a read the page makes on its own: `GET /api/crons`, `GET /api/crons/:id/runs`, `GET /api/gateway/models`, `GET /api/tokens`, `GET /api/memories/text`, `GET /api/workspace/:key`, `GET /api/skills`, `POST /api/attention/summaries` and `POST /api/attention/day-summary`. "This gateway does not offer that" is a complete answer to a read, and a browser logs every non-2xx response as a console error.
-- **501** for a request that carries out something the operator asked for: cron changes and runs, `POST /api/gateway/session-patch`, `POST /api/model-settings`, `POST /api/gateway/restart`, `PUT /api/workspace/:key`, `POST /api/memories`, `POST /api/kanban/tasks/:id/execute` and the voice-call routes. The action did not happen, and a client must not read that as success.
+- **501** for a request that carries out something the operator asked for: cron changes and runs, `POST /api/gateway/session-patch`, `POST /api/model-settings`, `POST /api/gateway/restart`, `PUT /api/workspace/:key`, `POST /api/memories`, `PUT /api/memories/text`, `POST /api/kanban/tasks/:id/execute` and the voice-call routes. The action did not happen, and a client must not read that as success.
 - `GET /api/sessions/media` also answers **501**, though the page reads it on its own: a 200 from it is image bytes.
 
 A gateway that lists every method Nerve uses, `tools.invoke` included (current OpenClaw does), or sends no list (an older OpenClaw), never gets this answer. On such a gateway a tool it does not offer for a session is an ordinary failure, as it always was.

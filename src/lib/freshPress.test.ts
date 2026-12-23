@@ -132,6 +132,17 @@ describe('a press on something that has just come up', () => {
   });
 });
 
+it('takes every press on a button that answers nothing, also inside of what is new', async () => {
+  const main = region('command');
+  const show = region('');
+  partOf(main).append(partOf(show));
+  root.append(partOf(main));
+  await noticed();
+  click(show);
+  click(main);
+  expect(pressed.mock.calls).toEqual([['']]);
+});
+
 describe('a press on something that moved', () => {
   it('does nothing when room above it was given up a moment ago, which only a style tells', async () => {
     const above = region('above', 0);

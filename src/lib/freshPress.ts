@@ -14,7 +14,10 @@
  */
 export const FRESH = { ms: 800 };
 
-/** The attribute with the name: what a press in here answers, and in which state it stands. */
+/**
+ * The attribute with the name: what a press in here answers, and in which state it stands. Empty on a button
+ * that only shows something: it answers nothing, so it takes every press, also inside of what is new.
+ */
 export const STANDS = 'data-stands';
 
 /** Shifts below this are no other place. */
@@ -130,7 +133,7 @@ export function watchPresses(root: HTMLElement | null): (() => void) | undefined
     pressedAt = 0;
     if (event.detail < 2) seriesAt = began;
     const region = event.target instanceof Element ? event.target.closest(`[${STANDS}]`) : null;
-    if (!region) return;
+    if (!region?.getAttribute(STANDS)) return;
     // A press counts from when it began, and in a double press that is the first one
     if (!isNew(region, event.detail > 1 ? seriesAt : began, byPointer ? { x: event.clientX, y: event.clientY } : undefined)) return;
     event.preventDefault();

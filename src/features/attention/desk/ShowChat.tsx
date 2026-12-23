@@ -8,7 +8,7 @@ export function ShowChat({ sessionKey, size }: { sessionKey: string | undefined;
   if (!sessionKey) return null;
   const open = chatOpen === sessionKey;
   return (
-    <Button size={size} className="desk-show-chat" aria-expanded={compact ? undefined : open} data-show-chat={sessionKey} onClick={() => showChat(sessionKey)}>
+    <Button size={size} className="desk-show-chat" aria-expanded={compact ? undefined : open} data-stands="" data-show-chat={sessionKey} onClick={() => showChat(sessionKey)}>
       {open ? 'Hide the chat' : 'Show the chat'}
       <ChevronRight aria-hidden="true" />
     </Button>

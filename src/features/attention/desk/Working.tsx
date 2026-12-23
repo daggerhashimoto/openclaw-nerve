@@ -170,7 +170,7 @@ const RunArticle = memo(function RunArticle({ run, open, onToggle, now, status, 
                   <span className={compact ? 'desk-buttons' : 'desk-quiet'}>
                     {openWord}
                     {compact ? <ShowChat sessionKey={slot.sessionKey} size="row" /> : slot.sessionKey && (
-                      <WordButton data-show-chat={slot.sessionKey} onClick={() => showChat(slot.sessionKey!)}>Show the chat<KeyHint show={hints} k="v" /></WordButton>
+                      <WordButton data-stands="" data-show-chat={slot.sessionKey} onClick={() => showChat(slot.sessionKey!)}>Show the chat<KeyHint show={hints} k="v" /></WordButton>
                     )}
                   </span>
                 </div>

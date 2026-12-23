@@ -1383,6 +1383,44 @@ describe('ChatContext when coming back to a room mid-run', () => {
       expect(linusTexts.some((txt) => txt.includes('Send error'))).toBe(false);
     });
 
+    it('sends to the chat the message was written in, whichever is open by the time it goes out', async () => {
+      const t = await setup(MAIN);
+      const { handleSend } = t.getChat();
+      await t.goTo(LINUS);
+
+      let result: unknown;
+      await act(async () => { result = await handleSend('Written in main'); });
+      await t.settle();
+
+      expect(result).toEqual({ ok: true });
+      expect(t.calls('chat.send').map(([, params]) => [params?.sessionKey, params?.message])).toEqual([[MAIN, 'Written in main']]);
+      // The chat on screen hears nothing of it: no message, no run, and its own reads still count
+      expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Hello Linus']);
+      expect(t.getChat().isGenerating).toBe(false);
+
+      await act(async () => { await t.getChat().handleSend('Written in linus'); });
+      expect(t.calls('chat.send').at(-1)?.[1]?.sessionKey).toBe(LINUS);
+    });
+
+    it('says why a message from another chat was not taken, and leaves the one on screen alone', async () => {
+      const t = await setup(MAIN);
+      const { handleSend } = t.getChat();
+      await t.goTo(LINUS);
+      t.deferred.sendError = new Error('model overloaded');
+
+      let result: unknown;
+      await act(async () => {
+        const sending = handleSend('Written in main').then((answer) => { result = answer; });
+        await waitFor(() => expect(typeof t.deferred.send).toBe('function'));
+        t.deferred.send!();
+        await sending;
+      });
+
+      expect(result).toEqual({ ok: false, error: 'model overloaded' });
+      expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Hello Linus']);
+      expect(t.getChat().isGenerating).toBe(false);
+    });
+
     it('switching rooms during an in-flight reset does not wipe the new room transcript', async () => {
       const t = await setup(MAIN);
       const marker = { preview: 'Previous reply', received: NOW };

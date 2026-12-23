@@ -798,6 +798,32 @@ describe('InputBar with a Gateway that takes files', () => {
       expect(onSend).toHaveBeenCalledTimes(1);
     });
 
+    it('sends a message with files to its own chat when another one opens while the files are read', async () => {
+      const toFirst = vi.fn(async () => ({ ok: true as const }));
+      const toSecond = vi.fn();
+      const { rerender } = render(<InputBar onSend={toFirst} />);
+      const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+      fireEvent.input(input, { target: { value: 'for the first room' } });
+      await waitFor(() => expect(fileInput().accept).toBe('*/*'));
+      pick(fileOf('one.png', 'image/png', 1000));
+      await waitFor(() => expect(screen.getByText('one.png')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+      roomMock.value = 'agent:other:main';
+      rerender(<InputBar onSend={toSecond} />);
+      fireEvent.input(input, { target: { value: 'for the second room' } });
+
+      await waitFor(() => expect(toFirst).toHaveBeenCalledOnce());
+      expect(sentPayload(toFirst).descriptors.map(({ name }) => name)).toEqual(['one.png']);
+      expect(toSecond).not.toHaveBeenCalled();
+      expect(input.value).toBe('for the second room');
+
+      roomMock.value = 'agent:main:main';
+      rerender(<InputBar onSend={toFirst} />);
+      expect(input.value).toBe('');
+      expect(screen.queryByText('one.png')).toBeNull();
+    });
+
     it('leaves a file attached in the other room alone when the first room\'s refusal arrives', async () => {
       let refuse: (result: SendResult) => void = () => {};
       const onSend = vi.fn().mockReturnValue(new Promise<SendResult>((resolve) => { refuse = resolve; }));

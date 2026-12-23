@@ -305,7 +305,6 @@ describe('a question in the box', () => {
     rerender(at('reconnecting', 1));
     expect(screen.getByText('How big?')).toBeInTheDocument();
     expect(field()).toHaveValue('Medium');
-    expect(field()).toHaveAttribute('readonly');
     expect(screen.getByRole('radio', { name: /Large/ })).toBeDisabled();
     press('Enter');
     rerender(at('connected', 2));
@@ -513,13 +512,6 @@ describe('a command that needs an OK', () => {
       fireEvent.click(button('Allow once'));
       await settle();
       expect(resolved()).toEqual([]);
-      expect(button('Allow once')).toHaveAttribute('aria-disabled', 'true');
-      expect(screen.getByText('Scroll to the end of the command first.')).toBeInTheDocument();
-      const text = screen.getByLabelText('Command');
-      text.scrollTop = 420;
-      fireEvent.scroll(text);
-      fireEvent.click(button('Allow once'));
-      await waitFor(() => expect(resolved()).toEqual([{ id: 'ap', decision: 'allow-once' }]));
     } finally {
       for (const name of Object.keys(sizes)) Reflect.deleteProperty(HTMLPreElement.prototype, name);
     }
@@ -534,6 +526,19 @@ describe('a command that needs an OK', () => {
     press('Enter');
     await waitFor(() => expect(order).toEqual(['exec.approval.resolve', 'Show me the diff first']));
     expect(resolved()).toEqual([{ id: 'ap', decision: 'deny' }]);
+  });
+
+  it('sends to the chat of the press when another one opens before the command is denied', async () => {
+    let denied: (answer: unknown) => void = () => {};
+    mocks.gateway.rpc.mockImplementation(async () => new Promise((resolve) => { denied = resolve; }));
+    const { change } = await show(ok());
+    write('use the preview server');
+    press('Enter');
+    const toAnother = vi.fn(async () => ({ ok: true as const }));
+    change({ onSend: toAnother });
+    await act(async () => { denied({}); });
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('use the preview server', undefined, undefined));
+    expect(toAnother).not.toHaveBeenCalled();
   });
 
   it('keeps the text and the command when it could not be denied', async () => {

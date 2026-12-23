@@ -383,6 +383,7 @@ export function InputBar({
     }
 
     draft.update({ sending: true });
+    const written = draft.read().text;
     const sentIds = new Set(stagedAttachments.map((item) => item.id));
     let dispatched = false;
     const recover = (reason: string | null, sent?: Extract<SendResult, { ok: false }>) => {
@@ -397,21 +398,24 @@ export function InputBar({
       // Without files it goes out in the same turn as its key
       const uploadPayload = stagedAttachments.length > 0 ? await payloadFor(stagedAttachments, buildFileReferenceDescriptor) : undefined;
 
-      // File preparation may have yielded while the operator changed rooms, drafts or prompts.
-      if (draft.disposed || currentVisitRef.current !== visit || questionRef.current?.id !== question?.id ||
-        inputRef.current?.value !== rawText) return;
+      // Reading the files took a moment. Words written on meanwhile stay, and so does a message beside a
+      // question that came up. When only another chat was opened, it goes out to its own chat all the same.
+      const here = currentVisitRef.current === visit;
+      if (draft.disposed || draft.read().text !== written || (here && questionRef.current?.id !== question?.id)) return;
       if (text) inputHistory.addToHistory(text);
 
       const input = inputRef.current;
-      if (input) {
+      if (here && input) {
         input.value = '';
         input.style.height = 'auto';
       }
-      draft.update({ text: '', answering: undefined });
-      resetTabCompletion();
-      setSlashCommandQuery(null);
-      setDismissedSlashQuery(null);
-      setSelectedSlashIndex(0);
+      draft.update({ text: '', answering: undefined, outgoing: { text, hadFiles: sentIds.size > 0 } });
+      if (here) {
+        resetTabCompletion();
+        setSlashCommandQuery(null);
+        setDismissedSlashQuery(null);
+        setSelectedSlashIndex(0);
+      }
 
       dispatched = true;
       if (delivery) draft.update({ unknown: undefined });

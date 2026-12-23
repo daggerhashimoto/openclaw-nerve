@@ -13,7 +13,7 @@ A deploy publishes a new `sw.js` whose precache manifest carries
 content-hashed revisions of that build's static files. The browser installs
 the new worker into the *waiting* state. The worker does **not** call
 `skipWaiting()` during install and does **not** claim clients
-(`clientsClaim: false`). Nerve shows an "Update available — Reload" notice;
+(`clientsClaim: false`). Nerve shows "A new version of Nerve is available.", with Reload and Later (an hour);
 only when the operator chooses Reload does the page post `SKIP_WAITING` to
 the waiting worker. The worker then activates, Workbox deletes the precache
 entries belonging to the previous build, and the page reloads exactly once

@@ -23,4 +23,12 @@ describe('UpdateNotice', () => {
     const { container } = render(<UpdateNotice status="applying" />);
     expect(container).toBeEmptyDOMElement();
   });
+
+  it('goes away with Later, and reloads nothing', async () => {
+    const onReload = vi.fn();
+    render(<UpdateNotice status="update-available" onReload={onReload} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Later' }));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(onReload).not.toHaveBeenCalled();
+  });
 });

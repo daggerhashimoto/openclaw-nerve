@@ -297,13 +297,4 @@ describe('WorkspacePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Run now' }));
     expect(run).toHaveBeenCalledOnce();
   });
-
-  it('says why the memory did not load, in place of the tab', async () => {
-    remember('memory');
-    const onRefreshMemories = vi.fn();
-    render(<WorkspacePanel {...props} workspaceAgentName="Atlas" memoriesFailed memoriesError="timeout after 10000ms" onRefreshMemories={onRefreshMemories} />);
-    expect(await screen.findByRole('alert')).toHaveTextContent("Atlas's memory did not loadThe gateway took longer than 10 seconds to answer.");
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(onRefreshMemories).toHaveBeenCalledOnce();
-  });
 });

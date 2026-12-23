@@ -283,6 +283,10 @@
     cursor: default;
   }
 }
+/* A classic scrollbar takes space inside the viewport on desktop and small laptops */
+#topbar-panel:has(.side-panel) {
+  max-width: calc(100% - 1.067rem);
+}
 /* Under the top bar the panel scrolls its own content, so the box around it does not */
 #topbar-panel div:has(> .side-panel) {
   overflow: hidden;

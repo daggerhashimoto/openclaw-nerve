@@ -314,8 +314,7 @@ function newRosterConnection(subscribePending = false) {
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const { connectionState, connectionEpoch, viewerEpoch = 0, interventionAccess, rpc, subscribe, reportSessions, isPollDeferred, methods } = useGateway();
-  const { soundEnabled, theme } = useSettings();
-  const night = theme === 'workbench-night';
+  const { soundEnabled } = useSettings();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const hadConnectAttemptRef = useRef(false);
@@ -488,15 +487,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // Clear cached excerpts at the same gateway boundary as the transcript cache.
   useEffect(() => {
-    // Kept across theme changes, so a marker that survives one is still backed by its turn.
-    if (connectionState !== 'connected' && connectionState !== 'reconnecting') replyTurns.current.clear();
     if (connectionState === 'connected' || connectionState === 'reconnecting') return;
+    replyTurns.current.clear();
     if (![...unreadSessionKeysRef.current.values()].some(Boolean)) return;
     const next = new Map<string, undefined>();
-    if (!night) for (const key of unreadSessionKeysRef.current.keys()) next.set(key, undefined);
     unreadSessionKeysRef.current = next;
     setUnreadSessionKeys(next);
-  }, [connectionState, night]);
+  }, [connectionState]);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -530,13 +527,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const setCurrentSession = useCallback((key: string) => {
     currentSessionRef.current = key;
     setCurrentSessionRaw(key);
-    if (!night || !unreadSessionKeysRef.current.get(key)) markSessionRead(key);
+    if (!unreadSessionKeysRef.current.get(key)) markSessionRead(key);
     if (key) {
       try { sessionStorage.setItem(OPEN_SESSION_STORAGE_KEY, key); } catch {
         /* ignore storage errors */
       }
     }
-  }, [markSessionRead, night]);
+  }, [markSessionRead]);
 
   // Cron sessions read from the gateway's sessions.json, for older gateways that leave them out
   // of sessions.list. Current OpenClaw writes no such file and lists cron sessions itself; when
@@ -836,12 +833,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [currentSession]);
 
   const startReplyTurn = useCallback((key: string, runId: string | undefined, source: ReplySource, startedAt?: number | null) => {
-    if (!night || !runId || !isTopLevelAgentSessionKey(key)) return;
+    if (!runId || !isTopLevelAgentSessionKey(key)) return;
     const session = sessionsRef.current.find(row => getSessionKey(row) === key);
     const activity = Math.max(session?.updatedAt ?? 0, session?.lastActivityAt ?? 0, session?.endedAt ?? 0);
     const rowStart = source === 'chat' && session?.activeRunIds?.includes(runId) ? activeSessionStartedAt(session) : null;
     turnsFor(key).start(runId, activity, startedAt ?? rowStart ?? undefined);
-  }, [night, turnsFor]);
+  }, [turnsFor]);
 
   const markSessionUnread = useCallback((
     sessionKey: string, runId?: string, preview?: string, replyAt?: number,
@@ -850,12 +847,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!sessionKey) return;
     const marks = unreadSessionKeysRef.current;
     const existing = marks.get(sessionKey);
-    if (marks.has(sessionKey) && !night) return;
     const now = Date.now();
     let runIds: readonly string[] | undefined;
     let earliestReplyAt: number | undefined;
     let marker: ReplyMarker | undefined;
-    if (night && runId && isTopLevelAgentSessionKey(sessionKey)) {
+    if (runId && isTopLevelAgentSessionKey(sessionKey)) {
       const { turn, repeated } = turnsFor(sessionKey).complete(runId, frame.source, frame, existing?.runId);
       const owns = !!existing?.runId && turn.runIds.includes(existing.runId);
       // The operator has seen this reply: a replay of it, under either of its ids, changes nothing.
@@ -890,15 +886,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // An empty notice never erases the words of a reply that is still unread. It is owed a marker
       // of its own once that one is read.
       if (existing?.preview && !preview) {
-        if (night && runId && isTopLevelAgentSessionKey(sessionKey)) turnsFor(sessionKey).owe(runId);
+        if (runId && isTopLevelAgentSessionKey(sessionKey)) turnsFor(sessionKey).owe(runId);
         return;
       }
       // A reply whose marker gives way to another, still unread, is owed one of its own.
-      if (night && existing?.runId && existing.runId !== runId && isTopLevelAgentSessionKey(sessionKey)) {
+      if (existing?.runId && existing.runId !== runId && isTopLevelAgentSessionKey(sessionKey)) {
         turnsFor(sessionKey).owe(existing.runId);
       }
       // Errors are unread notices too, but have no answer to wait for.
-      if (night && (runId || preview !== undefined)) {
+      if (runId || preview !== undefined) {
         marker = {
           runId, runIds, received: now, preview: preview ?? '', replyAt, earliestReplyAt,
         };
@@ -908,7 +904,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     next.set(sessionKey, marker);
     unreadSessionKeysRef.current = next;
     setUnreadSessionKeys(next);
-  }, [markSessionRead, night, turnsFor]);
+  }, [markSessionRead, turnsFor]);
 
   const linkReplyRuns = useCallback((key: string, a: string, b: string) => {
     const turn = turnsFor(key).link(a, b);
@@ -1433,14 +1429,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // The gateway names one run in its chat events (the client's run id) and in its agent events
       // (its own) and links them in its lifecycle snapshots. That link is the only proof that two
       // completions are one reply.
-      // Recorded in any theme while a tracker exists, so a theme change cannot lose an alias.
       if (evt === 'sessions.changed') {
         const change = msg.payload as { sessionKey?: unknown; runId?: unknown; clientRunId?: unknown } | undefined;
         const key = change?.sessionKey;
         if (typeof key === 'string' && isTopLevelAgentSessionKey(key) && typeof change?.runId === 'string' && change.runId
           && typeof change.clientRunId === 'string' && change.clientRunId && change.runId !== change.clientRunId) {
-          // Published to a marker that outlived a theme change too; no tracker is started outside Night.
-          if (night || replyTurns.current.has(key)) linkReplyRuns(key, change.runId, change.clientRunId);
+          linkReplyRuns(key, change.runId, change.clientRunId);
         }
       }
 
@@ -1525,9 +1519,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           if (state === 'aborted' || state === 'error') replyTurns.current.get(sk)?.cancel(runId);
           if (state === 'started') {
             setGranularStatus(sk, { status: 'THINKING', since: Date.now() }, true);
-            if (!night && isTopLevelAgentSessionKey(sk)) {
-              markSessionUnread(sk);
-            }
           } else if (state === 'delta' && !noText) {
             setGranularStatus(sk, { status: 'STREAMING', since: Date.now() });
             countStreamedText(sk, cp);
@@ -1587,7 +1578,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       unsub();
     };
-  }, [night, subscribe, setGranularStatus, countStreamedText, markSessionUnread, startReplyTurn, linkReplyRuns, pingSession, updateSessionFromEvent, extractSessionUpdates, scheduleTurnEndRefresh, heartbeatRuns]);
+  }, [subscribe, setGranularStatus, countStreamedText, markSessionUnread, startReplyTurn, linkReplyRuns, pingSession, updateSessionFromEvent, extractSessionUpdates, scheduleTurnEndRefresh, heartbeatRuns]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -2070,9 +2061,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     agentStatus,
     streamedTokens,
     unreadSessions,
-    replyMarkers: night ? unreadSessionKeys : undefined,
+    replyMarkers: unreadSessionKeys,
     resetRunsRef,
-    noteReply: night ? markSessionUnread : undefined,
+    noteReply: markSessionUnread,
     markSessionRead,
     refreshSessions,
     deleteSession,
@@ -2086,7 +2077,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     defaultSessionKey,
   }), [
     displaySessions, sessionsStale, staleSince, rosterEvidence, sessionsLoading, sessionsReady, sessionsFailure, currentSession, finishOpeningHistory, setCurrentSession, busyState, agentStatus, streamedTokens,
-    unreadSessions, markSessionRead, night, unreadSessionKeys, markSessionUnread,
+    unreadSessions, markSessionRead, unreadSessionKeys, markSessionUnread,
     refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
     updateSessionFromEvent, agentName, resolvedIdentityNames, defaultSessionKey,
   ]);

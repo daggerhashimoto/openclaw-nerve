@@ -2723,7 +2723,6 @@ describe('SessionContext', () => {
     });
   });
 
-
   it('clears stale identity labels when a non-main root has no parseable identity name', async () => {
     rpcMock.mockImplementation(async (method: string) => {
       if (method === 'sessions.list') {
@@ -2837,7 +2836,7 @@ describe('SessionContext', () => {
     expect(identityCallsAfterRefresh).toBe(1);
   });
 
-  it('marks background top-level roots unread on start and pings when chat reaches a terminal event', async () => {
+  it('marks a background root unread, and pings, when its reply has arrived and not when its run starts', async () => {
     rpcMock.mockImplementation(async (method: string) => {
       if (method === 'sessions.list') {
         return {
@@ -2871,9 +2870,7 @@ describe('SessionContext', () => {
       });
     });
 
-    await waitFor(() => {
-      expect(screen.getByTestId('reviewer-unread').textContent).toBe('true');
-    });
+    expect(screen.getByTestId('reviewer-unread').textContent).toBe('false');
     expect(playPingMock).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -2888,6 +2885,7 @@ describe('SessionContext', () => {
       await Promise.resolve();
     });
 
+    expect(screen.getByTestId('reviewer-unread').textContent).toBe('true');
     expect(playPingMock).toHaveBeenCalledTimes(1);
   });
 
@@ -2923,10 +2921,6 @@ describe('SessionContext', () => {
       });
     });
 
-    await waitFor(() => {
-      expect(screen.getByTestId('reviewer-unread').textContent).toBe('true');
-    });
-
     await act(async () => {
       subscribedHandler?.({
         type: 'event',
@@ -2936,6 +2930,7 @@ describe('SessionContext', () => {
       await Promise.resolve();
     });
 
+    expect(screen.getByTestId('reviewer-unread').textContent).toBe('true');
     expect(playPingMock).not.toHaveBeenCalled();
   });
 
@@ -3137,7 +3132,7 @@ describe('SessionContext', () => {
   });
 
   it('keeps a Workbench Night reply unread while switching to its room', async () => {
-    mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+    mockUseSettings.mockReturnValue({ soundEnabled: false });
     rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
       sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey: 'agent:reviewer:main' }],
     } : {});
@@ -3154,7 +3149,7 @@ describe('SessionContext', () => {
   });
 
   it.each(['before', 'after'])('keeps a read reply read when its other id is linked %s its notice arrives', async (when) => {
-    mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+    mockUseSettings.mockReturnValue({ soundEnabled: false });
     const sessionKey = 'agent:reviewer:main';
     rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
       sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey }],
@@ -3191,10 +3186,9 @@ describe('SessionContext', () => {
     expect(screen.getByTestId('reviewer-marker')).toHaveAttribute('data-start', '50000');
   });
 
-  describe('Workbench Night reply identity', () => {
+  describe('reply identity', () => {
     const sessionKey = 'agent:reviewer:main';
     let result: { current: ReturnType<typeof useSessionContext> };
-    let rerender: (props?: unknown) => void;
     const marker = () => result.current.replyMarkers?.get(sessionKey);
     const unread = () => Boolean(result.current.unreadSessions[sessionKey]);
     const send = (event: string, payload: Record<string, unknown>) => act(() => {
@@ -3218,7 +3212,7 @@ describe('SessionContext', () => {
       ({ role: 'assistant', rawText: text, html: '', timestamp: new Date(at), terminalRunId: id });
 
     beforeEach(async () => {
-      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+      mockUseSettings.mockReturnValue({ soundEnabled: false });
       rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
         sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey, updatedAt: 39000 }],
       } : {});
@@ -3341,19 +3335,6 @@ describe('SessionContext', () => {
       expect(unread()).toBe(false);
     });
 
-    it('publishes a link that arrives during another theme to the marker it kept', () => {
-      start('internal', 40000);
-      chat('final', 'chat-id');
-      reply('chat-id', 'Report ready', 60000);
-      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench' });
-      rerender();
-      link('internal', 'chat-id');
-      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
-      rerender();
-      expect([...marker()!.runIds!].sort()).toEqual(['chat-id', 'internal']);
-      expect(replyIndex([row('internal', 43000)], marker())).toBe(0);
-    });
-
     it('surfaces a lifecycle-only reply that is found only inside its own run', () => {
       start('a-life', 40000);
       end('a-life', 44000);
@@ -3365,19 +3346,6 @@ describe('SessionContext', () => {
       expect(replyIndex([user('Go', 39000), row(undefined, 43000, 'First'), user('Next', 45000), row(undefined, 48000, 'Second')], marker())).toBe(1);
     });
 
-    it('records a gateway link that arrives during another theme', () => {
-      chat('final', 'chat-id', { message: { role: 'assistant', content: 'Report ready', timestamp: 43000 } });
-      reply('chat-id', 'Report ready', 43000);
-      read();
-      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench' });
-      rerender();
-      link('internal', 'chat-id');
-      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
-      rerender();
-      end('internal', 44000);
-      expect(unread()).toBe(false);
-    });
-
     it('publishes the run start on the marker when a late link proves it', () => {
       start('internal', 40000);
       end('earlier', 44000);
@@ -3387,20 +3355,6 @@ describe('SessionContext', () => {
       link('internal', 'chat-id');
       expect(marker()?.earliestReplyAt).toBe(40000);
       expect(replyIndex([row(undefined, 43000)], marker())).toBe(0);
-    });
-
-    it('keeps reply tracking across a theme change, so a read reply stays read', () => {
-      chat('final', 'chat-id');
-      reply('chat-id', 'Report ready', 43000);
-      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench' });
-      rerender();
-      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
-      rerender();
-      expect(marker()?.runId).toBe('chat-id');
-      read();
-      chat('final', 'chat-id');
-      reply('chat-id', 'Report ready', 43000);
-      expect(unread()).toBe(false);
     });
 
     // Every order the gateway can produce for one reply following another. The next reply must show as
@@ -3464,7 +3418,7 @@ describe('SessionContext', () => {
   });
 
   it('uses the last known session activity when a delayed start has no gateway timestamp', async () => {
-    mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+    mockUseSettings.mockReturnValue({ soundEnabled: false });
     const sessionKey = 'agent:reviewer:main';
     const updatedAt = Date.now() - 60000;
     rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
@@ -3481,7 +3435,7 @@ describe('SessionContext', () => {
   });
 
   it('ignores late reset frames and clears a plain error notice on entry', async () => {
-    mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+    mockUseSettings.mockReturnValue({ soundEnabled: false });
     rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
       sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey: 'agent:reviewer:main' }],
     } : {});

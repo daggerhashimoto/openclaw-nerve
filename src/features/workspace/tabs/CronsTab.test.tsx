@@ -651,6 +651,23 @@ describe('a new cron', () => {
   });
 });
 
+it('says on its page at what time the gateway plans a run that the schedule does not name', () => {
+  const nightly = (nextRunAtMs: number) => cron('Nightly', {
+    schedule: { kind: 'cron', expr: '0 23 * * *', tz: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    state: { nextRunAtMs, lastRunAtMs: at('22T23:00'), lastStatus: 'error', lastError: 'No answer.' },
+  });
+  render(draw(cronsWith([nightly(at('24T00:05'))])));
+  openRow('Nightly');
+  expect(page().getByText('Every day at 23:00')).toBeVisible();
+  expect(page().getByText('Next tomorrow at 00:05.')).toBeVisible();
+  cleanup();
+  resetPages();
+  sessionStorage.clear();
+  render(draw(cronsWith([nightly(at('23T23:00'))])));
+  openRow('Nightly');
+  expect(page().getByText('Next today, tomorrow and Wed 25 Nov.')).toBeVisible();
+});
+
 describe('an edit', () => {
   const openEdit = async (job: CronJob, more: Partial<Crons> = {}) => {
     const crons = cronsWith([job], more);

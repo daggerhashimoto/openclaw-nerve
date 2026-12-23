@@ -259,9 +259,18 @@ export function runLabel(run: number, now: number, zone: string): string {
 }
 
 /**
+ * Whether a schedule in words already says at what time these runs are, on the reader's clock. It does not
+ * for one that the gateway plans at another time: the retry of a failed run, or a start it puts off a little.
+ */
+export function wordsNameTime({ words, clock: whose, here }: TwoClocks, runs: readonly number[], zone: string): boolean {
+  const named = (whose === null ? words : here ?? '').match(/\b\d\d:\d\d\b/g) ?? [];
+  return named.length === 1 && runs.every((run) => clock(wallTime(run, zone)) === named[0]);
+}
+
+/**
  * The runs after a schedule that was just said in words: "Next at 10:45, 11:15 and 11:45.", or "Next
  * tomorrow, Wed 25 Nov and Thu 26 Nov." when all of them have the time that the words name. When the
- * words do not name it (`saysTime` is false) each day has its time. Empty without runs.
+ * words do not name it (`saysTime` is false, see `wordsNameTime`) each day has its time. Empty without runs.
  */
 export function nextRunsSentence(runs: readonly number[], now: number, zone: string, saysTime = true): string {
   if (runs.length === 0) return '';

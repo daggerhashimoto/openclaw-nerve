@@ -14,7 +14,7 @@ import { cronFormOf } from '../cronForm';
 import { cronTitle } from '../cronTitle';
 import type { CronJob, CronsState, StartedRun } from '../hooks/useCrons';
 import { PanelBack, PanelBar, PanelBarEnd, PanelPart, PanelScroll, PanelTitle, useChanges, usePanel } from '../panel';
-import { nextRunsSentence, scheduleOfJob, scheduleOnTwoClocks } from '../schedule';
+import { nextRunsSentence, scheduleOfJob, scheduleOnTwoClocks, wordsNameTime } from '../schedule';
 import { CronRuns } from './CronRuns';
 import { cronStanding, destinationOf, limitInWords, otherScheduleInWords, placeInWords, resultInWords, stepContextOf } from './cronWords';
 import { LongText } from './LongText';
@@ -180,10 +180,10 @@ function CronWhen({ job, now, zone, serverZone }: Pick<CronPageProps, 'job' | 'n
   const clocks = schedule && scheduleOnTwoClocks(schedule, now, serverZone, zone);
   const next = nextRunOf(job);
   const runs = next === undefined ? [] : byMinute(plannedRuns(job, now, serverZone, now, next + LOOK_AHEAD_MS, 3));
-  const saysTime = clocks !== null && / at \d\d:\d\d/.test(clocks.words) && (clocks.clock === null || clocks.here !== null);
+  const named = clocks !== null && wordsNameTime(clocks, runs, zone);
   const line = !job.enabled ? 'Off, so nothing is planned.'
     // Once has said its day and its time already
-    : schedule?.kind === 'at' ? '' : nextRunsSentence(runs, now, zone, saysTime);
+    : schedule?.kind === 'at' && named ? '' : nextRunsSentence(runs, now, zone, named);
   return (
     <>
       <p className="cron-said">{clocks?.text ?? otherScheduleInWords(job)}</p>

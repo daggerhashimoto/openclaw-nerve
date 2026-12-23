@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Schedule } from './runs';
 import { daysOfExpression, expressionOfDays } from './scheduleForm';
 import {
-  everyMsOf, firstRunsSentence, howOften, intervalOf, nextRunsSentence, runDay, runLabel, scheduleInWords, scheduleOnTwoClocks,
+  everyMsOf, firstRunsSentence, howOften, intervalOf, nextRunsSentence, runDay, runLabel, scheduleInWords, scheduleOnTwoClocks, wordsNameTime,
 } from './scheduleWords';
 
 const MINUTE = 60_000;
@@ -145,6 +145,20 @@ describe('run times', () => {
     // A quoted expression does not say the time, so each run does
     expect(nextRunsSentence([at('2026-11-24T08:00'), at('2026-11-25T08:00')], NOW, 'UTC', false)).toBe('Next tomorrow at 08:00 and Wed 25 Nov at 08:00.');
     expect(nextRunsSentence([], NOW, 'UTC')).toBe('');
+  });
+
+  it.each<[string, Schedule, string, string[], boolean]>([
+    ['the time that is said', cron('0 23 * * *'), 'UTC', ['2026-11-23T23:00', '2026-11-24T23:00'], true],
+    ['a retry at another time', cron('0 23 * * *'), 'UTC', ['2026-11-24T00:05'], false],
+    ['a start that is put off', cron('0 8 * * 1-5'), 'UTC', ['2026-11-24T08:03', '2026-11-25T08:03'], false],
+    ['one of two times', cron('0 9,13 * * *'), 'UTC', ['2026-11-24T13:00'], false],
+    ['a quoted expression', cron('*/15 9-17 * * 1-5'), 'UTC', ['2026-11-24T09:00'], false],
+    ['an interval', { kind: 'every', everyMs: 90 * MINUTE }, 'UTC', ['2026-11-24T09:00'], false],
+    ['the time here of a cron on another clock', cron('0 8 * * *'), 'Europe/Istanbul', ['2026-11-24T08:00', '2026-11-25T08:00'], true],
+    ['a retry of one on another clock', cron('0 8 * * *'), 'Europe/Istanbul', ['2026-11-24T05:00'], false],
+    ['one time', { kind: 'at', at: '2026-11-27T14:00:00Z' }, 'UTC', ['2026-11-27T14:00'], true],
+  ])('knows whether the words name the time of %s', (_, schedule, zone, runs, named) => {
+    expect(wordsNameTime(scheduleOnTwoClocks(schedule, NOW, 'UTC', zone), runs.map(at), zone)).toBe(named);
   });
 
   it('says when a new cron runs first', () => {

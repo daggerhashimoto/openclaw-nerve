@@ -12,6 +12,7 @@ import './index.css'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { AuthGate } from '@/features/auth'
 import { BackNavigationProvider } from '@/pwa/BackNavigationProvider'
+import { loadPlexFonts } from '@/lib/fonts'
 import { applyTheme, loadStoredTheme } from '@/lib/themes'
 import { initInstallPrompt } from '@/pwa/install'
 import { registerServiceWorker } from '@/pwa/register'
@@ -21,6 +22,7 @@ import { watchNativeRinging } from '@/features/calls/nativeRing'
 // Apply the stored theme before anything renders: the login page sits outside
 // SettingsProvider, and the first frame should already be in the operator's theme.
 applyTheme(loadStoredTheme())
+loadPlexFonts()
 
 // Capture beforeinstallprompt from the first paint and register the production
 // service worker (a no-op in dev and tests). See docs/PWA.md.
@@ -33,12 +35,20 @@ declareAndroidCallLifecycle()
 // And ask whether the app rings for calls itself, so an incoming call doesn't ring twice.
 watchNativeRinging()
 
-createRoot(document.getElementById('root')!).render(
-  <ErrorBoundary>
-    <StrictMode>
-      <BackNavigationProvider>
-        <AuthGate />
-      </BackNavigationProvider>
-    </StrictMode>
-  </ErrorBoundary>,
-)
+const root = createRoot(document.getElementById('root')!)
+
+if (window.location.pathname === '/parts') {
+  // Every part of the design in every state, for people who build Nerve. A chunk of its own that
+  // nothing in the app links to, and it reads no data.
+  void import('@/parts/PartsPage').then(({ PartsPage }) => root.render(<PartsPage />))
+} else {
+  root.render(
+    <ErrorBoundary>
+      <StrictMode>
+        <BackNavigationProvider>
+          <AuthGate />
+        </BackNavigationProvider>
+      </StrictMode>
+    </ErrorBoundary>,
+  )
+}

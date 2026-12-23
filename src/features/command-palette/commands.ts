@@ -37,6 +37,7 @@ const FONT_LABELS: Record<FontName, string> = {
   'instrument-sans': 'Instrument Sans',
   'space-grotesk': 'Space Grotesk',
   'jetbrains-mono': 'JetBrains Mono',
+  'atkinson-next': 'Atkinson Hyperlegible',
 };
 
 /** Build the full list of command-palette commands from action callbacks. */

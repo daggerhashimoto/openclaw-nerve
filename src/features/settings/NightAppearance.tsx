@@ -2,13 +2,12 @@ import { useRef, useState, type CSSProperties } from 'react';
 import { InlineSelect } from '@/components/ui/InlineSelect';
 import { useSettings, type Appearance } from '@/contexts/SettingsContext';
 import { themes, themeNames, type ThemeName } from '@/lib/themes';
-import { DEFAULT_FONT, fonts, fontNames, previewFont, type FontName } from '@/lib/fonts';
+import { fonts, fontNames, previewFont, type FontName } from '@/lib/fonts';
 
 interface Props {
   onThemeApplied: () => void;
   sizes: { value: string; label: string }[];
   triggerClassName: string;
-  menuClassName: string;
 }
 
 export function NightAppearance({ sizes, onThemeApplied, ...style }: Props) {
@@ -19,7 +18,6 @@ export function NightAppearance({ sizes, onThemeApplied, ...style }: Props) {
   const lastEdited = useRef<HTMLButtonElement | null>(null);
   const current = draft ?? { theme, font, fontSize };
   const sample = themes[current.theme];
-  const workbench = sample.world === 'workbench';
   const changed = current.theme !== theme || current.font !== font || current.fontSize !== fontSize;
   function edit(change: Partial<Appearance>) {
     const label = change.theme !== undefined ? 'Select theme' : change.font !== undefined ? 'Select font' : 'Select font size';
@@ -45,7 +43,7 @@ export function NightAppearance({ sizes, onThemeApplied, ...style }: Props) {
   const sampleStyle: CSSProperties = {
     ...sample.colors,
     colorScheme: sample.scheme,
-    fontFamily: current.font === DEFAULT_FONT && workbench ? "'iA Writer Quattro S', sans-serif" : fonts[current.font].family,
+    fontFamily: fonts[current.font].family,
     fontSize: current.fontSize,
   };
 
@@ -53,7 +51,7 @@ export function NightAppearance({ sizes, onThemeApplied, ...style }: Props) {
     <section className="night-appearance" aria-label="Appearance preview">
       <div className="night-sample" aria-label="Sample conversation" role="group" style={sampleStyle}>
         <div>
-          <strong style={{ fontFamily: workbench ? "'IBM Plex Serif', Georgia, serif" : 'inherit' }}>Studio</strong>
+          <strong className="font-serif">Studio</strong>
           <span>Just now</span>
         </div>
         <p>The release notes are ready for review.</p>

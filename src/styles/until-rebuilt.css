@@ -1,0 +1,25 @@
+/*
+ * What the screens from before the revamp still need to sit well beside the new parts. Every rule
+ * here reaches old class names only. When a search for those names finds nothing, delete the file
+ * and its import in index.css.
+ */
+@layer base {
+  /* Heavier weights are gone (index.css sets them to 400), so words that relied on one take the
+     heading color instead. In the base layer: any color a component sets still wins. */
+  .font-medium,
+  .font-semibold,
+  .font-bold {
+    color: var(--color-heading);
+  }
+}
+/* The focus ring is 3 wide and 2 away; older components name a thinner one that lies closer.
+   Unlayered, so it wins over those utilities. */
+[class*="focus-visible:outline-2"]:focus-visible {
+  outline-width: calc(3 * var(--u));
+}
+[class*="focus-visible:outline-offset-1"]:focus-visible {
+  outline-offset: calc(2 * var(--u));
+}
+:is([class*="focus-visible:-outline-offset"], [class*="focus-visible:outline-offset-[-"]):focus-visible {
+  outline-offset: calc(-3 * var(--u));
+}

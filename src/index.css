@@ -1,23 +1,36 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "./styles/type.css";
+@import "./styles/motion.css";
+@import "./styles/parts.css";
+@import "./styles/until-rebuilt.css";
 /* Note: highlight.js theme is applied dynamically by applyTheme() in src/lib/themes.ts */
 
 @custom-variant dark (&:is(.dark *));
 
+/* The page that shows every part has a stylesheet of its own; it must not grow the app's */
+@source not "./parts";
+
 /*
- * Nerve: night light.
- * Light temperature tells you who is acting. Electric blue (--color-live) is agent
- * work in progress; cantaloupe (--color-operator) is the operator and anything
- * waiting on the operator; finished work goes dark. Colour never decorates.
- * State is shown by flat lit panes (.pane), never by glows or coloured side rails.
+ * Nerve: one sheet with thin rules, in four palettes.
+ * Color reports and never decorates: blue works or is picked, orange waits for the operator, red
+ * failed, everything else is grey. The values live in src/lib/themes.ts, the rules in DESIGN.md.
+ *   styles/type.css     the type table, one class per name
+ *   styles/motion.css   times, and the rules for reduced motion and performance mode
+ *   styles/parts.css    the small parts, surfaces and paper
  */
 
 /* Static (non-themeable) tokens */
 @theme {
-  --font-mono: 'Atkinson Hyperlegible Mono', 'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
-  --font-sans: 'Atkinson Hyperlegible Next', 'Helvetica Neue', Arial, sans-serif;
-  /* Display face: the wordmark and every agent or speaker name. Loaded by src/lib/fonts.ts. */
-  --font-display: 'Geist', 'Atkinson Hyperlegible Next', 'Helvetica Neue', Arial, sans-serif;
+  /* Quattro reads and runs the controls, Plex Serif names and asks, Plex Mono measures. */
+  --font-sans: 'iA Writer Quattro S', 'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif;
+  --font-serif: 'IBM Plex Serif', Georgia, serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --font-display: var(--font-serif);
+  /* One weight. The classes for heavier ones stay harmless until the last of them is gone. */
+  --font-weight-medium: 400;
+  --font-weight-semibold: 400;
+  --font-weight-bold: 400;
   --font-size-base: 15px;
 }
 
@@ -39,10 +52,22 @@
   body {
     @apply bg-background text-foreground font-sans antialiased;
 
-    font-size: var(--font-size-base);
-    line-height: 1.55;
+    /* Text: what everything is that says nothing else (styles/type.css) */
+    font-size: calc(14 * var(--u));
+    line-height: calc(20 * var(--u));
+    letter-spacing: var(--track-text);
     font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
-    caret-color: var(--color-operator);
+    /* No face is loaded above 400, and none may be faked */
+    font-synthesis-weight: none;
+    caret-color: var(--color-info);
+  }
+  /* Bold and strong words take the heading color in place of a heavier face */
+  :is(b, strong) {
+    font-weight: 400;
+    color: var(--color-heading);
+  }
+  :is(h1, h2, h3, h4, h5, h6, th) {
+    font-weight: 400;
   }
   body,
   button,
@@ -63,9 +88,13 @@
     min-height: 100dvh;
     isolation: isolate;
   }
+  /* Serif and mono are not tracked */
+  :is(code, pre, kbd, samp, .font-mono, .font-serif, .font-display, .cockpit-code, .cockpit-kbd, .code-diff-view, .diff-header, .file-content-header, .code-lang, .nerve-divider, .nerve-fleet-words, .nerve-nameplate, .cm-editor) {
+    letter-spacing: 0;
+  }
   :focus-visible {
-    outline: 2px solid var(--color-ring);
-    outline-offset: 1px;
+    outline: calc(3 * var(--u)) solid var(--color-ring);
+    outline-offset: calc(2 * var(--u));
   }
   a {
     text-underline-offset: 0.2em;
@@ -73,8 +102,8 @@
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--color-operator) 30%, transparent);
-  color: var(--color-foreground);
+  background: var(--editor-selection);
+  color: var(--color-heading);
 }
 
 /* Scrollbar: a quiet rule, never a feature */
@@ -100,41 +129,21 @@
   --row-unit: 1.867rem;
   /* Reading measure for agent prose: the whole column on most screens, capped at about 140 characters on very wide ones. */
   --reading-measure: 72em;
-  /* Light switch: state panes turn on and off, they never breathe. */
-  --switch-duration: 120ms;
-  --switch-ease: cubic-bezier(0.2, 0, 0, 1);
-  /* Arrivals (drawers, menus, the chip on its track): a confident deceleration, never a bounce */
-  --arrive-ease: cubic-bezier(0.16, 1, 0.3, 1);
-  /* The live pane's springs (see .pane-morph). Without linear() support the pane takes the switch ease. */
-  --spring-x: var(--switch-ease);
-  --spring-y: var(--switch-ease);
-  /* Light travels: regions set how long after the fleet pane their panes come on */
-  --light-delay: 0ms;
-  /* Bloom: the light a lit pane throws on the ground around it. Daylight sets these to none. */
-  --bloom-live: 0 0 9px 0 color-mix(in srgb, var(--color-live) 62%, transparent);
-  --bloom-operator: 0 0 9px 0 color-mix(in srgb, var(--color-operator) 58%, transparent);
-  --bloom-error: 0 0 9px 0 color-mix(in srgb, var(--color-red) 58%, transparent);
-  /* Menus and popovers, and dialogs: the shadows floating chrome casts. Workbench prints them instead. */
-  --menu-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
-  --dialog-shadow: 0 18px 48px rgba(0, 0, 0, 0.38);
-}
-html[data-theme="light"] {
-  --bloom-live: none;
-  --bloom-operator: none;
-  --bloom-error: none;
-  --menu-shadow: 0 10px 28px rgba(19, 23, 34, 0.12), 0 2px 6px rgba(19, 23, 34, 0.06);
-  --dialog-shadow: 0 16px 40px rgba(19, 23, 34, 0.16), 0 4px 12px rgba(19, 23, 34, 0.08);
-}
-/* The live pane's two springs are step responses sampled into linear(): X at damping 0.80 over 340ms
-   (overshoot 1.5%), Y at damping 0.86 over 440ms (overshoot 0.5%), so the two edges settle apart. */
-@supports (transition-timing-function: linear(0, 1)) {
-  :root {
-    --spring-x: linear(0, 0.0207, 0.0737, 0.1476, 0.2333, 0.324, 0.4147, 0.5019, 0.5831, 0.657, 0.7228, 0.7802, 0.8295, 0.8711, 0.9056, 0.9337, 0.9562, 0.9739, 0.9874, 0.9975, 1.0047, 1.0097, 1.0128, 1.0145, 1.0151, 1.015, 1.0143, 1.0133, 1.012, 1.0106, 1.0093, 1.0079, 1.0067, 1.0055, 1.0045, 1.0036, 1.0028, 1.0021, 1.0016, 1.0011, 1);
-    --spring-y: linear(0, 0.0179, 0.0639, 0.1283, 0.2034, 0.2836, 0.3647, 0.4437, 0.5185, 0.5878, 0.6509, 0.7074, 0.7573, 0.8009, 0.8385, 0.8707, 0.8978, 0.9205, 0.9393, 0.9546, 0.967, 0.9769, 0.9847, 0.9908, 0.9954, 0.9988, 1.0012, 1.0029, 1.004, 1.0047, 1.005, 1.005, 1.0049, 1.0046, 1.0043, 1.0039, 1.0035, 1.0031, 1.0027, 1.0023, 1);
-  }
+  /* Quattro's tracking. A face picked in Settings brings its own, so lib/fonts.ts sets these to 0 for it. */
+  --track-text: -0.025em;
+  --track-reading: -0.012em;
+  /* Older names of the motion tokens (styles/motion.css), in use until the last old screen is rebuilt */
+  --switch-duration: var(--motion-state);
+  --switch-ease: var(--motion-ease);
+  --arrive-ease: var(--motion-ease);
+  /* What rests is a ruled cell. What floats prints a hard shadow, 6 to the right and 6 down. */
+  --plate-shadow: inset 0 0 0 1px var(--color-border);
+  --float-shadow: inset 0 0 0 1px var(--color-plate-line), var(--shadow-float);
+  --menu-shadow: var(--shadow-float);
+  --dialog-shadow: var(--shadow-float);
 }
 
-/* Floating chrome reads its shadow from the theme, so a world can print it instead of blurring it */
+/* Toasts, menus and windows print the hard shadow */
 @utility nerve-menu-shadow {
   box-shadow: var(--menu-shadow);
 }
@@ -173,175 +182,9 @@ html[data-theme="light"] {
   padding-left: env(safe-area-inset-left, 0px);
 }
 
-/* === Lit panes: the state marker === */
 /* Shared component classes live in the components layer so Tailwind utilities can still adjust them. */
 @layer components {
-.pane {
-  display: inline-block;
-  flex: none;
-  width: 0.667rem;
-  height: 0.933rem;
-  border-radius: 1px;
-  background-color: var(--color-pane-off);
-  box-shadow: inset 0 0 0 1px var(--color-pane-edge);
-  transition:
-    background-color var(--switch-duration) var(--switch-ease),
-    box-shadow var(--switch-duration) var(--switch-ease);
-}
-/* A lit pane casts a short bloom of its own colour: the one light in the system that spreads.
-   Daylight prints panes flat (see the light overrides below). */
-.pane[data-state="live"] {
-  background-color: var(--color-live);
-  box-shadow: var(--bloom-live);
-  transition-delay: var(--light-delay);
-}
-.pane[data-state="operator"] {
-  background-color: var(--color-operator);
-  box-shadow: var(--bloom-operator);
-  transition-delay: var(--light-delay);
-}
-.pane[data-state="error"] {
-  background-color: var(--color-red);
-  box-shadow: var(--bloom-error);
-}
-/* Identity: an agent family's hue shows in the glass while its light is off.
-   Lit colours keep their meaning (blue works, cantaloupe waits on you, red failed). */
-/* Lights on: an idle pane shows its family's colour at nearly full strength. Lit panes still
-   read apart because only a lit pane blooms. */
-.pane-hued[data-state="off"] {
-  background-color: color-mix(in srgb, var(--pane-hue) 84%, var(--color-pane-off));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pane-hue) 70%, var(--color-pane-edge));
-}
-.pane-sm {
-  width: 0.533rem;
-  height: 0.733rem;
-}
-.pane-strip {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
 .tabular { font-variant-numeric: tabular-nums; }
-
-/* === The live pane: one element that morphs with the work (MorphPane) ===
-   A 14x14 slot (the agents column's pane, which is 10x14 at rest, sits at its left edge). The pane is
-   one element that never cuts: width and height ride two springs, so every state change is a morph.
-     thinking   8x8, turning in quarter steps
-     writing    6px tall, 10 to 14 wide with the token rate
-     tool       6x14, a gauge that fills over each call and pops wider when the next call starts
-   Waiting on you, failed and off are the 10x14 pane. Only transform and opacity move. */
-.pane-morph {
-  position: relative;
-  display: inline-block;
-  flex: none;
-  width: 0.933rem;
-  height: 0.933rem;
-  /* the shape as a scale of the slot; 10x14 at rest */
-  --pane-w: 0.714286;
-  --pane-h: 1;
-}
-.pane-morph[data-activity="thinking"] {
-  --pane-w: 0.571429;
-  --pane-h: 0.571429;
-}
-.pane-morph[data-activity="streaming"] {
-  /* MorphPane writes --pane-rate (0.5 to 1) as the token total grows: 10px wide at rest, 14px at full rate */
-  --pane-w: calc(0.428571 + 0.571429 * var(--pane-rate, 0.5));
-  --pane-h: 0.428571;
-}
-.pane-morph[data-activity="tool"] {
-  --pane-w: 0.428571;
-  --pane-h: 1;
-}
-.pane-morph .pane-sx,
-.pane-morph .pane-pop,
-.pane-morph .pane-sy,
-.pane-morph .pane-turn,
-.pane-morph .pane-body,
-.pane-morph .pane-track,
-.pane-morph .pane-fill {
-  position: absolute;
-  inset: 0;
-}
-.pane-morph .pane-sx,
-.pane-morph .pane-pop,
-.pane-morph .pane-sy {
-  transform-origin: 0 50%;
-}
-.pane-morph .pane-sx {
-  transform: scaleX(var(--pane-w));
-  transition: transform 340ms var(--spring-x);
-}
-.pane-morph .pane-sy {
-  transform: scaleY(var(--pane-h));
-  transition: transform 440ms var(--spring-y);
-}
-.pane-morph .pane-body {
-  width: auto;
-  height: auto;
-  transition:
-    background-color var(--switch-duration) var(--switch-ease),
-    box-shadow var(--switch-duration) var(--switch-ease),
-    opacity var(--switch-duration) var(--switch-ease);
-}
-/* Lights come on in the light's own order; the morph itself never waits */
-.pane-morph .pane-body[data-state="live"],
-.pane-morph .pane-body[data-state="operator"] {
-  transition-delay: var(--light-delay), var(--light-delay), 0s;
-}
-/* The 1px frame of an off pane is drawn 1.4px wide at the sides: the slot's 10/14 horizontal scale brings it back to 1px */
-.pane-morph .pane-body[data-state="off"] {
-  --pane-frame: var(--color-pane-edge);
-  box-shadow:
-    inset 1.4px 0 0 0 var(--pane-frame),
-    inset -1.4px 0 0 0 var(--pane-frame),
-    inset 0 1px 0 0 var(--pane-frame),
-    inset 0 -1px 0 0 var(--pane-frame);
-}
-.pane-morph .pane-body.pane-hued[data-state="off"] {
-  --pane-frame: color-mix(in srgb, var(--pane-hue) 70%, var(--color-pane-edge));
-}
-.pane-morph[data-activity="tool"] .pane-body {
-  opacity: 0;
-}
-.pane-morph .pane-track {
-  border-radius: 1px;
-  overflow: hidden;
-  opacity: 0;
-  background-color: color-mix(in srgb, var(--color-live) 32%, var(--color-pane-off));
-  box-shadow: var(--bloom-live);
-  transition: opacity var(--switch-duration) var(--switch-ease);
-}
-.pane-morph[data-activity="tool"] .pane-track {
-  opacity: 1;
-}
-.pane-morph .pane-fill {
-  background-color: var(--color-live);
-  transform-origin: 50% 100%;
-  transform: scaleY(0.5);
-}
-.pane-morph[data-activity="tool"] .pane-fill {
-  /* Repeats for as long as the call runs: the level rises in from below, then runs out through the
-     top, so each loop starts and ends on an empty track and has no seam. */
-  animation: pane-fill 2.2s ease-in-out infinite;
-}
-.pane-morph[data-activity="streaming"] .pane-pop {
-  /* Writing keeps a rhythm of its own, on top of the token-rate stretch: the pill draws in from
-     its right end and stretches back, held inside its width so it never leaves the slot. */
-  animation: pane-write 1s ease-in-out infinite;
-}
-.pane-morph[data-activity="thinking"] .pane-turn {
-  animation: pane-turn 1.2s var(--spring-x) infinite;
-}
-.pane-morph[data-activity="tool"] .pane-pop[data-pop="a"] {
-  animation: pane-pop-a 450ms var(--spring-x);
-}
-.pane-morph[data-activity="tool"] .pane-pop[data-pop="b"] {
-  animation: pane-pop-b 450ms var(--spring-x);
-}
-/* A quarter turn lands on the same square, so the loop has no seam */
-@keyframes pane-turn { 0% { transform: rotate(0deg); } 40%, 100% { transform: rotate(90deg); } }
 
 /* A cached panel can settle inside one switch. Never delay the content itself. */
 @media (prefers-reduced-motion: no-preference) {
@@ -350,12 +193,6 @@ html[data-theme="light"] {
   }
 }
 @keyframes loading-appear { from { opacity: 0; } to { opacity: 1; } }
-@keyframes pane-fill { 0% { transform: translateY(100%); } 55% { transform: translateY(0); } 100% { transform: translateY(-100%); } }
-@keyframes pane-write { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(0.7); } }
-/* The pop widens the 6px bar to 10px and settles back; two names so the next call restarts it */
-@keyframes pane-pop-a { 0%, 100% { transform: scaleX(1); } 24% { transform: scaleX(1.666667); } }
-@keyframes pane-pop-b { 0%, 100% { transform: scaleX(1); } 24% { transform: scaleX(1.666667); } }
-
 /* A row's meta text: old words leave in 90ms (up 3px, 2px blur), new words arrive 90ms later over
    180ms, so no frame holds both. The only filter in the app, and only for these 270ms. */
 .meta-swap {
@@ -375,43 +212,10 @@ html[data-theme="light"] {
 @keyframes meta-swap-in { from { opacity: 0; transform: translateY(3px); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
 }
 
-/* The live pane under reduced motion or performance mode: shapes switch at once and keep their
-   silhouettes (a square, a 10px pill, a narrow bar, the pane); the gauge holds half full; no turn,
-   no pop, no blur. The global rule below would run each animation to its end, which would leave
-   the gauge full and the square turned, so these rules take the animations away instead. */
+/* Two lines share one cell while they swap, so held still the old one goes at once */
 @media (prefers-reduced-motion: reduce) {
-  .pane-morph .pane-turn,
-  .pane-morph .pane-pop,
-  .pane-morph .pane-fill,
-  .meta-swap-in,
-  .meta-swap-out {
-    animation: none !important;
-  }
-  .pane-morph .pane-sx,
-  .pane-morph .pane-sy,
-  .pane-morph .pane-body,
-  .pane-morph .pane-track {
-    transition: none !important;
-  }
-  .pane-morph[data-activity="streaming"] { --pane-w: 0.714286; }
-  .pane-morph .pane-fill { transform: scaleY(0.5); }
   .meta-swap-out { display: none; }
 }
-html[data-performance="on"] .pane-morph .pane-turn,
-html[data-performance="on"] .pane-morph .pane-pop,
-html[data-performance="on"] .pane-morph .pane-fill,
-html[data-performance="on"] .meta-swap-in,
-html[data-performance="on"] .meta-swap-out {
-  animation: none !important;
-}
-html[data-performance="on"] .pane-morph .pane-sx,
-html[data-performance="on"] .pane-morph .pane-sy,
-html[data-performance="on"] .pane-morph .pane-body,
-html[data-performance="on"] .pane-morph .pane-track {
-  transition: none !important;
-}
-html[data-performance="on"] .pane-morph[data-activity="streaming"] { --pane-w: 0.714286; }
-html[data-performance="on"] .pane-morph .pane-fill { transform: scaleY(0.5); }
 html[data-performance="on"] .meta-swap-out { display: none; }
 
 /* Animations: state switches, nothing pulses */
@@ -475,11 +279,10 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   position: absolute;
   right: 12px;
   top: 10px;
-  width: 0.667rem;
-  height: 0.933rem;
+  width: calc(8 * var(--u));
+  height: calc(12 * var(--u));
   border-radius: 1px;
   background: var(--color-red);
-  box-shadow: var(--bloom-error);
 }
 
 /* Send: a brief switch when a message leaves */
@@ -501,11 +304,16 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   animation: shake 0.3s var(--switch-ease);
 }
 
-/* Send: the one warm control, with a thread of light along its top so it reads as a lit key */
+/* Send, and every other hand-made main button: the look of .btn[data-variant="main"] */
 .send-btn {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 -2px 0 0 var(--color-primary-edge);
+}
+.send-btn:hover:not(:disabled) {
+  background-color: var(--color-primary-hover);
+  filter: none;
 }
 .send-btn:active:not(:disabled) {
+  box-shadow: none;
   transform: translateY(1px);
 }
 
@@ -528,10 +336,10 @@ html[data-performance="on"] .meta-swap-out { display: none; }
 .animate-slide-in-right { animation: slide-in-right 0.26s var(--arrive-ease); }
 .animate-fade-in { animation: fade-in 0.16s var(--switch-ease); }
 
-/* Search highlight: the operator's own find */
+/* Search highlight */
 .search-highlight {
-  background: color-mix(in srgb, var(--color-operator) 32%, transparent);
-  color: inherit;
+  background: var(--editor-selection);
+  color: var(--color-heading);
   padding: 0 1px;
   border-radius: 1px;
 }
@@ -568,25 +376,24 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   gap: 6px;
   min-height: var(--row-unit);
   padding: 0 10px;
-  border-radius: 3px !important;
+  border-radius: calc(4 * var(--u)) !important;
   border: 1px solid transparent;
   background: transparent;
   color: var(--color-muted-foreground);
   font-size: 0.867rem;
-  font-weight: 500;
   transition:
     background-color var(--switch-duration) var(--switch-ease),
     color var(--switch-duration) var(--switch-ease);
 }
 
 .shell-chip:hover {
-  background: var(--color-raised);
-  color: var(--color-foreground);
+  background: var(--color-hover);
+  color: var(--color-heading);
 }
 
 .shell-chip[data-active="true"] {
-  color: var(--color-foreground);
-  background: var(--color-raised);
+  color: var(--color-heading);
+  background: var(--color-hover);
 }
 
 .shell-icon-button {
@@ -597,12 +404,11 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   min-height: var(--row-unit);
   min-width: var(--row-unit);
   padding: 0 6px;
-  border-radius: 3px !important;
+  border-radius: calc(4 * var(--u)) !important;
   border: 1px solid transparent;
   background: transparent;
   color: var(--color-muted-foreground);
   font-size: 0.8rem;
-  font-weight: 500;
   transition:
     background-color var(--switch-duration) var(--switch-ease),
     color var(--switch-duration) var(--switch-ease);
@@ -614,19 +420,13 @@ html[data-performance="on"] .meta-swap-out { display: none; }
 }
 
 .shell-icon-button:hover {
-  background: var(--color-raised);
-  color: var(--color-foreground);
-}
-
-.shell-icon-button:focus-visible,
-.shell-chip:focus-visible {
-  outline: 2px solid var(--color-ring);
-  outline-offset: 1px;
+  background: var(--color-hover);
+  color: var(--color-heading);
 }
 
 .shell-icon-button[data-active="true"] {
-  color: var(--color-foreground);
-  background: var(--color-raised);
+  color: var(--color-heading);
+  background: var(--color-hover);
 }
 
 /* Former eyebrow label: kept only as plain secondary text, never above a heading */
@@ -635,16 +435,15 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   align-items: center;
   gap: 8px;
   font-size: 0.8rem;
-  font-weight: 500;
   color: var(--color-muted-foreground);
 }
 
 .cockpit-title {
-  font-size: 1.2rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  line-height: 1.2;
-  color: var(--color-foreground);
+  font-family: var(--font-serif);
+  font-size: calc(18.4 * var(--u));
+  letter-spacing: 0;
+  line-height: calc(24 * var(--u));
+  color: var(--color-heading);
 }
 
 .cockpit-copy {
@@ -725,8 +524,7 @@ html[data-performance="on"] .meta-swap-out { display: none; }
 
 .cockpit-field-label {
   font-size: 0.867rem;
-  font-weight: 600;
-  color: var(--color-foreground);
+  color: var(--color-heading);
 }
 
 .cockpit-field-hint {
@@ -740,11 +538,11 @@ html[data-performance="on"] .meta-swap-out { display: none; }
 .cockpit-textarea {
   width: 100%;
   min-width: 0;
-  border-radius: 3px;
+  border-radius: calc(4 * var(--u));
   border: 1px solid var(--color-input);
-  background: var(--color-background);
-  color: var(--color-foreground);
-  transition: border-color var(--switch-duration) var(--switch-ease);
+  background: var(--color-sheet);
+  color: var(--color-heading);
+  transition: border-color var(--motion-touch) var(--motion-ease);
   outline: none;
 }
 
@@ -771,9 +569,8 @@ html[data-performance="on"] .meta-swap-out { display: none; }
 .cockpit-input:focus-visible,
 .cockpit-select:focus-visible,
 .cockpit-textarea:focus-visible {
-  border-color: var(--color-ring);
-  outline: 1px solid var(--color-ring);
-  outline-offset: 0;
+  border-color: var(--color-info);
+  outline: none;
 }
 
 .cockpit-input-mono,
@@ -813,7 +610,6 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   border: 1px solid var(--color-border);
   background: transparent;
   font-size: 0.8rem;
-  font-weight: 500;
   line-height: 1;
   color: var(--color-muted-foreground);
 }
@@ -842,15 +638,14 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 1.333rem;
-  padding: 0 5px;
-  border-radius: 2px;
-  border: 1px solid var(--color-border);
-  background: var(--color-background);
-  /* A keycap sits proud of the plate: a hairline beneath it and a thread of light on top */
-  box-shadow: 0 1px 0 var(--color-input), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  min-width: calc(18 * var(--u));
+  min-height: calc(18 * var(--u));
+  padding: 0 calc(4 * var(--u));
+  border-radius: calc(3 * var(--u));
+  border: 1px solid var(--color-edge);
   font-family: var(--font-mono);
-  font-size: 0.733rem;
+  font-size: calc(10 * var(--u));
+  line-height: 1;
   color: var(--color-muted-foreground);
 }
 
@@ -861,12 +656,12 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   gap: 6px;
   min-height: var(--row-unit);
   padding: 0 10px;
-  border-radius: 3px;
-  border: 1px solid var(--color-border);
-  background: transparent;
-  color: var(--color-foreground);
+  border-radius: calc(4 * var(--u));
+  border: 1px solid var(--color-edge-soft);
+  background: var(--color-sheet);
+  box-shadow: inset 0 -2px 0 0 var(--color-control-edge);
+  color: var(--color-heading);
   font-size: 0.867rem;
-  font-weight: 500;
   transition:
     background-color var(--switch-duration) var(--switch-ease),
     border-color var(--switch-duration) var(--switch-ease),
@@ -874,21 +669,17 @@ html[data-performance="on"] .meta-swap-out { display: none; }
 }
 
 .cockpit-toolbar-button:hover {
-  background: var(--color-raised);
-}
-
-.cockpit-toolbar-button:focus-visible {
-  outline: 2px solid var(--color-ring);
-  outline-offset: 1px;
+  background: var(--color-hover);
+  border-color: var(--color-edge);
 }
 
 .cockpit-toolbar-button[data-active="true"] {
-  background: var(--color-raised);
-  border-color: var(--color-pane-edge);
+  background: var(--color-hover);
+  border-color: var(--color-edge);
 }
 
 .cockpit-toolbar-button[data-tone="danger"] {
-  color: var(--color-destructive);
+  color: var(--color-red-text);
 }
 
 .cockpit-toolbar-button[data-tone="danger"]:hover {
@@ -897,17 +688,16 @@ html[data-performance="on"] .meta-swap-out { display: none; }
 }
 
 .cockpit-command-shell {
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
+  border: 1px solid var(--color-plate-line);
+  border-radius: calc(4 * var(--u));
   background: var(--color-popover);
-  box-shadow: var(--float-shadow);
+  box-shadow: var(--shadow-float);
   overflow: hidden;
 }
 
 .cockpit-command-section {
   padding: 8px 12px 4px;
   font-size: 0.8rem;
-  font-weight: 600;
   color: var(--color-muted-foreground);
 }
 
@@ -922,13 +712,13 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   transition: background-color var(--switch-duration) var(--switch-ease);
 }
 
-.cockpit-command-item:hover,
-.cockpit-command-item[data-active="true"] {
-  background: var(--color-raised);
+.cockpit-command-item:hover {
+  background: var(--color-hover);
 }
 
 .cockpit-command-item[data-active="true"] {
-  color: var(--color-foreground);
+  background: var(--color-picked);
+  color: var(--color-heading);
 }
 
 /* === Plates and the brand === */
@@ -936,9 +726,8 @@ html[data-performance="on"] .meta-swap-out { display: none; }
 /* Wordmark: the lowercase "nerve" lockup in IBM Plex Mono, identical in every
    theme and to nerve.zone and the docs (DESIGN.md, typography `wordmark`). Self-hosted under its own family
    name (SIL Open Font License, public/fonts/ibm-plex-mono/LICENSE.md) so it never
-   collides with the Plex Mono that Workbench loads for code. The brand pane beside
-   it is the whole fleet in one window: blue while any agent works, cantaloupe when
-   work waits on the operator, dark when the house is quiet. */
+   collides with the Plex Mono loaded for code. The lamp beside it is the whole fleet in one:
+   blue while any agent works, orange when work waits on the operator, dark when nothing does. */
 @font-face {
   font-family: 'Nerve Wordmark';
   src: url('/fonts/ibm-plex-mono/IBMPlexMono-Regular.woff2') format('woff2');
@@ -980,33 +769,9 @@ html[data-performance="on"] .meta-swap-out { display: none; }
 
 /* Nameplate: the open room's name in the chat header, set in the display face */
 .nerve-nameplate {
-  font-family: var(--font-display);
-  font-size: 1.2rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
-}
-
-/* Agent colour swatches: the seven identity hues, picked from a root session row */
-.hue-swatch {
-  width: 0.933rem;
-  height: 0.933rem;
-  border: 0;
-  border-radius: 2px;
-  background: var(--swatch);
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
-  cursor: pointer;
-  transition: filter var(--switch-duration) var(--switch-ease);
-}
-.hue-swatch:hover {
-  filter: brightness(1.12);
-}
-.hue-swatch-current {
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25), 0 0 0 2px var(--color-foreground);
-}
-.hue-swatch:focus-visible {
-  outline: 2px solid var(--color-ring);
-  outline-offset: 1px;
+  font-family: var(--font-serif);
+  font-size: calc(18.4 * var(--u));
+  line-height: calc(24 * var(--u));
 }
 
 /* Segmented view switch: one sunk track, the active chip lifted onto it */
@@ -1023,11 +788,11 @@ html[data-performance="on"] .meta-swap-out { display: none; }
 .seg-track .shell-chip {
   min-height: calc(var(--row-unit) - 6px);
   padding: 0 10px;
-  border-radius: 3px !important;
+  border-radius: calc(4 * var(--u)) !important;
 }
 .seg-track .shell-chip[data-active="true"] {
-  background: var(--color-raised);
-  box-shadow: var(--plate-shadow);
+  background: var(--color-plate);
+  box-shadow: inset 0 0 0 1px var(--color-plate-line);
 }
 @media (max-width: 640px) {
   .seg-track .shell-chip {
@@ -1036,45 +801,26 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   }
 }
 
-/* A plate is a raised surface read by value and edge light, never by a drawn border */
+/* A plate: a cell of its own on the sheet */
 .plate {
   background: var(--color-plate);
-  border-radius: 3px;
+  border-radius: calc(4 * var(--u));
   box-shadow: var(--plate-shadow);
 }
-/* The operator's plate: the whole turn (name, time, body) on warm ground with a warm
-   edge light and a faint warm frame, so operator turns read apart from agent prose at a glance.
-   It carries its own warm ground (the operator plate token), so it reads warm over `.plate` too. */
+/* What waits on the operator: the plate's lower edge is lit orange */
 .plate-operator {
-  background-color: var(--color-message-user);
+  background-color: var(--color-plate);
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--color-operator) 42%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 16%, transparent);
+    inset 0 0 0 1px var(--color-plate-line),
+    inset 0 -3px 0 0 var(--color-operator);
 }
-html[data-theme="light"] .plate-operator {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 55%, var(--border));
+/* The operator's own turn in a chat waits for nobody */
+.msg-bubble.plate-operator {
+  box-shadow: inset 0 0 0 1px var(--color-plate-line);
 }
-/* Secondary text on the warm plate is tinted from the foreground so it holds 4.5:1 on the warm
-   ground in every theme (plain muted text measures 4.3:1 on Workbench Night's operator plate).
-   The token itself is redefined on the plate, so hover states that brighten text still win. */
-:root {
-  --muted-on-page: var(--color-muted-foreground);
-}
-.plate-operator {
-  --color-muted-foreground: color-mix(in srgb, var(--muted-on-page) 70%, var(--color-foreground));
-  /* Tailwind's colour utilities are registered `@theme inline`, so `text-muted-foreground`
-     reads the base variable; set it too or the tint never reaches the text. */
-  --muted-foreground: var(--color-muted-foreground);
-}
-/* Red text on the board holds 4.5:1 on the grounds it meets there. The theme red alone measures
-   4.16:1 on Workbench Night's warm plate and 4.48:1 on Workbench Paper's hovered row, so it is
-   tinted toward the foreground on the plate, and a little on light themes where rows light up
-   on hover. Only text: red markers keep the theme red. */
-.attention-board .plate-operator .text-destructive {
-  color: color-mix(in srgb, var(--color-destructive) 75%, var(--color-foreground));
-}
-html[data-theme="light"] .attention-board .text-destructive {
-  color: color-mix(in srgb, var(--color-destructive) 88%, var(--color-foreground));
+/* Words about a failure, on every ground of the board */
+.attention-board .text-destructive {
+  color: var(--color-red-text);
 }
 /* A row's quiet actions (Open, Later, Mark seen) come forward over the end of the row, just left
    of its chevron: past the head's end padding, the main slot, the gap, the toggle's end padding,
@@ -1273,7 +1019,7 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   --card-edge: var(--plate-shadow);
   position: relative;
   background: var(--card-ground);
-  border-radius: 3px;
+  border-radius: calc(4 * var(--u));
 }
 .attention-card::after {
   content: '';
@@ -1284,84 +1030,61 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   pointer-events: none;
 }
 .attention-card[data-tone="failing"] {
-  --card-ground: color-mix(in srgb, var(--color-destructive) 9%, var(--color-plate));
-  --card-edge: inset 0 0 0 1px color-mix(in srgb, var(--color-destructive) 26%, var(--color-border));
+  --card-edge: inset 0 0 0 1px var(--color-plate-line), inset 0 -3px 0 0 var(--color-red);
 }
 .attention-card[data-tone="waiting"] {
-  --card-ground: color-mix(in srgb, var(--color-operator) 6%, var(--color-plate));
-  --card-edge: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 20%, var(--color-border));
+  --card-edge: inset 0 0 0 1px var(--color-plate-line), inset 0 -3px 0 0 var(--color-operator);
 }
 /* A card that swipes keeps its own ground on the part that moves (SwipeRow reads --swipe-ground,
    as a utility this layer could not override), and its corners while it moves. */
 .attention-card .swipe-row {
   --swipe-ground: var(--card-ground);
-  border-radius: 3px;
+  border-radius: calc(4 * var(--u));
 }
-/* Muted text on a tinted card is tinted toward the foreground, as on the warm plate, so it holds
-   its contrast on the red and warm grounds. */
-.attention-card[data-tone] {
-  --color-muted-foreground: color-mix(in srgb, var(--muted-on-page) 78%, var(--color-foreground));
-  --muted-foreground: var(--color-muted-foreground);
-}
-/* The lead's decision sits under a warm hairline on the operator plate. */
+/* The lead's decision sits under a rule */
 .attention-lead-ask {
-  border-top: 1px solid color-mix(in srgb, var(--color-operator) 30%, transparent);
+  border-top: 1px solid var(--color-border);
 }
 
 /* Tool rows stack on one plate, separated by hairlines */
 .tool-stack {
   background: var(--color-plate);
-  border-radius: 3px;
+  border-radius: calc(4 * var(--u));
   box-shadow: var(--plate-shadow);
   overflow: hidden;
 }
 
-/* Composer: the operator's next window. It floats dark on the ground; while the operator is in it
-   (focus, or text already typed) it warms to the operator plate and the pane in the gutter lights,
-   so the turn being written looks like the turns already sent. */
+/* Composer: a plate with a field's line, which is blue while the operator writes. */
 .nerve-composer-band {
   background: transparent;
 }
 .nerve-composer {
   background: var(--color-plate);
-  box-shadow: var(--float-shadow);
-  transition:
-    background-color var(--switch-duration) var(--switch-ease),
-    border-color var(--switch-duration) var(--switch-ease),
-    box-shadow var(--switch-duration) var(--switch-ease);
+  box-shadow:
+    inset 0 0 0 1px var(--color-input),
+    inset 0 -3px 0 0 var(--color-plate-edge),
+    var(--shadow-rest);
+  transition: box-shadow var(--motion-touch) var(--motion-ease);
 }
 .nerve-composer-pane {
   position: absolute;
   left: calc(-1.5rem - 1px);
   top: 0.9rem;
 }
-.nerve-composer-band:is(:focus-within, :has(textarea:not(:placeholder-shown))) .nerve-composer {
-  background: var(--color-message-user);
+.nerve-composer-band:focus-within .nerve-composer {
   box-shadow:
-    var(--float-shadow),
-    inset 0 1px 0 color-mix(in srgb, var(--color-operator) 42%, transparent);
-}
-.nerve-composer-band:is(:focus-within, :has(textarea:not(:placeholder-shown))) .nerve-composer-pane {
-  background-color: var(--color-operator);
-  box-shadow: var(--bloom-operator);
+    inset 0 0 0 1px var(--color-info),
+    inset 0 -3px 0 0 var(--color-plate-edge),
+    var(--shadow-rest);
 }
 
-/* The question dock: an agent's ask_user prompt docked above the composer. It waits on the
-   operator, so it carries the operator's light: a lit Cantaloupe pane in the gutter and a warm
-   edge on a Plate (a warm rule in Workbench, a printed warm hairline in Daylight). A chosen
-   option lights its own small pane and takes a warm frame. */
+/* The question dock: an agent's ask_user prompt above the composer. It waits on the operator, so
+   its lower edge is orange; the option picked is tinted blue. */
 .nerve-question-dock {
   background: var(--color-plate);
   box-shadow:
-    var(--plate-shadow),
-    inset 0 1px 0 color-mix(in srgb, var(--color-operator) 42%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 16%, transparent);
-}
-html[data-theme="light"] .nerve-question-dock {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 45%, var(--border));
-}
-html[data-world="workbench"] .nerve-question-dock {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 40%, var(--color-border));
+    inset 0 0 0 1px var(--color-plate-line),
+    inset 0 -3px 0 0 var(--color-operator);
 }
 .nerve-question-pane {
   position: absolute;
@@ -1369,8 +1092,8 @@ html[data-world="workbench"] .nerve-question-dock {
   top: 0.55rem;
 }
 .nerve-question-option[aria-checked="true"] {
-  background: var(--color-raised);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 45%, var(--color-border));
+  background: var(--color-picked);
+  box-shadow: inset 0 0 0 1px var(--color-picked-edge);
 }
 .nerve-question-step {
   flex-shrink: 0;
@@ -1379,22 +1102,12 @@ html[data-world="workbench"] .nerve-question-dock {
   padding: 0 8px;
 }
 .nerve-question-dock .nerve-question-other:focus-visible {
-  background: var(--color-message-user);
+  background: var(--color-sheet);
 }
 
-/* The room: the transcript's ground carries one ambient light from above, a cool lift that
-   fades into Midnight by mid-height so the composer floats in the darkest part of the room. */
+/* The room lies on the sheet. Transparent, so the live horizon can rise under the text. */
 .nerve-room {
-  /* Transparent over the room plate (the same Panel ground) so the live horizon can rise under the text */
   background-color: transparent;
-  background-image: radial-gradient(
-    120% 70% at 50% 0%,
-    color-mix(in srgb, var(--color-live) 8%, transparent) 0%,
-    transparent 60%
-  );
-}
-html[data-theme="light"] .nerve-room {
-  background-image: none;
 }
 
 /* The live horizon (src/features/chat/LiveHorizon.tsx): while the open session works, a faint
@@ -1469,7 +1182,6 @@ html[data-theme="light"] .nerve-horizon {
 .panel-header .panel-label {
   font-family: var(--font-sans);
   font-size: 0.867rem;
-  font-weight: 600;
   color: var(--color-foreground);
   display: flex;
   align-items: center;
@@ -1534,16 +1246,16 @@ html[data-theme="light"] .nerve-horizon {
 .msg-body h1,
 .msg-body h2,
 .msg-body h3 {
-  font-family: var(--font-sans);
-  line-height: 1.25;
-  letter-spacing: -0.01em;
+  font-family: var(--font-serif);
+  line-height: 1.3;
+  letter-spacing: 0;
   margin: 1.2em 0 0.45em;
 }
 .msg-body > :is(h1, h2, h3):first-child {
   margin-top: 0;
 }
 .msg-body code {
-  background: var(--color-raised);
+  background: var(--color-hover);
   padding: 1px 4px;
   border-radius: 2px;
   font-size: 0.867em;
@@ -1551,14 +1263,16 @@ html[data-theme="light"] .nerve-horizon {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+/* Code blocks are dark in every theme */
 .msg-body pre {
-  background: var(--color-card);
+  background: var(--code-ground);
+  color: var(--code-ink);
   padding: 10px 12px;
   margin: 10px 0;
   overflow-x: auto;
   max-width: 100%;
-  border: 1px solid var(--color-border);
-  border-radius: 3px;
+  border: 1px solid var(--code-line);
+  border-radius: calc(4 * var(--u));
 }
 .msg-body pre code {
   background: none;
@@ -1573,9 +1287,9 @@ html[data-theme="light"] .nerve-horizon {
   padding: 0;
 }
 .msg-body pre.hljs {
-  background: var(--color-plate);
-  border: 1px solid var(--color-border);
-  border-radius: 3px;
+  background: var(--code-ground);
+  border: 1px solid var(--code-line);
+  border-radius: calc(4 * var(--u));
   position: relative;
   padding: 2.133rem 12px 10px;
   margin: 10px 0;
@@ -1589,22 +1303,22 @@ html[data-theme="light"] .nerve-horizon {
   display: flex;
   align-items: center;
   padding: 0 12px;
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--code-line);
   font-size: 0.8rem;
-  color: var(--color-muted-foreground);
+  color: var(--code-muted);
   font-family: var(--font-mono);
 }
-/* Links are the one live thing in prose: Electric Blue text with a quiet underline that fills on hover */
+/* Links in prose: blue words with a quiet underline that fills under the pointer */
 .msg-body a {
-  color: var(--color-live-text);
+  color: var(--color-info);
   text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--color-live-text) 38%, transparent);
+  text-decoration-color: var(--color-info-line);
   text-decoration-thickness: 1px;
   text-underline-offset: 0.2em;
   transition: text-decoration-color var(--switch-duration) var(--switch-ease);
 }
 .msg-body a:hover {
-  text-decoration-color: var(--color-live-text);
+  text-decoration-color: var(--color-info);
 }
 
 /* Syntax token colors come from the active /hljs/<theme>.min.css stylesheet. */
@@ -1633,7 +1347,7 @@ html[data-theme="light"] .nerve-horizon {
 .code-block-actions .code-action-btn {
   background: transparent;
   border: 1px solid transparent;
-  color: var(--color-muted-foreground);
+  color: var(--code-muted);
   line-height: 1;
   min-height: 1.6rem;
   min-width: 1.6rem;
@@ -1648,15 +1362,15 @@ html[data-theme="light"] .nerve-horizon {
   justify-content: center;
 }
 .code-block-actions .code-action-btn:hover {
-  color: var(--color-foreground);
-  background: var(--color-raised);
+  color: var(--code-ink);
+  background: var(--code-line);
 }
 .code-block-actions .code-action-btn svg {
   width: 14px;
   height: 14px;
 }
 .code-block-actions .code-action-feedback {
-  color: var(--color-green);
+  color: var(--code-added);
 }
 
 /* Touch screens: actions always shown, with 44px targets. After the base rules, which have the same specificity. */
@@ -1676,23 +1390,23 @@ html[data-theme="light"] .nerve-horizon {
   line-height: 1.5;
   margin: 0;
   padding: 8px 0;
-  background: var(--color-background);
-  border: 1px solid var(--color-border);
+  background: var(--code-ground);
+  border: 1px solid var(--code-line);
   border-top: none;
   overflow-x: auto;
   max-height: 400px;
   overflow-y: auto;
 }
 .code-diff-view .diff-add {
-  background: color-mix(in srgb, var(--color-green) 10%, transparent);
-  color: var(--color-green);
+  background: var(--code-added-ground);
+  color: var(--code-added);
 }
 .code-diff-view .diff-remove {
-  background: color-mix(in srgb, var(--color-red) 10%, transparent);
-  color: var(--color-red);
+  background: var(--code-removed-ground);
+  color: var(--code-removed);
 }
 .code-diff-view .diff-same {
-  color: var(--color-muted-foreground);
+  color: var(--code-muted);
 }
 .code-diff-view .diff-marker {
   display: inline-block;
@@ -1707,7 +1421,8 @@ html[data-theme="light"] .nerve-horizon {
 /* Side-by-side diff view */
 .diff-container {
   margin: 4px 0;
-  border: 1px solid var(--color-border);
+  background: var(--code-ground);
+  border: 1px solid var(--code-line);
   border-radius: 4px;
   overflow: hidden;
   font-size: 0.8rem;
@@ -1717,12 +1432,12 @@ html[data-theme="light"] .nerve-horizon {
   justify-content: space-between;
   align-items: center;
   padding: 4px 10px;
-  background: color-mix(in srgb, var(--color-foreground) 3%, transparent);
-  border-bottom: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--code-ink) 3%, transparent);
+  border-bottom: 1px solid var(--code-line);
   font-family: var(--font-mono);
 }
 .diff-filepath {
-  color: var(--color-foreground);
+  color: var(--code-ink);
   font-size: 0.733rem;
 }
 .diff-stats {
@@ -1738,21 +1453,20 @@ html[data-theme="light"] .nerve-horizon {
   min-width: 0;
 }
 .diff-panel-old {
-  border-right: 1px solid var(--color-border);
+  border-right: 1px solid var(--code-line);
 }
 .diff-panel-label {
   font-size: 0.8rem;
-  font-weight: 600;
   padding: 3px 10px;
   font-family: var(--font-sans);
 }
 .diff-panel-old .diff-panel-label {
-  color: var(--color-red);
-  background: color-mix(in srgb, var(--color-red) 6%, transparent);
+  color: var(--code-removed);
+  background: color-mix(in srgb, var(--code-removed) 6%, transparent);
 }
 .diff-panel-new .diff-panel-label {
-  color: var(--color-green);
-  background: color-mix(in srgb, var(--color-green) 6%, transparent);
+  color: var(--code-added);
+  background: color-mix(in srgb, var(--code-added) 6%, transparent);
 }
 .diff-code {
   margin: 0;
@@ -1767,10 +1481,10 @@ html[data-theme="light"] .nerve-horizon {
   min-height: 1.6em;
 }
 .diff-line-remove {
-  background: color-mix(in srgb, var(--color-red) 8%, transparent);
+  background: var(--code-removed-ground);
 }
 .diff-line-add {
-  background: color-mix(in srgb, var(--color-green) 8%, transparent);
+  background: var(--code-added-ground);
 }
 .diff-line-empty {
   opacity: 0.3;
@@ -1780,7 +1494,7 @@ html[data-theme="light"] .nerve-horizon {
   width: 28px;
   text-align: right;
   padding-right: 8px;
-  color: var(--color-muted-foreground);
+  color: var(--code-muted);
   user-select: none;
   flex-shrink: 0;
 }
@@ -1794,7 +1508,8 @@ html[data-theme="light"] .nerve-horizon {
 /* New file content view (Write operations) */
 .file-content-container {
   margin: 4px 0;
-  border: 1px solid color-mix(in srgb, var(--color-green) 15%, transparent);
+  background: var(--code-ground);
+  border: 1px solid color-mix(in srgb, var(--code-added) 15%, transparent);
   border-radius: 4px;
   overflow: hidden;
   font-size: 0.8rem;
@@ -1804,26 +1519,25 @@ html[data-theme="light"] .nerve-horizon {
   align-items: center;
   gap: 8px;
   padding: 4px 10px;
-  background: color-mix(in srgb, var(--color-green) 4%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--color-green) 10%, transparent);
+  background: color-mix(in srgb, var(--code-added) 4%, transparent);
+  border-bottom: 1px solid var(--code-added-ground);
   font-family: var(--font-mono);
 }
 .file-content-badge {
   font-size: 0.733rem;
-  font-weight: 700;
   padding: 1px 5px;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--color-green) 15%, transparent);
-  color: var(--color-green);
+  background: color-mix(in srgb, var(--code-added) 15%, transparent);
+  color: var(--code-added);
 }
 .file-content-filepath {
-  color: var(--color-foreground);
+  color: var(--code-ink);
   font-size: 0.733rem;
   flex: 1;
 }
 .file-content-stats {
   font-size: 0.733rem;
-  color: var(--color-green);
+  color: var(--code-added);
   opacity: 0.7;
 }
 .file-content-code {
@@ -1839,14 +1553,14 @@ html[data-theme="light"] .nerve-horizon {
   display: flex;
   padding: 0 6px;
   min-height: 1.6em;
-  background: color-mix(in srgb, var(--color-green) 3%, transparent);
+  background: color-mix(in srgb, var(--code-added) 3%, transparent);
 }
 .file-content-line-num {
   display: inline-block;
   width: 32px;
   text-align: right;
   padding-right: 8px;
-  color: var(--color-muted-foreground);
+  color: var(--code-muted);
   user-select: none;
   flex-shrink: 0;
 }
@@ -1857,20 +1571,19 @@ html[data-theme="light"] .nerve-horizon {
   min-width: 0;
 }
 
-/* Streaming cursor: a small live pane that switches on and off while the agent writes.
-   It ends the last block's text line; bare text bodies fall back to the body itself. */
+/* Arriving text ends in the blue block of styles/parts.css (.arriving). It follows the last block's
+   text line; bare text bodies fall back to the body itself. */
 .streaming .msg-body > :last-child::after,
 .streaming .msg-body:not(:has(> *))::after {
   content: '';
   display: inline-block;
-  width: 0.5em;
-  height: 0.9em;
-  margin-left: 2px;
-  vertical-align: -0.1em;
+  width: calc(8 * var(--u));
+  height: calc(17 * var(--u));
+  margin-left: calc(5 * var(--u));
   border-radius: 1px;
+  vertical-align: calc(-3 * var(--u));
   background: var(--color-live);
-  box-shadow: var(--bloom-live);
-  animation: blink 1s step-end infinite;
+  animation: arriving-block 1.1s step-end infinite;
 }
 
 /* Markdown tables */
@@ -1892,7 +1605,7 @@ html[data-theme="light"] .nerve-horizon {
   font-size: 0.8rem;
 }
 .markdown-content table.markdown-table th {
-  @apply bg-secondary text-left px-3 py-1.5 font-semibold border-border text-foreground;
+  @apply text-left px-3 py-1.5 border-border text-muted-foreground;
 }
 .markdown-content table.markdown-table td {
   @apply px-3 py-1.5 border-border;
@@ -1901,8 +1614,8 @@ html[data-theme="light"] .nerve-horizon {
 .markdown-content table.markdown-table tbody tr:first-child td {
   border-top: 1px solid var(--color-border);
 }
-.markdown-content table.markdown-table tr:hover {
-  @apply bg-secondary;
+.markdown-content table.markdown-table tbody tr:hover {
+  background: var(--color-hover);
 }
 .markdown-content table.markdown-table {
   font-variant-numeric: tabular-nums;
@@ -1914,7 +1627,7 @@ html[data-theme="light"] .nerve-horizon {
   text-underline-offset: 0.2em;
 }
 .markdown-content a.markdown-link:hover {
-  text-decoration-color: var(--color-operator);
+  text-decoration-color: currentColor;
 }
 .markdown-content .google-map-embed {
   @apply my-3 w-full max-w-[680px];
@@ -1946,7 +1659,6 @@ html[data-theme="light"] .nerve-horizon {
 .markdown-content .markdown-bars-title {
   margin-bottom: 0.75rem;
   font-size: 0.867rem;
-  font-weight: 600;
   color: var(--color-foreground);
 }
 .markdown-content .markdown-bars-list {
@@ -2167,18 +1879,24 @@ html[data-theme="light"] .nerve-horizon {
 .markdown-content li {
   @apply my-1;
 }
-.markdown-content strong {
-  @apply font-bold text-foreground;
+.markdown-content :is(strong, b) {
+  font-weight: 400;
+  color: var(--color-heading);
 }
 .markdown-content em {
   @apply italic;
 }
 .markdown-content h1, .markdown-content h2, .markdown-content h3 {
-  @apply font-semibold text-foreground mt-4 mb-2;
+  @apply mt-4 mb-2;
+
+  font-family: var(--font-serif);
+  letter-spacing: 0;
+  color: var(--color-heading);
 }
-.markdown-content h1 { @apply text-lg; }
-.markdown-content h2 { @apply text-base; }
-.markdown-content h3 { @apply text-sm; }
+.markdown-content h1 { font-size: calc(21.6 * var(--u)); line-height: calc(30 * var(--u)); }
+.markdown-content h2 { font-size: calc(18.4 * var(--u)); line-height: calc(24 * var(--u)); }
+.markdown-content h3 { font-size: calc(16 * var(--u)); line-height: calc(24 * var(--u)); }
+.markdown-content :is(h4, h5, h6) { color: var(--color-heading); }
 
 .markdown-content .katex,
 .markdown-content .katex-display {
@@ -2229,9 +1947,8 @@ html[data-theme="light"] .nerve-horizon {
 }
 
 /*
- * All color tokens are defined here via @theme inline, referencing :root vars.
- * This is the SINGLE source of token registration for Tailwind.
- * Actual default values live in :root below; themes.ts overrides at runtime.
+ * Every color token, registered for Tailwind. The values are in src/lib/themes.ts, for all four
+ * themes, and applyTheme() sets them before the first render.
  */
 @theme inline {
   /* Radius steps read the --r-* scale in :root below. */
@@ -2244,139 +1961,106 @@ html[data-theme="light"] .nerve-horizon {
   --radius-2xl: var(--r-2xl);
   --radius-3xl: var(--r-3xl);
   --radius-4xl: var(--r-4xl);
+  --color-background: var(--background);
+  --color-card: var(--card);
+  --color-plate: var(--plate);
+  --color-plate-line: var(--plate-line);
+  --color-plate-rest: var(--plate-rest);
+  --color-popover: var(--popover);
+  --color-raised: var(--raised);
+  --color-sheet: var(--sheet);
+  --color-sheet-soft: var(--sheet-soft);
+  --color-hover: var(--hover);
+  --color-foreground: var(--foreground);
+  --color-heading: var(--heading);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-edge: var(--edge);
+  --color-edge-soft: var(--edge-soft);
+  --color-pane-off: var(--pane-off);
+  --color-pane-edge: var(--pane-edge);
   --color-live: var(--live);
   --color-live-text: var(--live-text);
   --color-operator: var(--operator);
   --color-operator-text: var(--operator-text);
-  --color-pane-off: var(--pane-off);
-  --color-pane-edge: var(--pane-edge);
-  --color-raised: var(--raised);
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-plate: var(--plate);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
+  --color-operator-foreground: var(--operator-foreground);
+  --color-red: var(--red);
+  --color-red-text: var(--red-text);
+  --color-red-edge: var(--red-edge);
+  --color-info: var(--info);
+  --color-info-line: var(--info-line);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-edge: var(--primary-edge);
+  --color-ring: var(--ring);
+  --color-picked: var(--picked);
+  --color-picked-edge: var(--picked-edge);
+  --color-plate-glint: var(--plate-glint);
+  --color-plate-edge: var(--plate-edge);
+  --color-plate-shadow: var(--plate-shadow);
+  --color-lift-shadow: var(--lift-shadow);
+  --color-control-edge: var(--control-edge);
+  --color-frame-shadow: var(--frame-shadow);
+  --color-cell-off: var(--cell-off);
+  --color-hatch: var(--hatch);
+  --color-graph: var(--graph);
+  --color-wash: var(--wash);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
   --color-green: var(--green);
-  --color-red: var(--red);
   --color-orange: var(--orange);
   --color-purple: var(--purple);
-  --color-info: var(--info);
+  --color-message-user: var(--message-user);
+  --color-scrollbar: var(--scrollbar);
+  --color-scrollbar-hover: var(--scrollbar-hover);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-message-user: var(--message-user);
-  --color-message-assistant: var(--message-assistant);
-  --color-message-system: var(--message-system);
-  --color-scrollbar: var(--scrollbar);
-  --color-scrollbar-hover: var(--scrollbar-hover);
+  --color-code-ground: var(--code-ground);
+  --color-code-line: var(--code-line);
+  --color-code-ink: var(--code-ink);
+  --color-code-muted: var(--code-muted);
+  --color-code-added: var(--code-added);
+  --color-code-removed: var(--code-removed);
+  --color-code-added-ground: var(--code-added-ground);
+  --color-code-removed-ground: var(--code-removed-ground);
+  --color-editor-ground: var(--editor-ground);
+  --color-editor-line: var(--editor-line);
+  --color-editor-ink: var(--editor-ink);
+  --color-editor-heading: var(--editor-heading);
+  --color-editor-muted: var(--editor-muted);
+  --color-editor-mark: var(--editor-mark);
+  --color-editor-name: var(--editor-name);
+  --color-editor-code: var(--editor-code);
+  --color-editor-error: var(--editor-error);
+  --color-editor-cursor: var(--editor-cursor);
+  --color-editor-selection: var(--editor-selection);
+  --color-editor-changed: var(--editor-changed);
 }
 
-/* Default theme values (night). Single source of truth for CSS defaults before
-   settings hydrate; src/lib/themes.ts applyTheme() overrides these at runtime. */
+/* Corners: 1 for lamps, 2 for tables, 3 for small keys, 4 for everything else. The larger steps
+   clamp, so no class can round a panel again. */
 :root {
-  /* Corners stay between 2 and 4px; the larger steps clamp so legacy classes cannot round panels again. */
-  --radius: 4px;
+  --radius: calc(4 * var(--u));
   --r-xs: 1px;
   --r-sm: 2px;
-  --r-md: 3px;
+  --r-md: var(--radius);
   --r-lg: var(--radius);
   --r-xl: var(--radius);
   --r-2xl: var(--radius);
   --r-3xl: var(--radius);
   --r-4xl: var(--radius);
-  --background: #06080E;
-  --foreground: #ECE6DA;
-  --card: #0D121C;
-  /* Plate: one step above the room for tool stacks, code blocks and the composer */
-  --plate: #121926;
-  --card-foreground: #ECE6DA;
-  --popover: #1B2334;
-  --popover-foreground: #ECE6DA;
-  --primary: #FFA567;
-  --primary-foreground: #06080E;
-  --secondary: #131927;
-  --secondary-foreground: #ECE6DA;
-  --muted: #131927;
-  --muted-foreground: #8C94A6;
-  --accent: #182030;
-  --accent-foreground: #ECE6DA;
-  --destructive: #FF5A5A;
-  --destructive-foreground: #06080E;
-  --border: #171E2C;
-  --input: #1F2736;
-  --ring: #FFA567;
-  --green: #7CC99A;
-  --red: #FF5A5A;
-  --orange: #FFA567;
-  --purple: #B9A7FF;
-  --info: #3D7EFF;
-  --live: #3D7EFF;
-  --live-text: #4F8BFF;
-  --operator: #FFA567;
-  --operator-text: #FFA567;
-  --pane-off: #161D2C;
-  --pane-edge: #263044;
-  --raised: #1A2232;
-  --chart-1: #3D7EFF;
-  --chart-2: #FFA567;
-  --chart-3: #7FD1C7;
-  --chart-4: #B9A7FF;
-  --chart-5: #FF5A5A;
-  --message-user: #372A25;
-  --message-assistant: #06080E;
-  --message-system: #0D121C;
-  --scrollbar: #1D2433;
-  --scrollbar-hover: #2B3449;
-  --sidebar: #0D121C;
-  --sidebar-foreground: #ECE6DA;
-  --sidebar-primary: #FFA567;
-  --sidebar-primary-foreground: #06080E;
-  --sidebar-accent: #182030;
-  --sidebar-accent-foreground: #ECE6DA;
-  --sidebar-border: #171E2C;
-  --sidebar-ring: #FFA567;
-
-  /* Edge light: a raised plate carries a 1px highlight along its top instead of a drawn border. */
-  --plate-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
-  /* Float: the composer and popovers lift off the ground with a real offset shadow plus the edge light. */
-  --float-shadow:
-    0 14px 36px rgba(0, 0, 0, 0.46),
-    0 1px 2px rgba(0, 0, 0, 0.4),
-    inset 0 1px 0 rgba(255, 255, 255, 0.07);
-}
-
-/* Daylight: paper has no edge light to catch, so plates take a printed hairline instead. */
-html[data-theme="light"] {
-  --plate-shadow: inset 0 0 0 1px var(--border);
-  --float-shadow:
-    0 14px 36px rgba(19, 23, 34, 0.14),
-    0 1px 2px rgba(19, 23, 34, 0.08),
-    inset 0 0 0 1px var(--border);
 }
 
 /* Activity indicators: a switch, not a heartbeat */
@@ -2399,73 +2083,15 @@ html[data-theme="light"] {
   animation: heartbeat-pulse 0.6s var(--switch-ease) forwards;
 }
 
-/* Respect user preference for reduced motion */
-@media (prefers-reduced-motion: reduce) {
-  .animate-spin,
-  .animate-pulse,
-  .animate-pulse-dot,
-  .animate-blink,
-  .animate-alive {
-    animation: none !important;
-  }
-
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.001s !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.001s !important;
-    transition-delay: 0s !important;
-  }
-
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation: none !important;
-  }
-}
-
-/* Room hue: the chat header band and the selected session row take a tint of the open agent's family
-   colour. Unlayered on purpose so the tint wins over the bg utilities on those elements. */
-.nerve-chat-header.room-hued {
-  background-color: color-mix(in srgb, var(--room-hue) 9%, var(--color-background));
-  border-bottom-color: color-mix(in srgb, var(--room-hue) 28%, var(--color-border));
-}
-html[data-theme="light"] .nerve-chat-header.room-hued {
-  background-color: color-mix(in srgb, var(--room-hue) 14%, var(--color-background));
-}
-
-/* Names in their family hue. The paper themes darken the hue toward ink so a name passes 4.5:1 on
-   the room, a hovered row and the operator plate: Daylight keeps 42% of the hue in its ink, and
-   Workbench Paper, whose ink is a softer graphite, keeps 45% in the near-black of its Send label. */
+/* An agent has no color of its own: names take the heading color, and color only shows state. */
 .name-hued {
-  color: var(--name-hue);
-}
-html[data-theme="light"] .name-hued {
-  color: color-mix(in srgb, var(--name-hue) 42%, var(--color-foreground));
-}
-html[data-world="workbench"][data-theme="light"] .name-hued {
-  color: color-mix(in srgb, var(--name-hue) 45%, var(--color-primary-foreground));
+  color: var(--color-heading);
 }
 
-/* The frame and the room. The shell is a dark frame (top bar, side columns, status bar on Midnight)
-   around one lifted room: the centre column sits on Panel with the edge light and 4px corners, and
-   the frame shows for 6px around it. In-room plates step up once more to Plate. */
-.nerve-col-center {
-  padding: 6px;
-}
+/* The room lies on the sheet, between two rules */
 .nerve-room-plate {
-  background-color: var(--color-card);
-  border-radius: 4px;
-  box-shadow: var(--plate-shadow);
+  background-color: transparent;
 }
-
-/* Light travels. When a run starts the fleet pane comes on first, then the chat header, then the
-   agents column, then the transcript gutter: one switch per region, 70ms apart, so the state
-   arrives as a sweep down the spine instead of a blink everywhere at once. Lights go out together. */
-.nerve-chat-header { --light-delay: 70ms; }
-.nerve-col-right, .nerve-right-stack { --light-delay: 140ms; }
-.nerve-room { --light-delay: 210ms; }
 
 /* The composer hands its turn upward: a short lift as the message leaves, then the plate goes dark */
 @keyframes composer-handoff {
@@ -2474,7 +2100,7 @@ html[data-world="workbench"][data-theme="light"] .name-hued {
   100% { transform: translateY(0); }
 }
 .nerve-composer.is-sending {
-  animation: composer-handoff 220ms var(--arrive-ease);
+  animation: composer-handoff var(--motion-tab) var(--motion-ease);
 }
 
 /* Chat and Tasks switch as a view transition: the lifted chip slides across its track and the
@@ -2494,26 +2120,18 @@ html[data-world="workbench"][data-theme="light"] .name-hued {
   mix-blend-mode: normal;
 }
 
-/* Side-column editors are operator windows too. The memory editor and the config editor sit on
-   Plate; while the operator is typing in one it warms toward the operator plate and the pane in
-   its status line comes on in cantaloupe. The Window Rule at column scale: no ring, no drawn border. */
+/* Side-column editors: a plate that takes a blue line while the operator writes in it */
 .nerve-window {
   background-color: var(--color-plate);
-  transition:
-    background-color var(--switch-duration) var(--switch-ease),
-    box-shadow var(--switch-duration) var(--switch-ease);
+  box-shadow: inset 0 0 0 1px var(--color-input);
+  transition: box-shadow var(--motion-touch) var(--motion-ease);
 }
 .nerve-window-frame:focus-within .nerve-window {
-  background-color: var(--color-message-user);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-operator) 42%, transparent);
-}
-.nerve-window-frame:focus-within .nerve-window-pane {
-  background-color: var(--color-operator);
-  box-shadow: var(--bloom-operator);
+  box-shadow: inset 0 0 0 1px var(--color-info);
 }
 
-/* The login page is the operator's first window: the sign at 2.4rem over Midnight, one floating
-   window for the password that warms while the operator types, a red pane on a failed line. */
+/* The login page: the sign at 1.867rem over the ground, one plate for the password, a red lamp on a
+   failed line. */
 .nerve-login .nerve-wordmark {
   font-size: 1.867rem;
   gap: 12px;
@@ -2524,29 +2142,25 @@ html[data-world="workbench"][data-theme="light"] .name-hued {
   margin-top: 2px;
 }
 .nerve-login-window {
-  box-shadow: var(--float-shadow);
+  box-shadow: inset 0 0 0 1px var(--color-plate-line), var(--shadow-rest);
 }
 .nerve-login-window .nerve-window {
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-foreground) 8%, transparent);
+  box-shadow: none;
 }
 
-/* Settings: a floating Panel drawer with the edge light along its inner edge; inside, headings in
-   sentence case and rows separated by hairlines, never boxed. */
+/* Settings: a drawer that prints its shadow; inside, headings in sentence case and rows separated by
+   rules, never boxed. */
 .nerve-drawer {
   background-color: var(--color-card);
-  box-shadow:
-    var(--float-shadow),
-    inset 1px 0 0 color-mix(in srgb, var(--color-foreground) 8%, transparent);
+  box-shadow: inset 1px 0 0 var(--color-border), var(--shadow-float);
 }
-/* On the Panel drawer a segmented track is a recessed slot in Midnight, so the lifted chip still lifts */
 .nerve-drawer .seg-track {
   background: var(--color-background);
 }
 .settings-heading {
   font-size: 0.867rem;
-  font-weight: 600;
   line-height: 1.3;
-  color: var(--color-foreground);
+  color: var(--color-heading);
 }
 .settings-row {
   display: flex;
@@ -2559,9 +2173,9 @@ html[data-world="workbench"][data-theme="light"] .name-hued {
   border-bottom: 0;
 }
 /* A range in a settings row: a native input (keyboard and touch come from the platform) drawn as
-   a Raised track with a pane for its thumb, lit Cantaloupe like the switch's thumb and dark at 0. */
+   a track with a lamp for its thumb, blue like the switch and grey at 0. */
 .settings-range {
-  --range-thumb: var(--color-operator);
+  --range-thumb: var(--color-live);
   -webkit-appearance: none;
   appearance: none;
   width: 7.5rem;
@@ -2586,17 +2200,17 @@ html[data-world="workbench"][data-theme="light"] .name-hued {
 .settings-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 0.667rem;
-  height: 0.933rem;
-  margin-top: calc((4px - 0.933rem) / 2);
+  width: calc(8 * var(--u));
+  height: calc(12 * var(--u));
+  margin-top: calc((4px - 12 * var(--u)) / 2);
   border: 0;
   border-radius: 1px;
   background: var(--range-thumb);
   transition: background-color var(--switch-duration) var(--switch-ease);
 }
 .settings-range::-moz-range-thumb {
-  width: 0.667rem;
-  height: 0.933rem;
+  width: calc(8 * var(--u));
+  height: calc(12 * var(--u));
   border: 0;
   border-radius: 1px;
   background: var(--range-thumb);
@@ -2628,27 +2242,23 @@ html[data-world="workbench"][data-theme="light"] .name-hued {
   background: var(--color-border);
 }
 
-/* The board: lanes on the room plate separated by hairlines; a lane under a dragged card lifts
-   to Raised. Cards are rows on Plate with the edge light, Raised on hover, and only the card in
-   the operator's hand casts the float shadow. */
+/* The board: lanes separated by rules; the lane under a dragged card is tinted */
 .nerve-board-column + .nerve-board-column {
   border-left: 1px solid var(--color-border);
 }
 .nerve-board-column.is-over {
-  background-color: color-mix(in srgb, var(--color-raised) 60%, transparent);
+  background-color: var(--color-picked);
 }
 .nerve-task-card {
   background-color: var(--color-plate);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-foreground) 7%, transparent);
+  box-shadow: inset 0 0 0 1px var(--color-plate-line), var(--shadow-rest);
 }
 .nerve-task-card:hover {
-  background-color: var(--color-raised);
+  box-shadow: inset 0 0 0 1px var(--color-plate-line), var(--shadow-near);
 }
 .nerve-task-card.is-lifted {
-  background-color: var(--color-raised);
-  box-shadow:
-    var(--float-shadow),
-    inset 0 1px 0 color-mix(in srgb, var(--color-foreground) 10%, transparent);
+  background-color: var(--color-popover);
+  box-shadow: inset 0 0 0 1px var(--color-plate-line), var(--shadow-hand);
 }
 @media (max-width: 640px) {
   .settings-row {
@@ -2658,15 +2268,8 @@ html[data-world="workbench"][data-theme="light"] .name-hued {
   }
 }
 
-/* === Workbench: the console printed as a working drawing ===
-   The Ruled Workbench design system (the Nerve landing page's), as the Workbench Night and
-   Workbench Paper themes. Colours come from themes.ts; this block carries what is not a colour.
-   The meanings hold (blue works, cantaloupe is the operator, red failed); what changes is the
-   material: drawn rules instead of edge light, printed offsets instead of blur, no bloom, a cool
-   wash from the top instead of the room light, paper grain, and the room pinned at its corners. */
-
-/* iA Writer Quattro S, self-hosted (SIL Open Font License, public/fonts/ia-writer-quattro/LICENSE.md).
-   Declared here, fetched only where a Workbench theme sets it as the reading face. */
+/* iA Writer Quattro S, self-hosted (SIL Open Font License, public/fonts/ia-writer-quattro/LICENSE.md),
+   upright and italic at the one weight there is. */
 @font-face {
   font-family: 'iA Writer Quattro S';
   src: url('/fonts/ia-writer-quattro/iAWriterQuattroS-Regular.woff2') format('woff2');
@@ -2681,200 +2284,20 @@ html[data-world="workbench"][data-theme="light"] .name-hued {
   font-style: italic;
   font-display: swap;
 }
-@font-face {
-  font-family: 'iA Writer Quattro S';
-  src: url('/fonts/ia-writer-quattro/iAWriterQuattroS-Bold.woff2') format('woff2');
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'iA Writer Quattro S';
-  src: url('/fonts/ia-writer-quattro/iAWriterQuattroS-BoldItalic.woff2') format('woff2');
-  font-weight: 700;
-  font-style: italic;
-  font-display: swap;
-}
 
-html[data-world="workbench"] {
-  /* Faces: Quattro reads and runs the UI, Plex Serif names things, Plex Mono measures.
-     An explicit font pick in Appearance still wins (it is set inline on the root). */
-  --font-sans: 'iA Writer Quattro S', 'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif;
-  --font-display: 'IBM Plex Serif', Georgia, serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
-  /* Plates are ruled cells; floating surfaces print a hard offset, never a blur */
-  --plate-shadow: inset 0 0 0 1px var(--color-border);
-  --float-shadow:
-    inset 0 0 0 1px var(--color-border),
-    6px 6px 0 0 rgba(110, 150, 255, 0.06);
-  --menu-shadow: 6px 6px 0 0 rgba(110, 150, 255, 0.06);
-  --dialog-shadow: 6px 6px 0 0 rgba(110, 150, 255, 0.06);
-  /* Printed, not lit: panes switch flat */
-  --bloom-live: none;
-  --bloom-operator: none;
-  --bloom-error: none;
-  /* Drafting nodes, the cool opening wash, the grain, and the pressed edge of the Send key */
-  --wb-node-fill: var(--color-card);
-  --wb-node-edge: #6B7280;
-  --wb-wash-top: rgba(40, 80, 220, 0.08);
-  --wb-grain: 0.025;
-  --wb-key-edge: #B3764E;
-}
-html[data-world="workbench"][data-theme="light"] {
-  --float-shadow:
-    inset 0 0 0 1px var(--color-border),
-    6px 6px 0 0 rgba(7, 77, 207, 0.05);
-  --menu-shadow: 6px 6px 0 0 rgba(7, 77, 207, 0.05);
-  --dialog-shadow: 6px 6px 0 0 rgba(7, 77, 207, 0.05);
-  --wb-node-fill: #FFFFFF;
-  --wb-node-edge: #8E949D;
-  --wb-wash-top: rgba(219, 234, 254, 0.16);
-  --wb-grain: 0.03;
-  --wb-key-edge: #C88451;
-}
-
-/* Quattro is set tight, as in the source (-0.025em for body and control text). Code, measures and
-   names keep normal tracking. In the base layer, so an explicit tracking utility still wins. */
-@layer base {
-  html[data-world="workbench"] body {
-    letter-spacing: -0.025em;
-  }
-  html[data-world="workbench"] :is(code, pre, kbd, samp, .font-mono, .cockpit-code, .cockpit-kbd, .code-diff-view, .diff-header, .file-content-header, .code-lang, .nerve-divider, .nerve-fleet-words, .cm-editor) {
-    letter-spacing: normal;
-  }
-}
-
-/* Names in Plex Serif at semibold with normal tracking: Workbench's serif, weighted to hold a name
-   in a row. The wordmark is not a name: it keeps its Plex Mono lockup in every theme. */
-html[data-world="workbench"] :is(.font-display, .nerve-nameplate) {
-  font-weight: 600;
-  letter-spacing: normal;
-}
-
-/* The room: a ruled sheet with Workbench's cool wash from the top instead of the night's room light */
-html[data-world="workbench"] .nerve-room-plate {
-  border-radius: 2px;
-}
-html[data-world="workbench"] .nerve-room {
-  background-image: linear-gradient(to bottom, var(--wb-wash-top), transparent 28%);
-}
-
-/* The operator's plate and the composer while the operator is in it: a warm ruled cell */
-html[data-world="workbench"] .plate-operator {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 14%, var(--color-border));
-}
-html[data-world="workbench"] .nerve-composer {
-  box-shadow: var(--plate-shadow);
-}
-html[data-world="workbench"] .nerve-composer-band:is(:focus-within, :has(textarea:not(:placeholder-shown))) .nerve-composer {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 55%, var(--color-border));
-}
-
-/* The rest of the night's lit edges, printed: task cards are ruled cells (a lifted card prints its
-   offset), the side-column editors warm to a ruled cell while the operator types, the login window
-   and the drawers have no inner light, and keycaps keep only their pressed lower edge. */
-html[data-world="workbench"] .nerve-task-card {
-  box-shadow: var(--plate-shadow);
-}
-html[data-world="workbench"] .nerve-task-card.is-lifted {
-  box-shadow: var(--float-shadow);
-}
-html[data-world="workbench"] .nerve-window-frame:focus-within .nerve-window {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 55%, var(--color-border));
-}
-html[data-world="workbench"] .nerve-login-window {
-  box-shadow: var(--plate-shadow);
-}
-html[data-world="workbench"] .nerve-login-window .nerve-window {
-  box-shadow: none;
-}
-html[data-world="workbench"] .nerve-drawer {
-  box-shadow: var(--float-shadow);
-}
-html[data-world="workbench"] .cockpit-kbd {
-  box-shadow: 0 1px 0 var(--color-input);
-}
-
-/* Signature: the room is pinned to the frame like a drafted sheet. A 7px diamond node sits on
-   each corner where the room's rules meet the frame, edge first, fill on top. */
-html[data-world="workbench"] .nerve-col-center {
-  position: relative;
-}
-html[data-world="workbench"] .nerve-col-center::before,
-html[data-world="workbench"] .nerve-col-center::after,
-html[data-world="workbench"] .nerve-login-sheet::before,
-html[data-world="workbench"] .nerve-login-sheet::after {
-  content: "";
-  position: absolute;
-  z-index: 2;
-  pointer-events: none;
-  --wb-diamond: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 2'><path d='M1 0 2 1 1 2 0 1z'/></svg>");
-  -webkit-mask-image: var(--wb-diamond), var(--wb-diamond), var(--wb-diamond), var(--wb-diamond);
-  mask-image: var(--wb-diamond), var(--wb-diamond), var(--wb-diamond), var(--wb-diamond);
-  -webkit-mask-position: left top, right top, left bottom, right bottom;
-  mask-position: left top, right top, left bottom, right bottom;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-}
-/* The login window is pinned the same way, its nodes centred on the window's own corners */
-html[data-world="workbench"] .nerve-login-sheet::before {
-  inset: -5.5px;
-  background: var(--wb-node-edge);
-  -webkit-mask-size: 11px 11px;
-  mask-size: 11px 11px;
-}
-html[data-world="workbench"] .nerve-login-sheet::after {
-  inset: -3.5px;
-  background: var(--wb-node-fill);
-  -webkit-mask-size: 7px 7px;
-  mask-size: 7px 7px;
-}
-html[data-world="workbench"] .nerve-col-center::before {
-  inset: 0.5px;
-  background: var(--wb-node-edge);
-  -webkit-mask-size: 11px 11px;
-  mask-size: 11px 11px;
-}
-html[data-world="workbench"] .nerve-col-center::after {
-  inset: 2.5px;
-  background: var(--wb-node-fill);
-  -webkit-mask-size: 7px 7px;
-  mask-size: 7px 7px;
-}
-
-/* Printed, never glass: the command palette's scrim dims the room without blurring it */
-html[data-world="workbench"] .nerve-scrim {
+/* Printed, never glass: a scrim dims what lies behind it without blurring it */
+.nerve-scrim {
   backdrop-filter: none;
 }
 
-/* Paper grain over the shell, as on the page's canvas; on Night it flips to light specks */
-html[data-world="workbench"] .nerve-shell::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 45;
-  pointer-events: none;
-  opacity: var(--wb-grain);
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0'/></filter><rect width='180' height='180' filter='url(%23n)'/></svg>");
+/* The window's ground carries the faint grain; what lies on it does not */
+.nerve-shell {
+  background-color: var(--color-background);
+  background-image: var(--paper-grain);
   background-size: 180px 180px;
 }
-html[data-world="workbench"][data-theme="dark"] .nerve-shell::after {
-  filter: invert(1);
-}
-html[data-world="workbench"][data-performance="on"] .nerve-shell::after {
-  display: none;
-}
-
-/* Send: the cantaloupe key with Workbench's pressed lower edge; hover drops the edge, press settles */
-html[data-world="workbench"] .send-btn {
-  box-shadow: inset 0 -2px 0 0 var(--wb-key-edge);
-}
-html[data-world="workbench"] .send-btn:hover:not(:disabled) {
-  box-shadow: none;
-}
-html[data-world="workbench"] .send-btn:active:not(:disabled) {
-  transform: scale(0.99);
-  box-shadow: none;
+html[data-performance="on"] .nerve-shell {
+  background-image: none;
 }
 
 html:has(> body > dialog[data-canvas]:modal) {

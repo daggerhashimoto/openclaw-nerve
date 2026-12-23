@@ -3951,6 +3951,20 @@ describe('useOpenFiles', () => {
       expect(hook.result.current.openFiles[0]).toMatchObject({ path: 'draft.md', content: edited, savedContent: 'main original', mtime: 11, dirty: true, changedOnDisk: true });
     });
 
+    it('tells about a change on disk also when a chat was opened before the files were read again', async () => {
+      seedTwoAgents();
+      const disk = { content: 'main original', mtime: 11 };
+      mockTwoAgentFiles(() => createJsonResponse({ ok: true, mtime: 99 }), disk);
+      const hook = await renderEditedDraft();
+      await showResearch(hook);
+      Object.assign(disk, { content: 'newer', mtime: 12 });
+      hook.rerender({ agentId: 'main' });
+      // As the app does for a press on a chat
+      act(() => { hook.result.current.setActiveTab('chat'); });
+      expect(hook.result.current.openFiles[0]).toMatchObject({ path: 'draft.md', content: 'mine', dirty: true });
+      await waitFor(() => expect(hook.result.current.openFiles[0]).toMatchObject({ content: 'mine', dirty: true, mtime: 11, changedOnDisk: true }));
+    });
+
     it('opens the tab again for an Undo that comes after it was closed', async () => {
       seedTwoAgents();
       mockTwoAgentFiles(() => createJsonResponse({ ok: true, mtime: 99 }));

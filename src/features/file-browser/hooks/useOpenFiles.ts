@@ -161,7 +161,11 @@ function mergeRestoredFiles(restoredFiles: OpenFile[], currentFiles: OpenFile[])
   const nextFiles = restoredFiles.map((restoredFile) => {
     const currentFile = currentFilesByPath.get(restoredFile.path);
     currentFilesByPath.delete(restoredFile.path);
-    return currentFile?.dirty ? currentFile : restoredFile;
+    if (!currentFile?.dirty) return restoredFile;
+    // The draft was shown before its file was read again. What that read noticed about the disk still holds,
+    // unless the draft was saved meanwhile.
+    const moved = restoredFile.changedOnDisk && !currentFile.changedOnDisk && restoredFile.mtime === currentFile.mtime;
+    return moved ? withDiskChange(currentFile) : currentFile;
   });
 
   for (const file of currentFiles) {

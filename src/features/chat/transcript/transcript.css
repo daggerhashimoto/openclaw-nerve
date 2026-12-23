@@ -743,25 +743,11 @@
     right: calc(6 * var(--u));
   }
   @container chat (width <= 41.3333rem) {
-    /* The menus take a line of their own, so that every tool stays in reach */
-    .chat-head:has(.model-menus) {
-      flex-wrap: wrap;
-      height: auto;
-      min-height: calc(60 * var(--u));
-      padding-block: calc(8 * var(--u));
-    }
     .chat-head > h1 {
       flex: 2 1 0;
     }
     .chat-kind {
       flex: 1 1 0;
-    }
-    .chat-head > .chat-tools:has(.model-menus) {
-      display: contents;
-    }
-    .chat-head .model-menus {
-      flex: 1 0 100%;
-      order: 1;
     }
     .turn {
       grid-template-columns: calc(52 * var(--u)) minmax(0, 1fr);

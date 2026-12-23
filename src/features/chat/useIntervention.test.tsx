@@ -4,7 +4,7 @@ import type { useGateway } from '@/contexts/GatewayContext';
 import type { GatewayEvent, InterventionRead, Session } from '@/types';
 import { readInterventionAccess } from '@/lib/interventionAccess';
 import { actionsFor, reconcileInputs } from './intervention';
-import { InputQueue } from './InterventionControls';
+import { WaitingMessages } from './box/WaitingMessages';
 import { ProcessList } from './ProcessList';
 import { useIntervention } from './useIntervention';
 
@@ -219,14 +219,14 @@ describe('native intervention', () => {
     expect(q.rows).toHaveLength(1);
     expect(q.rows[0].attachments).toBe(1);
     expect(q.actions(q.rows[0])).toEqual(['steer']);
-    const view = render(<InputQueue value={q} />);
+    const view = render(<WaitingMessages value={q} />);
     expect(screen.queryByText('Cancel')).toBeNull();
     h.rpc.mockResolvedValueOnce({ status: 'accepted' });
     await act(async () => { fireEvent.click(screen.getByText('Steer')); q.act(q.rows[0], 'steer'); });
     expect(h.rpc.mock.calls.filter(([m]) => m !== 'chat.history')).toEqual([['chat.steerNow', {
       sessionKey: key, sessionId, runId: 'submission', retryQueued: true,
     }]]);
-    view.rerender(<InputQueue value={h.result.current.intervention!} />);
+    view.rerender(<WaitingMessages value={h.result.current.intervention!} />);
     expect(screen.getByText(/Steer accepted/)).toBeInTheDocument();
     // The transcript puts it into the reply it steered, also after it left this list
     expect(h.result.current.intervention?.steered).toEqual(new Set(['submission']));
@@ -454,7 +454,7 @@ describe('native intervention', () => {
     await act(async () => { await h.result.current.historyRpc('chat.history', { sessionKey: key }).catch(() => {}); });
     const q = h.result.current.intervention!;
     expect(q).toMatchObject({ rows: [], canStop: false, notice: 'Could not check pending inputs.' });
-    render(<InputQueue value={q} />);
+    render(<WaitingMessages value={q} />);
     expect(screen.getByRole('button', { name: 'Check status' })).toBeEnabled();
   });
 

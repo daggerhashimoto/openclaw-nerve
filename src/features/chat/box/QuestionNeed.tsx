@@ -88,7 +88,7 @@ export function QuestionNeed({ control, agent, readOnly = false, enabled, opened
     >
       {prompt.requesterSessionKey && <p className="type-small break-all">From {prompt.sessionKey}</p>}
       {prompt.message && <p className="box-need-message type-small">{prompt.message}</p>}
-      {question.isSecret && <p className="type-small">Only the agent gets your answer. It is hidden here and not kept.</p>}
+      {question.isSecret && <p className="type-small">Nerve hides what you type here and does not keep it.</p>}
       <QuestionOptions key={`${id} ${control.at}`} control={control} size={44} labelWidth={210} />
       {readOnly && <p className="type-small">This connection cannot answer questions. Answer in OpenClaw.</p>}
       <QuestionNotes control={control} />

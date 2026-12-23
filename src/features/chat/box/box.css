@@ -46,7 +46,7 @@
   .box-need {
     display: grid;
     grid-template-columns: var(--box-lead) minmax(0, 1fr);
-    max-height: min(62dvh, calc(620 * var(--u)));
+    max-height: min(52dvh, calc(620 * var(--u)));
     padding: calc(18 * var(--u)) calc(20 * var(--u)) calc(20 * var(--u)) 0;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -178,10 +178,17 @@
     max-height: calc(160 * var(--u));
     overflow-y: auto;
     overscroll-behavior: contain;
+    border-bottom: 1px solid var(--color-border);
     scrollbar-width: thin;
   }
+  .box-waiting > .box-row:last-child {
+    border-bottom: 0;
+  }
+  /* What will happen goes on the line of the message, or under it when both are long */
+  .box-waiting .box-row {
+    padding-block: calc(4 * var(--u));
+  }
   .box-waiting .box-row-words {
-    flex-wrap: nowrap;
     column-gap: calc(6 * var(--u));
   }
   .box-waiting .diamond {
@@ -189,16 +196,15 @@
     background-color: transparent;
   }
   .waiting-text {
-    flex: 0 1 auto;
-    min-width: calc(48 * var(--u));
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--color-heading);
   }
   .box-waiting .type-small {
-    flex: none;
-    max-width: 60%;
+    max-width: 100%;
+    line-height: calc(18 * var(--u));
   }
   .better-error,
   .better-tools {
@@ -345,6 +351,12 @@
     outline: none;
     scrollbar-width: thin;
   }
+  /* The words of an empty field stay on its one line */
+  .box-text:placeholder-shown {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .box-text::placeholder {
     color: var(--color-muted-foreground);
     opacity: 1;
@@ -420,11 +432,11 @@
     overflow: hidden;
   }
   /* Above the whole box, also when something is open in it */
-  .box:has(.slash) .box-write {
+  .box:has(.slash:not([data-over])) .box-write {
     position: static;
   }
   .slash-list {
-    max-height: min(calc(320 * var(--u)), 44dvh);
+    max-height: min(calc(320 * var(--u)), 44dvh, var(--slash-room, 100dvh));
     padding: calc(5 * var(--u));
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -484,14 +496,6 @@
     }
     .box-voice-hint {
       display: none;
-    }
-    .box-waiting .box-row-words {
-      flex-wrap: wrap;
-    }
-    .waiting-text,
-    .box-waiting .waiting-words {
-      flex-basis: 100%;
-      max-width: 100%;
     }
     .slash-name {
       min-width: 0;

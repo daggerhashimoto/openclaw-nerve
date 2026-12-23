@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { CATEGORY_LABELS, groupSlashCommands, type SlashCommandOption } from './slashCommands';
 
 interface SlashMenuProps {
@@ -8,10 +8,24 @@ interface SlashMenuProps {
   onApply: (command: SlashCommandOption) => void;
 }
 
+/** Less room than this above the box, and the list lies over what is open in it. */
+const LEAST = 160;
+
 /** The commands that fit what was typed after a slash: a list above the box, as wide as the box. */
 export function SlashMenu({ commands, selected, onApply }: SlashMenuProps) {
+  const frame = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const grouped = useMemo(() => groupSlashCommands(commands), [commands]);
+
+  // Something open in the box can leave little room above it
+  useLayoutEffect(() => {
+    const top = frame.current?.closest('.chat-view, .chat')?.getBoundingClientRect().top ?? 0;
+    const box = frame.current?.closest('.box')?.getBoundingClientRect();
+    if (!frame.current || !box?.height) return;
+    const room = box.top - top - 80;
+    frame.current.toggleAttribute('data-over', room < LEAST);
+    if (room >= LEAST) frame.current.style.setProperty('--slash-room', `${room}px`);
+  }, []);
 
   useEffect(() => {
     const menu = list.current;
@@ -24,7 +38,7 @@ export function SlashMenu({ commands, selected, onApply }: SlashMenuProps) {
   }, [selected, commands]);
 
   return (
-    <div className="slash surface-float">
+    <div ref={frame} className="slash surface-float">
       <div ref={list} role="listbox" aria-label="Slash commands" className="slash-list">
         {[...grouped.entries()].map(([category, options]) => (
           <div key={category} role="group" aria-label={CATEGORY_LABELS[category]}>

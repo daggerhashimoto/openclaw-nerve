@@ -27,6 +27,37 @@ const SHORTCUTS: Array<{ keys: string[]; label: string; then?: boolean }> = [
   { keys: ['?'], label: 'Show or hide these keys' },
 ];
 
+/** The keys of a chat's message box. Its bar has only the most used one of them. */
+const CHAT_SHORTCUTS: typeof SHORTCUTS = [
+  { keys: ['↵'], label: 'Send, or submit the answer' },
+  { keys: ['⇧ ↵'], label: 'A new line' },
+  { keys: ['⇧ ⇧'], label: 'Dictate: Left Shift twice; once more sends it' },
+  { keys: ['1', '9'], label: 'Pick an answer' },
+  { keys: ['Esc'], label: 'Fold the question, or stop the reply' },
+  { keys: ['↑', '↓'], label: 'Earlier messages' },
+  { keys: ['⌘ K'], label: 'Commands' },
+];
+
+function Keys({ rows }: { rows: typeof SHORTCUTS }) {
+  return (
+    <dl className="m-0 grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 text-[0.8rem] sm:grid-cols-[auto_1fr_auto_1fr]">
+      {rows.map(({ keys, label, then }) => (
+        <div key={label} className="contents">
+          <dt className="flex items-center gap-1">
+            {keys.map((key, index) => (
+              <span key={key} className="inline-flex items-center gap-1">
+                {index > 0 && then && <span className="text-muted-foreground">then</span>}
+                <kbd className="cockpit-kbd">{key}</kbd>
+              </span>
+            ))}
+          </dt>
+          <dd className="m-0 text-muted-foreground">{label}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 export function ShortcutsPanel({ compact, onClose }: { compact: boolean; onClose: () => void }) {
   return (
     <section
@@ -44,21 +75,9 @@ export function ShortcutsPanel({ compact, onClose }: { compact: boolean; onClose
           Close
         </button>
       </div>
-      <dl className="m-0 grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 text-[0.8rem] sm:grid-cols-[auto_1fr_auto_1fr]">
-        {SHORTCUTS.map(({ keys, label, then }) => (
-          <div key={label} className="contents">
-            <dt className="flex items-center gap-1">
-              {keys.map((key, index) => (
-                <span key={key} className="inline-flex items-center gap-1">
-                  {index > 0 && then && <span className="text-muted-foreground">then</span>}
-                  <kbd className="cockpit-kbd">{key}</kbd>
-                </span>
-              ))}
-            </dt>
-            <dd className="m-0 text-muted-foreground">{label}</dd>
-          </div>
-        ))}
-      </dl>
+      <Keys rows={SHORTCUTS} />
+      <h3 className="m-0 text-[0.867rem] text-foreground">In a chat</h3>
+      <Keys rows={CHAT_SHORTCUTS} />
     </section>
   );
 }

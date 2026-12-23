@@ -100,7 +100,7 @@ interface ChatPanelProps {
   historyLoaded?: boolean;
   /** The open room; a new one opens at its latest message. */
   roomKey?: string;
-  /** Performance mode freezes cosmetic live visuals such as the horizon. */
+  /** Performance mode leaves decoration out, such as the lamp strip. */
   performanceMode?: boolean;
   /** Mobile file browser toggle handler */
   onToggleFileBrowser?: () => void;

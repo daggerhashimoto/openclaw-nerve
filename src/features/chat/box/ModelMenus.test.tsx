@@ -63,6 +63,14 @@ describe('the model and effort menus', () => {
     expect(handleEffortChange).toHaveBeenCalledWith('fast');
   });
 
+  it('says so when the gateway cannot change them', () => {
+    show({ modelChangeUnavailable: true, effortChangeUnavailable: true });
+    for (const name of [/^Model/, /^Effort/]) {
+      expect(button(name)).toBeDisabled();
+      expect(button(name)).toHaveAttribute('title', 'Not available on this gateway');
+    }
+  });
+
   it('says why nothing can be picked when no models are configured', () => {
     show({ modelOptions: [], selectedModel: '', uiError: 'Could not load configured models' });
     expect(screen.getByRole('alert')).toHaveTextContent('Could not load configured models');

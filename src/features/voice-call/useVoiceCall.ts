@@ -27,7 +27,8 @@ export interface VoiceCallTarget {
   sessionKey: string;
   agentId: string;
   agentName: string;
-  agentHue?: string;
+  /** What stands on the agent's key. */
+  agentLetters?: string;
   /**
    * `outgoing` (default): the operator dialled, so the call rings back while it
    * connects. `incoming`: the operator answered an agent's call request.
@@ -199,7 +200,7 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
         provider: 'openai',
       });
       if (!created?.voiceSessionId || !created.callToken) {
-        throw new VoiceCallApiError('gateway_error', 'The Gateway did not return a usable voice session.');
+        throw new VoiceCallApiError('gateway_error', 'The gateway sent no usable voice session.');
       }
 
       const session: ActiveSession = {

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { demoTiming as page } from '../../../server/lib/demo-timing';
-import { MessageBubble } from '../chat/MessageBubble';
+import { Transcript } from '../chat/transcript/Transcript';
 import type { ChatMsg } from '../chat/types';
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer';
 import { CanvasPanel } from './CanvasPanel';
@@ -11,12 +11,12 @@ import { OpenCanvas } from './useCanvas';
 const link = '[Demo timing](' + demoTiming.path + ')';
 const open = vi.fn();
 const workspace = vi.fn();
+const env = { agentName: 'Ada', onOpenWorkspacePath: workspace };
 function bubble(overrides: Partial<ChatMsg> = {}) {
   const msg: ChatMsg = { role: 'assistant', html: '', timestamp: new Date(), rawText: link, ...overrides };
   return (
     <OpenCanvas.Provider value={open}>
-      <MessageBubble msg={msg} index={0} isCollapsed={false} isMemoryCollapsed={false}
-        onToggleCollapse={vi.fn()} onToggleMemory={vi.fn()} onOpenWorkspacePath={workspace} />
+      <Transcript messages={[msg]} env={env} />
     </OpenCanvas.Provider>
   );
 }
@@ -69,7 +69,7 @@ it('verifies the page without WebCrypto, which plain HTTP does not have', async 
 
   vi.stubGlobal('fetch', vi.fn(async () => new Response(page + ' ', { headers: { 'Content-Type': 'text/html' } })));
   render(<CanvasPanel compact={false} close={vi.fn()} />);
-  expect(await screen.findByRole('alert')).toHaveTextContent('does not match the reviewed version');
+  expect(await screen.findByRole('alert')).toHaveTextContent('not the version that was reviewed');
   expect(screen.queryByTitle(demoTiming.title)).toBeNull();
 });
 
@@ -82,7 +82,7 @@ it('is a modal dialog that the guards of shortcuts and swipes can find', () => {
   expect(dialog).toHaveClass('pt-safe', 'px-safe', 'pb-safe');
 });
 
-it.each([[401, 'Session expired'], [404, 'unavailable'], [503, 'service unavailable']] as const)(
+it.each([[401, 'You are signed out'], [404, 'not there any more'], [503, 'cannot show previews right now']] as const)(
   'explains HTTP %i, allows retry and never mounts an unverified document', async (status, message) => {
     const request = vi.fn(async () => new Response('', { status }));
     vi.stubGlobal('fetch', request);
@@ -90,10 +90,10 @@ it.each([[401, 'Session expired'], [404, 'unavailable'], [503, 'service unavaila
     const { container } = render(<CanvasPanel compact={false} close={close} />);
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(container.querySelector('iframe')).toBeNull();
-    fireEvent.click(screen.getByText('Retry'));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(request).toHaveBeenCalledTimes(2);
-    fireEvent.keyDown(screen.getByText('Close'), { key: 'Escape' });
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Close' }), { key: 'Escape' });
     expect(close).toHaveBeenCalledOnce();
   },
 );
@@ -115,14 +115,14 @@ it('previews an empty workspace HTML file as an empty page', async () => {
   expect(container.querySelector('iframe')!.getAttribute('src')).toBe('/api/files/read?path=docs%2Fempty.html&agentId=main&preview=' +
     'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
   expect(screen.queryByRole('alert')).toBeNull();
-  expect(screen.getByRole('button', { name: 'Source' })).toBeEnabled();
+  expect(screen.getByRole('radio', { name: 'Source' })).toBeEnabled();
 });
 
 it('refuses a workspace file without its agent, so the main workspace never stands in', async () => {
   const request = vi.fn();
   vi.stubGlobal('fetch', request);
   const { container } = render(<CanvasPanel compact={false} close={vi.fn()} path="reports/r.html" agentId="" />);
-  expect(await screen.findByRole('alert')).toHaveTextContent('Waiting for the agent list');
+  expect(await screen.findByRole('alert')).toHaveTextContent('The agents are not known yet');
   expect(request).not.toHaveBeenCalled();
   expect(container.querySelector('iframe')).toBeNull();
 });
@@ -139,6 +139,6 @@ it('drops the frame when the page navigates away from the file', async () => {
   fireEvent.load(frame);
   await waitFor(() => expect(frame.hidden).toBe(false));
   fireEvent.load(frame);
-  expect(await screen.findByRole('alert')).toHaveTextContent('The page left this file');
+  expect(await screen.findByRole('alert')).toHaveTextContent('The page went somewhere else');
   expect(container.querySelector('iframe')).toBeNull();
 });

@@ -263,6 +263,21 @@ describe('a failing model provider', () => {
       expect(kit.get().failedTurn).toBeNull();
     });
 
+    it('says that you stopped it, once per press', async () => {
+      const kit = await setup();
+      await kit.set({ sessions: [] });
+      const run = await kit.send('Hello');
+      kit.emit(...run.attempt());
+      await act(async () => { await kit.get().handleAbort(); });
+      kit.emit(...run.abort());
+      await kit.pass(100);
+      expect(kit.get().messages.at(-1)).toMatchObject({ rawText: 'You stopped it', stopped: 'you' });
+      const next = await kit.send('Again');
+      kit.emit(...next.attempt(), ...next.abort());
+      await kit.pass(100);
+      expect(kit.get().messages.at(-1)).toMatchObject({ rawText: 'Stopped', stopped: 'elsewhere' });
+    });
+
     it('is not offered while something runs, on an older turn or with the line down', async () => {
       const kit = await setup();
       await kit.fail(await kit.send('Hello'));

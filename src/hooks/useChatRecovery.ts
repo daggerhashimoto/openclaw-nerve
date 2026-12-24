@@ -155,7 +155,7 @@ export function useChatRecovery({
         const existingMessages = getAllMessages();
         if (!runEpochStale) {
           // When streaming is active, the recovered transcript may include the
-          // partial assistant text that the streaming bubble is already showing.
+          // partial assistant text that the answer on screen is already showing.
           // Filter it out to avoid duplication, but keep thinking blocks so the
           // user can see reasoning in real time. Only rows of this read are looked at.
           staged.apply({

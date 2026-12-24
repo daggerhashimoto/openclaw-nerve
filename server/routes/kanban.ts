@@ -156,13 +156,10 @@ interface PendingFallbackLaunch {
   thinking?: string;
 }
 
-type ExecuteTaskAttempt =
-  | { duplicate: true }
-  | {
-    duplicate: false;
-    task: KanbanTask;
-    fallbackLaunch: PendingFallbackLaunch;
-  };
+interface StartedTask {
+  task: KanbanTask;
+  fallbackLaunch: PendingFallbackLaunch;
+}
 
 class KanbanExecutionPreflightError extends Error {
   constructor(message: string) {
@@ -1117,6 +1114,13 @@ const approveSchema = z.object({
 const rejectSchema = z.object({
   note: z.string().min(1).max(5000),
   version: z.number().int().positive().optional(),
+  /** Starts the task's agent on the note in the same request. */
+  start: z.boolean().optional(),
+});
+
+const deleteQuerySchema = z.object({
+  /** The version of the task the operator saw; a task changed since stays on the board. */
+  version: z.coerce.number().int().positive().optional(),
 });
 
 const abortSchema = z.object({
@@ -1359,13 +1363,27 @@ app.delete('/api/kanban/tasks/:id', rateLimitGeneral, async (c) => {
   const store = getKanbanStore();
   const id = c.req.param('id');
 
+  // Older windows send none, and delete the task as it is now
+  const parsed = deleteQuerySchema.safeParse({ version: c.req.query('version') });
+  if (!parsed.success) {
+    return c.json({ error: 'validation_error', details: 'version: Expected a whole number above 0' }, 400);
+  }
+
   try {
-    const deleted = await store.deleteTask(id, 'operator');
+    const deleted = await store.deleteTask(id, 'operator', parsed.data.version);
     if (deleted.run?.status === 'running') {
       stopAgentOfRun(deleted);
     }
     return c.json({ ok: true });
   } catch (err) {
+    if (err instanceof VersionConflictError) {
+      return c.json({
+        error: 'version_conflict',
+        details: 'The task changed meanwhile, so it was not deleted.',
+        serverVersion: err.serverVersion,
+        latest: err.latest,
+      }, 409);
+    }
     if (err instanceof TaskNotFoundError) {
       return c.json({ error: 'not_found', details: err.message }, 404);
     }
@@ -1679,6 +1697,161 @@ function buildKanbanTaskPrompt(task: KanbanTask): string {
   return parts.join('\n\n');
 }
 
+/** A run is a session the gateway creates under the parent it lists, and sends the task to; without those methods there is none. */
+async function missingForRun(): Promise<string | null> {
+  for (const method of ['sessions.list', 'sessions.create', 'sessions.send']) {
+    if (await gatewayLacks(method)) return method;
+  }
+  return null;
+}
+
+class DuplicateExecutionError extends Error {
+  constructor() {
+    super('Task is already being executed');
+    this.name = 'DuplicateExecutionError';
+  }
+}
+
+/** Starts the agent of a task that waits in Backlog or To do. The launch itself goes on in the background. */
+async function startTaskRun(store: ReturnType<typeof getKanbanStore>, id: string, seen: z.infer<typeof executeSchema>): Promise<KanbanTask> {
+  const { task: started, fallbackLaunch } = await withMutex<StartedTask>(`kanban-execute:${id}`, async () => {
+    const existing = await store.getTask(id);
+    if (existing.status === 'in-progress') {
+      throw new DuplicateExecutionError();
+    }
+    if (existing.run?.resultUnavailable) {
+      throw new KanbanExecutionPreflightError('The agent finished. Refresh Nerve and use Retry result on the task. Older clients can recover with POST /api/kanban/tasks/:id/retry-result.');
+    }
+
+    if ((seen.version !== undefined && seen.version !== existing.version)
+      || (seen.creationId !== undefined && seen.creationId !== (existing.creationId ?? null))) {
+      throw new VersionConflictError(existing.version, existing);
+    }
+    const parentSessionKey = await launchRoot(existing.assignee);
+    const recentSessionsResponse = await gatewayRpcCall('sessions.list', {
+      activeMinutes: PARENT_ROOT_LOOKUP_ACTIVE_MINUTES,
+      limit: PARENT_ROOT_LOOKUP_SESSIONS_LIMIT,
+    }) as { sessions?: GatewaySessionSummary[] };
+    const recentSessions = Array.isArray(recentSessionsResponse.sessions) ? recentSessionsResponse.sessions : [];
+
+    let parentSessionExists = recentSessions.some((session) => getSessionKey(session) === parentSessionKey);
+    if (!parentSessionExists) {
+      const fullSessionsResponse = await gatewayRpcCall('sessions.list', {
+        limit: PARENT_ROOT_LOOKUP_SESSIONS_LIMIT,
+      }) as { sessions?: GatewaySessionSummary[] };
+      const fullSessions = Array.isArray(fullSessionsResponse.sessions) ? fullSessionsResponse.sessions : [];
+      parentSessionExists = fullSessions.some((session) => getSessionKey(session) === parentSessionKey);
+    }
+
+    if (!parentSessionExists) {
+      throw new KanbanExecutionPreflightError(`Parent agent session not found: ${parentSessionKey}`);
+    }
+
+    const config = await store.getConfig();
+    const { model, thinking } = resolveKanbanLaunchOptions({
+      requestedModel: seen.model,
+      taskModel: existing.model,
+      defaultModel: config.defaultModel,
+      requestedThinking: seen.thinking,
+      taskThinking: existing.thinking,
+      defaultThinking: config.defaultThinking,
+    });
+    const persistedModel = seen.model ?? existing.model;
+    const persistedThinking = seen.thinking ?? existing.thinking;
+    const titleSlug = existing.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'task';
+    const label = `kb-${titleSlug}-${existing.id}-v${existing.version + 1}-${Date.now()}`;
+    const sessionKey = buildKanbanFallbackRunKey(label);
+    const task = await store.executeTask(
+      id,
+      {
+        sessionKey,
+        parentSessionKey,
+        // Even legacy API callers must not launch under a root chosen before a concurrent edit.
+        version: existing.version,
+        creationId: existing.creationId ?? null,
+        model: persistedModel,
+        thinking: persistedThinking,
+      },
+      'operator',
+    );
+    // From the task the run starts on, so a note that landed while this request waited is in it
+    const prompt = buildKanbanTaskPrompt(task);
+
+    return { task, fallbackLaunch: { sessionKey, parentSessionKey, label, prompt, model, thinking } };
+  });
+
+  void trackBackgroundTask((async () => {
+    let launchResult: {
+      sessionKey: string;
+      parentSessionKey: string;
+      childSessionKey?: string;
+      knownSessionKeysBefore: string[];
+      runId?: string;
+    };
+    try {
+      launchResult = await launchKanbanFallbackSubagentViaRpc({
+        label: fallbackLaunch.label,
+        task: fallbackLaunch.prompt,
+        parentSessionKey: fallbackLaunch.parentSessionKey,
+        model: fallbackLaunch.model,
+        thinking: fallbackLaunch.thinking,
+      });
+
+      if (launchResult.sessionKey !== fallbackLaunch.sessionKey) {
+        throw new Error(
+          `Run correlation key mismatch, expected ${fallbackLaunch.sessionKey}, got ${launchResult.sessionKey}`,
+        );
+      }
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      console.error(`[kanban] Failed to launch assignee subagent for task ${id}:`, err);
+      await finishPolledRun(store, id, {
+        sessionKey: fallbackLaunch.sessionKey,
+        error: `Spawn failed: ${errorMessage}`,
+      }, 5_000);
+      return;
+    }
+
+    let runEnded = false;
+    try {
+      if (launchResult.runId || launchResult.childSessionKey) {
+        // null: the run is no longer the task's running run
+        const attached = await store.attachRunIdentifiers(id, fallbackLaunch.sessionKey, {
+          childSessionKey: launchResult.childSessionKey,
+          runId: launchResult.runId,
+        });
+        runEnded = attached === null;
+      }
+    } catch (err) {
+      if (err instanceof TaskNotFoundError) {
+        runEnded = true;
+      } else {
+        console.error(`[kanban] Failed to attach run metadata for task ${id}:`, err);
+      }
+    }
+
+    if (runEnded) {
+      // The run was aborted, or its card moved out of In Progress, while the launch was in
+      // flight. The stored run had no child session key then, so that stop sent nothing, and the
+      // child the launch started is still working: ask the gateway to stop it, and watch nothing.
+      console.warn(`[kanban] Run for task ${id} ended before its agent session was linked; stopping ${launchResult.childSessionKey ?? 'no known session'}`);
+      requestChildStop(launchResult.childSessionKey, id, fallbackLaunch.sessionKey, launchResult.runId);
+      return;
+    }
+
+    pollFallbackSessionCompletion(store, id, {
+      correlationKey: fallbackLaunch.sessionKey,
+      parentSessionKey: fallbackLaunch.parentSessionKey,
+      childSessionKey: launchResult.childSessionKey,
+      expectedChildLabel: fallbackLaunch.label,
+      knownSessionKeysBefore: launchResult.knownSessionKeysBefore,
+      runId: launchResult.runId,
+    });
+  })());
+
+  return started;
+}
+
 // POST /api/kanban/tasks/:id/execute
 app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
   const store = getKanbanStore();
@@ -1700,167 +1873,15 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
     }, 400);
   }
 
-  // A run is a session the gateway creates under the parent it lists, and sends the task to; without
-  // those methods there is none.
-  for (const method of ['sessions.list', 'sessions.create', 'sessions.send']) {
-    if (await gatewayLacks(method)) return gatewayUnsupportedAction(c, method);
-  }
+  const missing = await missingForRun();
+  if (missing) return gatewayUnsupportedAction(c, missing);
 
   try {
-    const execution = await withMutex<ExecuteTaskAttempt>(`kanban-execute:${id}`, async () => {
-      const existing = await store.getTask(id);
-      if (existing.status === 'in-progress') {
-        return { duplicate: true } as const;
-      }
-      if (existing.run?.resultUnavailable) {
-        throw new KanbanExecutionPreflightError('The agent finished. Refresh Nerve and use Retry result on the task. Older clients can recover with POST /api/kanban/tasks/:id/retry-result.');
-      }
-
-      if ((parsed.data.version !== undefined && parsed.data.version !== existing.version)
-        || (parsed.data.creationId !== undefined && parsed.data.creationId !== (existing.creationId ?? null))) {
-        throw new VersionConflictError(existing.version, existing);
-      }
-      const parentSessionKey = await launchRoot(existing.assignee);
-      const recentSessionsResponse = await gatewayRpcCall('sessions.list', {
-        activeMinutes: PARENT_ROOT_LOOKUP_ACTIVE_MINUTES,
-        limit: PARENT_ROOT_LOOKUP_SESSIONS_LIMIT,
-      }) as { sessions?: GatewaySessionSummary[] };
-      const recentSessions = Array.isArray(recentSessionsResponse.sessions) ? recentSessionsResponse.sessions : [];
-
-      let parentSessionExists = recentSessions.some((session) => getSessionKey(session) === parentSessionKey);
-      if (!parentSessionExists) {
-        const fullSessionsResponse = await gatewayRpcCall('sessions.list', {
-          limit: PARENT_ROOT_LOOKUP_SESSIONS_LIMIT,
-        }) as { sessions?: GatewaySessionSummary[] };
-        const fullSessions = Array.isArray(fullSessionsResponse.sessions) ? fullSessionsResponse.sessions : [];
-        parentSessionExists = fullSessions.some((session) => getSessionKey(session) === parentSessionKey);
-      }
-
-      if (!parentSessionExists) {
-        throw new KanbanExecutionPreflightError(`Parent agent session not found: ${parentSessionKey}`);
-      }
-
-      const config = await store.getConfig();
-      const { model, thinking } = resolveKanbanLaunchOptions({
-        requestedModel: parsed.data.model,
-        taskModel: existing.model,
-        defaultModel: config.defaultModel,
-        requestedThinking: parsed.data.thinking,
-        taskThinking: existing.thinking,
-        defaultThinking: config.defaultThinking,
-      });
-      const persistedModel = parsed.data.model ?? existing.model;
-      const persistedThinking = parsed.data.thinking ?? existing.thinking;
-      const titleSlug = existing.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'task';
-      const label = `kb-${titleSlug}-${existing.id}-v${existing.version + 1}-${Date.now()}`;
-      const sessionKey = buildKanbanFallbackRunKey(label);
-      const task = await store.executeTask(
-        id,
-        {
-          sessionKey,
-          parentSessionKey,
-          // Even legacy API callers must not launch under a root chosen before a concurrent edit.
-          version: existing.version,
-          creationId: existing.creationId ?? null,
-          model: persistedModel,
-          thinking: persistedThinking,
-        },
-        'operator',
-      );
-      // From the task the run starts on, so a note that landed while this request waited is in it
-      const prompt = buildKanbanTaskPrompt(task);
-
-      return {
-        duplicate: false,
-        task,
-        fallbackLaunch: {
-          sessionKey,
-          parentSessionKey,
-          label,
-          prompt,
-          model,
-          thinking,
-        },
-      } as const;
-    });
-
-    if (execution.duplicate) {
-      return c.json({ error: 'duplicate_execution', details: 'Task is already being executed' }, 409);
-    }
-
-    const { fallbackLaunch } = execution;
-
-    void trackBackgroundTask((async () => {
-      let launchResult: {
-        sessionKey: string;
-        parentSessionKey: string;
-        childSessionKey?: string;
-        knownSessionKeysBefore: string[];
-        runId?: string;
-      };
-      try {
-        launchResult = await launchKanbanFallbackSubagentViaRpc({
-          label: fallbackLaunch.label,
-          task: fallbackLaunch.prompt,
-          parentSessionKey: fallbackLaunch.parentSessionKey,
-          model: fallbackLaunch.model,
-          thinking: fallbackLaunch.thinking,
-        });
-
-        if (launchResult.sessionKey !== fallbackLaunch.sessionKey) {
-          throw new Error(
-            `Run correlation key mismatch, expected ${fallbackLaunch.sessionKey}, got ${launchResult.sessionKey}`,
-          );
-        }
-      } catch (err) {
-        const errorMessage = err instanceof Error ? err.message : String(err);
-        console.error(`[kanban] Failed to launch assignee subagent for task ${id}:`, err);
-        await finishPolledRun(store, id, {
-          sessionKey: fallbackLaunch.sessionKey,
-          error: `Spawn failed: ${errorMessage}`,
-        }, 5_000);
-        return;
-      }
-
-      let runEnded = false;
-      try {
-        if (launchResult.runId || launchResult.childSessionKey) {
-          // null: the run is no longer the task's running run
-          const attached = await store.attachRunIdentifiers(id, fallbackLaunch.sessionKey, {
-            childSessionKey: launchResult.childSessionKey,
-            runId: launchResult.runId,
-          });
-          runEnded = attached === null;
-        }
-      } catch (err) {
-        if (err instanceof TaskNotFoundError) {
-          runEnded = true;
-        } else {
-          console.error(`[kanban] Failed to attach run metadata for task ${id}:`, err);
-        }
-      }
-
-      if (runEnded) {
-        // The run was aborted, or its card moved out of In Progress, while the launch was in
-        // flight. The stored run had no child session key then, so that stop sent nothing, and the
-        // child the launch started is still working: ask the gateway to stop it, and watch nothing.
-        console.warn(`[kanban] Run for task ${id} ended before its agent session was linked; stopping ${launchResult.childSessionKey ?? 'no known session'}`);
-        requestChildStop(launchResult.childSessionKey, id, fallbackLaunch.sessionKey, launchResult.runId);
-        return;
-      }
-
-      pollFallbackSessionCompletion(store, id, {
-        correlationKey: fallbackLaunch.sessionKey,
-        parentSessionKey: fallbackLaunch.parentSessionKey,
-        childSessionKey: launchResult.childSessionKey,
-        expectedChildLabel: fallbackLaunch.label,
-        knownSessionKeysBefore: launchResult.knownSessionKeysBefore,
-        runId: launchResult.runId,
-      });
-    })());
-
-    return c.json(execution.task);
+    return c.json(await startTaskRun(store, id, parsed.data));
   } catch (err) {
+    if (err instanceof DuplicateExecutionError) {
+      return c.json({ error: 'duplicate_execution', details: err.message }, 409);
+    }
     if (err instanceof KanbanExecutionPreflightError) {
       return c.json({ error: 'invalid_execution_target', details: err.message }, 409);
     }
@@ -1934,6 +1955,31 @@ app.post('/api/kanban/tasks/:id/approve', rateLimitGeneral, async (c) => {
   }
 });
 
+/**
+ * The second half of Send back. The note is with the task whatever happens here, and the window that asked
+ * may be closed by now, so a start that is refused is kept on the card as a failed run.
+ */
+async function startSentBackTask(store: ReturnType<typeof getKanbanStore>, task: KanbanTask): Promise<KanbanTask & { startError?: { error: string; details: string } }> {
+  let refused: { error: string; details: string };
+  try {
+    const missing = await missingForRun();
+    if (!missing) return await startTaskRun(store, task.id, { version: task.version, creationId: task.creationId ?? null });
+    refused = { error: 'unsupported', details: 'This gateway cannot start agents from here.' };
+  } catch (err) {
+    // Somebody else took the card meanwhile: it is theirs, and as they left it
+    if (err instanceof VersionConflictError || err instanceof DuplicateExecutionError) {
+      return { ...await store.getTask(task.id), startError: { error: 'version_conflict', details: 'Somebody else changed the task meanwhile.' } };
+    }
+    if (err instanceof TaskNotFoundError) throw err;
+    refused = { error: 'invalid_execution_target', details: err instanceof Error ? err.message : String(err) };
+  }
+  const kept = await store.markStartFailed(task.id, task.version, refused.details).catch((err: unknown) => {
+    console.error(`[kanban] Failed to keep why task ${task.id} did not start:`, err);
+    return task;
+  });
+  return { ...kept, startError: refused };
+}
+
 // POST /api/kanban/tasks/:id/reject
 app.post('/api/kanban/tasks/:id/reject', rateLimitGeneral, async (c) => {
   const store = getKanbanStore();
@@ -1956,7 +2002,8 @@ app.post('/api/kanban/tasks/:id/reject', rateLimitGeneral, async (c) => {
 
   try {
     const task = await store.rejectTask(id, parsed.data.note, 'operator', parsed.data.version);
-    return c.json(task);
+    if (!parsed.data.start || !task.assignee?.startsWith('agent:')) return c.json(task);
+    return c.json(await startSentBackTask(store, task));
   } catch (err) {
     if (err instanceof VersionConflictError) {
       return c.json({

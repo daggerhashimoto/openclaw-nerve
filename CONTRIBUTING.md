@@ -118,7 +118,7 @@ openclaw-nerve/
 ### Key conventions
 
 - **Feature modules** live in `src/features/<name>/`. Put new UI work in the closest existing feature instead of starting a parallel structure.
-- **UI work follows [DESIGN.md](DESIGN.md)**: colours, type, the pane state marker, the 28px row unit, motion and copy rules. Reuse its tokens and components instead of adding one-off styles.
+- **UI work follows [DESIGN.md](DESIGN.md)**: tokens, the type table, the parts in `src/components/ui`, motion and how words are written. Reuse its tokens and components instead of adding one-off styles.
 - **`@/` import alias** maps to `src/`.
 - **Tests sit next to the code** they cover (`foo.ts` and `foo.test.ts`).
 - **No inline comments in code files**: a comment never shares a line with code. Put it on its own line above, or make the code clearer. Tool directives too: write `// eslint-disable-next-line <rule>` above the line, and put `/* @vite-ignore */` on its own line inside `import()`. The only exception is a legally required notice that cannot be placed on its own line (see [AGENTS.md](AGENTS.md)).
@@ -196,7 +196,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 Write the description in lower case and say what changes for the user. Examples from the history:
 
 ```
-feat(sessions): pin sessions to the top of the sidebar
+feat(sessions): pin sessions to the top of the list
 fix(chat): keep the typed draft when voice input records or sends
 fix(setup): treat a tunneled or containerised gateway as remote
 test(kanban): drive the run poller with simulated timers

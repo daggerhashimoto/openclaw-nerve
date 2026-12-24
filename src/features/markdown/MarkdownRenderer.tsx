@@ -16,6 +16,8 @@ import { parseBarsSpec } from './barsSpec';
 import { FlowBlock } from './FlowBlock';
 import { parseFlowSpec } from './flowSpec';
 import { parseBeadLinkHref, type BeadLinkTarget } from '@/features/beads';
+import { DiffBlock } from '@/features/chat/DiffView';
+import { parsePatch } from '@/features/chat/patch';
 import { renderInlinePathReferences } from './inlineReferences';
 import { remarkDetails } from './remarkDetails';
 import { remarkTexMath } from './remarkTexMath';
@@ -43,7 +45,7 @@ const REHYPE_KATEX_OPTIONS = {
 // language-latex (LaTeX is a real hljs language, and math source IS LaTeX-shaped)
 // so rehype-katex does not match the node and the downstream code component still
 // routes through CodeBlock with proper highlighting.
-type HastNode = { type?: string; tagName?: string; properties?: { className?: unknown }; children?: HastNode[] };
+type HastNode = { type?: string; tagName?: string; value?: string; properties?: { className?: unknown }; children?: HastNode[] };
 function rehypeRenameFencedMathToLatex() {
   const walk = (node: HastNode | undefined) => {
     if (!node) return;
@@ -70,6 +72,32 @@ const REHYPE_PLUGINS: PluggableList = [
   [rehypeKatex, REHYPE_KATEX_OPTIONS],
 ];
 
+/** Elements that can hold the last line of a text; anything else is part of a line. */
+const BLOCKS = new Set(['p', 'ul', 'ol', 'li', 'blockquote', 'pre', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'details', 'summary', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+
+/**
+ * Marks the block that holds the last word. The mark goes on the whole block, not on its last element:
+ * a paragraph can end in plain words after a piece of code, and the text's end is after those words.
+ */
+function rehypeMarkEnd() {
+  return (tree: HastNode) => {
+    let end: HastNode | undefined;
+    let node: HastNode | undefined = tree;
+    while (node) {
+      const children: HastNode[] | undefined = node.children?.filter((child) => child.type === 'element' || (child.type === 'text' && child.value?.trim()));
+      const last: HastNode | undefined = children?.[children.length - 1];
+      const inside: boolean = last?.type === 'element' && (BLOCKS.has(last.tagName ?? '') || (node.tagName === 'pre' && last.tagName === 'code'));
+      node = inside ? last : undefined;
+      end = node ?? end;
+    }
+    if (!end) return;
+    const { className } = end.properties ?? {};
+    end.properties = { ...end.properties, className: [...(Array.isArray(className) ? className as string[] : className ? [String(className)] : []), 'arriving'] };
+  };
+}
+
+const ARRIVING_PLUGINS: PluggableList = [...REHYPE_PLUGINS, rehypeMarkEnd];
+
 interface MarkdownRendererProps {
   reviewedPreviews?: boolean;
   content: string;
@@ -84,6 +112,8 @@ interface MarkdownRendererProps {
   workspaceAgentId?: string;
   /** Render Google's share-generated map embeds in chat messages. */
   embedGoogleMaps?: boolean;
+  /** The text is still being written: the blue block (`.arriving`) stands at its true end. */
+  arriving?: boolean;
   /**
    * Document views only: scroll to the URL hash when the view first mounts, and write the hash
    * when an in-document link is followed. Chat messages leave it off, because footnote and
@@ -379,19 +409,26 @@ function hasBarsLanguageClass(className: string): boolean {
   return /(?:^|\s)language-bars(?:\s|$)/.test(className);
 }
 
-function CodeBlock({ code, language, highlightedHtml }: {
+/** A diff, by either of the names it is written under. */
+function hasDiffLanguageClass(className: string): boolean {
+  return /(?:^|\s)language-(?:diff|patch)(?:\s|$)/.test(className);
+}
+
+function CodeBlock({ code, language, highlightedHtml, arriving = false }: {
   code: string;
   language: string;
   highlightedHtml?: string;
+  arriving?: boolean;
 }) {
+  const end = arriving ? 'arriving' : undefined;
   return (
     <div className="code-block-wrapper">
       <CodeBlockActions code={code} language={language} />
       <pre className="hljs">
         <span className="code-lang">{language}</span>
         {highlightedHtml
-          ? <code dangerouslySetInnerHTML={{ __html: highlightedHtml }} />
-          : <code>{code}</code>
+          ? <code className={end} dangerouslySetInnerHTML={{ __html: highlightedHtml }} />
+          : <code className={end}>{code}</code>
         }
       </pre>
     </div>
@@ -412,6 +449,16 @@ function BarsFence({ code, renderText }: { code: string; renderText: (text: stri
   return <BarsBlock spec={parsed.spec} renderText={renderText} />;
 }
 
+/** A ```diff fence is drawn as the changes of each file it names. Without a changed line it is a code block. */
+function DiffFence({ code, language, arriving }: { code: string; language: string; arriving: boolean }) {
+  const files = useMemo(() => parsePatch(code), [code]);
+  if (!files) return <CodeBlock code={code} language={language} arriving={arriving} />;
+  return files.map(({ path, rows, source }, i) => (
+    <DiffBlock key={i} path={path} rows={rows} arriving={arriving && i === files.length - 1}
+      tools={<CodeBlockActions code={source} language={language} />} />
+  ));
+}
+
 /** Render markdown content with syntax highlighting, search highlighting, inline path refs, and in-doc anchors. */
 export function MarkdownRenderer({
   reviewedPreviews = false,
@@ -426,6 +473,7 @@ export function MarkdownRenderer({
   onOpenBeadId,
   workspaceAgentId,
   embedGoogleMaps = false,
+  arriving = false,
   syncLocationHash = false,
 }: MarkdownRendererProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -531,14 +579,14 @@ export function MarkdownRenderer({
       },
       // FlowBlock and BarsBlock are figures, not code plates. Drop react-markdown's
       // outer <pre> only for flow and bars fences so its padding/background cannot
-      // wrap the figure; every other fence keeps the default <pre>.
+      // wrap the figure, nor a diff, which brings its own; every other fence keeps the default <pre>.
       pre: ({ children, node, ...props }: PreProps) => {
         void node;
         const child = React.Children.toArray(children)[0];
         const childClassName = React.isValidElement<{ className?: string }>(child)
           ? child.props.className ?? ''
           : '';
-        if (hasFlowLanguageClass(childClassName) || hasBarsLanguageClass(childClassName)) {
+        if (hasFlowLanguageClass(childClassName) || hasBarsLanguageClass(childClassName) || hasDiffLanguageClass(childClassName)) {
           return <>{children}</>;
         }
         return <pre {...props}>{children}</pre>;
@@ -547,6 +595,7 @@ export function MarkdownRenderer({
         const match = /language-(\w+)/.exec(codeClassName || '');
         const lang = match ? match[1] : '';
         const codeString = String(children).replace(/\n$/, '');
+        const writing = /(?:^|\s)arriving(?:\s|$)/.test(codeClassName || '');
         const inline = !codeClassName;
 
         if (!inline && hasFlowLanguageClass(codeClassName || '')) {
@@ -557,11 +606,16 @@ export function MarkdownRenderer({
           return <BarsFence code={codeString} renderText={(text) => highlightText(text, childOptions.searchQuery ?? '')} />;
         }
 
+        if (!inline && hasDiffLanguageClass(codeClassName || '')) {
+          return <DiffFence code={codeString} language={lang} arriving={writing} />;
+        }
+
         if (!inline && lang) {
           try {
             // Only the languages Nerve registers get colour. Anything else (text, console,
             // output, log, java) stays plain: guessing paints command output as code.
-            const highlighted = hljs.getLanguage(lang)
+            // Colour for a long block that is still being written would be worked out again for every word.
+            const highlighted = hljs.getLanguage(lang) && !(writing && codeString.length > 4000)
               ? hljs.highlight(codeString, { language: lang }).value
               : '';
 
@@ -570,10 +624,11 @@ export function MarkdownRenderer({
                 code={codeString}
                 language={lang}
                 highlightedHtml={sanitizeHtml(highlighted)}
+                arriving={writing}
               />
             );
           } catch {
-            return <CodeBlock code={codeString} language={lang} />;
+            return <CodeBlock code={codeString} language={lang} arriving={writing} />;
           }
         }
 
@@ -712,7 +767,7 @@ export function MarkdownRenderer({
     <div ref={containerRef} className={`markdown-content ${className}`}>
       <ReactMarkdown
         remarkPlugins={REMARK_PLUGINS}
-        rehypePlugins={REHYPE_PLUGINS}
+        rehypePlugins={arriving ? ARRIVING_PLUGINS : REHYPE_PLUGINS}
         urlTransform={(url) => transformMarkdownUrl(url, {
           currentDocumentPath,
           workspaceAgentId,

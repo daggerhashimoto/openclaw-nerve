@@ -4,7 +4,7 @@
 
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { FileProblem } from './FileProblem';
 import type { OpenFile } from './types';
 
 interface ImageViewerProps {
@@ -14,11 +14,7 @@ interface ImageViewerProps {
 
 function ImageFailure({ message }: { message: string }) {
   return (
-    <div className="flex flex-col items-center justify-center h-full gap-2 text-muted-foreground">
-      <AlertTriangle size={16} className="text-destructive" />
-      <div className="text-[0.867rem]">Failed to load image</div>
-      <div className="text-[0.8rem]">{message}</div>
-    </div>
+    <FileProblem title="Failed to load image" reason={message} />
   );
 }
 

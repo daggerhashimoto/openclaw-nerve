@@ -338,6 +338,42 @@ describe('in a browser without service workers', () => {
     expect(fakes.instances).toHaveLength(0);
   });
 
+  it('stays as it is when code fetched ahead of its use is missing, and reloads when a view needs it', async () => {
+    vi.stubEnv('PROD', true);
+    const mod = await import('./register');
+    const { fetchAhead } = await import('./quietImport');
+    mod.registerServiceWorker();
+
+    await fetchAhead([async () => {
+      window.dispatchEvent(new Event('vite:preloadError'));
+      throw new Error('Failed to fetch dynamically imported module');
+    }]);
+    expect(fakes.reload).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event('vite:preloadError'));
+    expect(fakes.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('never reloads by itself while something that was typed stands on the page', async () => {
+    vi.stubEnv('PROD', true);
+    const mod = await import('./register');
+    mod.registerServiceWorker();
+    const box = document.body.appendChild(document.createElement('textarea'));
+    const type = (text: string) => {
+      box.value = text;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    type('A long message');
+    window.dispatchEvent(new Event('vite:preloadError'));
+    expect(fakes.reload).not.toHaveBeenCalled();
+
+    // Sent: the box is empty again
+    type('');
+    window.dispatchEvent(new Event('vite:preloadError'));
+    expect(fakes.reload).toHaveBeenCalledTimes(1);
+    box.remove();
+  });
+
   it('leaves the dev server alone', async () => {
     const mod = await import('./register');
     mod.registerServiceWorker();

@@ -1,5 +1,5 @@
 /**
- * Working slots: the Switchboard's right-hand execution model.
+ * Working slots: the runs in the right column of the Desk.
  *
  * Instead of collapsing concurrent runs behind "+N more" or scattering them across an hourly
  * heatmap, every active execution unit in the fleet (running or stalled Kanban tasks, spawned
@@ -39,7 +39,7 @@ export interface WorkingSlot {
   quietSince?: number;
   /** Target opened when the operator activates the slot. */
   open: OpenTarget | null;
-  /** Session backing this slot, used for live MorphPane & tool readout. */
+  /** The chat behind this run, for what it does now and for Show the chat. */
   sessionKey?: string;
   /** One-sentence thread summary when no live tool description is speaking. */
   gist?: string;

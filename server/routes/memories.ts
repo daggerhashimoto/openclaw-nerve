@@ -2,6 +2,8 @@
  * Memory API Routes
  *
  * GET  /api/memories     — Parsed memory data from MEMORY.md + daily files
+ * GET  /api/memories/text — MEMORY.md and the daily files as they are written
+ * PUT  /api/memories/text — Replace a range of one of them, and nothing else
  * POST /api/memories     — Store a new memory via gateway RPC
  * DELETE /api/memories   — Delete a memory via gateway RPC
  *
@@ -11,10 +13,14 @@
 import { Hono, type Context } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
+import { isUtf8 } from 'node:buffer';
+import { createHash } from 'node:crypto';
+import type { Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { invokeGatewayTool } from '../lib/gateway-client.js';
-import { writeTextAtomically } from '../lib/files.js';
+import { saveInTurn, writeTextAtomically } from '../lib/files.js';
+import { appendItem, deleteItem, deleteSection, itemText, readNoteLines, replaceRange, sectionTitle, type RangeResult, type TextRange } from '../lib/memory-text.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { broadcast } from './events.js';
 import { withMutex } from '../lib/mutex.js';
@@ -24,6 +30,22 @@ import { isWorkspaceLocal } from '../lib/workspace-detect.js';
 import { gatewayFilesGet, gatewayFilesSet } from '../lib/gateway-rpc.js';
 import { gatewayUnsupportedAction, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
 
+/** The file has bytes that are no UTF-8. Reading it as text and writing it back would change them. */
+class NotUtf8Error extends Error {
+  constructor() {
+    super('The file is not valid UTF-8, so saving would change other parts of it. Nothing was saved.');
+  }
+}
+
+/** The answer for a change that was refused because the rest of the file would not survive it, else null. */
+function refusedChange(c: Context, err: unknown) {
+  if (err instanceof NotUtf8Error) return c.json({ ok: false, error: err.message }, 422);
+  if (err instanceof Error && 'fileConflict' in err && err.fileConflict === true) {
+    return c.json({ ok: false, error: 'MEMORY.md changed while it was being saved. Try again.' }, 409);
+  }
+  return null;
+}
+
 /**
  * A failed write to MEMORY.md through the gateway. "Not available on this gateway" when it does
  * not take the write; the gateway's own reason with 422 when it refused it (a content check, a size
@@ -32,6 +54,8 @@ import { gatewayUnsupportedAction, gatewayUnsupportedRead, unsupportedRequiremen
 function remoteMemoryWriteFailure(c: Context, err: unknown, action: string, fallback: string) {
   const missing = unsupportedRequirement(err);
   if (missing) return gatewayUnsupportedAction(c, missing);
+  const refused = refusedChange(c, err);
+  if (refused) return refused;
   // A refusal the gateway answered (GatewayRpcResponseError), as opposed to a lost connection
   if (err instanceof Error && err.name === 'GatewayRpcResponseError' && err.message) {
     console.warn(`[memories] Gateway refused the ${action}:`, err.message);
@@ -84,81 +108,16 @@ function cleanBlankLines(lines: string[]): string[] {
 }
 
 /**
- * Delete a section (header + all content until next section) from file content
- */
-function deleteSectionFromLines(lines: string[], sectionTitle: string): string[] | null {
-  let sectionStart = -1;
-  let sectionEnd = lines.length;
-
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (sectionStart === -1) {
-      // Looking for the section to delete
-      if (trimmed.startsWith('## ') && trimmed.slice(3).trim() === sectionTitle) {
-        sectionStart = i;
-      }
-    } else {
-      // Found section, looking for next section header
-      if (trimmed.startsWith('## ')) {
-        sectionEnd = i;
-        break;
-      }
-    }
-  }
-
-  if (sectionStart === -1) {
-    return null;
-  }
-
-  // Remove lines from sectionStart to sectionEnd (exclusive)
-  return [...lines.slice(0, sectionStart), ...lines.slice(sectionEnd)];
-}
-
-/**
- * Delete a single line (bullet point) from file content.
- * When `section` is provided, only matches within that `## section`; always removes at most one bullet.
- */
-function deleteItemFromLines(lines: string[], itemText: string, section?: string): string[] | null {
-  let currentSection: string | null = null;
-  let removed = false;
-
-  const filtered = lines.filter((line) => {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('## ')) {
-      currentSection = trimmed.slice(3).trim();
-      return true;
-    }
-    if (removed) return true;
-    if (section !== undefined && currentSection !== section) return true;
-
-    // Match bullet points or numbered lists
-    if (/^[-*]\s+/.test(trimmed) || /^\d+\.\s/.test(trimmed)) {
-      const clean = trimmed
-        .replace(/^[-*]\s+|^\d+\.\s+/, '')
-        .replace(/\*\*/g, '')
-        .replace(/`/g, '');
-      if (clean.trim() === itemText) {
-        removed = true;
-        return false;
-      }
-    }
-    return true;
-  });
-
-  if (!removed) {
-    return null;
-  }
-
-  return filtered;
-}
-
-/**
  * A daily file the agent wrote as notes with no `## ` heading is one entry, the whole file. Its title
  * is the `# ` heading that opens the file, else the file name; `head` is that heading line and `body`
  * the notes below it. Returns null for a file that has `## ` sections, or whose body is empty.
  */
-function wholeDayEntry(lines: string[], name: string): { title: string; head: string[]; body: string[] } | null {
-  if (lines.some((line) => line.trim().startsWith('## '))) return null;
+function wholeDayEntry(
+  lines: string[],
+  name: string,
+  hasSections = lines.some((line) => line.trim().startsWith('## ')),
+): { title: string; head: string[]; body: string[] } | null {
+  if (hasSections) return null;
 
   const first = lines.findIndex((line) => line.trim() !== '');
   const hasHeading = first !== -1 && lines[first].trim().startsWith('# ');
@@ -183,8 +142,48 @@ function getMemoryFilePath(workspace: Pick<AgentWorkspace, 'memoryPath' | 'memor
   return workspace.memoryPath;
 }
 
+/** The titles a daily file is listed under: its sections, or one for the whole day. */
+function dailyTitles(content: string, name: string): { titles: string[]; wholeDay: boolean } {
+  const lines = readNoteLines(content);
+  const sections = lines.map(sectionTitle).filter((title) => title !== null);
+  const wholeDay = wholeDayEntry(lines.map(({ text }) => text), name, sections.length > 0);
+  return wholeDay ? { titles: [wholeDay.title], wholeDay: true } : { titles: sections, wholeDay: false };
+}
+
 function getMutexKey(agentId: string): string {
   return `memory-file:${agentId}`;
+}
+
+/** One change of an agent's notes at a time, and none while a file tab saves: it may have the same file open. */
+function changeLocalNotes<T>(agentId: string, change: () => Promise<T>): Promise<T> {
+  return withMutex(getMutexKey(agentId), () => saveInTurn(change));
+}
+
+/** The text of a notes file that is about to be changed, or null when there is none. */
+async function readNotesToChange(filePath: string): Promise<string | null> {
+  let bytes: Buffer;
+  try {
+    bytes = await fs.readFile(filePath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+  if (!isUtf8(bytes)) throw new NotUtf8Error();
+  return bytes.toString('utf8');
+}
+
+/** The same for MEMORY.md on the gateway, with the hash that names this version. */
+async function readRemoteNotesToChange(agentId: string): Promise<{ content: string; hash?: string } | null> {
+  const file = await gatewayFilesGet(agentId, 'MEMORY.md');
+  // For a byte that is no UTF-8 the gateway sends U+FFFD, but it hashes the file itself.
+  if (file?.content.includes('\uFFFD') && createHash('sha256').update(file.content).digest('hex') !== file.hash?.toLowerCase()) {
+    throw new NotUtf8Error();
+  }
+  return file;
+}
+
+function writeRemoteNotes(agentId: string, content: string, hash?: string) {
+  return hash ? gatewayFilesSet(agentId, 'MEMORY.md', content, hash) : gatewayFilesSet(agentId, 'MEMORY.md', content);
 }
 
 function resolveWorkspaceOrResponse(c: Context, agentId?: string): AgentWorkspace | Response {
@@ -212,53 +211,23 @@ async function deleteMemory(
     return { deleted: false };
   }
 
-  try {
-    const filePath = getMemoryFilePath(workspace, type === 'daily' ? date : undefined);
-    let content: string;
-    try {
-      content = await fs.readFile(filePath, 'utf8');
-    } catch (readErr) {
-      if ((readErr as NodeJS.ErrnoException).code === 'ENOENT') {
-        return { deleted: false };
-      }
-      throw readErr;
-    }
-    if (!content) {
-      return { deleted: false };
-    }
+  const filePath = getMemoryFilePath(workspace, type === 'daily' ? date : undefined);
+  const content = await readNotesToChange(filePath);
+  if (!content) return { deleted: false };
 
-    const newline = content.includes('\r\n') ? '\r\n' : '\n';
-    const lines = content.replace(/\r\n/g, '\n').split('\n');
-    let result: string[] | null = null;
-
-    const wholeDay = type === 'daily' && date ? wholeDayEntry(lines, date) : null;
-    if (wholeDay && wholeDay.title === text) {
+  if (type === 'daily' && date) {
+    const { titles, wholeDay } = dailyTitles(content, date);
+    if (wholeDay && titles[0] === text) {
       // A day with no ## sections is its file: delete the file
       await fs.unlink(filePath);
       return { deleted: true, file: path.basename(filePath) };
     }
-
-    if (type === 'section' || type === 'daily') {
-      // Delete entire section (header + content until next section)
-      result = deleteSectionFromLines(lines, text);
-    } else {
-      // Delete single item (bullet point)
-      result = deleteItemFromLines(lines, text, section);
-    }
-
-    if (!result) {
-      return { deleted: false };
-    }
-
-    // Clean up and save
-    const cleaned = cleanBlankLines(result);
-    await writeTextAtomically(filePath, cleaned.join(newline));
-
-    return { deleted: true, file: path.basename(filePath) };
-  } catch (err) {
-    console.error('[memories] Failed to delete:', (err as Error).message);
-    throw err;
   }
+
+  const rest = type === 'section' || type === 'daily' ? deleteSection(content, text) : deleteItem(content, text, section);
+  if (rest === null) return { deleted: false };
+  await writeTextAtomically(filePath, rest);
+  return { deleted: true, file: path.basename(filePath) };
 }
 
 async function readMemoryFile(filePath: string): Promise<string | null> {
@@ -270,60 +239,32 @@ async function readMemoryFile(filePath: string): Promise<string | null> {
   }
 }
 
-/** Insert a single bullet without reformatting other sections. */
-function appendMemory(content: string | null, text: string, section: string): string {
-  const original = content === null ? '# MEMORY.md\n' : content;
-  const newline = original.includes('\r\n') ? '\r\n' : '\n';
-  const lines = original.split('\n');
-  const header = `## ${section}`;
-  const start = lines.findIndex(line => line.trim().toLowerCase() === header.toLowerCase());
-  if (start === -1) {
-    const separator = original.endsWith('\n') ? newline : newline + newline;
-    return `${original}${separator}${header}${newline}- ${text}${newline}`;
-  }
-  let insertAt = start + 1;
-  for (let i = start + 1; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (trimmed.startsWith('## ')) break;
-    if (trimmed) insertAt = i + 1;
-  }
-  lines.splice(insertAt, 0, `- ${text}${newline === '\r\n' && insertAt < lines.length ? '\r' : ''}`);
-  return lines.join('\n');
-}
+/** What a MEMORY.md that does not exist yet starts with. */
+const NEW_MEMORY_FILE = '# MEMORY.md\n';
 
 async function appendToMemoryFile(text: string, section: string, filePath: string): Promise<void> {
-  const existing = await readMemoryFile(filePath);
+  let existing = await readNotesToChange(filePath);
   if (existing === null) {
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     try {
-      await writeTextAtomically(filePath, appendMemory(null, text, section), true);
+      await writeTextAtomically(filePath, appendItem(NEW_MEMORY_FILE, text, section), true);
       return;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      const raced = await readMemoryFile(filePath);
-      await writeTextAtomically(filePath, appendMemory(raced, text, section), false);
-      return;
+      existing = await readNotesToChange(filePath);
     }
   }
-  await writeTextAtomically(filePath, appendMemory(existing, text, section), false);
+  await writeTextAtomically(filePath, appendItem(existing ?? NEW_MEMORY_FILE, text, section));
 }
 
 /** Parse MEMORY.md content into MemoryItem array. */
 function parseMemoryContent(content: string): MemoryItem[] {
   const memories: MemoryItem[] = [];
-  for (const line of content.split('\n')) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('## ')) {
-      memories.push({ type: 'section', text: trimmed.slice(3).trim() });
-    } else if (/^[-*]\s+/.test(trimmed) || /^\d+\.\s/.test(trimmed)) {
-      const clean = trimmed
-        .replace(/^[-*]\s+|^\d+\.\s+/, '')
-        .replace(/\*\*/g, '')
-        .replace(/`/g, '');
-      if (clean.length > 0) {
-        memories.push({ type: 'item', text: clean });
-      }
-    }
+  for (const line of readNoteLines(content)) {
+    const title = sectionTitle(line);
+    const item = itemText(line);
+    if (title !== null) memories.push({ type: 'section', text: title });
+    else if (item !== null) memories.push({ type: 'item', text: item });
   }
   return memories;
 }
@@ -381,11 +322,7 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
           console.warn(`[memories] Failed to read daily file ${f}:`, (readErr as Error).message);
           return c.json({ ok: false, error: 'Failed to read daily memories' }, 500);
         }
-        const lines = fileContent.replace(/\r\n/g, '\n').split('\n');
-        const wholeDay = wholeDayEntry(lines, date);
-        const titles = wholeDay
-          ? [wholeDay.title]
-          : lines.map((line) => line.trim()).filter((line) => line.startsWith('## ')).map((line) => line.slice(3).trim());
+        const { titles } = dailyTitles(fileContent, date);
         for (const text of titles) {
           memories.push({ type: 'daily', date, text });
         }
@@ -402,6 +339,291 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
 
   return c.json(memories);
 });
+
+/** Daily files sent when the request names no first day. */
+const NEWEST_DAILY_FILES = 14;
+/** Bytes of one daily file that are sent. */
+const MAX_DAILY_TEXT_BYTES = 100_000;
+/** Bytes of the whole answer. */
+const MAX_TEXT_ANSWER_BYTES = 2_000_000;
+
+interface DailyText {
+  /** The day the file name starts with, or null when it starts with none. */
+  date: string | null;
+  /** The file name without `.md`: what the other routes here take as `date`. */
+  file: string;
+  content: string;
+  /** Only the first MAX_DAILY_TEXT_BYTES were sent. */
+  cut?: true;
+}
+
+interface MemoryTextAnswer {
+  ok: true;
+  memory: string | null;
+  days: DailyText[];
+  older: boolean;
+  daily: 'ok' | 'unavailable';
+}
+
+function isCalendarDay(day: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const parsed = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(day);
+}
+
+function dayOfFile(name: string): string | null {
+  const day = /^\d{4}-\d{2}-\d{2}(?!\d)/.exec(name)?.[0];
+  return day && isCalendarDay(day) ? day : null;
+}
+
+/** The characters that end within the first `maxBytes`. */
+function textBefore(bytes: Buffer, maxBytes: number): string {
+  // A byte 10xxxxxx continues the character before it, and a character has at most three of them.
+  let end = maxBytes;
+  while (end > maxBytes - 3 && (bytes[end] & 0xc0) === 0x80) end -= 1;
+  return bytes.toString('utf8', 0, end);
+}
+
+/** A file's text, or its first `maxBytes` when it is longer: never part of a character, and not read further than that. */
+async function readTextStart(filePath: string, maxBytes: number): Promise<{ content: string; cut: boolean }> {
+  const file = await fs.open(filePath, 'r');
+  try {
+    let bytes: Buffer;
+    if ((await file.stat()).size <= maxBytes) {
+      // To its end, also when it has grown since
+      bytes = await file.readFile();
+    } else {
+      bytes = Buffer.alloc(maxBytes + 1);
+      let length = 0;
+      while (length < bytes.length) {
+        const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+        if (bytesRead === 0) break;
+        length += bytesRead;
+      }
+      bytes = bytes.subarray(0, length);
+    }
+    if (bytes.length <= maxBytes) return { content: bytes.toString('utf8'), cut: false };
+
+    return { content: textBefore(bytes, maxBytes), cut: true };
+  } finally {
+    await file.close();
+  }
+}
+
+function answerBytes(part: MemoryTextAnswer | DailyText): number {
+  return Buffer.byteLength(JSON.stringify(part));
+}
+
+function isDailyFileName(name: string): boolean {
+  return name.length > '.md'.length && name.endsWith('.md') && SAFE_FILENAME.test(name);
+}
+
+/** The files of the memory folder by name, each with the day it belongs to. */
+async function listDailyFiles(memoryDir: string): Promise<Array<{ file: string; date: string | null }>> {
+  let entries: Dirent[];
+  try {
+    entries = await fs.readdir(memoryDir, { withFileTypes: true });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
+  }
+  const names = entries
+    .filter((entry) => (entry.isFile() || entry.isSymbolicLink())
+      && isDailyFileName(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+  return names.map((name) => ({ file: name.slice(0, -'.md'.length), date: dayOfFile(name) }));
+}
+
+/**
+ * GET /api/memories/text — MEMORY.md and the daily files as they are written
+ *
+ * Query params:
+ *   - from: The oldest day to send (YYYY-MM-DD). Without it, the newest 14 daily files
+ *
+ * Returns: { ok: true, memory, days, older, daily }. Nothing in a text is changed. A file that cannot
+ * be read is an error that names it, never a shorter answer.
+ */
+app.get('/api/memories/text', rateLimitGeneral, async (c) => {
+  const from = c.req.query('from');
+  if (from !== undefined && !isCalendarDay(from)) {
+    return c.json({ ok: false, error: 'Invalid from date' }, 400);
+  }
+
+  const workspace = resolveWorkspaceOrResponse(c, c.req.query('agentId'));
+  if (workspace instanceof Response) return workspace;
+
+  const unreadable = (name: string, err: unknown, status: 500 | 502 = 500) => {
+    console.warn(`[memories] Failed to read ${name}:`, (err as Error).message);
+    return c.json({ ok: false, error: `Could not read ${name}. Try again.` }, status);
+  };
+  const tooLarge = () => c.json({ ok: false, error: 'MEMORY.md is too large to show (max 2MB)' }, 413);
+
+  const answer: MemoryTextAnswer = { ok: true, memory: null, days: [], older: false, daily: 'ok' };
+
+  if (!await isWorkspaceLocal(path.dirname(workspace.memoryPath))) {
+    answer.daily = 'unavailable';
+    try {
+      answer.memory = (await gatewayFilesGet(workspace.agentId, 'MEMORY.md'))?.content ?? null;
+    } catch (err) {
+      const missing = unsupportedRequirement(err);
+      if (missing) return gatewayUnsupportedRead(c, missing, { ...answer });
+      return unreadable('MEMORY.md', err, 502);
+    }
+    return answerBytes(answer) > MAX_TEXT_ANSWER_BYTES ? tooLarge() : c.json(answer);
+  }
+
+  try {
+    const memory = await readTextStart(workspace.memoryPath, MAX_TEXT_ANSWER_BYTES);
+    if (memory.cut) return tooLarge();
+    answer.memory = memory.content;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return unreadable('MEMORY.md', err);
+  }
+  let size = answerBytes(answer);
+  if (size > MAX_TEXT_ANSWER_BYTES) return tooLarge();
+
+  let files: Awaited<ReturnType<typeof listDailyFiles>>;
+  try {
+    files = await listDailyFiles(workspace.memoryDir);
+  } catch (err) {
+    return unreadable('the memory folder', err);
+  }
+  const dated = files.filter(({ date }) => date !== null).reverse();
+  const undated = files.filter(({ date }) => date === null);
+  const wanted = from === undefined ? dated.slice(0, NEWEST_DAILY_FILES) : dated.filter(({ date }) => date !== null && date >= from);
+  answer.older = wanted.length < dated.length;
+
+  // A file without a day is no older or newer than the others, so it is always sent
+  for (const { file, date } of [...wanted, ...undated]) {
+    let text: Awaited<ReturnType<typeof readTextStart>>;
+    try {
+      text = await readTextStart(path.join(workspace.memoryDir, `${file}.md`), MAX_DAILY_TEXT_BYTES);
+    } catch (err) {
+      const { code } = err as NodeJS.ErrnoException;
+      // Deleted since the folder was listed, or a link to a folder: no daily file
+      if (code === 'ENOENT' || code === 'EISDIR') continue;
+      return unreadable(`memory/${file}.md`, err);
+    }
+    const day: DailyText = { date, file, content: text.content, ...(text.cut ? { cut: true } : {}) };
+    // And the comma before it
+    size += answerBytes(day) + 1;
+    if (size > MAX_TEXT_ANSWER_BYTES) {
+      answer.older = true;
+      break;
+    }
+    answer.days.push(day);
+  }
+
+  return c.json(answer);
+});
+
+const updateTextSchema = z.object({
+  agentId: z.string().max(200).optional(),
+  file: z.string().max(252, 'Invalid filename').refine((name) => isDailyFileName(`${name}.md`), 'Invalid filename').nullable(),
+  at: z.number().int().min(0),
+  baseContent: z.string().max(MAX_TEXT_ANSWER_BYTES, 'Content too long'),
+  content: z.string().max(MAX_TEXT_ANSWER_BYTES, 'Content too long'),
+});
+
+/** A daily file as GET sends it. */
+function dailyTextAsSent(text: string): Pick<DailyText, 'content' | 'cut'> {
+  const bytes = Buffer.from(text);
+  return bytes.length > MAX_DAILY_TEXT_BYTES ? { content: textBefore(bytes, MAX_DAILY_TEXT_BYTES), cut: true } : { content: text };
+}
+
+/** Whether GET could still send this text. One that it could not would be out of reach here for good. */
+function canBeSent(text: string): boolean {
+  return answerBytes({ ok: true, memory: text, days: [], older: false, daily: 'unavailable' }) <= MAX_TEXT_ANSWER_BYTES;
+}
+
+function changeText(text: string, range: TextRange, daily: boolean): RangeResult | { ok: false; status: 413; error: string } {
+  if (daily) {
+    const sent = dailyTextAsSent(text);
+    const end = range.at + range.baseContent.length;
+    // The line at the cut reaches further than the caller can know, unless the cut falls between two lines.
+    if (sent.cut && (end > sent.content.length || (end === sent.content.length && !sent.content.endsWith('\n')))) {
+      return { ok: false, status: 400, error: 'This part of the file was cut off when it was read, so it cannot be changed here' };
+    }
+  }
+  const changed = replaceRange(text, range);
+  if (changed.ok && !canBeSent(changed.text) && canBeSent(text)) {
+    return { ok: false, status: 413, error: 'The file would be too large (max 2MB)' };
+  }
+  return changed;
+}
+
+/**
+ * PUT /api/memories/text — Replace a range of a notes file, and leave every other byte as it is
+ *
+ * Body: { file: string | null, at: number, baseContent: string, content: string }
+ *
+ * `file` is `days[].file` of GET, or null for MEMORY.md. `at` counts UTF-16 units in the text GET sent,
+ * and `baseContent` is what it read there. When the file reads otherwise at that place, nothing is
+ * written and the answer is 409. The answer has the whole text as it is now, as GET would send it.
+ */
+app.put(
+  '/api/memories/text',
+  rateLimitGeneral,
+  zValidator('json', updateTextSchema, (result, c) => {
+    if (!result.success) {
+      const msg = result.error.issues[0]?.message || 'Invalid request';
+      return c.json({ ok: false, error: msg }, 400);
+    }
+  }),
+  async (c) => {
+    const { agentId, file, ...range } = c.req.valid('json');
+    const workspace = resolveWorkspaceOrResponse(c, agentId ?? c.req.query('agentId'));
+    if (workspace instanceof Response) return workspace;
+
+    const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
+    const daily = file !== null;
+    if (daily && !isLocal) {
+      return c.json({ ok: false, error: 'Daily memory files are not supported for remote workspaces', code: 'REMOTE_WORKSPACE' }, 501);
+    }
+    const filePath = getMemoryFilePath(workspace, file ?? undefined);
+
+    /** `write` answers the text that is stored now. */
+    const change = async (text: string | undefined, write: (next: string) => Promise<string>) => {
+      if (text === undefined) return null;
+      const changed = changeText(text, range, daily);
+      if (!changed.ok || changed.text === text) return { ...changed, written: false };
+      return { ...changed, text: await write(changed.text), written: true };
+    };
+
+    let result: Awaited<ReturnType<typeof change>>;
+    try {
+      result = isLocal
+        ? await changeLocalNotes(workspace.agentId, async () => change(await readNotesToChange(filePath) ?? undefined, async (next) => {
+          await writeTextAtomically(filePath, next);
+          return next;
+        }))
+        : await withMutex(getMutexKey(workspace.agentId), async () => {
+          const current = await readRemoteNotesToChange(workspace.agentId);
+          // Hermes writes a memory file down in its own form
+          return change(current?.content, async (next) => (await writeRemoteNotes(workspace.agentId, next, current?.hash))?.content ?? next);
+        });
+    } catch (err) {
+      if (!isLocal) return remoteMemoryWriteFailure(c, err, 'text update', 'Failed to save the note');
+      const refused = refusedChange(c, err);
+      if (refused) return refused;
+      // Deleted since it was read a moment ago
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.error('[memories] PUT text error:', (err as Error).message);
+        return c.json({ ok: false, error: 'Failed to save the note' }, 500);
+      }
+      result = null;
+    }
+
+    if (!result) return c.json({ ok: false, error: 'File not found' }, 404);
+    if (!result.ok) return c.json({ ok: false, error: result.error }, result.status);
+
+    if (result.written) {
+      broadcast('memory.changed', { source: 'api', action: 'update', file: path.basename(filePath), agentId: workspace.agentId });
+    }
+    return c.json({ ok: true, file, ...(daily ? dailyTextAsSent(result.text) : { content: result.text }) });
+  },
+);
 
 /**
  * GET /api/memories/section — Get raw markdown content of a section
@@ -522,14 +744,13 @@ app.post(
       // 1. Write to MEMORY.md (primary display source)
       const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
       if (isLocal) {
-        await withMutex(getMutexKey(workspace.agentId), () => appendToMemoryFile(trimmedText, section, workspace.memoryPath));
+        await changeLocalNotes(workspace.agentId, () => appendToMemoryFile(trimmedText, section, workspace.memoryPath));
       } else {
         // Remote workspace — read via gateway, modify in memory, write back
         try {
           await withMutex(getMutexKey(workspace.agentId), async () => {
-            const file = await gatewayFilesGet(workspace.agentId, 'MEMORY.md');
-            const content = appendMemory(file === null ? null : file.content, trimmedText, section);
-            await gatewayFilesSet(workspace.agentId, 'MEMORY.md', content);
+            const file = await readRemoteNotesToChange(workspace.agentId);
+            await writeRemoteNotes(workspace.agentId, appendItem(file?.content ?? NEW_MEMORY_FILE, trimmedText, section), file?.hash);
           });
         } catch (err) {
           return remoteMemoryWriteFailure(c, err, 'MEMORY.md write', 'Failed to store memory (remote workspace)');
@@ -555,6 +776,8 @@ app.post(
 
       return c.json({ ok: true, result: { written: true, section } });
     } catch (err) {
+      const refused = refusedChange(c, err);
+      if (refused) return refused;
       console.error('[memories] POST error:', (err as Error).message);
       return c.json({ ok: false, error: 'Failed to store memory' }, 500);
     }
@@ -662,7 +885,7 @@ app.put(
       let result: { ok: true } | { ok: false; error: string; status: 404 | 409 };
 
       if (isLocal) {
-        result = await withMutex(getMutexKey(workspace.agentId), async () => {
+        result = await changeLocalNotes(workspace.agentId, async () => {
           const fileContent = await readMemoryFile(filePath);
           if (!fileContent) {
             return { ok: false as const, error: 'File not found', status: 404 as const };
@@ -748,7 +971,7 @@ app.delete(
       let result: { deleted: boolean; file?: string };
 
       if (isLocal) {
-        result = await withMutex(getMutexKey(workspace.agentId), () => deleteMemory({
+        result = await changeLocalNotes(workspace.agentId, () => deleteMemory({
           text: body.query,
           type: body.type,
           section: body.section,
@@ -758,26 +981,14 @@ app.delete(
         // Gateway fallback for MEMORY.md
         try {
           result = await withMutex(getMutexKey(workspace.agentId), async () => {
-            const file = await gatewayFilesGet(workspace.agentId, 'MEMORY.md');
-            if (!file) {
-              return { deleted: false };
-            }
-            const newline = file.content.includes('\r\n') ? '\r\n' : '\n';
-            const lines = file.content.replace(/\r\n/g, '\n').split('\n');
-            let modified: string[] | null = null;
-
-            if (body.type === 'section') {
-              modified = deleteSectionFromLines(lines, body.query);
-            } else {
-              modified = deleteItemFromLines(lines, body.query, body.section);
-            }
-
-            if (modified) {
-              const cleaned = cleanBlankLines(modified);
-              await gatewayFilesSet(workspace.agentId, 'MEMORY.md', cleaned.join(newline));
-              return { deleted: true, file: 'MEMORY.md' };
-            }
-            return { deleted: false };
+            const file = await readRemoteNotesToChange(workspace.agentId);
+            if (!file) return { deleted: false };
+            const rest = body.type === 'section'
+              ? deleteSection(file.content, body.query)
+              : deleteItem(file.content, body.query, body.section);
+            if (rest === null) return { deleted: false };
+            await writeRemoteNotes(workspace.agentId, rest, file.hash);
+            return { deleted: true, file: 'MEMORY.md' };
           });
         } catch (err) {
           return remoteMemoryWriteFailure(c, err, 'delete', 'Failed to delete memory');
@@ -806,6 +1017,8 @@ app.delete(
         return c.json({ ok: false, error: `Memory not found in ${file}` }, 404);
       }
     } catch (err) {
+      const refused = refusedChange(c, err);
+      if (refused) return refused;
       console.error('[memories] DELETE error:', (err as Error).message);
       return c.json({ ok: false, error: 'Failed to delete memory' }, 500);
     }

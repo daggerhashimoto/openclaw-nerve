@@ -34,6 +34,7 @@ describe('seededRunStatus', () => {
         status: 'THINKING',
         toolName: 'exec',
         toolDescription: 'Waiting',
+        toolCall: expect.stringContaining('sleep 25'),
         toolSeq: 2,
         since: T0 + 2_000,
       },

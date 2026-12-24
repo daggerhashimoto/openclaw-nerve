@@ -1,507 +1,215 @@
-import { useCallback, useRef, useState } from 'react';
-import {
-  PointerSensor,
-  KeyboardSensor,
-  useSensor,
-  useSensors,
-  defaultKeyboardCoordinateGetter,
-  closestCorners,
-  pointerWithin,
-} from '@dnd-kit/core';
-import type { Collision, CollisionDetection, DragStartEvent, DragOverEvent, DragEndEvent } from '@dnd-kit/core';
-import { arrayMove } from '@dnd-kit/sortable';
-import type { KanbanTask, TaskStatus } from '../types';
-import { COLUMNS } from '../types';
-import type { FetchTasksOutcome } from './useKanban';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
+import { KeyboardSensor, PointerSensor, useSensor, useSensors, type DragStartEvent, type KeyboardCoordinateGetter, type PointerSensorOptions, type PointerSensorProps } from '@dnd-kit/core';
+import type { CardInHand } from '../KanbanCard';
+import type { TaskStatus } from '../types';
+import { Carry, type CarriedTo } from '../lib/carry';
+import { EarlyKeys } from '../lib/earlyKeys';
+import { SIDE_BY_SIDE, type LaneLayout } from '../lib/places';
+import { slideFrom, slidingFrom } from '../lib/slide';
+import type { ShownTask } from '../lib/taskState';
+import type { TaskMoves } from './useTaskMoves';
 
-/** Format user-facing feedback for a failed or conflicted drag-and-drop reorder. */
-export function formatDragDropError(err: unknown): string {
-  const isConflict = err instanceof Error && err.message === 'version_conflict';
-  if (!isConflict) return 'Failed to move task; reverted';
+/** A press that moves this far picks a card up; a shorter one opens it. */
+const PICK_UP_AT = 5;
 
-  const conflictErr = err as { refreshOutcome?: FetchTasksOutcome; refreshed?: boolean };
-  const outcome: FetchTasksOutcome = conflictErr.refreshOutcome
-    ?? (conflictErr.refreshed === false ? 'failed' : 'ok');
+const CONTROLS = 'button, a, input, select, textarea';
 
-  if (outcome === 'failed') {
-    return 'Task was modified by someone else, but refreshing the board failed';
-  }
-  if (outcome === 'superseded') {
-    return 'Task was modified by someone else (refreshing board)';
-  }
-  return 'Task was modified by someone else (board refreshed)';
+/**
+ * Where a press may pick a card up: with a mouse anywhere but on a button, with a finger only at the
+ * grip, so that the lane still scrolls. The title is a button too, and covers the card.
+ */
+function mayPickUp(event: PointerEvent): boolean {
+  if (!event.isPrimary || event.button !== 0 || !(event.target instanceof Element)) return false;
+  if (event.target.closest('[data-grip]')) return true;
+  if (event.pointerType === 'touch') return false;
+  const control = event.target.closest(CONTROLS);
+  return control === null || control.hasAttribute('data-card-open');
 }
 
-/** A column drop resolved from the pointer, kept alongside the collision result. */
-export interface ColumnDropIntent {
-  column: string;
-  index: number;
+class CardPointerSensor extends PointerSensor {
+  // Carry follows the pointer by itself. Told of every move, dnd-kit would draw its context each time.
+  constructor(props: PointerSensorProps) {
+    super({ ...props, onMove: () => undefined });
+  }
+
+  static activators = [{
+    eventName: 'onPointerDown' as const,
+    handler: ({ nativeEvent: event }: React.PointerEvent, { onActivation }: PointerSensorOptions) => {
+      if (!mayPickUp(event)) return false;
+      onActivation?.({ event });
+      return true;
+    },
+  }];
+}
+
+/** Space or Enter drops the card. Escape puts it back, and so does Tab, which never means "drop". */
+const KEYS = { start: ['Space', 'Enter'], cancel: ['Escape', 'Tab'], end: ['Space', 'Enter'] };
+
+/** For DndContext: its own announcements name ids. The lists say every step in words. */
+export const SILENT = {
+  announcements: { onDragStart: () => undefined, onDragOver: () => undefined, onDragEnd: () => undefined, onDragCancel: () => undefined },
+  screenReaderInstructions: { draggable: '' },
+};
+
+export interface CarriedCard extends CarriedTo {
+  id: string;
+  /** Moved by keys: the card floats beside its place instead of under a pointer. */
+  byKey: boolean;
+}
+
+interface Options {
+  board: RefObject<HTMLElement | null>;
+  scroller: RefObject<HTMLElement | null>;
+  slot: RefObject<HTMLElement | null>;
+  rows: readonly ShownTask[];
+  moves: Pick<TaskMoves, 'move' | 'effectOf' | 'dropWords'>;
+  laneTitle: (status: TaskStatus) => string;
+  /** How the lanes lie. Side by side when nothing is said. */
+  layout?: LaneLayout;
 }
 
 /**
- * Where the pointer sits among a column's cards, as an insertion index from
- * `0` to `cards.length`. A column target carries no card id, so derive the
- * index from the pointer. Only one page may have rects. Use each measured
- * card's position in the whole lane, excluding the card being moved.
+ * Picking cards up and putting them down, by mouse, touch and keyboard. dnd-kit knows when a drag
+ * starts and ends and with what; Carry moves the card; a drop is a move of useTaskMoves.
  */
-export function computeColumnInsertIndex(
-  tasks: KanbanTask[],
-  column: string,
-  droppableRects: ReadonlyMap<string | number, { top: number; height: number }>,
-  pointerY: number,
-  activeId: string,
-): number {
-  let afterLast: number | undefined;
-  const cards = tasks
-    .filter((t) => t.status === column)
-    .sort((a, b) => a.columnOrder - b.columnOrder);
+export function useKanbanDragDrop({ board, scroller, slot, rows, moves, laneTitle, layout = SIDE_BY_SIDE }: Options) {
+  const [carried, setCarried] = useState<CarriedCard | null>(null);
+  const [said, setSaid] = useState('');
+  const carry = useRef<Carry | null>(null);
+  const task = useRef<ShownTask | null>(null);
+  /** The pointer that carries the card, and where any pointer was last. */
+  const carrier = useRef<number | null>(null);
+  const pointer = useRef<PointerEvent | null>(null);
+  const early = useRef<EarlyKeys | null>(null);
 
-  let index = 0;
-  let original = 0;
-  for (const card of cards) {
-    if (card.id === activeId) {
-      original = index;
-      continue;
-    }
-    const rect = droppableRects.get(card.id);
-    if (rect) {
-      if (pointerY <= rect.top + rect.height / 2) return index;
-      afterLast = index + 1;
-    }
-    index += 1;
-  }
+  const placeWords = useCallback((to: CarriedTo) => {
+    const effect = task.current && moves.dropWords(task.current, to.status);
+    return `${laneTitle(to.status)}, ${to.index + 1} of ${to.of}${effect ? `. ${effect}` : ''}`;
+  }, [laneTitle, moves]);
 
-  // When the dragged card is alone on its page, keep its position.
-  return afterLast ?? original;
-}
+  const coordinateGetter = useCallback<KeyboardCoordinateGetter>((event) => {
+    const held = carry.current;
+    if (!held?.step(event.code)) return undefined;
+    // The page must not scroll along. The card has moved already, so dnd-kit has nothing to do.
+    event.preventDefault();
+    setSaid(placeWords(held.to));
+    return undefined;
+  }, [placeWords]);
 
-/**
- * True when the pointer is inside the fixed column header. Cards scrolled
- * under the header keep unclipped rects, so without this a header drop can
- * target a hidden card or count it into the insertion index.
- */
-export function isHeaderHit(columnNode: HTMLElement | null, pointerY: number): boolean {
-  const header = columnNode?.querySelector<HTMLElement>('[data-kanban-column-header]');
-  if (!header) return false;
-  return pointerY <= header.getBoundingClientRect().bottom;
-}
-
-/** The card in `column` closest to the pointer, excluding the dragged card. */
-export function nearestCardInColumn(
-  tasks: KanbanTask[],
-  column: string,
-  droppableRects: ReadonlyMap<string | number, { top: number; bottom: number; left: number; right: number }>,
-  pointer: { x: number; y: number },
-  activeId: string,
-): string | null {
-  let bestId: string | null = null;
-  let bestDistance = Infinity;
-
-  for (const card of tasks) {
-    if (card.status !== column || card.id === activeId) continue;
-    const rect = droppableRects.get(card.id);
-    if (!rect) continue;
-
-    const dx = pointer.x < rect.left ? rect.left - pointer.x : pointer.x > rect.right ? pointer.x - rect.right : 0;
-    const dy = pointer.y < rect.top ? rect.top - pointer.y : pointer.y > rect.bottom ? pointer.y - rect.bottom : 0;
-    const distance = dx * dx + dy * dy;
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      bestId = card.id;
-    }
-  }
-
-  return bestId;
-}
-
-/**
- * Resolve a bare column collision to a pointer intent and, when the lane has
- * cards, put the nearest card first so dnd-kit's `over` node sits inside the
- * scrolling list — the list is then one of its scroll ancestors and keeps
- * auto-scrolling while the pointer is over a gap or the side padding. The
- * intent, not the card id, decides the insertion index.
- *
- * A card under the pointer stays a plain card collision. Keyboard drags have
- * no pointer and keep the closestCorners fallback.
- */
-export function resolveColumnIntent(
-  collisions: Collision[],
-  args: Parameters<CollisionDetection>[0],
-  tasks: KanbanTask[],
-  columns: readonly string[],
-): ColumnDropIntent | null {
-  if (collisions.length === 0) return null;
-  const firstId = String(collisions[0].id);
-  const pointer = args.pointerCoordinates;
-  if (!pointer || !columns.includes(firstId)) return null;
-
-  return {
-    column: firstId,
-    index: computeColumnInsertIndex(
-      tasks,
-      firstId,
-      args.droppableRects,
-      pointer.y,
-      String(args.active.id),
-    ),
-  };
-}
-
-export function resolvePointerCollisions(
-  collisions: Collision[],
-  args: Parameters<CollisionDetection>[0],
-  tasks: KanbanTask[],
-  columns: readonly string[],
-): { collisions: Collision[]; intent: ColumnDropIntent | null } {
-  const intent = resolveColumnIntent(collisions, args, tasks, columns);
-  const pointer = args.pointerCoordinates;
-  if (!intent || !pointer) return { collisions, intent };
-
-  const cardId = nearestCardInColumn(
-    tasks,
-    intent.column,
-    args.droppableRects,
-    pointer,
-    String(args.active.id),
+  const sensors = useSensors(
+    useSensor(CardPointerSensor, { activationConstraint: { distance: PICK_UP_AT } }),
+    useSensor(KeyboardSensor, { keyboardCodes: KEYS, coordinateGetter }),
   );
-  if (!cardId) return { collisions, intent };
 
-  return { collisions: [{ id: cardId }, ...collisions], intent };
-}
+  /** Ends the move on screen. `then` changes the rows, in the same moment as the card is let go. */
+  const finish = useCallback((held: Carry, words: string, then?: () => void) => {
+    // Lanes on top of each other move when one of them gets shorter, and go there instead of jumping
+    const before = layout === SIDE_BY_SIDE ? null : slidingFrom(board.current);
+    flushSync(() => {
+      then?.();
+      setCarried(null);
+      setSaid(words);
+    });
+    held.clear();
+    carry.current = null;
+    if (before) slideFrom(board.current, before);
+    if (!held.byKey) return;
+    // In another lane the card is a new element, and the focus stays with its grip. In a folded lane
+    // it is out of sight, and the way to it takes the focus
+    const card = Array.from(board.current?.querySelectorAll<HTMLElement>('[data-card]') ?? []).find((element) => element.dataset.card === held.id);
+    const lane = Array.from(board.current?.querySelectorAll<HTMLElement>('[data-lane]') ?? []).find((element) => element.dataset.lane === held.to.status);
+    (card?.querySelector<HTMLElement>('[data-grip]') ?? lane?.querySelector<HTMLElement>('[data-fold]'))?.focus({ preventScroll: true });
+  }, [board, layout]);
 
-/** Move a task to `targetIndex` within `targetColumn` and renumber that column. */
-export function applyTaskMove(
-  tasks: KanbanTask[],
-  activeId: string,
-  targetColumn: TaskStatus,
-  targetIndex: number,
-): KanbanTask[] {
-  const moved = tasks.find((t) => t.id === activeId);
-  if (!moved) return tasks;
-
-  const ordered = tasks
-    .filter((t) => t.status === targetColumn && t.id !== activeId)
-    .sort((a, b) => a.columnOrder - b.columnOrder);
-  const clamped = Math.max(0, Math.min(targetIndex, ordered.length));
-  ordered.splice(clamped, 0, moved);
-
-  const orderMap = new Map<string, number>();
-  ordered.forEach((t, i) => orderMap.set(t.id, i));
-
-  return tasks.map((t) => {
-    if (t.id === activeId) {
-      return { ...t, status: targetColumn, columnOrder: clamped };
-    }
-    if (t.status === targetColumn && orderMap.has(t.id)) {
-      return { ...t, columnOrder: orderMap.get(t.id)! };
-    }
-    return t;
-  });
-}
-
-/**
- * Turn the live drop target into the index the API expects. A column target
- * uses the pointer-derived intent, so gaps and empty lanes keep their place;
- * a card target keeps the sortable semantics. Without a pointer (keyboard
- * drag) a column target appends.
- */
-export function resolveDropIndex(params: {
-  activeId: string;
-  overId: string;
-  targetColumn: TaskStatus;
-  columnTasks: KanbanTask[];
-  originalTask: KanbanTask;
-  activeColumns: readonly string[];
-  intent: ColumnDropIntent | null;
-}): number {
-  const { activeId, overId, targetColumn, columnTasks, originalTask, activeColumns, intent } = params;
-
-  if (intent && intent.column === targetColumn) {
-    const otherCount = columnTasks.filter((t) => t.id !== activeId).length;
-    return Math.max(0, Math.min(intent.index, otherCount));
-  }
-
-  if (activeId === overId) {
-    const current = columnTasks.findIndex((t) => t.id === activeId);
-    return current < 0 ? 0 : current;
-  }
-
-  if (activeColumns.includes(overId)) {
-    return columnTasks.filter((t) => t.id !== activeId).length;
-  }
-
-  const overIndex = columnTasks.findIndex((t) => t.id === overId);
-  const activeIndex = columnTasks.findIndex((t) => t.id === activeId);
-
-  if (originalTask.status === targetColumn && activeIndex >= 0 && overIndex >= 0) {
-    const reordered = arrayMove(
-      columnTasks.map((t) => t.id),
-      activeIndex,
-      overIndex,
+  const onDragStart = useCallback(({ active, activatorEvent }: DragStartEvent) => {
+    const held = rows.find((row) => row.id === active.id);
+    if (!held || carry.current || !board.current || !scroller.current || !slot.current) return;
+    const byPointer = activatorEvent instanceof PointerEvent ? activatorEvent : null;
+    task.current = held;
+    const lifted = Carry.lift(
+      { board: board.current, scroller: scroller.current, slot: slot.current },
+      layout,
+      held.id,
+      byPointer && { x: byPointer.clientX, y: byPointer.clientY },
+      (to) => setCarried({ ...to, id: held.id, byKey: byPointer === null }),
     );
-    return reordered.indexOf(activeId);
-  }
-
-  return overIndex >= 0 ? overIndex : columnTasks.length;
-}
-
-interface UseKanbanDragDropOptions {
-  tasks: KanbanTask[];
-  setTasksOptimistic: (updater: (prev: KanbanTask[]) => KanbanTask[]) => void;
-  reorderTask: (id: string, version: number, targetStatus: TaskStatus, targetIndex: number) => Promise<KanbanTask>;
-  onError?: (msg: string) => void;
-  /** Active column keys — used to distinguish column drop targets from card IDs. Defaults to COLUMNS. */
-  activeColumns?: TaskStatus[];
-}
-
-/**
- * Encapsulates all dnd-kit drag-and-drop logic for the Kanban board.
- * Provides sensors, event handlers, active task state, and collision strategy.
- */
-export function useKanbanDragDrop({
-  tasks,
-  setTasksOptimistic,
-  reorderTask,
-  onError,
-  activeColumns: activeColumnsProp,
-}: UseKanbanDragDropOptions) {
-  const activeColumns = activeColumnsProp ?? COLUMNS;
-  const [activeTask, setActiveTask] = useState<KanbanTask | null>(null);
-
-  // Snapshot of tasks before a drag starts — used for rollback on error
-  const snapshotRef = useRef<KanbanTask[] | null>(null);
-
-  // Exact insertion slot when the pointer is over a column rather than a card
-  const dropIntentRef = useRef<ColumnDropIntent | null>(null);
-
-  /* ── Collision detection ──
-   * Pointer-first: a drop belongs to the column under the cursor. Corner
-   * distance is only a fallback (keyboard drags, or a pointer outside every
-   * column), where it used to let a tall neighbouring lane win the drop — an
-   * empty Review column lost to the Done lane beside it. */
-  const collisionDetection = useCallback<CollisionDetection>((args) => {
-    const pointer = args.pointerCoordinates;
-    if (pointer) {
-      // A header drop belongs to the column and goes to its top, even when a
-      // card scrolled under the header still has a rect around the pointer.
-      for (const column of activeColumns) {
-        const rect = args.droppableRects.get(column);
-        if (!rect) continue;
-        if (pointer.x < rect.left || pointer.x > rect.right || pointer.y < rect.top || pointer.y > rect.bottom) continue;
-        const container = args.droppableContainers.find((c) => String(c.id) === column);
-        if (isHeaderHit(container?.node.current ?? null, pointer.y)) {
-          dropIntentRef.current = { column, index: 0 };
-          return [{ id: column }];
-        }
-        break;
-      }
+    if (!lifted) return;
+    carry.current = lifted;
+    if (!byPointer) {
+      early.current = new EarlyKeys();
+      setSaid(`Picked up. ${placeWords(lifted.to)}`);
+      return;
     }
+    carrier.current = byPointer.pointerId;
+    // It has moved already, or this would not be a drag. After a quick flick no other move may follow.
+    if (pointer.current?.pointerId === byPointer.pointerId) lifted.follow(pointer.current.clientX, pointer.current.clientY);
+    // Focus on the grip keeps Escape with the card. A finger has no Escape.
+    if (byPointer.pointerType !== 'touch' && byPointer.target instanceof Element) {
+      byPointer.target.closest('[data-card]')?.querySelector<HTMLElement>('[data-grip]')?.focus({ preventScroll: true });
+    }
+  }, [board, layout, placeWords, rows, scroller, slot]);
 
-    const pointerCollisions = pointerWithin(args);
-    const resolved = resolvePointerCollisions(pointerCollisions, args, tasks, activeColumns);
-    dropIntentRef.current = resolved.intent;
-    if (resolved.collisions.length === 0) return closestCorners(args);
-    return resolved.collisions;
-  }, [activeColumns, tasks]);
-
-  /* ── Sensors ── */
-  const pointerSensor = useSensor(PointerSensor, {
-    activationConstraint: { distance: 5 },
-  });
-  const keyboardSensor = useSensor(KeyboardSensor, {
-    coordinateGetter: defaultKeyboardCoordinateGetter,
-  });
-  const sensors = useSensors(pointerSensor, keyboardSensor);
-
-  /* ── Helpers ── */
-  /** Determine which column a droppable id belongs to. */
-  const findColumnForId = useCallback(
-    (id: string): TaskStatus | null => {
-      // Is it a column id directly?
-      if (activeColumns.includes(id)) return id as TaskStatus;
-      // Otherwise it's a task id — find its column
-      const task = tasks.find((t) => t.id === id);
-      return task?.status ?? null;
-    },
-    [tasks, activeColumns],
-  );
-
-  /* ── Drag Start ── */
-  const onDragStart = useCallback(
-    (event: DragStartEvent) => {
-      const task = tasks.find((t) => t.id === event.active.id);
-      if (!task) return;
-      dropIntentRef.current = null;
-      setActiveTask(task);
-      snapshotRef.current = tasks.map((t) => ({ ...t }));
-    },
-    [tasks],
-  );
-
-  /* ── Drag Over (live column transfer for visual feedback) ── */
-  const onDragOver = useCallback(
-    (event: DragOverEvent) => {
-      const { active, over } = event;
-      if (!over) return;
-
-      const activeId = active.id as string;
-      const overId = over.id as string;
-
-      const fromColumn = findColumnForId(activeId);
-      const toColumn = findColumnForId(overId);
-      if (!fromColumn || !toColumn || fromColumn === toColumn) return;
-
-      // Move card to the new column optimistically
-      setTasksOptimistic((prev) => {
-        const activeTask = prev.find((t) => t.id === activeId);
-        if (!activeTask) return prev;
-
-        const destTasks = prev
-          .filter((t) => t.status === toColumn && t.id !== activeId)
-          .sort((a, b) => a.columnOrder - b.columnOrder);
-
-        // Find index to insert at: a pointer-resolved slot (over may be the
-        // nearest card or the column itself), or the over card's index; append
-        // when only the column is known (keyboard).
-        let newIndex = destTasks.length;
-        const intent = dropIntentRef.current;
-        if (intent && intent.column === toColumn) {
-          newIndex = Math.max(0, Math.min(intent.index, destTasks.length));
-        } else if (!activeColumns.includes(overId)) {
-          const overIndex = destTasks.findIndex((t) => t.id === overId);
-          if (overIndex >= 0) newIndex = overIndex;
-        }
-
-        // Recompute columnOrder for the destination column
-        const updatedTasks = prev.map((t) => {
-          if (t.id === activeId) {
-            return { ...t, status: toColumn, columnOrder: newIndex };
-          }
-          return t;
-        });
-
-        // Reassign sequential columnOrder for all tasks in destination column
-        const destAll = updatedTasks
-          .filter((t) => t.status === toColumn)
-          .sort((a, b) => {
-            if (a.id === activeId) return newIndex - b.columnOrder + 0.5;
-            if (b.id === activeId) return a.columnOrder - newIndex - 0.5;
-            return a.columnOrder - b.columnOrder;
-          });
-
-        // Ensure moved card is at newIndex
-        const withoutActive = destAll.filter((t) => t.id !== activeId);
-        const activeItem = destAll.find((t) => t.id === activeId);
-        if (!activeItem) return prev;
-        withoutActive.splice(newIndex, 0, activeItem);
-
-        const orderMap = new Map<string, number>();
-        withoutActive.forEach((t, i) => orderMap.set(t.id, i));
-
-        return updatedTasks.map((t) => {
-          if (t.status === toColumn && orderMap.has(t.id)) {
-            return { ...t, columnOrder: orderMap.get(t.id)! };
-          }
-          return t;
-        });
-      });
-    },
-    [findColumnForId, setTasksOptimistic, activeColumns],
-  );
-
-  /* ── Drag End (commit to API) ── */
-  const onDragEnd = useCallback(
-    async (event: DragEndEvent) => {
-      const { active, over } = event;
-      setActiveTask(null);
-
-      if (!over) {
-        // Dropped outside — rollback
-        dropIntentRef.current = null;
-        if (snapshotRef.current) {
-          setTasksOptimistic(() => snapshotRef.current!);
-          snapshotRef.current = null;
-        }
-        return;
-      }
-
-      const activeId = active.id as string;
-      const overId = over.id as string;
-      const intent = dropIntentRef.current;
-      dropIntentRef.current = null;
-
-      // Find the task from snapshot (has correct original version)
-      const originalTask = snapshotRef.current?.find((t) => t.id === activeId);
-      if (!originalTask) {
-        snapshotRef.current = null;
-        return;
-      }
-
-      // Determine target column
-      const targetColumn = findColumnForId(overId) ?? originalTask.status;
-
-      // Live order in the target column, after any optimistic transfer from onDragOver
-      const columnTasks = tasks
-        .filter((t) => t.status === targetColumn)
-        .sort((a, b) => a.columnOrder - b.columnOrder);
-
-      const targetIndex = resolveDropIndex({
-        activeId,
-        overId,
-        targetColumn,
-        columnTasks,
-        originalTask,
-        activeColumns,
-        intent,
-      });
-
-      // Apply the final order first: a cross-column preview can leave the card
-      // in a different local slot even when the resolved index matches the snapshot.
-      setTasksOptimistic((prev) => applyTaskMove(prev, activeId, targetColumn, targetIndex));
-
-      // Compare against the snapshot, not the optimistic state: a column drop
-      // may already have moved the card during onDragOver and still need an API call.
-      const originalIndex = (snapshotRef.current ?? [])
-        .filter((t) => t.status === originalTask.status)
-        .sort((a, b) => a.columnOrder - b.columnOrder)
-        .findIndex((t) => t.id === activeId);
-      if (originalTask.status === targetColumn && targetIndex === originalIndex) {
-        snapshotRef.current = null;
-        return;
-      }
-
-      // Call API and rollback on failure
-      try {
-        await reorderTask(activeId, originalTask.version, targetColumn, targetIndex);
-      } catch (err: unknown) {
-        // Rollback
-        if (snapshotRef.current) {
-          setTasksOptimistic(() => snapshotRef.current!);
-        }
-        onError?.(formatDragDropError(err));
-      } finally {
-        snapshotRef.current = null;
-      }
-    },
-    [tasks, findColumnForId, setTasksOptimistic, reorderTask, onError, activeColumns],
-  );
+  const onDragEnd = useCallback(() => {
+    const held = carry.current;
+    const moved = task.current;
+    carrier.current = null;
+    if (!held || !moved) return;
+    void held.drop().then(() => {
+      if (carry.current !== held) return;
+      const { to } = held;
+      finish(
+        held,
+        held.moved ? `Dropped in ${laneTitle(to.status)}, ${to.index + 1} of ${to.of}.` : 'Put back.',
+        held.moved ? () => moves.move(moved, to.status, to.index) : undefined,
+      );
+    });
+  }, [finish, laneTitle, moves]);
 
   const onDragCancel = useCallback(() => {
-    dropIntentRef.current = null;
-    if (snapshotRef.current) {
-      setTasksOptimistic(() => snapshotRef.current!);
-    }
-    snapshotRef.current = null;
-    setActiveTask(null);
-  }, [setTasksOptimistic]);
+    const held = carry.current;
+    carrier.current = null;
+    if (!held) return;
+    void held.putBack().then(() => {
+      if (carry.current === held) finish(held, 'Put back.');
+    });
+  }, [finish]);
 
-  return {
-    sensors,
-    collisionDetection,
-    activeTask,
-    onDragStart,
-    onDragOver,
-    onDragEnd,
-    onDragCancel,
-  };
+  // The drag is drawn now, and dnd-kit listens from the next turn on
+  const byKey = carried?.byKey ?? false;
+  useEffect(() => {
+    if (!byKey) return;
+    const release = () => {
+      early.current?.release();
+      early.current = null;
+    };
+    const timer = setTimeout(release);
+    return () => {
+      clearTimeout(timer);
+      release();
+    };
+  }, [byKey]);
+
+  useEffect(() => {
+    const follow = (event: PointerEvent) => {
+      pointer.current = event;
+      if (event.pointerId === carrier.current) carry.current?.follow(event.clientX, event.clientY);
+    };
+    // Heard before dnd-kit hears of it, so a card that is picked up by this very move goes along
+    document.addEventListener('pointermove', follow, { capture: true, passive: true });
+    return () => {
+      document.removeEventListener('pointermove', follow, { capture: true });
+      carry.current?.clear();
+      carry.current = null;
+    };
+  }, []);
+
+  /* What the drop would do, for the card in the hand */
+  const inHand = carried && rows.find((row) => row.id === carried.id);
+  const effect = inHand ? moves.effectOf(inHand, carried.status) : null;
+  const words = inHand ? moves.dropWords(inHand, carried.status) : null;
+  const lights = effect === 'starts' || effect === 'stops' ? effect : null;
+  const hand = useMemo<CardInHand>(() => ({ words, effect: lights }), [words, lights]);
+
+  return { sensors, carried, hand, said, onDragStart, onDragEnd, onDragCancel };
 }

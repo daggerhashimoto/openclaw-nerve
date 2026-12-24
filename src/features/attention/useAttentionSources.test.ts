@@ -148,7 +148,7 @@ describe('useAttentionSources', () => {
     expect(result.current.fleet.proposals).toBe(result.current.inbox.proposals);
     act(() => result.current.board.setFilters({ q: 'missing', labels: [], priority: [], assignee: '' }));
     await flush();
-    expect(result.current.board.total).toBe(0);
+    expect(result.current.board.tasks).toEqual([]);
     expect(result.current.fleet.tasks).toEqual([TASK]);
   });
 

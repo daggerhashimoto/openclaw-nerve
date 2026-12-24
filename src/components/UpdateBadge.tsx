@@ -6,7 +6,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import { Pane } from '@/components/ui/Pane';
+import { Lamp } from '@/components/ui/Lamp';
 
 interface VersionCheck {
   current: string;
@@ -68,64 +68,50 @@ export function UpdateBadge() {
     <>
       <button
         onClick={() => setOpen(true)}
-        className="inline-flex h-5 cursor-pointer items-center gap-1.5 rounded-[3px] px-1.5 text-[0.8rem] text-foreground transition-colors duration-[120ms] hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+        className="reach focus-inside inline-flex cursor-pointer items-center gap-[0.5333rem] rounded-[0.2667rem] px-[0.2667rem] text-foreground hover:text-heading"
         title={`Update available: v${versionInfo.latest}`}
         aria-label={`Update available: version ${versionInfo.latest}. Click for instructions.`}
       >
-        <Pane state="operator" size="sm" />
+        <Lamp state="operator" />
         <span>Update</span>
       </button>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Update available</DialogTitle>
+            <DialogTitle>Nerve v{versionInfo.latest} is ready</DialogTitle>
             <DialogDescription>
-              Nerve <span className="font-mono font-semibold text-foreground">v{versionInfo.latest}</span> is
-              available. You're running <span className="font-mono text-muted-foreground">v{versionInfo.current}</span>.
+              This is v{versionInfo.current}, in <span className="type-mono break-all">{versionInfo.projectDir}</span>
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 pt-2">
+          <div className="grid gap-[1.0667rem]">
             <div>
-              <p className="mb-1 text-[0.8rem] text-muted-foreground">Project directory</p>
-              <pre className="rounded-[3px] border border-border bg-background px-3 py-2 font-mono text-[0.8rem] text-muted-foreground select-all whitespace-pre-wrap break-all">
-                {versionInfo.projectDir}
-              </pre>
+              <p className="type-text mb-[0.5333rem]">Run this in a terminal, or give it to an agent.</p>
+              <pre className="surface-code select-all whitespace-pre-wrap break-all px-[0.9333rem] py-[0.6667rem]">{updateCommand}</pre>
             </div>
-            <div>
-              <p className="mb-2 text-[0.867rem] text-muted-foreground">
-                Copy and paste this into your OpenClaw session or terminal:
-              </p>
-              <pre className="rounded-[3px] border border-border bg-background px-3 py-2 font-mono text-[0.867rem] text-foreground select-all whitespace-pre-wrap break-all">
-                {updateCommand}
-              </pre>
-            </div>
-            <div className="space-y-1 text-[0.8rem] text-muted-foreground">
+            <div className="type-small">
               {unit ? (
                 <>
-                  <p>
-                    This will fetch the latest release and rebuild. Nerve runs as a system service, so sudo
-                    restarts it afterwards and may ask for your password.
-                  </p>
-                  <p>If the build fails, Nerve rolls back to your current version and skips the restart.</p>
+                  <p>It fetches the release and builds it. Nerve runs as a system service, so sudo restarts it afterwards and may ask for your password.</p>
+                  <p>If the build fails, Nerve goes back to this version and is not restarted.</p>
                 </>
               ) : (
                 <>
-                  <p>This will fetch the latest release, rebuild, restart, and verify health.</p>
-                  <p>If the build, restart or health check fails, Nerve rolls back to your current version.</p>
+                  <p>It fetches the release, builds it, restarts Nerve and checks that it runs.</p>
+                  <p>If one of these fails, Nerve goes back to this version.</p>
                 </>
               )}
             </div>
             <div>
-              <p className="mb-1 text-[0.8rem] text-muted-foreground">Other options:</p>
-              <pre className="rounded-[3px] border border-border bg-background px-3 py-2 font-mono text-[0.8rem] text-muted-foreground whitespace-pre-wrap">
-{`# Preview first
+              <p className="type-text mb-[0.5333rem]">Other ways</p>
+              <pre className="surface-code whitespace-pre-wrap break-words px-[0.9333rem] py-[0.6667rem]">
+{`# See what it would do
 ${dryRunCommand}
 
-# Pin to a specific version
+# Stay on this one version
 ${pinVersionCommand}
 
-# See full docs
+# Read more
 ${docsCommand}`}
               </pre>
             </div>

@@ -34,10 +34,8 @@ function headerProps(props: Partial<React.ComponentProps<typeof KanbanHeader>> =
   return {
     filters: { q: '', priority: [], assignee: '', labels: [] },
     onFiltersChange: vi.fn(),
-    statusCounts: {},
     onCreateTask: vi.fn(),
     proposals,
-    pendingProposalCount: proposals.length,
     ...props,
   };
 }
@@ -72,8 +70,8 @@ function createRecordingNavigator() {
 describe('KanbanHeader', () => {
   it('distinguishes a failed proposal request from an empty inbox', () => {
     const retry = vi.fn();
-    renderHeader({ proposalError: 'HTTP 503', proposals: [], pendingProposalCount: 0, onRetryProposals: retry });
-    fireEvent.click(screen.getByRole('button', { name: 'Agent proposals unavailable' }));
+    renderHeader({ proposalError: 'HTTP 503', proposals: [], onRetryProposals: retry });
+    fireEvent.click(screen.getByRole('button', { name: 'Proposals from agents, could not be read' }));
     expect(screen.getByRole('alert')).toHaveTextContent('HTTP 503');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(retry).toHaveBeenCalledTimes(1);
@@ -105,7 +103,7 @@ describe('KanbanHeader', () => {
   });
 
   it('marks the proposal once it arrives after the inbox opened', () => {
-    const view = renderHeader({ highlightProposalId: 'p-2', proposals: [], pendingProposalCount: 0 });
+    const view = renderHeader({ highlightProposalId: 'p-2', proposals: [] });
     expect(scrollIntoView).not.toHaveBeenCalled();
 
     view.rerender(<KanbanHeader {...headerProps({ highlightProposalId: 'p-2' })} />);
@@ -131,7 +129,7 @@ describe('KanbanHeader', () => {
     expect(navigator.handlerCount()).toBe(0);
 
     // Reopening starts clean: the deep-link highlight is gone, but the board is still here.
-    fireEvent.click(screen.getByRole('button', { name: /Agent proposals/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Proposals from agents/ }));
     expect(screen.getByText('Alpha proposal')).toBeInTheDocument();
     expect(screen.getByText('Bravo proposal').closest('[data-highlighted]')).toBeNull();
     expect(screen.getByRole('heading', { name: 'Tasks' })).toBeInTheDocument();

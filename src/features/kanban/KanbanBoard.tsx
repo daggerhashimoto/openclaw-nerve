@@ -1,309 +1,100 @@
-import { LoadingStatus } from '@/components/ui/LoadingStatus';
-import { memo, useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import { DndContext, DragOverlay } from '@dnd-kit/core';
-import { NightLanes } from './NightLanes';
-import { columnTitle } from './tone';
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { DndContext } from '@dnd-kit/core';
+import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { useAgentHues } from '@/lib/agentColors';
-import type { KanbanTask, TaskStatus } from './types';
-import { COLUMNS } from './types';
-import type { BoardColumnConfig } from './hooks/useKanban';
+import { useFreshPress } from '@/hooks/useFreshPress';
+import type { TaskStatus } from './types';
+import type { KanbanCardProps } from './KanbanCard';
 import { KanbanColumn } from './KanbanColumn';
-import { KanbanCard } from './KanbanCard';
-import { useKanbanDragDrop } from './hooks/useKanbanDragDrop';
-import { assigneeAgentId } from './tone';
+import { LaneNames } from './LaneNames';
+import { SILENT, useKanbanDragDrop } from './hooks/useKanbanDragDrop';
+import type { TaskBoard } from './hooks/useTaskBoard';
+import { emptyLane } from './lib/laneWords';
+import './board.css';
+
+const HELP_ID = 'task-move-help';
 
 interface KanbanBoardProps {
-  night?: boolean;
+  board: TaskBoard;
+  onOpen: KanbanCardProps['onOpen'];
   selectedId?: string;
-  tasksByStatus: (status: TaskStatus) => KanbanTask[];
-  onCardClick: (task: KanbanTask) => void;
-  loading: boolean;
-  error: string | null;
-  onRetry: () => void;
-  hasAnyTasks: boolean;
-  /** A search or filter is narrowing the board: no tasks then does not mean an empty board. */
-  filtersActive: boolean;
-  onClearFilters: () => void;
+  /** Bring the card of the open task into view: it was opened from somewhere else. */
+  reveal?: boolean;
   onCreateTask: () => void;
-  reorderTask: (id: string, version: number, targetStatus: TaskStatus, targetIndex: number) => Promise<KanbanTask>;
-  /** Visible columns in display order, derived from board config. Falls back to COLUMNS. */
-  boardColumns?: TaskStatus[];
-  /** Board config columns: each lane carries the title set there. */
-  columns?: BoardColumnConfig[];
+  /** The field for a new task, on top of the lane it goes to. */
+  newTask?: { status: TaskStatus; card: ReactNode } | null;
 }
 
-const NO_IDS: readonly string[] = [];
-
-/* Loading: the lanes with quiet plates where the rows will be; nothing pulses */
-function SkeletonColumn() {
-  return (
-    <div className="nerve-board-column flex h-full min-w-[16rem] max-w-[26rem] flex-1 basis-[18rem] flex-col" aria-hidden="true">
-      <div className="flex min-h-[var(--row-unit)] items-center border-b border-border px-3">
-        <div className="h-3 w-16 rounded-[2px] bg-raised" />
-      </div>
-      <div className="flex flex-col gap-1.5 p-2">
-        {[72, 56, 88].map((h, i) => (
-          <div key={i} className="nerve-task-card rounded-[4px]" style={{ height: `${h}px` }} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export const KanbanBoard = memo(function KanbanBoard({
-  tasksByStatus,
-  onCardClick,
-  loading,
-  error,
-  onRetry,
-  hasAnyTasks,
-  filtersActive,
-  onClearFilters,
-  onCreateTask,
-  reorderTask,
-  night, selectedId,
-  boardColumns: boardColumnsProp,
-  columns,
-}: KanbanBoardProps) {
-  const activeColumns = boardColumnsProp ?? COLUMNS;
-  const track = useRef<HTMLDivElement>(null);
-  const titleFor = useCallback((key: string) => columns?.find(c => c.key === key)?.title, [columns]);
-
-  /* Build flat task list from the tasksByStatus prop */
-  const propTasks = useMemo(() => {
-    const all: KanbanTask[] = [];
-    for (const col of activeColumns) {
-      all.push(...tasksByStatus(col));
-    }
-    return all;
-  }, [tasksByStatus, activeColumns]);
-
-  /* Identity: every assignee family keeps its hue in the glass of its tasks' panes */
-  const assigneeIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const task of propTasks) {
-      const id = assigneeAgentId(task.assignee);
-      if (id) ids.add(id);
-    }
-    return ids.size ? Array.from(ids).sort() : NO_IDS;
-  }, [propTasks]);
-  const { hueFor } = useAgentHues(assigneeIds);
-  const hueForTask = useCallback((task: KanbanTask) => {
-    const id = assigneeAgentId(task.assignee);
-    return id ? hueFor(id) : undefined;
-  }, [hueFor]);
-
-  /* Drag override: non-null only during an active drag */
-  const [dragOverride, setDragOverride] = useState<KanbanTask[] | null>(null);
-  const [dragError, setDragError] = useState<string | null>(null);
-  const isDraggingRef = useRef(false);
-  const dragResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dragErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearDragResetTimer = useCallback(() => {
-    if (dragResetTimerRef.current !== null) {
-      clearTimeout(dragResetTimerRef.current);
-      dragResetTimerRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (dragResetTimerRef.current !== null) clearTimeout(dragResetTimerRef.current);
-      if (dragErrorTimerRef.current !== null) clearTimeout(dragErrorTimerRef.current);
-    };
-  }, []);
-
-  // During drag use optimistic state; otherwise use server data directly
-  const localTasks = dragOverride ?? propTasks;
-
-  /* Wrap setTasks for drag hook: operates on the override */
-  const setTasksWithDragTracking = useCallback(
-    (updater: (prev: KanbanTask[]) => KanbanTask[]) => {
-      setDragOverride(prev => updater(prev ?? propTasks));
-    },
-    [propTasks],
-  );
-
-  /* DnD hook */
-  const { sensors, collisionDetection, activeTask, onDragStart, onDragOver, onDragEnd, onDragCancel } = useKanbanDragDrop({
-    tasks: localTasks,
-    setTasksOptimistic: setTasksWithDragTracking,
-    reorderTask,
-    activeColumns,
-    onError: (msg) => {
-      // Clear override to fall back to prop data and surface error to the user
-      clearDragResetTimer();
-      isDraggingRef.current = false;
-      setDragOverride(null);
-      setDragError(msg);
-      if (dragErrorTimerRef.current !== null) clearTimeout(dragErrorTimerRef.current);
-      dragErrorTimerRef.current = setTimeout(() => {
-        dragErrorTimerRef.current = null;
-        setDragError(null);
-      }, 5000);
-      console.warn('[Kanban DnD]', msg);
-    },
+/** The lanes side by side, and the cards that are carried between them. */
+export function KanbanBoard({ board, onOpen, selectedId, reveal, onCreateTask, newTask }: KanbanBoardProps) {
+  const { boardColumns, cardsIn, laneTitle, people, moves, rows, filtered } = board;
+  const lanes = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  useFreshPress(scroller);
+  const slot = useRef<HTMLDivElement>(null);
+  const { sensors, carried, hand, said, onDragStart, onDragEnd, onDragCancel } = useKanbanDragDrop({
+    board: lanes, scroller, slot, rows, moves, laneTitle,
   });
 
-  /* Track drag state so we don't clobber optimistic updates with prop sync */
-  const handleDragStart = useCallback(
-    (event: Parameters<typeof onDragStart>[0]) => {
-      clearDragResetTimer();
-      setDragError(null);
-      isDraggingRef.current = true;
-      setDragOverride(propTasks);
-      onDragStart(event);
-    },
-    [clearDragResetTimer, onDragStart, propTasks],
-  );
+  // Once per task, and again when it was opened from elsewhere after another one
+  const revealed = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!selectedId || !reveal) {
+      revealed.current = undefined;
+      return;
+    }
+    if (revealed.current === selectedId) return;
+    const card = Array.from(scroller.current?.querySelectorAll<HTMLElement>('[data-card]') ?? []).find((element) => element.dataset.card === selectedId);
+    if (!card) return;
+    revealed.current = selectedId;
+    card.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [selectedId, reveal, rows]);
 
-  const handleDragEnd = useCallback(
-    async (event: Parameters<typeof onDragEnd>[0]) => {
-      await onDragEnd(event);
-      // Small delay to let API respond before clearing override
-      clearDragResetTimer();
-      dragResetTimerRef.current = setTimeout(() => {
-        dragResetTimerRef.current = null;
-        isDraggingRef.current = false;
-        setDragOverride(null);
-      }, 500);
-    },
-    [clearDragResetTimer, onDragEnd],
-  );
+  const bare = rows.length === 0;
+  const noteFor = (status: TaskStatus) => {
+    if (filtered) return 'No task matches here.';
+    if (!bare || status !== 'todo') return emptyLane(status, { bare, canStart: moves.canStart });
+    return <Button className="w-full border-dashed bg-transparent shadow-none" onClick={onCreateTask}><Plus aria-hidden="true" />Add the first task</Button>;
+  };
 
-  const handleDragCancel = useCallback(() => {
-    clearDragResetTimer();
-    onDragCancel();
-    isDraggingRef.current = false;
-    setDragOverride(null);
-  }, [clearDragResetTimer, onDragCancel]);
-
-  /* Derived tasksByStatus from local state */
-  const localTasksByStatus = useCallback(
-    (status: TaskStatus): KanbanTask[] =>
-      localTasks.filter(t => t.status === status).sort((a, b) => a.columnOrder - b.columnOrder),
-    [localTasks],
-  );
-
-  /* Error state */
-  if (error) {
-    return (
-      <div className="flex flex-1 items-center justify-center px-4">
-        <div className="max-w-[420px] text-center">
-          <p className="mb-1 text-[0.933rem] font-semibold text-foreground">Couldn't load tasks</p>
-          <p className="mb-4 text-[0.8rem] text-muted-foreground">{error}</p>
-          <Button size="sm" variant="outline" onClick={onRetry}>
-            Retry
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  /* Loading skeleton */
-  if (loading) {
-    return (
-      <div className="flex h-full flex-col">
-        <LoadingStatus label="Loading tasks" />
-        <div className="flex min-h-0 flex-1 overflow-x-auto">
-          {activeColumns.map(s => <SkeletonColumn key={s} />)}
-        </div>
-      </div>
-    );
-  }
-
-  /* Nothing matches the search or filter: say so, with the way back */
-  if (!hasAnyTasks && filtersActive) {
-    return (
-      <div className="flex flex-1 items-center justify-center px-4">
-        <div className="max-w-[420px] select-none text-center">
-          <h3 className="mb-1 text-[1.067rem] font-semibold text-foreground">No tasks match</h3>
-          <p className="mb-4 text-[0.867rem] text-muted-foreground">
-            Nothing fits the search or priority you set.
-          </p>
-          <Button size="sm" variant="outline" onClick={onClearFilters}>
-            Clear filters
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  /* Empty board */
-  if (!hasAnyTasks) {
-    return (
-      <div className="flex flex-1 items-center justify-center px-4">
-        <div className="max-w-[420px] select-none text-center">
-          <h3 className="mb-1 text-[1.067rem] font-semibold text-foreground">No tasks yet</h3>
-          <p className="mb-4 text-[0.867rem] text-muted-foreground">
-            Create the first one, or ask an agent to propose it.
-          </p>
-          <Button size="sm" onClick={onCreateTask}>
-            New task
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  /* Board with columns */
   return (
-    <DndContext
-      sensors={sensors}
-      collisionDetection={collisionDetection}
-      onDragStart={handleDragStart}
-      onDragOver={onDragOver}
-      onDragEnd={handleDragEnd}
-      onDragCancel={handleDragCancel}
-    >
-      <div className="flex h-full flex-col overflow-hidden">
-        {dragError && (
-          <div
-            role="alert"
-            data-testid="kanban-drag-error"
-            className="mx-3 mt-2 flex shrink-0 items-center justify-between gap-2 rounded-[3px] border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-[0.8rem] text-destructive"
-          >
-            <span>{dragError}</span>
-            <button
-              type="button"
-              onClick={() => setDragError(null)}
-              className="cursor-pointer border-0 bg-transparent text-[0.8rem] font-medium text-destructive underline-offset-2 hover:underline"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-        {night && (
-          <NightLanes track={track} selectedId={selectedId} lanes={activeColumns.map(status => ({
-            title: columnTitle(status, titleFor(status)), status, count: localTasksByStatus(status).length,
-          }))} />
-        )}
-        <div ref={track} className="min-h-0 flex-1 overflow-x-auto">
-          <div className="flex h-full w-full">
-            {activeColumns.map(status => (
-              <KanbanColumn
-                key={status}
-                status={status}
-                label={titleFor(status)}
-                tasks={localTasksByStatus(status)}
-                selectedId={night ? selectedId : undefined}
-                onCardClick={onCardClick}
-                hueFor={hueForTask}
-              />
-            ))}
-          </div>
+    <DndContext sensors={sensors} autoScroll={false} accessibility={SILENT} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={onDragCancel}>
+      <LaneNames scroller={scroller} lanes={boardColumns.map((status) => ({ status, title: laneTitle(status), count: cardsIn(status).length }))} />
+      <div
+        ref={scroller}
+        className="board-scroll"
+        // Escape puts the card back, and does nothing else
+        data-owns-escape={carried ? '' : undefined}
+        onFocus={(event) => {
+          // Reached by keyboard, a card comes out from under the page of the open task. Under a pointer it stays.
+          if (!selectedId || carried || !event.target.matches(':focus-visible')) return;
+          event.target.closest('[data-card]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+        }}
+      >
+        <div ref={lanes} className="board-lanes" style={{ '--lanes': boardColumns.length } as CSSProperties}>
+          {boardColumns.map((status) => (
+            <KanbanColumn
+              key={status}
+              status={status}
+              title={laneTitle(status)}
+              cards={cardsIn(status)}
+              people={people}
+              onOpen={onOpen}
+              moves={moves}
+              selectedId={selectedId}
+              note={noteFor(status)}
+              first={newTask?.status === status ? newTask.card : undefined}
+              over={carried?.status === status}
+              carriedId={carried && cardsIn(status).some((task) => task.id === carried.id) ? carried.id : undefined}
+              hand={hand}
+              helpId={HELP_ID}
+            />
+          ))}
+          <div ref={slot} className="board-slot paper-hatch" aria-hidden="true" />
         </div>
       </div>
-
-      <DragOverlay dropAnimation={null}>
-        {activeTask ? (
-          <div className="w-[19rem]">
-            <KanbanCard task={activeTask} onClick={() => {}} isDragOverlay hue={hueForTask(activeTask)} />
-          </div>
-        ) : null}
-      </DragOverlay>
+      <p id={HELP_ID} className="sr-only">Press Space to pick the card up, the arrow keys to move it, Space to drop it and Escape to put it back.</p>
+      <p className="sr-only" aria-live="assertive">{said}</p>
     </DndContext>
   );
-});
+}

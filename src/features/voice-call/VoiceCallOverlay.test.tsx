@@ -27,7 +27,7 @@ const { VoiceCallOverlay } = await import('./VoiceCallOverlay');
 const { IncomingCallSheet } = await import('@/features/calls/IncomingCallSheet');
 const { PICKED_UP_MS, statusLabel } = await import('./callStatus');
 
-const TARGET: VoiceCallTarget = { sessionKey: 'agent:linus:main', agentId: 'linus', agentName: 'Linus', agentHue: '#7aa2f7' };
+const TARGET: VoiceCallTarget = { sessionKey: 'agent:linus:main', agentId: 'linus', agentName: 'Linus' };
 
 function setState(state: Partial<VoiceCallState>) {
   hookState.current = {
@@ -63,11 +63,11 @@ describe('VoiceCallOverlay call feel', () => {
     setState({ phase: 'creating' });
     rerender(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
     expect(ringback.start).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('voice-call-status')).toHaveTextContent('Calling…');
+    expect(screen.getByTestId('voice-call-status')).toHaveTextContent('Calling');
 
     setState({ phase: 'connecting' });
     rerender(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
-    expect(screen.getByTestId('voice-call-status')).toHaveTextContent('Ringing…');
+    expect(screen.getByTestId('voice-call-status')).toHaveTextContent('Ringing');
     expect(ringback.start).toHaveBeenCalledTimes(1);
 
     setState({ phase: 'connected', startedAt: 10_000 });
@@ -81,7 +81,7 @@ describe('VoiceCallOverlay call feel', () => {
       vi.advanceTimersByTime(PICKED_UP_MS);
     });
     expect(screen.queryByTestId('voice-call-picked-up')).not.toBeInTheDocument();
-    expect(screen.getByText('Listening — say hello to Linus.')).toBeInTheDocument();
+    expect(screen.getByText('Say hello to Linus.')).toBeInTheDocument();
   });
 
   it('stops the ringback when the call fails', () => {
@@ -125,7 +125,6 @@ describe('VoiceCallOverlay call feel', () => {
             notice: null,
           }}
           agentName="Tess"
-          agentHue="#e0af68"
           onAnswer={vi.fn()}
           onDecline={vi.fn()}
         />
@@ -147,13 +146,13 @@ describe('VoiceCallOverlay call feel', () => {
     setState({ phase: 'connecting' });
     const { rerender } = render(<VoiceCallOverlay target={incoming} onClose={vi.fn()} />);
     expect(ringback.start).not.toHaveBeenCalled();
-    expect(screen.getByTestId('voice-call-status')).toHaveTextContent('Connecting…');
+    expect(screen.getByTestId('voice-call-status')).toHaveTextContent('Connecting');
 
     setState({ phase: 'connected', startedAt: Date.now() });
     rerender(<VoiceCallOverlay target={incoming} onClose={vi.fn()} />);
     expect(playToneOnce).not.toHaveBeenCalled();
     expect(screen.queryByTestId('voice-call-picked-up')).not.toBeInTheDocument();
-    expect(screen.getByText('Linus is on the line…')).toBeInTheDocument();
+    expect(screen.getByText('Linus is on the line')).toBeInTheDocument();
   });
 });
 
@@ -320,11 +319,11 @@ describe('statusLabel', () => {
 
   it('words each phase for both directions', () => {
     const base = { agentWorking: false, muted: false, agentName: 'Linus' };
-    expect(statusLabel('creating', base)).toBe('Calling…');
-    expect(statusLabel('connecting', base)).toBe('Ringing…');
-    expect(statusLabel('connecting', { ...base, incoming: true })).toBe('Connecting…');
+    expect(statusLabel('creating', base)).toBe('Calling');
+    expect(statusLabel('connecting', base)).toBe('Ringing');
+    expect(statusLabel('connecting', { ...base, incoming: true })).toBe('Connecting');
     expect(statusLabel('connected', { ...base, pickedUp: true })).toBe('Linus picked up');
-    expect(statusLabel('connected', { ...base, agentWorking: true })).toBe('Agent is working…');
-    expect(statusLabel('connected', { ...base, muted: true })).toBe('Connected — microphone muted');
+    expect(statusLabel('connected', { ...base, agentWorking: true })).toBe('Linus is working');
+    expect(statusLabel('connected', { ...base, muted: true })).toBe('Connected, microphone off');
   });
 });

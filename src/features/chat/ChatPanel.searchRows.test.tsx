@@ -77,7 +77,10 @@ const searchFor = (query: string) =>
 const queriesOf = (content: string) => bodyRenders.filter((render) => render.content === content).map((render) => render.query);
 
 async function rendered(container: HTMLElement) {
-  await waitFor(() => expect(container.textContent).toContain('Nothing else to report.'));
+  await waitFor(() => {
+    expect(container.textContent).toContain('Nothing else to report.');
+    expect(container.querySelector('[data-loading-reply]')).toBeNull();
+  });
 }
 
 describe('search and the rows it does not touch', () => {

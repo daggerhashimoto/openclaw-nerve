@@ -10,12 +10,9 @@ interface ContextMeterProps {
 }
 
 /**
- * Compact context-window meter for the {@link StatusBar}.
- *
- * A thin neutral track with a foreground fill and a "61% of 200k" readout.
- * The fill turns to the operator colour once the window nears its limit (the
- * operator should act) and to destructive when it is nearly full. The readout
- * and tooltip carry the same state in words, so colour is never the only signal.
+ * How full the open chat's context is: a line and "24% of 200k". The line is blue, orange once the
+ * window nears its limit and red when it is nearly full. The words and the tooltip say the same,
+ * so color is never the only sign.
  */
 export function ContextMeter({ used, limit }: ContextMeterProps) {
   const percent = Math.min(100, (used / limit) * 100);
@@ -25,13 +22,8 @@ export function ContextMeter({ used, limit }: ContextMeterProps) {
   const isWarning = percent >= CONTEXT_WARNING_THRESHOLD;
   const isCritical = percent >= CONTEXT_CRITICAL_THRESHOLD;
 
-  // The context window is the agent's working room, so its fill is the agent's light
-  const fillClass = isCritical ? 'bg-destructive' : isWarning ? 'bg-operator' : 'bg-live';
-  const readoutClass = isCritical
-    ? 'text-destructive'
-    : isWarning
-    ? 'text-operator-text'
-    : 'text-muted-foreground';
+  const fillClass = isCritical ? 'bg-red' : isWarning ? 'bg-operator' : 'bg-info';
+  const readoutClass = isCritical ? 'text-red-text' : isWarning ? 'text-operator-text' : '';
 
   const tooltipText = `Context: ${fmtK(used)} of ${fmtK(limit)} tokens (${roundedPercent}%)${
     isCritical
@@ -43,7 +35,7 @@ export function ContextMeter({ used, limit }: ContextMeterProps) {
 
   return (
     <div
-      className="flex cursor-default items-center gap-2"
+      className="flex shrink-0 cursor-default items-center gap-[0.6667rem]"
       role="meter"
       aria-label="Context"
       aria-valuemin={0}
@@ -52,16 +44,11 @@ export function ContextMeter({ used, limit }: ContextMeterProps) {
       aria-valuetext={tooltipText}
       title={tooltipText}
     >
-      <span className="text-muted-foreground max-[480px]:sr-only">Context</span>
-
-      <div className="h-[2px] w-[4.8rem] shrink-0 overflow-hidden rounded-[1px] bg-border max-[480px]:w-10">
-        <div
-          className={`h-full transition-[width,background-color] duration-[120ms] ${fillClass}`}
-          style={{ width: `${percent}%` }}
-        />
-      </div>
-
-      <span className={`font-mono tabular ${readoutClass}`}>
+      <span className="context-word">Context</span>
+      <span className="context-line">
+        <span className={fillClass} style={{ width: `${percent}%` }} />
+      </span>
+      <span className={`type-mono ${readoutClass}`}>
         {roundedPercent}% of {fmtK(limit)}
       </span>
     </div>

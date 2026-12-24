@@ -21,6 +21,12 @@ describe('useMessageSearch', () => {
     expect(search([msg({ rawText: 'Hello there' }), msg({ rawText: 'other' })], 'HELLO')).toEqual([0]);
   });
 
+  it('does not look in what the gateway put around a prompt', () => {
+    const cron = msg({ rawText: '[cron:abc-1 Morning check] Look at the inbox.\nCurrent time: Monday, May 20, 2026\nReference UTC: x\n\nUse the message tool.' });
+    expect(search([cron], 'inbox')).toEqual([0]);
+    expect(search([cron], 'message tool')).toEqual([]);
+  });
+
   it('finds a tool row by the text of its result', () => {
     const messages = [
       msg({ rawText: 'hi' }),
@@ -41,6 +47,16 @@ describe('useMessageSearch', () => {
     });
 
     expect(search([msg({ rawText: 'hi' }), group], 'needle')).toEqual([1]);
+  });
+
+  it('finds what a call was given and what it wrote, and none of the names its arguments have', () => {
+    const edit = '**tool:** `edit`\n```json\n{\n  "path": "a.ts",\n  "oldText": "before it",\n  "newText": "after it"\n}\n```';
+    const run = '**tool:** `exec`\n```json\n{\n  "command": "git status && rm -rf ./cache"\n}\n```';
+    const rows = [msg({ role: 'tool', rawText: edit }), msg({ role: 'tool', rawText: run })];
+    expect(search(rows, 'before it')).toHaveLength(1);
+    expect(search(rows, 'after it')).toHaveLength(1);
+    expect(search(rows, 'rm -rf ./cache')).toHaveLength(1);
+    expect(search(rows, 'newText')).toEqual([]);
   });
 
   it('does not find a tool row on text that is in neither its call nor its result', () => {

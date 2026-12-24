@@ -17,6 +17,7 @@ import type { QuestionPrompt } from '@/features/questions/questionModel';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { FleetCounts } from '@/lib/paneState';
 import { getSessionKey, type GranularAgentState, type Session } from '@/types';
+import { fleetThings, type FleetThings } from './boardFleet';
 import { askChatKeys, buildBoard } from './buildBoard';
 import { standingAsks, type CarriedAsk } from './carriedAsks';
 import type { ExecApproval } from './execApprovals';
@@ -24,6 +25,7 @@ import { questionNavKey } from './itemCommands';
 import { isParked, type LaterEntry } from './later';
 import { buildWorkingSlots } from './slots/buildWorkingSlots';
 import type { AttentionSources } from './types';
+import { asideOf, type Aside } from '@/features/workspace/panel/signals';
 
 export interface BackgroundFleetInput {
   now: number;
@@ -57,7 +59,14 @@ function agentNamesOf(sessions: readonly Session[]): Map<string, string> {
   return names;
 }
 
-export function backgroundFleet(input: BackgroundFleetInput): FleetCounts {
+/** The counts, and what was set aside and is in none of them. */
+export interface BackgroundFleet extends FleetCounts {
+  /** What failed and what works, one by one. */
+  things: FleetThings;
+  aside: Aside;
+}
+
+export function backgroundFleet(input: BackgroundFleetInput): BackgroundFleet {
   const { now, sessions, agentStatus, busyState, later } = input;
   const pending = input.prompts.filter(
     (prompt) => prompt.status === 'pending' && (prompt.expiresAtMs === undefined || prompt.expiresAtMs > now),
@@ -86,10 +95,11 @@ export function backgroundFleet(input: BackgroundFleetInput): FleetCounts {
     awaitingSessions: promptSessions,
   });
   // A question parked with Later is out until its time comes.
-  const questions = pending.filter((prompt) => {
+  const parked = pending.filter((prompt) => {
     const entry = later.get(questionNavKey(prompt.id));
-    return !(entry && isParked(entry, prompt.createdAtMs, now));
+    return entry && isParked(entry, prompt.createdAtMs, now);
   });
+  const questions = pending.filter((prompt) => !parked.includes(prompt));
   // A chat's own question yields to the `ask_user` question its session holds: one thing, once.
   const decisions = board.lanes.waiting.filter(
     (item) => !(item.kind === 'ask' && promptSessions.has(item.detail.sessionKey ?? '')),
@@ -107,5 +117,10 @@ export function backgroundFleet(input: BackgroundFleetInput): FleetCounts {
     running: slots.slotCount,
     waiting: questions.length + decisions.length + flags.length,
     failed: board.lanes.failing.length,
+    things: fleetThings(board.lanes.failing, slots),
+    aside: asideOf([
+      ...board.later.map(({ item }) => item),
+      ...parked.map(({ id, sessionKey }) => ({ source: 'asks', sourceId: id, detail: { sessionKey } })),
+    ]),
   };
 }

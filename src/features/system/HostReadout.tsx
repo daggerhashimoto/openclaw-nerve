@@ -33,29 +33,23 @@ export function HostReadout({ onOpen, performanceMode = false }: HostReadoutProp
   const stale = error;
 
   return (
-    <span className="hidden shrink-0 items-center gap-2.5 sm:inline-flex">
-      <button
-        type="button"
-        onClick={onOpen}
-        title={`${spoken}.${diskNote}${stale ? ' Last reading, update failed.' : ''} Click for host details.`}
-        aria-label={`System resources${stale ? ' (last reading, update failed)' : ''}: ${spoken}. Open host details.`}
-        className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-[2px] px-1 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring${stale ? ' opacity-70' : ''}`}
-      >
-        {parts.map((part, i) => {
-          const level = resourceLevel(part.percent);
-          const word = levelWord(level);
-          return (
-            <span key={part.key} className="inline-flex items-center gap-1.5">
-              {i > 0 && <span aria-hidden="true">·</span>}
-              <span className={level === 'ok' || stale ? '' : levelTextClass(level)}>
-                {part.label} <span className="font-mono tabular">{Math.round(part.percent)}%</span>
-                {word && ` ${word}`}
-              </span>
-            </span>
-          );
-        })}
-      </button>
-      <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
-    </span>
+    <button
+      type="button"
+      onClick={onOpen}
+      title={`${spoken}.${diskNote}${stale ? ' Last reading, update failed.' : ''} Click for host details.`}
+      aria-label={`System resources${stale ? ' (last reading, update failed)' : ''}: ${spoken}. Open host details.`}
+      className={`status-host reach focus-inside inline-flex shrink-0 cursor-pointer items-center gap-[1.0667rem] rounded-[0.2667rem] hover:text-heading${stale ? ' opacity-70' : ''}`}
+    >
+      {parts.map((part) => {
+        const level = resourceLevel(part.percent);
+        const word = levelWord(level);
+        return (
+          <span key={part.key} className={level === 'ok' || stale ? undefined : levelTextClass(level)}>
+            {part.label} <span className="type-mono text-inherit">{Math.round(part.percent)}%</span>
+            {word && ` ${word}`}
+          </span>
+        );
+      })}
+    </button>
   );
 }

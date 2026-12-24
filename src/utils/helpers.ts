@@ -245,7 +245,7 @@ export function commandText(p: Record<string, unknown>): string {
 }
 
 /** `bash -lc '...'` (sh or zsh, any path) only wraps the command; the one inside is what ran. */
-function unwrapShell(cmd: string): string {
+export function unwrapShell(cmd: string): string {
   const m = cmd.match(/^(?:\S*\/)?(?:ba|z)?sh\s+-l?c\s+(['"])([\s\S]*)\1\s*$/);
   if (!m) {
     // Unquoted: `bash -lc pwd`
@@ -257,7 +257,7 @@ function unwrapShell(cmd: string): string {
 }
 
 /** The pipeline, `&&`, `||` and `;` segments of a command, split outside quotes. */
-function commandSegments(cmd: string): string[] {
+export function commandSegments(cmd: string): string[] {
   const segments: string[] = [];
   let current = '';
   let quote: string | null = null;
@@ -368,8 +368,8 @@ function describeShellSegment(words: string[]): string | null {
   return null;
 }
 
-/** Codex code mode runs a script of tool calls; name what the script runs or searches for. */
-function describeToolScript(script: string): string {
+/** The tool calls in a script of Codex code mode, by what they are about. */
+export function toolScriptCalls(script: string): Record<'commands' | 'queries' | 'finds' | 'opens' | 'stdin', string[]> {
   const literal = (quoted: string) => {
     if (quoted.startsWith('"')) {
       try { return JSON.parse(quoted) as string; } catch {
@@ -379,19 +379,21 @@ function describeToolScript(script: string): string {
     return quoted.slice(1, -1).replace(/\\(.)/g, '$1');
   };
   const stringLiteral = String.raw`("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')`;
-  const commands = [...script.matchAll(new RegExp(String.raw`exec_command\(\s*\{[^}]*?\bcmd\s*:\s*` + stringLiteral, 'g'))]
-    .map((m) => literal(m[1]));
-  const queries = [...script.matchAll(new RegExp(String.raw`[{,\s]["']?q["']?\s*:\s*` + stringLiteral, 'g'))]
-    .map((m) => literal(m[1]));
-  // web__run({find:[{ref_id, pattern}]}) looks for text in an opened page; open:[{ref_id}] opens one
-  const finds = [...script.matchAll(new RegExp(String.raw`["']?pattern["']?\s*:\s*` + stringLiteral, 'g'))]
-    .map((m) => literal(m[1]));
-  const opens = /\bopen\s*:\s*\[/.test(script)
-    ? [...script.matchAll(new RegExp(String.raw`["']?ref_id["']?\s*:\s*` + stringLiteral, 'g'))].map((m) => literal(m[1]))
-    : [];
-  // write_stdin talks to a command still running: empty input just checks on it
-  const stdin = [...script.matchAll(new RegExp(String.raw`write_stdin\(\s*\{[^}]*?\bchars\s*:\s*` + stringLiteral, 'g'))]
-    .map((m) => literal(m[1]));
+  const all = (before: string) => [...script.matchAll(new RegExp(before + stringLiteral, 'g'))].map((m) => literal(m[1]));
+  return {
+    commands: all(String.raw`exec_command\(\s*\{[^}]*?\bcmd\s*:\s*`),
+    queries: all(String.raw`[{,\s]["']?q["']?\s*:\s*`),
+    // web__run({find:[{ref_id, pattern}]}) looks for text in an opened page; open:[{ref_id}] opens one
+    finds: all(String.raw`["']?pattern["']?\s*:\s*`),
+    opens: /\bopen\s*:\s*\[/.test(script) ? all(String.raw`["']?ref_id["']?\s*:\s*`) : [],
+    // write_stdin talks to a command still running: empty input just checks on it
+    stdin: all(String.raw`write_stdin\(\s*\{[^}]*?\bchars\s*:\s*`),
+  };
+}
+
+/** Codex code mode runs a script of tool calls; name what the script runs or searches for. */
+function describeToolScript(script: string): string {
+  const { commands, queries, finds, opens, stdin } = toolScriptCalls(script);
   const total = commands.length + queries.length + finds.length + opens.length + stdin.length;
   const more = total > 1 ? ` and ${total - 1} more` : '';
   if (commands.length > 0) return (describeToolUse('exec', { command: commands[0] }) || 'running command') + more;

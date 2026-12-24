@@ -7,7 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import type { ChatMessage } from '@/types';
 import type { ChatMsg } from '@/features/chat/types';
-import { messageKey } from '../nightTurns';
+import { messageKey } from '../transcript/rows';
 import { claudeCliTranscript, embeddedTranscript, mixedTranscript } from '@/test/fixtures/historyTranscripts';
 import { processChatMessages, transcriptRowId } from './loadHistory';
 import { keepUnsentMessages } from './mergeRecoveredTail';

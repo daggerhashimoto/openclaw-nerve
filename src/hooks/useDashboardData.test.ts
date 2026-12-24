@@ -3,6 +3,7 @@ import { renderHook, render, waitFor, act } from '@testing-library/react';
 import { createElement } from 'react';
 import { useDashboardData } from './useDashboardData';
 import type { ServerEvent } from '@/hooks/useServerEvents';
+import { watchMemoryEvents } from '@/features/memory/memoryEvents';
 
 type FetchResponse = {
   ok: boolean;
@@ -103,20 +104,6 @@ describe('useDashboardData', () => {
     expect(result.current.memories[0]?.text).toBe('updated');
   });
 
-  it('ignores a previous workspace callback while the new agent loads an empty list', async () => {
-    const fresh = deferred<FetchResponse>();
-    const reads = vi.fn().mockResolvedValueOnce(jsonResponse([])).mockReturnValueOnce(fresh.promise);
-    globalThis.fetch = vi.fn(input => String(input).startsWith('/api/memories')
-      ? reads() : Promise.resolve(jsonResponse({}))) as typeof globalThis.fetch;
-    const { result, rerender } = renderHook((agentId: string) => useDashboardData({ agentId }), { initialProps: 'a' });
-    await waitFor(() => expect(result.current.memoriesLoading).toBe(false));
-    const stale = result.current.refreshMemories;
-    rerender('b');
-    await act(async () => { await stale(); fresh.resolve(jsonResponse([])); });
-    expect(reads).toHaveBeenCalledTimes(2);
-    expect(result.current.memoriesLoading).toBe(false);
-  });
-
   it('waits for the latest read and lets a failed memory request recover', async () => {
     const first = deferred<FetchResponse>();
     const second = deferred<FetchResponse>();
@@ -125,16 +112,37 @@ describe('useDashboardData', () => {
     globalThis.fetch = vi.fn((url) => String(url).startsWith('/api/memories')
       ? memories() : Promise.resolve(jsonResponse({}))) as typeof globalThis.fetch;
     const { result } = renderHook(() => useDashboardData({ agentId: 'alpha' }));
-    act(() => { void result.current.refreshMemories(); });
+    const changed = () => sseHandler?.({ event: 'memory.changed', data: { agentId: 'alpha' }, ts: 0 });
+    act(changed);
     await act(async () => { first.resolve(jsonResponse([{ type: 'section', text: 'Old' }])); });
     expect(result.current.memoriesLoading).toBe(true);
     expect(result.current.memories).toEqual([]);
     await act(async () => { second.resolve(jsonResponse({}, { ok: false, status: 503 })); });
     expect(result.current.memoriesLoading).toBe(false);
     expect(result.current.memoriesFailed).toBe(true);
-    await act(async () => { await result.current.refreshMemories(); });
+    await act(async () => { changed(); });
     expect(result.current.memoriesFailed).toBe(false);
     expect(result.current.memories).toEqual([]);
+  });
+
+  it('reads no memories until somebody searches them, and tells the Memory tab of every agent’s changes all the while', async () => {
+    const calls: string[] = [];
+    globalThis.fetch = vi.fn(async url => {
+      calls.push(String(url));
+      return Response.json([]);
+    });
+    gatewayState = 'connected';
+    const heard = vi.fn();
+    const unwatch = watchMemoryEvents(heard);
+    const { rerender } = renderHook((enabled: boolean) => useDashboardData({ agentId: 'alpha', enabled }), { initialProps: false });
+    act(() => { sseHandler?.({ event: 'memory.changed', data: { agentId: 'bravo' }, ts: 0 }); });
+    act(() => { gatewayHandler?.({ event: 'memory.stored' }); });
+    act(() => { sseOptions?.onReconnect?.(); });
+    expect(calls).toHaveLength(0);
+    expect(heard.mock.calls).toEqual([['bravo', 0], [null, null], [null, null]]);
+    await act(async () => rerender(true));
+    expect(calls).toEqual(['/api/memories?agentId=alpha']);
+    unwatch();
   });
 
   it('keeps the initial memory read pending across a hidden tab without flashing an empty state', async () => {
@@ -229,19 +237,17 @@ describe('useDashboardData', () => {
   it('keeps usage live but defers scoped reads, including event refreshes, until there is an agent', async () => {
     gatewayState = 'connected';
     globalThis.fetch = vi.fn(async () => jsonResponse([])) as typeof fetch;
-    const { result, rerender } = renderHook((agentId: string) => useDashboardData({ agentId, usageOpen: true }), { initialProps: '' });
+    const { rerender } = renderHook((agentId: string) => useDashboardData({ agentId, usageOpen: true }), { initialProps: '' });
 
     await act(async () => {
-      sseHandler?.({ event: 'memory.changed', data: {} });
+      sseHandler?.({ event: 'memory.changed', data: {}, ts: 0 });
       gatewayHandler?.({ event: 'memory.stored' });
-      await result.current.refreshMemories();
     });
     expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^\/api\/tokens/), expect.any(Object));
 
     await act(async () => rerender('ops'));
     expect(fetch).toHaveBeenCalledWith('/api/memories?agentId=ops', expect.any(Object));
-    expect(fetch).toHaveBeenCalledWith('/api/workspace?agentId=ops', expect.any(Object));
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it('drops old-agent file.changed events that arrive during the workspace switch render gap', async () => {
@@ -296,6 +302,7 @@ describe('useDashboardData', () => {
 
   it('refreshes memories only for matching SSE agent scopes and forwards file.changed with its agent id', async () => {
     const onFileChanged = vi.fn();
+    const onOtherFileChanged = vi.fn();
 
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
@@ -311,7 +318,7 @@ describe('useDashboardData', () => {
       throw new Error(`Unexpected fetch: ${url}`);
     }) as typeof globalThis.fetch;
 
-    renderHook(() => useDashboardData({ agentId: 'alpha', onFileChanged }));
+    renderHook(() => useDashboardData({ agentId: 'alpha', onFileChanged, onOtherFileChanged }));
 
     await waitFor(() => {
       expect(globalThis.fetch).toHaveBeenCalledWith('/api/memories?agentId=alpha', expect.any(Object));
@@ -323,22 +330,25 @@ describe('useDashboardData', () => {
 
     act(() => {
       sseHandler?.({ event: 'memory.changed', data: { agentId: 'bravo' }, ts: Date.now() });
-      sseHandler?.({ event: 'file.changed', data: { path: 'memory/2026-03-19.md', agentId: 'bravo' }, ts: Date.now() });
+      sseHandler?.({ event: 'file.changed', data: { path: 'memory/2026-03-19.md', agentId: 'bravo' }, ts: 11 });
       sseHandler?.({ event: 'file.changed', data: { path: 'memory/2026-03-19.md' }, ts: Date.now() });
     });
 
     expect(fetchMock).not.toHaveBeenCalledWith('/api/memories?agentId=alpha', expect.any(Object));
     expect(onFileChanged).not.toHaveBeenCalled();
+    // The side panel may have a file of that agent open
+    expect(onOtherFileChanged.mock.calls).toEqual([['memory/2026-03-19.md', 'bravo', 11]]);
 
     act(() => {
       sseHandler?.({ event: 'memory.changed', data: { agentId: 'alpha' }, ts: Date.now() });
-      sseHandler?.({ event: 'file.changed', data: { path: 'memory/2026-03-19.md', agentId: 'alpha' }, ts: Date.now() });
+      sseHandler?.({ event: 'file.changed', data: { path: 'memory/2026-03-19.md', agentId: 'alpha' }, ts: 12 });
     });
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith('/api/memories?agentId=alpha', expect.any(Object));
     });
-    expect(onFileChanged).toHaveBeenCalledWith('memory/2026-03-19.md', 'alpha');
+    expect(onFileChanged).toHaveBeenCalledWith('memory/2026-03-19.md', 'alpha', 12);
+    expect(onOtherFileChanged).toHaveBeenCalledTimes(1);
   });
 
   it('reads usage only while its panel shows: as it opens, every minute, and not once it is closed', async () => {
@@ -535,55 +545,5 @@ describe('useDashboardData', () => {
     } finally {
       dtfSpy.mockRestore();
     }
-  });
-
-  it('ignores stale memory poll responses that started before a memory reconciliation event', async () => {
-    let resolveStalePoll!: (res: Response) => void;
-    let memoryFetchCount = 0;
-
-    global.fetch = vi.fn((input: string | URL | Request) => {
-      const url = String(input);
-      if (url.startsWith('/api/memories')) {
-        memoryFetchCount += 1;
-        if (memoryFetchCount === 1) {
-          return Promise.resolve(jsonResponse([{ type: 'item', text: 'item-1' }]));
-        }
-        return new Promise<Response>((resolve) => {
-          resolveStalePoll = resolve;
-        });
-      }
-      if (url.startsWith('/api/tokens?')) {
-        return Promise.resolve(jsonResponse({ range: '7d', totalCost: 0 }));
-      }
-      if (url.startsWith('/api/workspace')) {
-        return Promise.resolve(jsonResponse({ ok: true, files: [], remoteWorkspace: false }));
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    }) as typeof globalThis.fetch;
-
-    const { result } = renderHook(() => useDashboardData({ agentId: 'alpha' }));
-    await waitFor(() => expect(result.current.memories).toEqual([{ type: 'item', text: 'item-1' }]));
-
-    // Start a poll before reconciliation runs
-    let stalePollPromise!: Promise<void>;
-    act(() => {
-      stalePollPromise = result.current.refreshMemories();
-    });
-    expect(memoryFetchCount).toBe(2);
-
-    // Reconciliation completes with empty list after deleting item-1
-    act(() => {
-      window.dispatchEvent(new CustomEvent('nerve:memories-sync', {
-        detail: { agentId: 'alpha', memories: [] },
-      }));
-    });
-    expect(result.current.memories).toEqual([]);
-
-    // Stale poll from before reconciliation resolves later with old data -> must be ignored
-    await act(async () => {
-      resolveStalePoll(jsonResponse([{ type: 'item', text: 'item-1' }]));
-      await stalePollPromise;
-    });
-    expect(result.current.memories).toEqual([]);
   });
 });

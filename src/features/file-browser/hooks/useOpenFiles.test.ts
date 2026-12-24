@@ -110,9 +110,10 @@ describe('useOpenFiles', () => {
     rerender('ops');
     await waitFor(() => expect(result.current.openFiles[0]?.dirty).toBe(true));
     await act(async () => { await result.current.saveAllDirtyFiles(); });
-    await act(async () => { await result.current.saveFile('SOUL.md', { overwrite: true }); });
+    act(() => result.current.goOnFromDisk('SOUL.md', { content: 'theirs', mtime: 24, source: 'gateway' }));
+    await act(async () => { await result.current.saveFile('SOUL.md'); });
     const target = { agentId: 'ops', source: 'gateway', path: 'SOUL.md', content: 'mine' };
-    expect(writes).toEqual([{ ...target, expectedMtime: 23 }, target]);
+    expect(writes).toEqual([{ ...target, expectedMtime: 23 }, { ...target, expectedMtime: 24 }]);
     expect(result.current.hasAnyDirtyFiles).toBe(false);
   });
 
@@ -3003,7 +3004,7 @@ describe('useOpenFiles', () => {
     const { mock } = createLocalStorageMock();
     vi.stubGlobal('localStorage', mock);
 
-    const writes: Array<{ content: string; expectedMtime?: number }> = [];
+    const writes: Array<{ content: string; expectedMtime?: number | null }> = [];
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const url = getRequestUrl(input);
       if (url.pathname === '/api/files/read' && url.searchParams.get('path') === 'notes.md') {
@@ -3043,15 +3044,20 @@ describe('useOpenFiles', () => {
     expect(plainSave).toEqual({ ok: false, conflict: true });
     expect(result.current.openFiles[0]).toMatchObject({ dirty: true, mtime: 1, changedOnDisk: true });
 
+    // Keep mine closes the notice and writes nothing yet; the next save goes over the version it was about
+    act(() => { result.current.goOnFromDisk('notes.md', { content: 'agent version', mtime: 7 }); });
+    expect(result.current.openFiles[0]).toMatchObject({ content: 'mine', savedContent: 'agent version', dirty: true, mtime: 7, changedOnDisk: false });
+    expect(writes).toHaveLength(1);
+
     let overwrite!: { ok: boolean; conflict?: boolean };
     await act(async () => {
-      overwrite = await result.current.saveFile('notes.md', { overwrite: true });
+      overwrite = await result.current.saveFile('notes.md');
     });
 
     expect(overwrite).toEqual({ ok: true });
     expect(writes).toEqual([
       { content: 'mine', expectedMtime: 1 },
-      { content: 'mine', expectedMtime: undefined },
+      { content: 'mine', expectedMtime: 7 },
     ]);
     expect(result.current.openFiles[0]).toMatchObject({
       content: 'mine',
@@ -3061,6 +3067,33 @@ describe('useOpenFiles', () => {
       changedOnDisk: false,
     });
     expect(result.current.hasDirtyFiles).toBe(false);
+  });
+
+  it('keeps the line ends of a Windows file, and does not call it changed when it opens', async () => {
+    const { mock } = createLocalStorageMock();
+    vi.stubGlobal('localStorage', mock);
+    vi.mocked(fetch).mockResolvedValue(createJsonResponse({ ok: true, content: 'one\r\ntwo\r\n', mtime: 1 }));
+    const { result } = renderHook(() => useOpenFiles('main'));
+    await act(async () => { await result.current.openFile('notes.md'); });
+    // An editor hands its text back with plain line ends
+    act(() => { result.current.updateContent('notes.md', 'one\ntwo\n'); });
+    expect(result.current.openFiles[0].dirty).toBe(false);
+    act(() => { result.current.updateContent('notes.md', 'one\n2\n'); });
+    expect(result.current.openFiles[0]).toMatchObject({ content: 'one\r\n2\r\n', dirty: true });
+  });
+
+  it('counts every change it notices under unsaved edits, and goes on with both changes in the tab', async () => {
+    const { mock } = createLocalStorageMock();
+    vi.stubGlobal('localStorage', mock);
+    vi.mocked(fetch).mockResolvedValue(createJsonResponse({ ok: true, content: 'one\ntwo\n', mtime: 1 }));
+    const { result } = renderHook(() => useOpenFiles('main'));
+    await act(async () => { await result.current.openFile('notes.md'); });
+    act(() => { result.current.updateContent('notes.md', 'one\n2\n'); });
+    act(() => { result.current.handleFileChanged('notes.md', 'main'); });
+    act(() => { result.current.handleFileChanged('notes.md', 'main'); });
+    expect(result.current.openFiles[0]).toMatchObject({ changedOnDisk: true, diskChanges: 2, changedAtSave: false });
+    act(() => { result.current.goOnFromDisk('notes.md', { content: '1\ntwo\n', mtime: 3 }, '1\n2\n'); });
+    expect(result.current.openFiles[0]).toMatchObject({ content: '1\n2\n', savedContent: '1\ntwo\n', mtime: 3, dirty: true, changedOnDisk: false });
   });
 
   it('takes the disk version on an explicit reload of a flagged tab', async () => {
@@ -3895,6 +3928,73 @@ describe('useOpenFiles', () => {
       expect(hook.result.current.openFiles[0]?.changedOnDisk).toBeFalsy();
     });
 
+    it('gives the edits back to the agent whose tab it was, when Undo comes beside another agent', async () => {
+      seedTwoAgents();
+      const disk = { content: 'main original', mtime: 11 };
+      mockTwoAgentFiles(() => createJsonResponse({ ok: true, mtime: 99 }), disk);
+      const hook = await renderEditedDraft();
+      const edited = hook.result.current.openFiles[0].content;
+      Object.assign(disk, { content: 'newer', mtime: 12 });
+      await act(async () => { await hook.result.current.reloadFile('draft.md'); });
+      expect(hook.result.current.openFiles[0]).toMatchObject({ content: 'newer', dirty: false });
+
+      await showResearch(hook);
+      const notes = hook.result.current.openFiles;
+      act(() => { hook.result.current.goOnFromDisk('draft.md', { content: 'main original', mtime: 11, source: 'local' }, edited, 'main'); });
+      // Nothing of it reaches the agent that is shown
+      expect(hook.result.current.openFiles).toBe(notes);
+      expect(hook.result.current.activeTab).not.toContain('draft.md');
+      expect(hook.result.current.hasAnyDirtyFiles).toBe(true);
+
+      await showMainAgain(hook);
+      // The edits are back over the version they were made from, and the newer one is told about again
+      expect(hook.result.current.openFiles[0]).toMatchObject({ path: 'draft.md', content: edited, savedContent: 'main original', mtime: 11, dirty: true, changedOnDisk: true });
+    });
+
+    it('tells about a change on disk also when a chat was opened before the files were read again', async () => {
+      seedTwoAgents();
+      const disk = { content: 'main original', mtime: 11 };
+      mockTwoAgentFiles(() => createJsonResponse({ ok: true, mtime: 99 }), disk);
+      const hook = await renderEditedDraft();
+      await showResearch(hook);
+      Object.assign(disk, { content: 'newer', mtime: 12 });
+      hook.rerender({ agentId: 'main' });
+      // As the app does for a press on a chat
+      act(() => { hook.result.current.setActiveTab('chat'); });
+      expect(hook.result.current.openFiles[0]).toMatchObject({ path: 'draft.md', content: 'mine', dirty: true });
+      await waitFor(() => expect(hook.result.current.openFiles[0]).toMatchObject({ content: 'mine', dirty: true, mtime: 11, changedOnDisk: true }));
+    });
+
+    it('opens the tab again for an Undo that comes after it was closed', async () => {
+      seedTwoAgents();
+      mockTwoAgentFiles(() => createJsonResponse({ ok: true, mtime: 99 }));
+      const hook = await renderEditedDraft();
+      const edited = hook.result.current.openFiles[0].content;
+      await act(async () => { await hook.result.current.reloadFile('draft.md'); });
+      act(() => { hook.result.current.closeFile('draft.md'); });
+      expect(hook.result.current.openFiles).toEqual([]);
+      act(() => { hook.result.current.goOnFromDisk('draft.md', { content: 'main original', mtime: 11 }, edited, 'main'); });
+      expect(hook.result.current.openFiles).toHaveLength(1);
+      expect(hook.result.current.openFiles[0]).toMatchObject({ path: 'draft.md', name: 'draft.md', content: edited, dirty: true, loading: false });
+    });
+
+    it('keeps the edits that an Undo gave back when the reload it undoes answers after it', async () => {
+      seedTwoAgents();
+      mockTwoAgentFiles(() => createJsonResponse({ ok: true, mtime: 99 }));
+      const hook = await renderEditedDraft();
+      const edited = hook.result.current.openFiles[0].content;
+      const read = createDeferred<Response>();
+      vi.mocked(fetch).mockImplementationOnce(() => read.promise);
+      let reload!: Promise<void>;
+      act(() => { reload = hook.result.current.reloadFile('draft.md'); });
+      act(() => { hook.result.current.goOnFromDisk('draft.md', { content: 'main original', mtime: 11 }, edited, 'main'); });
+      await act(async () => {
+        read.resolve(createJsonResponse({ ok: true, content: 'newer', mtime: 12 }));
+        await reload;
+      });
+      expect(hook.result.current.openFiles[0]).toMatchObject({ content: edited, dirty: true });
+    });
+
     it('does not bring the flag back after a Keep mine that resolved while another agent was shown', async () => {
       seedTwoAgents();
       const write = createDeferred<Response>();
@@ -3909,7 +4009,10 @@ describe('useOpenFiles', () => {
 
       let overwrite!: Promise<{ ok: boolean; conflict?: boolean }>;
       act(() => {
-        overwrite = hook.result.current.saveFile('draft.md', { overwrite: true });
+        hook.result.current.goOnFromDisk('draft.md', { content: 'main original', mtime: 11 });
+      });
+      act(() => {
+        overwrite = hook.result.current.saveFile('draft.md');
       });
       act(() => {
         hook.result.current.updateContent('draft.md', 'mine, then more');
@@ -4014,7 +4117,7 @@ describe('useOpenFiles', () => {
       vi.stubGlobal('localStorage', mock);
 
       let deleted = false;
-      const writes: Array<{ content: string; expectedMtime?: number }> = [];
+      const writes: Array<{ content: string; expectedMtime?: number | null }> = [];
       vi.mocked(fetch).mockImplementation(async (input, init) => {
         const url = getRequestUrl(input);
         if (url.pathname === '/api/files/read' && url.searchParams.get('path') === 'notes.md') {
@@ -4048,15 +4151,18 @@ describe('useOpenFiles', () => {
       expect(plainSave).toEqual({ ok: false, conflict: true });
       expect(result.current.openFiles[0]).toMatchObject({ content: 'mine', dirty: true, changedOnDisk: true });
 
-      let overwrite!: { ok: boolean; conflict?: boolean };
+      act(() => { result.current.goOnFromDisk('notes.md', { content: '', mtime: null }); });
+      expect(result.current.openFiles[0]).toMatchObject({ content: 'mine', dirty: true, changedOnDisk: false });
+      let recreated!: { ok: boolean; conflict?: boolean };
       await act(async () => {
-        overwrite = await result.current.saveFile('notes.md', { overwrite: true });
+        recreated = await result.current.saveFile('notes.md');
       });
 
-      expect(overwrite).toEqual({ ok: true });
+      expect(recreated).toEqual({ ok: true });
+      // Only while there is still no such file
       expect(writes).toEqual([
         { content: 'mine', expectedMtime: 1 },
-        { content: 'mine', expectedMtime: undefined },
+        { content: 'mine', expectedMtime: null },
       ]);
       expect(result.current.openFiles[0]).toMatchObject({
         content: 'mine',

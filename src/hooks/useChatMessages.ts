@@ -275,7 +275,7 @@ function mergeFinalRows(existing: ChatMsg[], incoming: ChatMsg[], runId?: string
       continue;
     }
 
-    // Avoid duplicating optimistic user bubbles if final payload repeats them.
+    // Do not show a sent message twice when the final payload repeats it.
     if (msg.role === 'user') {
       const recent = merged.slice(-6);
       const msgImgs = (msg.extractedImages || []).map(i => i.url).sort().join('|');
@@ -363,7 +363,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   const cursorsRef = useRef(false);
   // How many reads were put on screen, for a read that was out meanwhile to know it is older
   const appliedReadsRef = useRef(0);
-  // The last read put on screen left rows out (a reply the live bubble shows)
+  // The last read put on screen left rows out (a reply that is still arriving on screen)
   const filteredRef = useRef(false);
   // The pages the last walk back through a cursor read, while no read of the room has used them
   const walkRef = useRef<{ room: string; epoch: number; read: ChatHistoryRead } | null>(null);

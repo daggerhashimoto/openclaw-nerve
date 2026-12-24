@@ -19,9 +19,6 @@ function listenForAudioUnlock() {
 
 export type TTSProvider = 'openai' | 'replicate' | 'edge' | 'xiaomi';
 
-/** @deprecated Use 'replicate' instead. Kept for migration. */
-export type LegacyTTSProvider = 'qwen';
-
 /** Migrate legacy provider names to current ones. */
 export function migrateTTSProvider(provider: string): TTSProvider {
   if (provider === 'qwen') return 'replicate';

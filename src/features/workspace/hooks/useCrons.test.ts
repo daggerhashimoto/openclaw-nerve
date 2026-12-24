@@ -189,10 +189,23 @@ describe('useCrons runJob', () => {
     vi.unstubAllGlobals();
   });
 
+  it('tells every other reader of a run that was started here', async () => {
+    const fetchMock = mockFetch({ ok: true, result: { ok: true, enqueued: true, runId: 'run-1' } });
+    const box = renderHook(() => useCrons({ active: true }));
+    const panel = renderHook(() => useCrons({ active: true }));
+    const away = renderHook(() => useCrons());
+    await waitFor(() => expect(panel.result.current.jobs).toHaveLength(1));
+    fetchMock.mockClear();
+    await act(async () => { await box.result.current.runJob('cron-1'); });
+    // The panel reads the jobs again at once, and a hidden one when it is next in view
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/crons')).toHaveLength(1);
+    for (const { result } of [box, panel, away]) expect(result.current.started['cron-1']).toMatchObject({ runId: 'run-1' });
+  });
+
   it('keeps the last completed timestamp and status together while a rerun is queued', async () => {
     const lastRunAtMs = Date.now() - 60_000;
     mockFetch({ ok: true, result: { ok: true, enqueued: true, runId: 'run-1' } }, { lastRunAtMs, lastStatus: 'ok' });
-    const { result } = renderHook(() => useCrons());
+    const { result } = renderHook(() => useCrons({ active: true }));
     await waitFor(() => expect(result.current.jobs).toHaveLength(1));
 
     let started: boolean | undefined;
@@ -207,7 +220,7 @@ describe('useCrons runJob', () => {
 
   it('leaves lastRun alone and reports it when the job is already running', async () => {
     mockFetch({ ok: true, ran: false, reason: 'already-running', result: { ok: true, ran: false, reason: 'already-running' } });
-    const { result } = renderHook(() => useCrons());
+    const { result } = renderHook(() => useCrons({ active: true }));
     await waitFor(() => expect(result.current.jobs).toHaveLength(1));
 
     let started: boolean | undefined;
@@ -222,7 +235,7 @@ describe('useCrons runJob', () => {
 
   it('names the reason when the gateway skipped the run for another cause', async () => {
     mockFetch({ ok: true, ran: false, reason: 'not-due', result: { ok: true, ran: false, reason: 'not-due' } });
-    const { result } = renderHook(() => useCrons());
+    const { result } = renderHook(() => useCrons({ active: true }));
     await waitFor(() => expect(result.current.jobs).toHaveLength(1));
 
     let started: boolean | undefined;
@@ -287,9 +300,9 @@ describe('useCrons refreshing', () => {
     vi.unstubAllGlobals();
   });
 
-  it('skips a shared badge read but loads immediately on opening the tab', async () => {
+  it('reads nothing until the tab opens, then at once', async () => {
     const { result, rerender } = renderHook(
-      (active: boolean) => useCrons({ active, loadBadge: false }), { initialProps: false },
+      (active: boolean) => useCrons({ active }), { initialProps: false },
     );
     await advance(POLL_MS);
     expect(jobsCalls()).toBe(0);
@@ -299,27 +312,6 @@ describe('useCrons refreshing', () => {
     expect(result.current.jobs).toHaveLength(1);
     rerender(false);
     await advance(POLL_MS);
-    expect(jobsCalls()).toBe(1);
-  });
-
-  it('fetches its own badge once if the background reader fails', async () => {
-    const { rerender } = renderHook(
-      (loadBadge: boolean) => useCrons({ loadBadge }), { initialProps: false },
-    );
-    expect(jobsCalls()).toBe(0);
-    rerender(true);
-    await advance(0);
-    rerender(false);
-    rerender(true);
-    expect(jobsCalls()).toBe(1);
-  });
-
-  it('loads the jobs once when it is not in view, and never polls', async () => {
-    const { result } = renderHook(() => useCrons());
-    await advance(0);
-    expect(result.current.jobs).toHaveLength(1);
-
-    await advance(POLL_MS * 4);
     expect(jobsCalls()).toBe(1);
   });
 
@@ -357,18 +349,18 @@ describe('useCrons refreshing', () => {
   it('refetches when the tab becomes active, and stops polling when it is left', async () => {
     const { rerender } = renderHook(({ active }) => useCrons({ active }), { initialProps: { active: false } });
     await advance(0);
-    expect(jobsCalls()).toBe(1);
+    expect(jobsCalls()).toBe(0);
 
     rerender({ active: true });
     await advance(0);
-    expect(jobsCalls()).toBe(2);
+    expect(jobsCalls()).toBe(1);
 
     await advance(POLL_MS);
-    expect(jobsCalls()).toBe(3);
+    expect(jobsCalls()).toBe(2);
 
     rerender({ active: false });
     await advance(POLL_MS * 4);
-    expect(jobsCalls()).toBe(3);
+    expect(jobsCalls()).toBe(2);
   });
 
   it('stops polling while the page is hidden and refetches when it is shown again', async () => {
@@ -405,8 +397,86 @@ describe('useCrons refreshing', () => {
     expect(jobsCalls()).toBe(3);
   });
 
+  describe('while a list is on its way', () => {
+    type Raw = ReturnType<typeof rawJob> & { name?: string };
+    let jobs: Raw[];
+    let held: Array<() => void>;
+    let holding: boolean;
+
+    beforeEach(() => {
+      jobs = [{ ...rawJob(), name: 'Old name' }, { ...rawJob(), id: 'cron-2' }];
+      held = [];
+      holding = false;
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        const answer = (result: unknown) => ({ ok: true, status: 200, json: async () => ({ ok: true, result }) });
+        if (url === '/api/crons') {
+          // What the gateway has at this moment, however long the answer takes
+          const list = { jobs: structuredClone(jobs) };
+          if (holding) await new Promise<void>((go) => { held.push(go); });
+          return answer(list);
+        }
+        const body = init?.body ? JSON.parse(String(init.body)) as { enabled?: boolean; patch?: Partial<Raw> } : {};
+        if (init?.method === 'DELETE') jobs = jobs.filter(({ id }) => id !== 'cron-1');
+        else jobs = jobs.map((job) => (job.id === 'cron-1' ? { ...job, ...body.patch, enabled: body.enabled ?? job.enabled } : job));
+        return answer({});
+      });
+    });
+
+    /** The tab with its first list, and a second one that was asked for and does not come yet. */
+    async function withPollOut() {
+      const { result } = renderHook(() => useCrons({ active: true }));
+      await advance(0);
+      holding = true;
+      await advance(POLL_MS);
+      expect(held).toHaveLength(1);
+      holding = false;
+      return result;
+    }
+    const letIn = () => act(async () => { held.shift()!(); });
+
+    it('keeps a cron off that was turned off after the list was asked for', async () => {
+      const result = await withPollOut();
+      await act(async () => { await result.current.toggleJob('cron-1', false); });
+      // News that the late list has not got either
+      jobs = [...jobs, { ...rawJob(), id: 'cron-3' }];
+      const asked = jobsCalls();
+      await letIn();
+      expect(result.current.jobs[0].enabled).toBe(false);
+      // So it was asked for once more, and not again after that
+      expect(jobsCalls()).toBe(asked + 1);
+      expect(result.current.jobs.map(({ id }) => id)).toEqual(['cron-1', 'cron-2', 'cron-3']);
+    });
+
+    it('does not bring a deleted cron back', async () => {
+      const result = await withPollOut();
+      await act(async () => { await result.current.deleteJob('cron-1'); });
+      await letIn();
+      expect(result.current.jobs.map(({ id }) => id)).toEqual(['cron-2']);
+    });
+
+    it('keeps the new name of a cron', async () => {
+      const result = await withPollOut();
+      await act(async () => { await result.current.updateJob('cron-1', { name: 'New name' }); });
+      expect(result.current.jobs[0].name).toBe('New name');
+      const asked = jobsCalls();
+      await letIn();
+      expect(result.current.jobs[0].name).toBe('New name');
+      // The save has read the list itself
+      expect(jobsCalls()).toBe(asked);
+    });
+
+    it('does not let an older list replace a newer one', async () => {
+      const result = await withPollOut();
+      jobs = jobs.slice(1);
+      await act(async () => { await result.current.fetchJobs(); });
+      expect(result.current.jobs).toHaveLength(1);
+      await letIn();
+      expect(result.current.jobs).toHaveLength(1);
+    });
+  });
+
   it('loads the jobs again a few seconds after Run now, whether or not the tab is in view', async () => {
-    const { result } = renderHook(() => useCrons());
+    const { result } = renderHook(() => useCrons({ active: true }));
     await advance(0);
     expect(jobsCalls()).toBe(1);
 
@@ -479,7 +549,7 @@ describe('useCrons refreshing', () => {
   });
 
   it('retains previous jobs and surfaces Unexpected response on a malformed explicit fetchJobs refresh', async () => {
-    const { result } = renderHook(() => useCrons());
+    const { result } = renderHook(() => useCrons({ active: true }));
     await advance(0);
     expect(result.current.jobs).toHaveLength(1);
 
@@ -497,7 +567,7 @@ describe('useCrons refreshing', () => {
   it('leaves jobs empty and sets Unexpected response on an initial malformed load, then recovers on a valid load', async () => {
     fetchMock.mockImplementationOnce(async () => ({ ok: true, status: 200, json: async () => ({ ok: true, result: { jobs: 'nope' } }) }));
 
-    const { result } = renderHook(() => useCrons());
+    const { result } = renderHook(() => useCrons({ active: true }));
     await advance(0);
 
     expect(result.current.jobs).toEqual([]);
@@ -527,7 +597,7 @@ describe('useCrons refreshing', () => {
     const answer = (status: number, body: unknown) => fetchMock.mockImplementationOnce(async () => ({ ok: status < 400, status, json: async () => body }));
 
     it('sends a change with the revision it was made from', async () => {
-      const { result } = renderHook(() => useCrons());
+      const { result } = renderHook(() => useCrons({ active: true }));
       await advance(0);
       answer(200, { ok: true });
       let saved: unknown;
@@ -539,7 +609,7 @@ describe('useCrons refreshing', () => {
     });
 
     it('hands back the job as it is now when somebody changed it, without an error banner', async () => {
-      const { result } = renderHook(() => useCrons());
+      const { result } = renderHook(() => useCrons({ active: true }));
       await advance(0);
       answer(409, { ok: false, error: 'changed', job: { ...rawJob(), name: 'Theirs', configRevision: 'r2' } });
       let saved: unknown;
@@ -549,7 +619,7 @@ describe('useCrons refreshing', () => {
     });
 
     it('says why a save was refused', async () => {
-      const { result } = renderHook(() => useCrons());
+      const { result } = renderHook(() => useCrons({ active: true }));
       await advance(0);
       let saved: unknown;
       answer(502, { ok: false, error: 'bad time zone' });
@@ -569,7 +639,7 @@ describe('useCrons refreshing', () => {
       json: async () => ({ ok: true, result: { details: { jobs: [rawJob()], hasMore: true } } }),
     }));
 
-    const { result } = renderHook(() => useCrons());
+    const { result } = renderHook(() => useCrons({ active: true }));
     await advance(0);
 
     expect(result.current.jobs).toHaveLength(1);

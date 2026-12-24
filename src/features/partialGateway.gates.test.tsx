@@ -15,7 +15,7 @@ vi.mock('@/contexts/GatewayContext', () => ({
   useGateway: () => ({ connectionState: 'connected', rpc: gatewayMock.rpc, subscribe: gatewayMock.subscribe }),
 }));
 vi.mock('@/contexts/SessionContext', () => ({
-  useSessionContext: () => ({ refreshSessions: vi.fn() }),
+  useSessionContext: () => ({ sessions: [], identityNames: {}, agentName: 'Atlas', currentSession: '', sessionsReady: true, refreshSessions: vi.fn() }),
 }));
 vi.mock('@/features/dashboard/useLimits', () => ({
   useLimits: () => ({ codexLimits: null, claudeLimits: null, codexLastChecked: null, claudeLastChecked: null }),
@@ -60,14 +60,14 @@ describe('Crons tab (cron.list, cron.add)', () => {
     act(() => publishGatewayMethods(methods));
     await renderCrons();
     await waitFor(() => expect(fetched('/api/crons')).toBeGreaterThan(0));
-    expect(screen.getByRole('button', { name: 'Add cron job' })).toBeInTheDocument();
-    expect(screen.queryByText('Not available on this gateway')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New cron' })).toBeInTheDocument();
+    expect(screen.queryByText('Crons are not available here')).not.toBeInTheDocument();
   });
 
   it('asks for nothing and says so when the gateway lists no cron.list', async () => {
     act(() => publishGatewayMethods(ALL_BUT('cron.list')));
     await renderCrons();
-    expect(await screen.findByText('Not available on this gateway')).toBeInTheDocument();
+    expect(await screen.findByText('Crons are not available here')).toBeInTheDocument();
     expect(fetched('/api/crons')).toBe(0);
   });
 
@@ -75,7 +75,7 @@ describe('Crons tab (cron.list, cron.add)', () => {
     act(() => publishGatewayMethods(ALL_BUT('cron.add')));
     await renderCrons();
     await waitFor(() => expect(fetched('/api/crons')).toBeGreaterThan(0));
-    expect(screen.queryByRole('button', { name: 'Add cron job' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New cron' })).not.toBeInTheDocument();
   });
 });
 
@@ -126,13 +126,22 @@ describe('ask_user questions (question.list)', () => {
   });
 });
 
-describe('Skills tab (skills.status)', () => {
+describe('Skills (skills.status)', () => {
+  async function renderSkills() {
+    const { resetSkills, useSkills } = await import('@/features/workspace/hooks/useSkills');
+    const { SkillsPage } = await import('@/features/workspace/config/SkillsPage');
+    resetSkills();
+    function Page() {
+      return <SkillsPage agentName="Atlas" skills={useSkills('main')} onBack={() => {}} />;
+    }
+    render(<Page />);
+  }
+
   it.each(cases)('lists skills when the gateway %s', async (_label, methods) => {
     act(() => publishGatewayMethods(methods));
-    const { SkillsTab } = await import('@/features/workspace/tabs/SkillsTab');
-    render(<SkillsTab agentId="main" />);
+    await renderSkills();
     await waitFor(() => expect(fetched('/api/skills')).toBe(1));
-    expect(screen.queryByText('Not available on this gateway')).not.toBeInTheDocument();
+    expect(await screen.findByText('Atlas has no skills yet')).toBeInTheDocument();
   });
 
   it('says so after this host answers it has no skills to list (no CLI, no skills.status)', async () => {
@@ -140,9 +149,8 @@ describe('Skills tab (skills.status)', () => {
     fetchMock.mockImplementation(async (url: string) => (String(url).startsWith('/api/skills')
       ? Response.json({ skills: [], ok: false, code: 'gateway_unsupported', error: 'Not available on this gateway.', missing: 'openclaw-cli' })
       : { ok: true, status: 200, json: async () => ({ ok: true, result: { jobs: [] }, skills: [] }) }));
-    const { SkillsTab } = await import('@/features/workspace/tabs/SkillsTab');
-    render(<SkillsTab agentId="main" />);
-    expect(await screen.findByText('Not available on this gateway')).toBeInTheDocument();
+    await renderSkills();
+    expect(await screen.findByText('Skills are not available here')).toBeInTheDocument();
     expect(fetched('/api/skills')).toBe(1);
   });
 });
@@ -161,33 +169,37 @@ describe('Gateway restart control (gateway.restart.request)', () => {
   it.each(cases)('is offered when the gateway %s', async (_label, methods) => {
     act(() => publishGatewayMethods(methods));
     await renderSettings();
-    expect(screen.getByText('Gateway service')).toBeInTheDocument();
+    expect(screen.getByText('Restart the gateway')).toBeInTheDocument();
   });
 
   it('is hidden when the gateway lists no gateway.restart.request', async () => {
     act(() => publishGatewayMethods(ALL_BUT('gateway.restart.request')));
     await renderSettings();
-    expect(screen.queryByText('Gateway service')).not.toBeInTheDocument();
+    expect(screen.queryByText('Restart the gateway')).not.toBeInTheDocument();
   });
 });
 
 describe('Memory tab on a workspace that lives on the gateway (agents.files.get)', () => {
   async function renderMemory() {
-    const { MemoryList } = await import('@/features/dashboard/MemoryList');
-    render(<MemoryList agentId="main" memories={[]} onRefresh={() => {}} remoteWorkspace />);
+    const answer = { ok: true, memory: '## Notes\n- One\n', days: [], older: false, daily: 'unavailable' };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(answer)));
+    const { MemoryTab } = await import('@/features/memory/MemoryTab');
+    render(<MemoryTab agentId="main" />);
   }
+  afterEach(() => vi.unstubAllGlobals());
 
   it.each(cases)('keeps the sandboxed-workspace note when the gateway %s', async (_label, methods) => {
     act(() => publishGatewayMethods(methods));
     await renderMemory();
-    expect(screen.getByText('Sandboxed workspace')).toBeInTheDocument();
+    expect(await screen.findByText(/workspace is in a sandbox/)).toBeInTheDocument();
+    expect(screen.queryByText('One')).not.toBeInTheDocument();
   });
 
   it('says the gateway does not offer memory when it lists no agents.files.get', async () => {
     act(() => publishGatewayMethods(ALL_BUT('agents.files.get')));
     await renderMemory();
-    expect(screen.getByText('Not available on this gateway')).toBeInTheDocument();
-    expect(screen.queryByText('Sandboxed workspace')).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Memory is not available here' })).toBeInTheDocument();
+    expect(screen.queryByText(/workspace is in a sandbox/)).not.toBeInTheDocument();
   });
 });
 
@@ -197,14 +209,14 @@ describe('Usage panel (the 501 from /api/tokens)', () => {
     render(<TokenUsage data={{ entries: [], totalCost: 0, source: 'gateway', range: '30d', code: 'gateway_unsupported', error: 'Not available on this gateway.' }} onRangeChange={() => {}} />);
     expect(screen.getByText('Not available on this gateway')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.queryByText(/est\. spend/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('group', { name: 'Date range' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/OpenClaw estimates/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup', { name: 'Date range' })).not.toBeInTheDocument();
   });
 
   it('shows usage as before otherwise', async () => {
     const { TokenUsage } = await import('@/features/dashboard/TokenUsage');
     render(<TokenUsage data={{ entries: [], totalCost: 0, source: 'gateway', range: '30d' }} onRangeChange={() => {}} />);
     expect(screen.queryByText('Not available on this gateway')).not.toBeInTheDocument();
-    expect(screen.getByRole('group', { name: 'Date range' })).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'Date range' })).toBeInTheDocument();
   });
 });

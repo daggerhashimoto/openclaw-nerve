@@ -40,7 +40,7 @@ describe('resolveRealtimeReadiness', () => {
   it('refuses a Gateway whose realtime group is not ready', () => {
     const result = resolveRealtimeReadiness(catalog({ ready: false }));
     expect(result.ready).toBe(false);
-    expect(result.message).toContain("isn't ready");
+    expect(result.message).toContain('is not ready');
   });
 
   it('refuses a missing OpenAI provider', () => {
@@ -49,25 +49,25 @@ describe('resolveRealtimeReadiness', () => {
       realtime: { ready: true, providers: [{ id: 'google', configured: true }] },
     });
     expect(result.ready).toBe(false);
-    expect(result.message).toContain('does not list an OpenAI');
+    expect(result.message).toContain('lists no OpenAI provider');
   });
 
   it('refuses an unconfigured provider', () => {
     const result = resolveRealtimeReadiness(catalog({}, { configured: false }));
     expect(result.ready).toBe(false);
-    expect(result.message).toContain('not configured');
+    expect(result.message).toContain('not set up');
   });
 
   it('refuses a provider without browser sessions', () => {
     const result = resolveRealtimeReadiness(catalog({}, { supportsBrowserSession: false }));
     expect(result.ready).toBe(false);
-    expect(result.message).toContain('cannot open browser sessions');
+    expect(result.message).toContain('cannot open calls from a browser');
   });
 
   it('refuses a provider without WebRTC', () => {
     const result = resolveRealtimeReadiness(catalog({}, { transports: ['gateway-relay'] }));
     expect(result.ready).toBe(false);
-    expect(result.message).toContain('does not offer WebRTC');
+    expect(result.message).toContain('offers no WebRTC calls');
   });
 
   it('refuses a missing catalog', () => {

@@ -84,7 +84,7 @@ Each is off, or set to its safe choice, until you change it. The sidecar's start
 
 ### Questions (Hermes' clarify tool)
 
-When a run asks the operator something with Hermes' `clarify` tool, Nerve shows the question in its form above the composer and the answer goes back to the run. Hermes leaves `clarify` out of API runs by default, so turn it on in Hermes' `config.yaml`:
+When a run asks the operator something with Hermes' `clarify` tool, Nerve shows the question in the message box and the answer goes back to the run. Hermes leaves `clarify` out of API runs by default, so turn it on in Hermes' `config.yaml`:
 
 ```yaml
 platform_toolsets:

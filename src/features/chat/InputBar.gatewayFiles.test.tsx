@@ -132,20 +132,20 @@ describe('InputBar with a Gateway that takes files', () => {
 
   describe('what it offers', () => {
     it('lets the picker choose any file when the Gateway advertises limits, whatever the server flags say', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       expect(fileInput().accept).toBe('*/*');
     });
 
     it('keeps the picker to images without limits and without the server flags, as before', async () => {
       policyMock.value = null;
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       expect(fileInput().accept).toBe('image/*');
     });
 
     it('shows a picked PDF and CSV as chips with name, size and type, and uploads nothing to Nerve\'s server', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       pick(fileOf('report.pdf', 'application/pdf', 12_635), fileOf('data.csv', 'text/csv', 2_048));
 
@@ -160,7 +160,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('takes a file the browser gave no type for, by its extension', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       pick(fileOf('notes.md', '', 300));
 
@@ -169,7 +169,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('lets a chip be removed', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
       pick(fileOf('report.pdf', 'application/pdf', 100));
       await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
 
@@ -179,7 +179,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('takes an image by attachment beside a document, and uploads nothing to Nerve\'s server', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       pick(fileOf('shot.png', 'image/png', 50_000), fileOf('report.pdf', 'application/pdf', 100));
 
@@ -194,7 +194,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
   describe('pasting', () => {
     it('attaches a pasted file of any type', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       const event = paste({ kind: 'file', file: fileOf('summary.pdf', 'application/pdf', 900) });
 
@@ -204,7 +204,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('sends a pasted file as a paste', async () => {
       const onSend = vi.fn();
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       paste({ kind: 'file', file: fileOf('summary.pdf', 'application/pdf', 900) });
       await waitFor(() => expect(screen.getByText('summary.pdf')).toBeInTheDocument());
 
@@ -215,7 +215,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('leaves a paste of text alone', () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       const event = paste({ kind: 'string', file: fileOf('x', 'text/plain', 1) });
 
@@ -223,7 +223,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('attaches a screenshot pasted into the composer, which has no text beside it', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       const event = pasteAt(screen.getByLabelText('Message input'), { kind: 'file', file: fileOf('screenshot.png', 'image/png', 900) });
 
@@ -232,7 +232,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('pastes the text of cells copied from a spreadsheet and attaches no picture of them', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       // Excel and Numbers put the cells as text, as html and as a rendered picture on the clipboard
       const event = pasteAt(
@@ -248,7 +248,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('attaches a file copied in Finder, which puts the file name on the clipboard as text', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       const event = pasteAt(
         screen.getByLabelText('Message input'),
@@ -261,7 +261,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('attaches several files copied in Finder, whose names come one to a line', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       const event = pasteAt(
         screen.getByLabelText('Message input'),
@@ -278,7 +278,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('pastes as text a clipboard that only mentions a file name among other words', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       const event = pasteAt(
         screen.getByLabelText('Message input'),
@@ -295,7 +295,7 @@ describe('InputBar with a Gateway that takes files', () => {
       render(
         <>
           <input aria-label="Search" />
-          <InputBar onSend={vi.fn()} isGenerating={false} />
+          <InputBar onSend={vi.fn()} />
         </>,
       );
 
@@ -308,7 +308,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('takes only images from the clipboard when the Gateway sets no limits, as before', async () => {
       policyMock.value = null;
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       const pdfPaste = paste({ kind: 'file', file: fileOf('summary.pdf', 'application/pdf', 900) });
 
@@ -316,7 +316,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('does not hijack file pastes when Chat is inactive via backEnabled={false}', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} backEnabled={false} />);
+      render(<InputBar onSend={vi.fn()} backEnabled={false} />);
 
       const event = paste({ kind: 'file', file: fileOf('screenshot.png', 'image/png', 900) });
 
@@ -328,7 +328,7 @@ describe('InputBar with a Gateway that takes files', () => {
     it('does not hijack file pastes when Chat is inside a hidden tab panel', async () => {
       render(
         <div className="hidden" role="tabpanel">
-          <InputBar onSend={vi.fn()} isGenerating={false} />
+          <InputBar onSend={vi.fn()} />
         </div>,
       );
 
@@ -341,7 +341,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('does not hijack file pastes during voice recording', async () => {
       voiceStateMock.value = 'recording';
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       const event = paste({ kind: 'file', file: fileOf('screenshot.png', 'image/png', 900) });
 
@@ -354,8 +354,8 @@ describe('InputBar with a Gateway that takes files', () => {
       render(
         <InputBar
           onSend={vi.fn()}
-          isGenerating={false}
-          question={{ id: 'q-secret', label: 'API key', secret: true, busy: false, route: vi.fn(() => true) }}
+         
+          question={{ id: 'q-secret', text: '', label: 'Submit answer', secret: true, busy: false, locked: false, ready: false, write: vi.fn(), next: vi.fn(), take: vi.fn(() => true) }}
         />,
       );
 
@@ -369,7 +369,7 @@ describe('InputBar with a Gateway that takes files', () => {
     it('does not hijack file pastes while a modal dialog is open', async () => {
       const { rerender } = render(
         <>
-          <InputBar onSend={vi.fn()} isGenerating={false} />
+          <InputBar onSend={vi.fn()} />
           <div role="dialog" aria-modal="true">Modal content</div>
         </>,
       );
@@ -379,7 +379,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
       rerender(
         <>
-          <InputBar onSend={vi.fn()} isGenerating={false} />
+          <InputBar onSend={vi.fn()} />
           <dialog open>Native modal</dialog>
         </>,
       );
@@ -389,7 +389,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
       rerender(
         <>
-          <InputBar onSend={vi.fn()} isGenerating={false} />
+          <InputBar onSend={vi.fn()} />
           <div role="dialog" data-slot="dialog-content">Radix dialog, which does not say aria-modal</div>
         </>,
       );
@@ -406,7 +406,7 @@ describe('InputBar with a Gateway that takes files', () => {
   describe('sending', () => {
     it('hands the files to the send, which reads them, and the words are left as typed', async () => {
       const onSend = vi.fn().mockResolvedValue({ ok: true });
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       fireEvent.input(screen.getByLabelText('Message input'), { target: { value: 'Read these two' } });
       const pdf = fileOf('report.pdf', 'application/pdf', 12_635);
       const csv = fileOf('data.csv', 'text/csv', 27);
@@ -432,7 +432,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('sends files with no words at all', async () => {
       const onSend = vi.fn().mockResolvedValue({ ok: true });
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       pick(fileOf('report.pdf', 'application/pdf', 100));
       await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
 
@@ -444,7 +444,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('sends an image and a document as attachments in one message', async () => {
       const onSend = vi.fn().mockResolvedValue({ ok: true });
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       const shot = fileOf('shot.png', 'image/png', 50_000);
       const report = fileOf('report.pdf', 'application/pdf', 100);
       pick(shot, report);
@@ -467,7 +467,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('sends an image within the image limit as a Gateway attachment, with its preview and no server upload', async () => {
       const onSend = vi.fn().mockResolvedValue({ ok: true });
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       const shot = fileOf('shot.png', 'image/png', 2 * MB);
       pick(shot);
       await waitFor(() => expect(screen.getByText('shot.png')).toBeInTheDocument());
@@ -487,7 +487,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('empties the composer once the message is sent', async () => {
       const onSend = vi.fn().mockResolvedValue({ ok: true });
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
       fireEvent.input(input, { target: { value: 'here you go' } });
       pick(fileOf('report.pdf', 'application/pdf', 100));
@@ -502,7 +502,7 @@ describe('InputBar with a Gateway that takes files', () => {
     it('clears only the files the message carried, not one attached while it was going out', async () => {
       let accept: (result: SendResult) => void = () => {};
       const onSend = vi.fn().mockReturnValue(new Promise<SendResult>((resolve) => { accept = resolve; }));
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       pick(fileOf('report.pdf', 'application/pdf', 100));
       await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
       fireEvent.click(screen.getByLabelText('Send message'));
@@ -519,7 +519,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
   describe('the Gateway\'s limits', () => {
     it('refuses a file over the per-file limit before any upload, naming the limit', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       pick(fileOf('big.zip', 'application/zip', 21 * MB));
 
@@ -530,7 +530,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('refuses an image over the image limit, even under the file limit, and stages nothing', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       pick(fileOf('big.png', 'image/png', 7 * MB));
 
@@ -540,7 +540,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('still refuses a non-image over the file limit', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       pick(fileOf('big.zip', 'application/zip', 21 * MB));
 
@@ -550,7 +550,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('sends nothing while a refused file is in the composer, and sends once it is removed', async () => {
       const onSend = vi.fn().mockResolvedValue({ ok: true });
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       fireEvent.input(screen.getByLabelText('Message input'), { target: { value: 'with a big one' } });
       pick(fileOf('big.zip', 'application/zip', 21 * MB), fileOf('ok.txt', 'text/plain', 10));
       await waitFor(() => expect(screen.getByText('ok.txt')).toBeInTheDocument());
@@ -569,7 +569,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('refuses a file that fits the limit but not the request, as base64, beside the first, naming the request limit', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       pick(fileOf('one.bin', 'application/octet-stream', 12 * MB), fileOf('two.bin', 'application/octet-stream', 8 * MB));
 
@@ -582,7 +582,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('clears the too-large mark of a file once the file that pushed it over is removed, and sends it', async () => {
       const onSend = vi.fn().mockResolvedValue({ ok: true });
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
 
       pick(fileOf('one.pdf', 'application/pdf', 10 * MB), fileOf('two.pdf', 'application/pdf', 10 * MB));
       await waitFor(() => expect(document.querySelectorAll('[data-attachment-state="error"]')).toHaveLength(1));
@@ -598,7 +598,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('sends a file once the text that pushed it over the request limit is gone, though it was marked beside that text', async () => {
       const onSend = vi.fn().mockResolvedValue({ ok: true });
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       pick(fileOf('big.bin', 'application/octet-stream', 18 * MB), fileOf('note.txt', 'text/plain', 10));
       await waitFor(() => expect(screen.getByText('note.txt')).toBeInTheDocument());
       expect(document.querySelectorAll('[data-attachment-state="error"]')).toHaveLength(0);
@@ -618,7 +618,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('marks the file that no longer fits beside text typed after it was staged, and sends nothing', async () => {
       const onSend = vi.fn().mockResolvedValue({ ok: true });
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       pick(fileOf('big.bin', 'application/octet-stream', 18 * MB));
       await waitFor(() => expect(screen.getByText('big.bin')).toBeInTheDocument());
 
@@ -631,7 +631,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('keeps a file marked when it still does not fit beside the files left', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       pick(
         fileOf('one.bin', 'application/octet-stream', 12 * MB),
@@ -650,7 +650,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('allows a file as large as the limit says when the frame has room', async () => {
       policyMock.value = { maxBytes: 20 * MB, maxImageBytes: 6 * MB, maxPayload: null };
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       pick(fileOf('video.mp4', 'video/mp4', 20 * MB));
 
@@ -659,7 +659,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('no longer holds a document to Nerve\'s own 4 MB cap', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       pick(fileOf('deck.pptx', '', 9 * MB));
 
@@ -669,7 +669,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('still stops at the limit on the attachment count', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
 
       pick(...['a', 'b', 'c', 'd', 'e'].map((n) => fileOf(`${n}.txt`, 'text/plain', 10)));
 
@@ -683,7 +683,7 @@ describe('InputBar with a Gateway that takes files', () => {
     it('brings back the draft and its files, and says why', async () => {
       const refused: SendResult = { ok: false, error: 'attachments_invalid_name' };
       const onSend = vi.fn().mockResolvedValue(refused);
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
       fireEvent.input(input, { target: { value: 'please read it' } });
       pick(fileOf('report.pdf', 'application/pdf', 100));
@@ -700,7 +700,7 @@ describe('InputBar with a Gateway that takes files', () => {
       const onSend = vi.fn()
         .mockResolvedValueOnce({ ok: false, error: 'busy' } satisfies SendResult)
         .mockResolvedValueOnce({ ok: true } satisfies SendResult);
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       pick(fileOf('report.pdf', 'application/pdf', 100));
       await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
 
@@ -716,7 +716,7 @@ describe('InputBar with a Gateway that takes files', () => {
       const onSend = vi.fn()
         .mockResolvedValueOnce({ ok: false, error: 'Not connected' } satisfies SendResult)
         .mockResolvedValueOnce({ ok: true } satisfies SendResult);
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
       fireEvent.input(input, { target: { value: 'just words' } });
 
@@ -734,7 +734,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('says a message whose answer was lost may have gone through, instead of that the Gateway did not take it', async () => {
       const onSend = vi.fn().mockResolvedValue({ ok: false, error: 'WebSocket disconnected', unconfirmed: true } satisfies SendResult);
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
       fireEvent.input(input, { target: { value: 'just words' } });
 
@@ -752,7 +752,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('keeps a pasted screenshot and its text in the composer', async () => {
       const onSend = vi.fn().mockResolvedValue({ ok: false, error: 'Not connected' } satisfies SendResult);
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
       fireEvent.input(input, { target: { value: 'what is wrong here?' } });
       paste({ kind: 'file', file: fileOf('screenshot.png', 'image/png', 100) });
@@ -768,7 +768,7 @@ describe('InputBar with a Gateway that takes files', () => {
     it('recovers a refused draft and its file only in the original room, preserving the other draft', async () => {
       let refuse: (result: SendResult) => void = () => {};
       const onSend = vi.fn().mockReturnValue(new Promise<SendResult>((resolve) => { refuse = resolve; }));
-      const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} />);
+      const { rerender } = render(<InputBar onSend={onSend} />);
       const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
       fireEvent.input(input, { target: { value: 'for the first room' } });
       pick(fileOf('report.pdf', 'application/pdf', 100));
@@ -786,7 +786,7 @@ describe('InputBar with a Gateway that takes files', () => {
       expect(input.value).toBe('for the second room');
       expect(screen.queryByText(/did not take this message/)).not.toBeInTheDocument();
       roomMock.value = 'agent:main:main';
-      rerender(<InputBar onSend={onSend} isGenerating={false} />);
+      rerender(<InputBar onSend={onSend} />);
       expect(input.value).toBe('for the first room');
       expect(screen.getByText('report.pdf')).toBeInTheDocument();
       expect(screen.queryByText('notes.pdf')).not.toBeInTheDocument();
@@ -798,10 +798,36 @@ describe('InputBar with a Gateway that takes files', () => {
       expect(onSend).toHaveBeenCalledTimes(1);
     });
 
+    it('sends a message with files to its own chat when another one opens while the files are read', async () => {
+      const toFirst = vi.fn(async () => ({ ok: true as const }));
+      const toSecond = vi.fn();
+      const { rerender } = render(<InputBar onSend={toFirst} />);
+      const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+      fireEvent.input(input, { target: { value: 'for the first room' } });
+      await waitFor(() => expect(fileInput().accept).toBe('*/*'));
+      pick(fileOf('one.png', 'image/png', 1000));
+      await waitFor(() => expect(screen.getByText('one.png')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+      roomMock.value = 'agent:other:main';
+      rerender(<InputBar onSend={toSecond} />);
+      fireEvent.input(input, { target: { value: 'for the second room' } });
+
+      await waitFor(() => expect(toFirst).toHaveBeenCalledOnce());
+      expect(sentPayload(toFirst).descriptors.map(({ name }) => name)).toEqual(['one.png']);
+      expect(toSecond).not.toHaveBeenCalled();
+      expect(input.value).toBe('for the second room');
+
+      roomMock.value = 'agent:main:main';
+      rerender(<InputBar onSend={toFirst} />);
+      expect(input.value).toBe('');
+      expect(screen.queryByText('one.png')).toBeNull();
+    });
+
     it('leaves a file attached in the other room alone when the first room\'s refusal arrives', async () => {
       let refuse: (result: SendResult) => void = () => {};
       const onSend = vi.fn().mockReturnValue(new Promise<SendResult>((resolve) => { refuse = resolve; }));
-      const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} />);
+      const { rerender } = render(<InputBar onSend={onSend} />);
       pick(fileOf('report.pdf', 'application/pdf', 100));
       await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
       fireEvent.click(screen.getByLabelText('Send message'));
@@ -820,7 +846,7 @@ describe('InputBar with a Gateway that takes files', () => {
     it('keeps what the operator typed while the send was out, after the message that came back', async () => {
       let refuse: (result: SendResult) => void = () => {};
       const onSend = vi.fn().mockReturnValue(new Promise<SendResult>((resolve) => { refuse = resolve; }));
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
       fireEvent.input(input, { target: { value: 'the first message' } });
       fireEvent.click(screen.getByLabelText('Send message'));
@@ -843,7 +869,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('stages a document through the server and lists it in the manifest, as before', async () => {
       const onSend = vi.fn();
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       await waitFor(() => expect(fileInput().accept).toBe('*/*'));
       pick(fileOf('notes.pdf', 'application/pdf', 400_000));
       await waitFor(() => expect(screen.getByText('notes.pdf')).toBeInTheDocument());
@@ -859,7 +885,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
     it('still stages an image by path when the Gateway advertises no limits', async () => {
       const onSend = vi.fn();
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       await waitFor(() => expect(fileInput().accept).toBe('*/*'));
       pick(fileOf('shot.png', 'image/png', 50_000));
       await waitFor(() => expect(screen.getByText('shot.png')).toBeInTheDocument());
@@ -876,7 +902,7 @@ describe('InputBar with a Gateway that takes files', () => {
     });
 
     it('still holds a document to the inline cap', async () => {
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
       await waitFor(() => expect(fileInput().accept).toBe('*/*'));
 
       pick(fileOf('too-big.zip', 'application/zip', 2 * MB));
@@ -888,7 +914,7 @@ describe('InputBar with a Gateway that takes files', () => {
   describe('with uploads turned off on the server', () => {
     it('attaches nothing, whatever the Gateway allows', async () => {
       uploadConfig = { twoModeEnabled: false, inlineEnabled: false, fileReferenceEnabled: false, inlineAttachmentMaxMb: 4 };
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
       await waitFor(() => expect(vi.mocked(global.fetch)).toHaveBeenCalled());
       await act(async () => { await Promise.resolve(); });
 

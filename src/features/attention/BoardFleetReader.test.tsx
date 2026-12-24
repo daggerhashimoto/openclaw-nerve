@@ -1,4 +1,5 @@
-import { act, render } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
+import { resetSignals, usePanelSignals } from '@/features/workspace/panel/signals';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { SourceStatus } from './types';
@@ -86,7 +87,7 @@ vi.mock('@/contexts/SessionContext', () => ({
   }),
 }));
 vi.mock('@/features/questions/QuestionsContext', () => ({
-  useQuestionsContext: () => null,
+  useAskedQuestions: () => null,
 }));
 
 import { BACKGROUND_KANBAN_POLL_MS, BoardFleetReader } from './BoardFleetReader';
@@ -120,21 +121,29 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  act(() => resetBoardFleet());
+  act(() => {
+    resetBoardFleet();
+    resetSignals();
+  });
   vi.useRealTimers();
 });
 
 describe('BoardFleetReader', () => {
-  it('reports the active cron count separately and lets workspace take over after an error', () => {
-    const onCronCount = vi.fn();
-    render(<BoardFleetReader active kanbanEnabled onCronCount={onCronCount} />);
-    expect(onCronCount).not.toHaveBeenCalled();
-    answer(() => { world.polled.crons = live(T0); });
-    expect(onCronCount).toHaveBeenLastCalledWith(1);
-    answer(() => { world.polled.crons = { state: 'error' }; });
-    expect(onCronCount).toHaveBeenLastCalledWith(undefined);
-    answer(() => { world.polled.crons = { state: 'off' }; });
-    expect(onCronCount).toHaveBeenLastCalledWith(0);
+  it('leaves for the side panel which tabs need a lamp, and its last word when a source fails', () => {
+    const { result } = renderHook(() => usePanelSignals());
+    render(<BoardFleetReader active kanbanEnabled />);
+    expect(result.current).toMatchObject({ failingCrons: null, tasks: null });
+    world.tasks = [review];
+    answer(() => {
+      world.polled.crons = live(T0);
+      world.polled.tasks = live(T0);
+    });
+    expect(result.current.failingCrons).toBe(0);
+    expect(result.current.tasks).toEqual([expect.objectContaining({ id: review.id, review: true })]);
+    answer(() => { world.polled.tasks = { state: 'error' }; });
+    expect(result.current.tasks).toHaveLength(1);
+    answer(() => { world.polled.tasks = { state: 'off' }; });
+    expect(result.current.tasks).toEqual([]);
   });
 
   it('publishes nothing until every source has answered, then the board counts', () => {

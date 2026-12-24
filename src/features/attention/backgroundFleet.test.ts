@@ -109,13 +109,15 @@ function keyIn(lane: 'failing' | 'waiting', overrides: Partial<BackgroundFleetIn
 
 describe('backgroundFleet', () => {
   it('counts nothing on a quiet board, and every agent', () => {
-    expect(backgroundFleet(input())).toEqual({ total: 3, running: 0, waiting: 0, failed: 0 });
+    expect(backgroundFleet(input())).toEqual({ total: 3, running: 0, waiting: 0, failed: 0, things: { failed: [], working: [] }, aside: { tasks: [], proposals: [], sessions: [] } });
   });
 
   it('counts a failing cron, a review, an approval and an ask_user question', () => {
     const counts = backgroundFleet(input({ crons: [failingCron], tasks: [review()], approvals: [approval], prompts: [prompt()] }));
     expect(counts.failed).toBe(1);
     expect(counts.waiting).toBe(3);
+    // What the number counts goes along, for the list that a press on it opens
+    expect(counts.things.failed).toMatchObject([{ cronId: failingCron.id, open: { type: 'cron', id: failingCron.id } }]);
   });
 
   it('leaves out a failure marked seen', () => {
@@ -126,7 +128,8 @@ describe('backgroundFleet', () => {
   it('leaves out a review parked with Later and one that was dismissed', () => {
     const item = keyIn('waiting', { tasks: [review()] });
     const parked: LaterEntry = { key: item.key, wake: 'time', until: NOW + 60 * MIN, parkedAt: NOW - MIN };
-    expect(backgroundFleet(input({ tasks: [review()], later: new Map([[parked.key, parked]]) })).waiting).toBe(0);
+    // The other counts are told what it was, so that they leave it out too
+    expect(backgroundFleet(input({ tasks: [review()], later: new Map([[parked.key, parked]]) }))).toMatchObject({ waiting: 0, aside: { tasks: [item.sourceId] } });
     const dismissed: LaterEntry = { ...dismissRequest(item), parkedAt: NOW - MIN };
     expect(backgroundFleet(input({ tasks: [review()], later: new Map([[dismissed.key, dismissed]]) })).waiting).toBe(0);
   });

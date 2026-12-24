@@ -1,5 +1,3 @@
-import { isFailedCronStatus, isOkCronStatus } from './cronStatus';
-
 export interface CronReceipt {
   jobId?: string;
   runId?: string;
@@ -96,13 +94,6 @@ export function parseReceiptPage(value: unknown, jobId: string): ReceiptPage {
     ...(interrupted ? { interrupted } : {}),
     ...(onlyOlderMissing && Number.isFinite(reached) ? { completeAfter: reached } : {}),
   };
-}
-
-export function executionOf(run: CronReceipt) {
-  if (run.manual) return run.action === 'spawned' ? 'Started' : 'Unknown';
-  if (isOkCronStatus(run.status)) return 'Completed';
-  if (isFailedCronStatus(run.status)) return 'Failed';
-  return run.status.toLowerCase() === 'skipped' ? 'Skipped' : 'Unknown';
 }
 
 export function deliveryOf(run: CronReceipt) {

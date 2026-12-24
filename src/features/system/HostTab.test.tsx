@@ -96,8 +96,8 @@ describe('HostTab', () => {
   it('says which machine it is: hostname and OS with uptime at the top, kernel and Node at the foot', () => {
     render(<HostTab />);
     expect(screen.getByRole('heading', { name: 'box' })).toBeInTheDocument();
-    expect(screen.getByText('Ubuntu 26.04 LTS · up 1d 1h')).toBeInTheDocument();
-    expect(screen.getByText(/Linux 7\.0\.0 · Node v22\.1\.0/)).toBeInTheDocument();
+    expect(screen.getByText('Ubuntu 26.04 LTS, up 1d 1h')).toBeInTheDocument();
+    expect(screen.getByText(/Linux 7\.0\.0, Node v22\.1\.0/)).toBeInTheDocument();
   });
 
   it('shows the four vitals as tabs, each with its figure and one fact', () => {
@@ -105,14 +105,14 @@ describe('HostTab', () => {
     render(<HostTab />);
     expect(screen.getByRole('tablist', { name: 'Host resources' })).toBeInTheDocument();
     expect(vital('CPU')).toHaveTextContent('23%');
-    expect(vital('CPU')).toHaveTextContent('2 cores · load 0.24');
+    expect(vital('CPU')).toHaveTextContent('2 cores, load 0.24');
     expect(vital('Memory')).toHaveTextContent('25%');
     expect(vital('Memory')).toHaveTextContent('4.00 GiB of 16.0 GiB');
     // The disk vital is the root mount, the status bar's disk.
     expect(vital('Disk')).toHaveTextContent('48%');
     expect(vital('Disk')).toHaveTextContent('52.0 GiB free of 100 GiB');
     expect(vital('Network')).toHaveTextContent('1.00KiB/s in');
-    expect(vital('Network')).toHaveTextContent('out 2.00 KiB/s');
+    expect(vital('Network')).toHaveTextContent('2.00 KiB/s out');
   });
 
   it('opens on CPU while all is well', () => {
@@ -155,7 +155,7 @@ describe('HostTab', () => {
 
     render(<HostTab />);
     expect(vital('Disk')).toHaveAttribute('aria-selected', 'true');
-    expect(within(vital('Disk')).getByText('96% critical').parentElement).toHaveClass('text-destructive');
+    expect(within(vital('Disk')).getByText('96% critical').parentElement).toHaveClass('text-red-text');
     expect(within(vital('Disk')).getByText('/boot')).toHaveClass('truncate');
     // The value and its word never truncate, however long the mount path.
     expect(within(vital('Disk')).getByText('96% critical')).toHaveClass('shrink-0');
@@ -255,7 +255,7 @@ describe('HostTab', () => {
     expect(within(cpu).getByText('Waiting on disk (iowait)')).toBeInTheDocument();
     expect(within(cpu).getByText('Taken by the host (steal)')).toBeInTheDocument();
     expect(within(cpu).getByText('88 °C')).toHaveTextContent('88 °Chigh');
-    const processes = within(cpu).getByRole('region', { name: 'Processes by CPU' });
+    const processes = within(cpu).getByRole('region', { name: 'Busiest processes' });
     const names = within(processes).getAllByText(/^(Nerve|OpenClaw gateway|builder|browser)$/).map((el) => el.textContent);
     expect(names).toEqual(['Nerve', 'OpenClaw gateway', 'builder']);
   });
@@ -291,7 +291,7 @@ describe('HostTab', () => {
     // The tmpfs at 90% is high, not critical.
     expect(within(memory).getByText('90%')).toHaveTextContent('90%high');
     expect(within(memory).getByText('90%')).toHaveClass('text-operator-text');
-    const processes = within(memory).getByRole('region', { name: 'Processes by memory' });
+    const processes = within(memory).getByRole('region', { name: 'Largest processes' });
     expect(within(processes).getByText('browser')).toBeInTheDocument();
     expect(within(processes).queryByText('builder')).not.toBeInTheDocument();
   });
@@ -302,7 +302,7 @@ describe('HostTab', () => {
     const disks = panel();
     expect(within(disks).getByText('48%')).not.toHaveTextContent(/high|critical/);
     expect(within(disks).getByText('96%')).toHaveTextContent('96%critical');
-    expect(within(disks).getByText('96%')).toHaveClass('text-destructive');
+    expect(within(disks).getByText('96%')).toHaveClass('text-red-text');
     expect(within(disks).getByText(/inodes 97%/)).toHaveTextContent('inodes 97% critical');
     expect(within(disks).getByText('2.00 KiB/s')).toBeInTheDocument();
     expect(within(disks).getByText('1.00 KiB/s')).toBeInTheDocument();
@@ -374,21 +374,14 @@ describe('HostTab', () => {
 
     setState(null, { error: true });
     rerender(<HostTab />);
-    expect(screen.getByRole('status')).toHaveTextContent('not available');
+    expect(screen.getByRole('status')).toHaveTextContent('The readings did not come');
   });
 
   it('keeps the previous numbers and says in words when a read failed', () => {
     setState(fullSnapshot(), { error: true });
     render(<HostTab />);
-    expect(screen.getByRole('status')).toHaveTextContent(/^Update failedshowing /);
+    expect(screen.getByRole('status')).toHaveTextContent(/^The last reading failed\. These numbers are from \d\d:\d\d\.$/);
     expect(vital('CPU')).toBeInTheDocument();
-  });
-
-  it('animates nothing under performance mode', () => {
-    performanceMode = true;
-    const { container } = render(<HostTab />);
-    fireEvent.click(vital('Disk'));
-    expect(container.querySelector('[class*="transition-"]')).toBeNull();
   });
 
   it('disambiguates duplicate thermal zone and mount labels without React key warnings', () => {
@@ -438,7 +431,7 @@ describe('HostTab', () => {
     snapshot.sampledAt = 0;
     setState(snapshot, { error: true });
     render(<HostTab />);
-    expect(screen.getByRole('status')).toHaveTextContent('Update failed');
-    expect(screen.getByRole('status')).not.toHaveTextContent('showing');
+    expect(screen.getByRole('status')).toHaveTextContent('The last reading failed.');
+    expect(screen.getByRole('status')).not.toHaveTextContent('These numbers');
   });
 });

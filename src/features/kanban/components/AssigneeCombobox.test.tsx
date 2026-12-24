@@ -167,10 +167,10 @@ describe('AssigneeCombobox', () => {
     expect(screen.getByRole('combobox', { name: 'Assignee' })).toHaveValue('Designer');
   });
 
-  it('supports placeholder text', () => {
-    renderCombobox({ value: '', placeholder: 'Select an assignee' });
+  it('says what to pick while nobody is picked', () => {
+    renderCombobox({ value: '' });
 
-    expect(screen.getByPlaceholderText('Select an assignee')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Select assignee')).toBeInTheDocument();
   });
 
   it('renders the listbox inline when inline is enabled', async () => {

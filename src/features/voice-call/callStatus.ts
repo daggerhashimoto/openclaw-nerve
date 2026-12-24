@@ -17,21 +17,21 @@ export function statusLabel(phase: VoiceCallPhase, options: StatusLabelOptions):
   const { agentWorking, muted, incoming = false, pickedUp = false, agentName = 'Agent' } = options;
   switch (phase) {
     case 'requesting-mic':
-      return 'Waiting for microphone permission…';
+      return 'Waiting for the microphone';
     case 'creating':
-      return incoming ? 'Connecting…' : 'Calling…';
+      return incoming ? 'Connecting' : 'Calling';
     case 'connecting':
-      return incoming ? 'Connecting…' : 'Ringing…';
+      return incoming ? 'Connecting' : 'Ringing';
     case 'connected':
       if (pickedUp) return `${agentName} picked up`;
-      if (agentWorking) return 'Agent is working…';
-      return muted ? 'Connected — microphone muted' : 'Connected';
+      if (agentWorking) return `${agentName} is working`;
+      return muted ? 'Connected, microphone off' : 'Connected';
     case 'ending':
-      return 'Ending call…';
+      return 'Ending the call';
     case 'ended':
-      return 'Call ended';
+      return 'The call is over';
     case 'error':
-      return 'Call failed';
+      return 'The call failed';
     default:
       return 'Ready';
   }

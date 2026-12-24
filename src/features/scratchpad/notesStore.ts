@@ -42,11 +42,11 @@ export interface PadState {
 
 export function saveNotice({ savedId, notes, outbox }: PadState): string | null {
   if (!savedId) return null;
-  if (notes.some((note) => note.id === savedId)) return 'Note saved';
+  if (notes.some((note) => note.id === savedId)) return 'Note saved.';
   const entry = outbox.find((note) => note.id === savedId);
   if (entry?.delivery === 'refused') return 'Nerve did not accept this note.';
   if (!entry) return null;
-  return entry.waiting ? 'Saved on this device. Waiting to sync.' : 'Saved on this device';
+  return entry.waiting ? 'Saved on this device. It is sent when Nerve answers.' : 'Saved on this device.';
 }
 
 const EMPTY: PadState = {

@@ -11,17 +11,19 @@ interface NoteFieldProps {
   readOnly?: boolean;
   autoFocus?: boolean;
   ref?: Ref<HTMLTextAreaElement>;
-  /** A status line above the text, inside the window. */
+  /** A line above the text, on the same plate. */
   header?: ReactNode;
-  /** The controls under the text, inside the window. */
+  /** It lies on a window already and draws no plate of its own. */
+  bare?: boolean;
+  /** The controls under the text, on the same plate. */
   children: ReactNode;
   className?: string;
   textClassName?: string;
 }
 
-/** An operator window (DESIGN.md, The Window Rule) that grows with the note in it. */
+/** A plate to write on that grows with the note. Its line is blue while the cursor is in it, as every field's. */
 export function NoteField({
-  value, onChange, onEnter, label, placeholder, readOnly, autoFocus, ref, header, children, className, textClassName,
+  value, onChange, onEnter, label, placeholder, readOnly, autoFocus, ref, header, bare = false, children, className, textClassName,
 }: NoteFieldProps) {
   const textRef = useRef<HTMLTextAreaElement>(null);
   useImperativeHandle(ref, () => textRef.current!, []);
@@ -52,29 +54,24 @@ export function NoteField({
   }, [autoFocus]);
 
   return (
-    <div className={cn('nerve-window-frame', className)}>
-      <div className="nerve-window flex min-h-0 flex-auto flex-col rounded-[3px]">
-        {header}
-        <textarea
-          ref={textRef}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            onEnter();
-          }}
-          rows={1}
-          aria-label={label}
-          placeholder={placeholder}
-          readOnly={readOnly}
-          className={cn(
-            'block min-h-0 w-full shrink resize-none overflow-y-auto scratchpad-scroll border-0 bg-transparent px-3 py-2 text-foreground outline-none placeholder:text-muted-foreground',
-            textClassName,
-          )}
-        />
-        {children}
-      </div>
+    <div className={cn('note-field', !bare && 'surface-plate', className)} data-line={bare ? undefined : 'field'}>
+      {header}
+      <textarea
+        ref={textRef}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          onEnter();
+        }}
+        rows={1}
+        aria-label={label}
+        placeholder={placeholder}
+        readOnly={readOnly}
+        className={cn('note-text', textClassName)}
+      />
+      {children}
     </div>
   );
 }

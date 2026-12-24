@@ -1,173 +1,224 @@
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
-import { KanbanBoard } from './KanbanBoard';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KanbanTask } from './types';
+import { TestServer } from './testServer';
+import { makeTask, running } from './testTasks';
 
-function makeTask(overrides: Partial<KanbanTask> = {}): KanbanTask {
-  return {
-    id: 'task-1',
-    title: 'Chase the contract',
-    status: 'blocked',
-    priority: 'normal',
-    createdBy: 'operator',
-    createdAt: 1,
-    updatedAt: 2,
-    version: 1,
-    labels: [],
-    columnOrder: 0,
-    feedback: [],
-    ...overrides,
-  };
+vi.mock('@/contexts/SessionContext', () => ({
+  useSessionContext: () => ({ sessions: [], agentStatus: {}, agentName: 'Agent', identityNames: { ada: 'Ada' }, currentSession: 'agent:ada:main' }),
+}));
+vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => ({ methods: null, connectionState: 'connected' }) }));
+vi.mock('@/features/questions/QuestionsContext', () => ({ useQuestionsContext: () => null, useAskedQuestions: () => null }));
+vi.mock('@/features/progress/useProgressCard', () => ({ useProgressCard: () => ({ card: null }) }));
+
+import { KanbanPanel } from './KanbanPanel';
+
+const LANE = 200;
+const HEAD = 48;
+const HEIGHT = 100;
+const GAP = 10;
+
+/** Lanes of 200 side by side, a head of 48, cards of 100 with 10 between them. The board starts at 0, 0. */
+function layOut(this: HTMLElement): DOMRect {
+  const lanes = Array.from(document.querySelectorAll<HTMLElement>('[data-lane]'));
+  const at = lanes.indexOf(this.closest<HTMLElement>('[data-lane]')!);
+  if (this.dataset.card !== undefined) {
+    const place = Array.from(lanes[at].querySelectorAll('[data-card]')).indexOf(this);
+    return new DOMRect(at * LANE + GAP, HEAD + GAP + place * (HEIGHT + GAP), LANE - 2 * GAP, HEIGHT);
+  }
+  if (this.dataset.list !== undefined) return new DOMRect(at * LANE, HEAD, LANE, 700);
+  if (this.dataset.lane !== undefined) return new DOMRect(at * LANE, 0, LANE, 800);
+  return new DOMRect(0, 0, lanes.length * LANE, 800);
 }
 
-function renderBoard(props: Partial<React.ComponentProps<typeof KanbanBoard>> = {}) {
-  const onClearFilters = vi.fn();
-  const onCreateTask = vi.fn();
-  render(
-    <KanbanBoard
-      tasksByStatus={() => []}
-      onCardClick={vi.fn()}
-      loading={false}
-      error={null}
-      onRetry={vi.fn()}
-      hasAnyTasks={false}
-      filtersActive={false}
-      onClearFilters={onClearFilters}
-      onCreateTask={onCreateTask}
-      reorderTask={vi.fn()}
-      {...props}
-    />,
-  );
-  return { onClearFilters, onCreateTask };
+let server: TestServer;
+const task = (id: string, change: Partial<KanbanTask> = {}) => makeTask({ id, creationId: `c-${id}`, title: `Task ${id}`, ...change });
+const cards = (name: string) => within(screen.getByRole('region', { name })).queryAllByRole('article').map((card) => card.getAttribute('aria-label'));
+const card = (name: string) => screen.getByRole('article', { name });
+const inHand = () => document.querySelector('[data-hand]')?.getAttribute('aria-label') ?? null;
+const said = () => document.querySelector('[aria-live="assertive"]')?.textContent;
+/** The middle of a place in a lane. */
+const spot = (lane: number, place: number) => ({ clientX: lane * LANE + 100, clientY: HEAD + GAP + place * (HEIGHT + GAP) + 20 });
+
+async function open(tasks: KanbanTask[]) {
+  server = new TestServer(tasks);
+  render(<KanbanPanel />);
+  await waitFor(() => expect(screen.queryAllByRole('article')).toHaveLength(tasks.length));
 }
 
-describe('KanbanBoard', () => {
-  it('keeps full lane counts while expanding a long column independently', async () => {
-    const backlog = Array.from({ length: 51 }, (_, i) => makeTask({ id: 'b-' + i, status: 'backlog', title: 'Card ' + i }));
-    const review = makeTask({ status: 'review', title: 'Pending review' });
-    renderBoard({
-      hasAnyTasks: true,
-      boardColumns: ['backlog', 'review'],
-      tasksByStatus: status => status === 'review' ? [review] : backlog,
-    });
-    expect(screen.getByText('51')).toBeInTheDocument();
-    expect(screen.getByText('Pending review')).toBeInTheDocument();
-    expect(screen.queryByText('Card 50')).toBeNull();
-    await userEvent.setup().click(screen.getByRole('button', { name: /Show 1 more/ }));
-    expect(screen.getByText('Card 50')).toBeInTheDocument();
+function press(target: Element, at: { clientX: number; clientY: number }, pointerType = 'mouse', button = 0) {
+  fireEvent.pointerDown(target, { ...at, pointerId: 1, isPrimary: true, button, pointerType });
+}
+function move(at: { clientX: number; clientY: number }) {
+  fireEvent.pointerMove(document, { ...at, pointerId: 1, isPrimary: true });
+}
+const letGo = () => fireEvent.pointerUp(document, { pointerId: 1, isPrimary: true });
+/** Lets a card go and waits until it has landed. */
+const drop = async () => {
+  letGo();
+  await waitFor(() => expect(inHand()).toBeNull());
+};
+
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(layOut);
+  for (const [name, value] of [['offsetWidth', 5 * LANE], ['offsetHeight', 800], ['clientHeight', 800], ['clientWidth', 5 * LANE], ['scrollHeight', 800], ['scrollWidth', 5 * LANE]] as const) {
+    vi.spyOn(HTMLElement.prototype, name, 'get').mockReturnValue(value);
+  }
+  const style = window.getComputedStyle.bind(window);
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
+    const real = style(element);
+    return new Proxy(real, { get: (target, key) => (key === 'rowGap' || key === 'paddingLeft' || key === 'paddingRight' || key === 'paddingTop' ? `${GAP}px` : key === 'fontSize' ? '15px' : Reflect.get(target, key, target)) });
+  });
+  Element.prototype.scrollIntoView = vi.fn();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('by mouse', () => {
+  it('picks a card up anywhere on it after 5 pixels, and drops it where it is held', async () => {
+    await open([task('a', { assignee: 'agent:ada' }), task('x', { status: 'in-progress' }), task('y', { status: 'in-progress', columnOrder: 1 })]);
+    press(within(card('Task a')).getByRole('button', { name: 'Task a' }), spot(1, 0));
+    move({ clientX: spot(1, 0).clientX + 4, clientY: spot(1, 0).clientY });
+    expect(inHand()).toBeNull();
+    move({ clientX: spot(1, 0).clientX + 9, clientY: spot(1, 0).clientY });
+    expect(inHand()).toBe('Task a');
+    move(spot(2, 1));
+    await waitFor(() => expect(card('Task a')).toHaveTextContent('Dropping here starts Ada'));
+    expect(card('Task a')).toHaveAttribute('data-edge', 'live');
+    expect(document.querySelector('[data-over]')).toHaveAttribute('data-lane', 'in-progress');
+    await drop();
+    await waitFor(() => expect(server.what()).toEqual(['POST a/execute', 'POST a/reorder']));
+    expect(cards('In progress')).toEqual(['Task x', 'Task a', 'Task y']);
+    expect(server.sent[1].body).toEqual({ version: 2, targetStatus: 'in-progress', targetIndex: 1 });
   });
 
-  it('opens the selected page with a way back to earlier cards', async () => {
-    const tasks = Array.from({ length: 112 }, (_, i) => makeTask({ id: 'b-' + i, status: 'backlog', title: 'Card ' + i }));
-    renderBoard({ night: true, selectedId: 'b-50', hasAnyTasks: true, boardColumns: ['backlog'], tasksByStatus: () => tasks });
-    expect(screen.getByText('Card 50')).toBeVisible();
-    expect(screen.queryByText('Card 49')).toBeNull();
-    expect(screen.queryByText('Card 100')).toBeNull();
-    await userEvent.setup().click(screen.getByRole('button', { name: /Show 50 earlier/ }));
-    expect(screen.getByText('Card 49')).toBeVisible();
-    await userEvent.setup().click(screen.getByRole('button', { name: /Show 12 more/ }));
-    expect(screen.getByText('Card 111')).toBeVisible();
+  it('makes room with the other cards and leaves nothing behind', async () => {
+    await open([task('a'), task('x', { status: 'review' }), task('y', { status: 'review', columnOrder: 1 })]);
+    press(card('Task a'), spot(1, 0));
+    move(spot(2, 0));
+    move(spot(3, 1));
+    await waitFor(() => expect(card('Task y').style.transform).toBe('translateY(110px)'));
+    expect(card('Task x').style.transform).toBe('');
+    await drop();
+    expect(document.querySelectorAll('[data-card][style*="translate"]')).toHaveLength(0);
+    expect(document.querySelector('[data-carrying]')).toBeNull();
   });
 
-  it('says the board is empty when there are no tasks and no filter', () => {
-    renderBoard();
-
-    expect(screen.getByText('No tasks yet')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'New task' })).toBeInTheDocument();
+  it('does not lift from a button, nor with another mouse button', async () => {
+    await open([task('r', { status: 'review' })]);
+    press(screen.getByRole('button', { name: 'Approve' }), spot(3, 0));
+    move(spot(1, 0));
+    letGo();
+    press(card('Task r'), spot(3, 0), 'mouse', 2);
+    move(spot(1, 0));
+    letGo();
+    expect(inHand()).toBeNull();
+    expect(server.sent).toEqual([]);
   });
 
-  it('says nothing matches, not that the board is empty, when a filter finds no tasks', async () => {
+  it('puts the card back on Escape and beside the board, and sends nothing', async () => {
+    await open([task('a')]);
+    press(card('Task a'), spot(1, 0));
+    move(spot(4, 0));
+    const grip = screen.getByRole('button', { name: 'Move Task a' });
+    expect(grip).toHaveFocus();
+    // Used here, so it stops no reply and closes nothing
+    expect(grip.closest('[data-owns-escape]')).not.toBeNull();
+    fireEvent.keyDown(document, { code: 'Escape', key: 'Escape' });
+    await waitFor(() => expect(said()).toBe('Put back.'));
+
+    press(card('Task a'), spot(1, 0));
+    move(spot(4, 0));
+    move({ clientX: 5 * LANE + 60, clientY: 100 });
+    await drop();
+    expect(cards('To do')).toEqual(['Task a']);
+    expect(server.sent).toEqual([]);
+  });
+
+  it('stops the agent with the move out of In progress, without an Undo', async () => {
+    await open([task('a', { status: 'in-progress', assignee: 'agent:ada', run: running })]);
+    press(card('Task a'), spot(2, 0));
+    move(spot(1, 0));
+    await waitFor(() => expect(card('Task a')).toHaveTextContent('Dropping here stops Ada'));
+    await drop();
+    await waitFor(() => expect(document.querySelector('.toast')).toHaveTextContent('Moved to To do. Ada stopped.'));
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(server.tasks[0].run?.status).toBe('aborted');
+  });
+});
+
+describe('by touch', () => {
+  it('carries only by the grip, so a finger on the card still scrolls', async () => {
+    await open([task('a')]);
+    press(card('Task a'), spot(1, 0), 'touch');
+    move(spot(4, 0));
+    expect(inHand()).toBeNull();
+    letGo();
+    press(screen.getByRole('button', { name: 'Move Task a' }), spot(1, 0), 'touch');
+    move(spot(4, 0));
+    expect(inHand()).toBe('Task a');
+    await drop();
+    await waitFor(() => expect(cards('Done')).toEqual(['Task a']));
+  });
+});
+
+describe('by keyboard', () => {
+  it('reads every step out, drops with Space, and keeps the focus on the grip', async () => {
+    await open([task('a', { assignee: 'agent:ada' }), task('b', { columnOrder: 1 }), task('x', { status: 'in-progress' })]);
     const user = userEvent.setup();
-    const { onClearFilters } = renderBoard({ filtersActive: true });
-
-    expect(screen.getByText('No tasks match')).toBeInTheDocument();
-    expect(screen.queryByText('No tasks yet')).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
-    expect(onClearFilters).toHaveBeenCalledTimes(1);
+    const grip = () => screen.getByRole('button', { name: 'Move Task a' });
+    expect(grip()).toHaveAccessibleDescription(/Press Space to pick the card up/);
+    grip().focus();
+    await user.keyboard(' ');
+    expect(said()).toBe('Picked up. To do, 1 of 2');
+    // dnd-kit listens for the next keys a moment later
+    await act(async () => { await new Promise((done) => { setTimeout(done, 0); }); });
+    await user.keyboard('{ArrowDown}');
+    expect(said()).toBe('To do, 2 of 2');
+    await user.keyboard('{ArrowRight}');
+    expect(said()).toBe('In progress, 2 of 2. Dropping here starts Ada');
+    await user.keyboard('{ArrowUp}');
+    expect(said()).toBe('In progress, 1 of 2. Dropping here starts Ada');
+    await user.keyboard(' ');
+    await waitFor(() => expect(said()).toBe('Dropped in In progress, 1 of 2.'));
+    await waitFor(() => expect(cards('In progress')).toEqual(['Task a', 'Task x']));
+    await waitFor(() => expect(document.querySelector('.toast')).toHaveTextContent('Ada started.'));
+    expect(grip()).toHaveFocus();
   });
 
-  it('titles each column by the title in the board config', () => {
-    const task = makeTask();
-    renderBoard({
-      hasAnyTasks: true,
-      boardColumns: ['todo', 'blocked'],
-      columns: [
-        { key: 'todo', title: 'Up next', visible: true },
-        { key: 'blocked', title: 'Blocked on legal', visible: true },
-      ],
-      tasksByStatus: (status) => (status === 'blocked' ? [task] : []),
-    });
-
-    expect(screen.getByText('Up next')).toBeInTheDocument();
-    expect(screen.getByText('Blocked on legal')).toBeInTheDocument();
-    expect(screen.getByText('Chase the contract')).toBeInTheDocument();
+  it.each(['{Escape}', '{Tab}'])('puts the card back on %s', async (key) => {
+    await open([task('a')]);
+    const user = userEvent.setup();
+    screen.getByRole('button', { name: 'Move Task a' }).focus();
+    await user.keyboard('{Enter}');
+    await act(async () => { await new Promise((done) => { setTimeout(done, 0); }); });
+    await user.keyboard(`{ArrowRight}${key}`);
+    await waitFor(() => expect(said()).toBe('Put back.'));
+    expect(screen.getByRole('button', { name: 'Move Task a' })).toHaveFocus();
+    expect(server.sent).toEqual([]);
   });
 
-  it('shows a configured column title exactly as typed, not in sentence case', () => {
-    renderBoard({
-      hasAnyTasks: true,
-      boardColumns: ['todo', 'waiting-for-github', 'qa'],
-      columns: [
-        { key: 'todo', title: 'To-do for Q3', visible: true },
-        { key: 'waiting-for-github', title: 'Waiting for GitHub', visible: true },
-        { key: 'qa', title: 'QA Sign Off', visible: true },
-      ],
-      tasksByStatus: () => [],
-    });
-
-    expect(screen.getByText('To-do for Q3')).toBeInTheDocument();
-    expect(screen.getByText('Waiting for GitHub')).toBeInTheDocument();
-    expect(screen.queryByText('Waiting for github')).not.toBeInTheDocument();
-    expect(screen.getByText('QA Sign Off')).toBeInTheDocument();
+  it('opens a card with Enter on its title instead of picking it up', async () => {
+    await open([task('a')]);
+    const user = userEvent.setup();
+    screen.getByRole('button', { name: 'Task a' }).focus();
+    await user.keyboard('{Enter}');
+    expect(inHand()).toBeNull();
+    expect(await screen.findByRole('complementary')).toBeInTheDocument();
   });
+});
 
-  it('sets the stock titles of the built-in columns in sentence case', () => {
-    renderBoard({
-      hasAnyTasks: true,
-      boardColumns: ['todo', 'in-progress'],
-      columns: [
-        { key: 'todo', title: 'To Do', visible: true },
-        { key: 'in-progress', title: 'In Progress', visible: true },
-      ],
-      tasksByStatus: () => [],
-    });
-
-    expect(screen.getByText('To do')).toBeInTheDocument();
-    expect(screen.getByText('In progress')).toBeInTheDocument();
-  });
-
-  it('names a column with no configured title from its key, in sentence case', () => {
-    renderBoard({
-      hasAnyTasks: true,
-      boardColumns: ['todo', 'needs-review'],
-      tasksByStatus: () => [],
-    });
-
-    expect(screen.getByText('To do')).toBeInTheDocument();
-    expect(screen.getByText('Needs review')).toBeInTheDocument();
-  });
-
-  it('opens a focused card with Enter instead of picking it up for dragging', async () => {
-    const task = makeTask({ status: 'review' });
-    const onCardClick = vi.fn();
-    renderBoard({ tasksByStatus: status => status === task.status ? [task] : [], hasAnyTasks: true, onCardClick });
-    screen.getByText(task.title).closest('button')!.focus();
-    await userEvent.setup().keyboard('{Enter}');
-    expect(onCardClick).toHaveBeenCalledWith(task);
-  });
-
-  it('distinguishes a finished run awaiting review from an accepted task', () => {
-    const run = { status: 'done' as const, sessionKey: 'agent:linus:main', startedAt: 1, endedAt: 2 };
-    const review = makeTask({ id: 'pending', status: 'review', run });
-    const accepted = makeTask({ id: 'accepted', status: 'done', run });
-    renderBoard({
-      tasksByStatus: status => [review, accepted].filter(task => task.status === status),
-      hasAnyTasks: true,
-    });
-    const label = screen.getByText('Run finished · Awaiting review');
-    expect(label).toBeVisible();
-    expect(label).not.toHaveClass('hidden');
+describe('the row of lane names', () => {
+  it('goes to a lane', async () => {
+    await open([task('a')]);
+    const scroll = vi.mocked(Element.prototype.scrollIntoView);
+    scroll.mockClear();
+    const names = screen.getByRole('navigation', { name: 'Go to a lane' });
+    expect(within(names).getAllByRole('button').map((one) => one.textContent)).toEqual(['Backlog 0', 'To do 1', 'In progress 0', 'Review 0', 'Done 0']);
+    fireEvent.click(within(names).getByRole('button', { name: /Review/ }));
+    expect(scroll.mock.contexts).toContain(screen.getByRole('region', { name: 'Review' }));
   });
 });

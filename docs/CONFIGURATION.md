@@ -476,22 +476,23 @@ The Settings drawer has five sections: **Connection**, **Audio**, **Appearance**
 
 | Setting | Where | Stored |
 |---------|-------|--------|
-| Gateway URL and auth token | Connection | Browser (`oc-config`) |
-| Language | Audio | Server, `NERVE_LANGUAGE` in `.env` |
+| Address and token of the gateway | Connection | Browser (`oc-config`) |
+| Language (**You speak**) | Audio | Server, `NERVE_LANGUAGE` in `.env` |
 | Voice phrases | Audio | Server, voice phrases file |
 | Sounds and spoken replies (one switch for the chimes and for reading replies aloud) | Audio | Browser, off by default |
-| UI sound volume (wake, send and cancel chimes and the completion ping; TTS is unaffected) | Audio | Browser, 100% by default |
-| TTS provider and model | Audio | Browser |
+| Volume of sounds (the chimes and the ping when a reply ends; spoken replies keep theirs) | Audio | Browser, 100% by default |
+| Who reads replies aloud (**Read by**) and its model | Audio | Browser |
 | TTS voice settings | Audio | Server, `tts-config.json` in the project root |
 | API keys (OpenAI, Replicate, Xiaomi) | Audio | Server, `.env` |
-| Wake word, STT input mode, live transcription preview | Audio | Browser |
-| STT provider and model | Audio | Server, `STT_PROVIDER` and `WHISPER_MODEL` in `.env`. One choice for every browser; each browser shows the server's choice when it loads |
+| Wake word, who writes the final text, live preview | Audio | Browser |
+| Who transcribes (**Transcribed by**) and the Whisper model | Audio | Server, `STT_PROVIDER` and `WHISPER_MODEL` in `.env`. One choice for every browser; each browser shows the server's choice when it loads |
 | Performance mode (freezes cosmetic live visuals, slows shell timers) | Appearance | Browser |
-| Theme: Night, Daylight, Workbench Night (default) or Workbench Paper | Appearance | Browser (`oc-theme`) |
-| UI font: Nerve default (Atkinson Hyperlegible Next), Instrument Sans, Space Grotesk or JetBrains Mono | Appearance | Browser |
-| Font size, editor font size | Appearance | Browser |
-| Show hidden workspace entries, chatbox Commands button, workspace tasks | Appearance | Browser |
-| Show system resources in the status bar (`CPU 23% · RAM 61% · Disk 48%`, off by default; a click opens the Host tab) | Appearance | Browser (`nerve:showSystemResources`), synced across tabs |
+| Theme: Night, Daylight, Workbench Night (default) or Workbench Paper. A pick of theme, font or text size applies at once, with Undo for 6 seconds | Appearance | Browser (`oc-theme`) |
+| Font: Nerve default (iA Writer Quattro), Instrument Sans, Space Grotesk, JetBrains Mono or Atkinson Hyperlegible. It replaces the reading face; titles stay in the serif, and times and code in the mono | Appearance | Browser |
+| Text size, and text size in the editor (13 by default, both) | Appearance | Browser |
+| Every model and effort in the fleet: defaults, each agent, its subagents and crons | Models | The gateway's config, chats and crons |
+| Tasks, Commands in the message box, hidden files | Appearance | Browser |
+| Host in the status bar (`CPU 23% · RAM 61% · Disk 48%`, off by default; a click opens the Host tab) | Appearance | Browser (`nerve:showSystemResources`), synced across tabs |
 | Install app (where the browser offers it) | App | Browser |
 | Notifications on this device, and a test notification | App | Browser push subscription, plus the server's `push/subscriptions.json` |
 

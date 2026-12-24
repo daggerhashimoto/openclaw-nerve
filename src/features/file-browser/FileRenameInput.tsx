@@ -19,7 +19,8 @@ export function FileRenameInput({ value, onChange, onCommit, onCancel }: {
       }}
       onBlur={onCommit}
       onClick={(e) => e.stopPropagation()}
-      className="flex-1 min-w-0 rounded-sm border border-input bg-background px-1 py-0 text-[0.867rem] leading-5 text-foreground focus:outline-none focus:border-ring"
+      aria-label="New name"
+      className="file-rename"
     />
   );
 }

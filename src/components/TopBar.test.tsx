@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TopBar } from './TopBar';
 
@@ -19,60 +20,72 @@ function renderTopBar(props: Partial<React.ComponentProps<typeof TopBar>> = {}) 
 }
 
 describe('TopBar', () => {
-  it('lights the brand pane with the fleet and names the state', () => {
-    renderTopBar({ activity: 'live' });
-    expect(screen.getByRole('img', { name: /agents working/i })).toHaveAttribute('data-state', 'live');
+  const busy = { total: 5, running: 3, waiting: 3, failed: 1 };
+
+  it('counts what waits, failed and works, each with its lamp and its words', () => {
+    renderTopBar({ fleet: busy });
+    const counts = within(screen.getByRole('group', { name: 'All agents' })).getAllByRole('button');
+    expect(counts.map((count) => count.getAttribute('aria-label'))).toEqual(['3 waiting on you', '1 failed', '3 working']);
+    expect(counts.map((count) => count.textContent)).toEqual(['3 waiting on you', '1 failed', '3 working']);
+    expect(counts.map((count) => count.querySelector('.lamp')?.getAttribute('data-state'))).toEqual(['operator', 'error', 'live']);
   });
 
-  it('turns the brand pane cantaloupe when work waits on the operator', () => {
-    renderTopBar({ activity: 'operator' });
-    expect(screen.getByRole('img', { name: /waiting on you/i })).toHaveAttribute('data-state', 'operator');
+  it('says that nothing waits, with a dark lamp, and leaves the other two out at zero', () => {
+    renderTopBar({ fleet: { total: 5, running: 0, waiting: 0, failed: 0 } });
+    const [waiting, ...others] = within(screen.getByRole('group', { name: 'All agents' })).getAllByRole('button');
+    expect(waiting).toHaveAccessibleName('Nothing waiting on you');
+    expect(waiting.querySelector('.lamp')).toHaveAttribute('data-state', 'off');
+    expect(others).toHaveLength(0);
   });
 
-  it('sets the fleet words in Cantaloupe whenever anything waits on the operator, the live tone only when nothing waits', () => {
-    const { unmount } = renderTopBar({ fleet: { total: 3, running: 2, waiting: 1, failed: 0 } });
-    expect(screen.getByTestId('fleet-words')).toHaveClass('text-operator-text');
-    expect(screen.getByTestId('fleet-words')).not.toHaveClass('text-live-text');
-    unmount();
-
-    const working = renderTopBar({ fleet: { total: 3, running: 2, waiting: 0, failed: 0 } });
-    expect(screen.getByTestId('fleet-words')).toHaveClass('text-live-text');
-    working.unmount();
-
-    renderTopBar({ fleet: { total: 3, running: 2, waiting: 1, failed: 1 } });
-    expect(screen.getByTestId('fleet-words')).toHaveClass('text-destructive');
-    // The board heading's order: failing, waiting on you, working.
-    expect(screen.getByTestId('fleet-words')).toHaveTextContent('1 failing, 1 waiting on you, 2 working');
+  it('counts nothing before there is a count', () => {
+    renderTopBar();
+    expect(screen.queryByRole('group', { name: 'All agents' })).not.toBeInTheDocument();
   });
 
-  it('shows fleet-words when sessions are empty (total === 0) but failing or waiting items exist (F20)', () => {
-    renderTopBar({
-      activity: 'error',
-      fleet: { total: 0, running: 0, waiting: 2, failed: 1 },
-    });
-    const words = screen.queryByTestId('fleet-words');
-    expect(words).not.toBeNull();
-    expect(words).toHaveTextContent('1 failing, 2 waiting on you');
-    expect(words).toHaveClass('text-destructive');
+  it('leads from each count to what it counts', () => {
+    const onViewModeChange = vi.fn();
+    const onShowOnly = vi.fn();
+    renderTopBar({ fleet: busy, only: 'failed', onViewModeChange, onShowOnly });
+    fireEvent.click(screen.getByRole('button', { name: '3 waiting on you' }));
+    expect(onViewModeChange).toHaveBeenCalledWith('attention');
+    fireEvent.click(screen.getByRole('button', { name: '1 failed' }));
+    fireEvent.click(screen.getByRole('button', { name: '3 working' }));
+    expect(onShowOnly.mock.calls).toEqual([['failed'], ['working']]);
+    expect(screen.getByRole('button', { name: '1 failed' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '3 working' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('keeps the brand pane dark and silent when the house is quiet', () => {
-    const { container } = renderTopBar();
-    const pane = container.querySelector('.nerve-brand-pane');
-    expect(pane).toHaveAttribute('data-state', 'off');
-    expect(pane).toHaveAttribute('aria-hidden', 'true');
+  it('opens the list of agents from a count on a compact layout, where it has no column', () => {
+    renderTopBar({ fleet: busy, onShowOnly: vi.fn(), mobilePanelButtonsVisible: true, sessionsPanel: <p>The agents</p> });
+    fireEvent.click(screen.getByRole('button', { name: '1 failed' }));
+    expect(screen.getByText('The agents')).toBeInTheDocument();
   });
 
-  it('fires the Nerve mark only while agents work', () => {
-    const { unmount } = renderTopBar({ activity: 'live' });
+  it('fires the mark only while agents work, and opens the Desk from it', () => {
+    const onViewModeChange = vi.fn();
+    const { unmount } = renderTopBar({ fleet: busy, onViewModeChange });
     expect(screen.getByTestId('nerve-logo')).toHaveAttribute('data-still', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Nerve, open the Desk' }));
+    expect(onViewModeChange).toHaveBeenCalledWith('attention');
     unmount();
+    renderTopBar({ fleet: { ...busy, running: 0 } });
+    expect(screen.getByTestId('nerve-logo')).toHaveAttribute('data-still', 'true');
+  });
 
-    for (const activity of ['off', 'operator', 'error'] as const) {
-      const view = renderTopBar({ activity });
-      expect(screen.getByTestId('nerve-logo')).toHaveAttribute('data-still', 'true');
-      view.unmount();
-    }
+  it('marks the open view with the diamond, and no other', () => {
+    renderTopBar({ viewMode: 'kanban' });
+    const open = screen.getByRole('button', { name: 'Switch to tasks view' });
+    expect(open).toHaveAttribute('aria-current', 'page');
+    expect(open.querySelector('.view-mark')).not.toBeNull();
+    expect(document.querySelectorAll('.view-mark')).toHaveLength(1);
+  });
+
+  it('offers the way back to where the chat was opened from', () => {
+    const onClick = vi.fn();
+    renderTopBar({ back: { label: 'Back to task', onClick } });
+    fireEvent.click(screen.getByRole('button', { name: 'Back to task' }));
+    expect(onClick).toHaveBeenCalledOnce();
   });
 
   it('shows the tasks view toggle by default', () => {
@@ -345,6 +358,45 @@ describe('TopBar', () => {
     expect(screen.getByRole('button', { name: /toggle workspace panel/i })).toHaveAttribute('aria-expanded', 'false');
   });
 
+  describe('on a phone, where what it opens is a page', () => {
+    const views = () => within(screen.getByRole('navigation', { name: 'Views' })).getAllByRole('button');
+    const current = () => views().filter((view) => view.getAttribute('aria-current') === 'page').map((view) => view.textContent);
+    const bar = (more: Partial<ComponentProps<typeof TopBar>> = {}) => (
+      <TopBar onSettings={() => {}} tokenData={null} viewMode="chat" onViewModeChange={() => {}} showKanbanView mobilePanelButtonsVisible sessionsPanel={<p>All agents</p>} workspacePanel={<p>What it remembers</p>} {...more} />
+    );
+
+    it('has no open view while a page stands in its place, and one page takes the place of another', async () => {
+      render(bar({ asPages: true }));
+      expect(current()).toEqual(['Chat']);
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle sessions panel' }));
+      expect(await screen.findByText('All agents')).toBeInTheDocument();
+      expect(document.getElementById('topbar-panel')).toHaveAttribute('data-page');
+      expect(current()).toEqual([]);
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle workspace panel' }));
+      expect(await screen.findByText('What it remembers')).toBeInTheDocument();
+      expect(screen.queryByText('All agents')).toBeNull();
+    });
+
+    it('goes back with the view that was open, also without a pointer', async () => {
+      const onViewModeChange = vi.fn();
+      render(bar({ asPages: true, onViewModeChange }));
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle sessions panel' }));
+      await screen.findByText('All agents');
+      fireEvent.click(screen.getByRole('button', { name: 'Switch to chat view' }));
+      expect(screen.queryByText('All agents')).toBeNull();
+      expect(onViewModeChange).toHaveBeenCalledWith('chat');
+      expect(current()).toEqual(['Chat']);
+    });
+
+    it('stays a window under the bar where there is room, with the view still marked', async () => {
+      render(bar());
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle sessions panel' }));
+      await screen.findByText('All agents');
+      expect(document.getElementById('topbar-panel')).not.toHaveAttribute('data-page');
+      expect(current()).toEqual(['Chat']);
+    });
+  });
+
   it('tells which panel shows, and when none does, so usage is read only while it is on screen', () => {
     const onPanelChange = vi.fn();
     renderTopBar({ onPanelChange });
@@ -369,50 +421,12 @@ describe('TopBar', () => {
     expect(screen.getByRole('button', { name: /toggle usage panel/i })).not.toHaveTextContent('$');
   });
 
-  it("keeps compact launchers and Usage shrink-0 and icon-only below lg so 768px-899px never collides (D-14 / UX-45)", () => {
-    renderTopBar({
-      mobilePanelButtonsVisible: true,
-      sessionsPanel: <div />,
-      workspacePanel: <div />,
-      tokenData: { totalCost: 3.5, range: "30d", entries: [] },
-      fleet: { total: 5, running: 5, waiting: 6, failed: 2 },
-    });
-
-    const sessionsBtn = screen.getByRole("button", { name: /toggle sessions panel/i });
-    const workspaceBtn = screen.getByRole("button", { name: /toggle workspace panel/i });
-    const usageBtn = screen.getByRole("button", { name: /toggle usage panel/i });
-    const settingsBtn = screen.getByRole("button", { name: /open settings/i });
-
-    for (const btn of [sessionsBtn, workspaceBtn, usageBtn, settingsBtn]) {
-      expect(btn.className).toContain("shrink-0");
-    }
-
-    // Labels must stay hidden below lg (1024px) so Sessions/Workspace/Usage never collide with fleet-words at 768px-899px
-    const sessionsLabel = sessionsBtn.querySelector("span");
-    if (sessionsLabel) expect(sessionsLabel.className).not.toContain("sm:inline");
-    const workspaceLabel = workspaceBtn.querySelector("span");
-    if (workspaceLabel) expect(workspaceLabel.className).not.toContain("sm:inline");
-    const usageLabel = [...usageBtn.querySelectorAll("span")].find((el) => el.textContent === "Usage");
-    expect(usageLabel).toBeTruthy();
-    expect(usageLabel!.className).not.toContain("sm:inline");
-    expect(usageLabel!.className).toContain("lg:inline");
-  });
-
-  it('offers the Models view when asked to, and marks changes that wait there while another view is open', () => {
-    const onViewModeChange = vi.fn();
-    const { unmount } = render(<TopBar onSettings={() => {}} tokenData={null} viewMode="chat" onViewModeChange={onViewModeChange} />);
-    expect(screen.queryByRole('button', { name: 'Switch to models view' })).not.toBeInTheDocument();
-    unmount();
-
-    const bar = (viewMode: 'chat' | 'models', unsavedModels: number) => (
-      <TopBar onSettings={() => {}} tokenData={null} viewMode={viewMode} onViewModeChange={onViewModeChange} showModelsView unsavedModels={unsavedModels} />
-    );
-    const { rerender } = render(bar('chat', 0));
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to models view' }));
-    expect(onViewModeChange).toHaveBeenCalledWith('models');
-    rerender(bar('chat', 2));
-    expect(screen.getByRole('button', { name: 'Switch to models view, changes not saved' })).toBeInTheDocument();
-    rerender(bar('models', 2));
-    expect(screen.getByRole('button', { name: 'Switch to models view' })).toBeInTheDocument();
+  it('has no view for Models, and marks Settings while changes to models wait there', () => {
+    const bar = (unsavedModels: number) => <TopBar onSettings={() => {}} tokenData={null} viewMode="chat" onViewModeChange={() => {}} showKanbanView unsavedModels={unsavedModels} />;
+    const { rerender } = render(bar(0));
+    expect(within(screen.getByRole('navigation', { name: 'Views' })).getAllByRole('button').map((tab) => tab.textContent)).toEqual(['Desk', 'Chat', 'Tasks']);
+    expect(screen.getByRole('button', { name: 'Open settings' })).toBeInTheDocument();
+    rerender(bar(2));
+    expect(screen.getByRole('button', { name: 'Open settings, models not saved' })).toHaveAttribute('data-unsaved');
   });
 });

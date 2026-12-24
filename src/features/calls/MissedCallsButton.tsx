@@ -5,13 +5,19 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Phone, PhoneMissed, X } from 'lucide-react';
+import './calls.css';
+import { AgentKey } from '@/components/ui/AgentKey';
+import { Button } from '@/components/ui/button';
+import { ToolButton } from '@/components/ui/ToolButton';
 import { useBackHandler } from '@/hooks/useBackHandler';
-import { formatCallTime } from './format';
+import { isModalDialogOpen } from '@/lib/modalDialog';
+import { timeInWords } from '@/lib/timeWords';
 import type { CallRequest } from './types';
 
 export interface AgentIdentity {
   name: string;
-  hue: string;
+  /** What stands on its key. */
+  letters?: string;
 }
 
 export interface MissedCallsButtonProps {
@@ -47,8 +53,12 @@ export function MissedCallsButton({
     const onPointerDown = (event: MouseEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
+    // Used up here, so nothing behind the panel closes on the same key; the focus goes back to its button.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key !== 'Escape' || event.defaultPrevented || isModalDialogOpen()) return;
+      event.preventDefault();
+      setOpen(false);
+      rootRef.current?.querySelector('button')?.focus();
     };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -84,77 +94,54 @@ export function MissedCallsButton({
 
   return (
     <div ref={rootRef} className="relative">
-      <button
-        type="button"
-        onClick={toggle}
+      <ToolButton
+        icon={PhoneMissed}
+        label={unseenMissed > 0 ? `Missed calls, ${unseenMissed} new` : 'Missed calls'}
         title="Missed calls"
-        aria-label={unseenMissed > 0 ? `Missed calls, ${unseenMissed} new` : 'Missed calls'}
+        word={
+          <>
+            <span className="top-bar-word">Missed</span>
+            {unseenMissed > 0 && <span className="font-mono text-red-text" data-testid="missed-calls-badge">{unseenMissed}</span>}
+          </>
+        }
+        className={unseenMissed > 0 ? '[&>svg]:text-red-text' : undefined}
+        onClick={toggle}
         aria-expanded={visible}
         aria-haspopup="true"
-        data-active={visible}
-        className="shell-icon-button relative px-2"
         data-testid="missed-calls-button"
-      >
-        <PhoneMissed size={14} aria-hidden="true" className={unseenMissed > 0 ? 'text-destructive' : undefined} />
-        <span className="hidden sm:inline">Missed</span>
-        {unseenMissed > 0 ? (
-          <span
-            className="inline-flex min-w-4 items-center justify-center rounded-[2px] bg-destructive px-1 font-mono text-[0.733rem] leading-4 tabular text-white"
-            data-testid="missed-calls-badge"
-          >
-            {unseenMissed}
-          </span>
-        ) : null}
-      </button>
+      />
 
       {visible ? (
-        <div
-          role="dialog"
-          aria-label="Missed calls"
-          className="fixed inset-x-2 top-14 z-50 rounded-[3px] sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1 sm:w-[22rem] border border-border bg-popover text-popover-foreground nerve-menu-shadow"
-          data-testid="missed-calls-panel"
-        >
-          <div className="border-b border-border px-3 py-2 text-[0.733rem] uppercase tracking-wide text-muted-foreground">
-            Missed calls
-          </div>
-          <ul className="max-h-[60vh] overflow-y-auto">
+        <div role="dialog" aria-label="Missed calls" data-owns-escape="" className="missed-calls surface-float" data-testid="missed-calls-panel">
+          <h2 className="type-title">Missed calls</h2>
+          <ul>
             {missed.map((request) => {
-              const identity = describeAgent(request);
+              const { name, letters } = describeAgent(request);
               return (
-                <li key={request.id} className="flex items-start gap-2 border-b border-border px-3 py-2 last:border-b-0">
-                  <PhoneMissed size={14} className="mt-1 shrink-0 text-destructive" aria-hidden="true" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline gap-2">
-                      <span className="truncate text-sm font-semibold" style={{ color: identity.hue }}>{identity.name}</span>
-                      <span className="shrink-0 text-[0.733rem] text-muted-foreground">
-                        {formatCallTime(request.createdAt, now())}
-                        {request.urgency === 'critical' ? ' · critical' : ''}
-                      </span>
-                    </div>
-                    <p className="line-clamp-2 break-words text-[0.867rem] text-muted-foreground">{request.reason}</p>
+                <li key={request.id}>
+                  <AgentKey name={name} letters={letters} decorative />
+                  <div className="min-w-0">
+                    <p className="type-card truncate">{name}</p>
+                    <p className="type-small">
+                      Called {timeInWords(request.createdAt, now())}{request.urgency === 'critical' && <span className="text-operator-text">, critical</span>}
+                    </p>
+                    <p className="type-text mt-[0.2667rem] line-clamp-3 break-words">{request.reason}</p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpen(false);
-                      onCallBack(request);
-                    }}
-                    className="flex h-8 shrink-0 items-center gap-1 rounded-full border border-border px-2.5 text-[0.8rem] hover:bg-raised"
-                    aria-label={`Call ${identity.name} back`}
-                    data-testid="missed-call-back"
-                  >
-                    <Phone size={12} aria-hidden="true" />
-                    Call back
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDismiss(request.id)}
-                    className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-raised hover:text-foreground"
-                    aria-label={`Remove missed call from ${identity.name}`}
-                    title="Remove"
-                  >
-                    <X size={14} />
-                  </button>
+                  <div className="missed-call-acts">
+                    <Button
+                      size="row"
+                      onClick={() => {
+                        setOpen(false);
+                        onCallBack(request);
+                      }}
+                      aria-label={`Call ${name} back`}
+                      data-testid="missed-call-back"
+                    >
+                      <Phone aria-hidden="true" />
+                      Call back
+                    </Button>
+                    <ToolButton icon={X} label={`Remove missed call from ${name}`} title="Remove" onClick={() => onDismiss(request.id)} />
+                  </div>
                 </li>
               );
             })}

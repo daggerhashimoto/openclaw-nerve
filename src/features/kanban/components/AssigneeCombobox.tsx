@@ -1,22 +1,22 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Input } from '@/components/ui/input';
+import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { AssigneeOption } from '../lib/assigneeOptions';
 
 export interface AssigneeComboboxProps {
-  id?: string;
   value: string;
   onChange: (value: string) => void;
   options: AssigneeOption[];
   ariaLabel: string;
-  placeholder?: string;
-  noResultsText?: string;
-  noActiveAgentsText?: string;
   disabled?: boolean;
   className?: string;
   inline?: boolean;
+  /** The list opens: what stood there then is what the choice is made against. */
+  onOpen?: () => void;
 }
+
+const PLACEHOLDER = 'Select assignee';
 
 function isEnabledOption(option: AssigneeOption | undefined): option is AssigneeOption {
   return Boolean(option && !option.disabled);
@@ -46,20 +46,17 @@ function getNextEnabledIndex(options: AssigneeOption[], start: number, direction
 }
 
 export function AssigneeCombobox({
-  id,
   value,
   onChange,
   options,
   ariaLabel,
-  placeholder = 'Select assignee',
-  noResultsText = 'No matching assignees',
-  noActiveAgentsText = 'No active agents available',
   disabled = false,
   className,
   inline = false,
+  onOpen,
 }: AssigneeComboboxProps) {
   const reactId = useId();
-  const inputId = id ?? `assignee-combobox-${reactId}`;
+  const inputId = `assignee-combobox-${reactId}`;
   const listboxId = `${inputId}-listbox`;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -102,8 +99,9 @@ export function AssigneeCombobox({
     if (!inline) {
       setMenuStyle(getInitialMenuStyle());
     }
+    if (!open) onOpen?.();
     setOpen(true);
-  }, [disabled, getInitialMenuStyle, inline, options, value]);
+  }, [disabled, getInitialMenuStyle, inline, onOpen, open, options, value]);
 
   const closePopup = useCallback(() => {
     setOpen(false);
@@ -244,71 +242,66 @@ export function AssigneeCombobox({
       role="listbox"
       aria-label={ariaLabel}
       style={inline ? undefined : menuStyle}
-      className={cn(
-        'max-h-64 overflow-auto rounded-xl border border-border/80 bg-background shadow-lg',
-        inline ? 'absolute left-0 top-full z-50 mt-1 min-w-full' : '',
-      )}
+      className={cn('menu surface-float max-h-[17rem] overflow-y-auto', inline && 'absolute left-0 top-full z-50 mt-[0.4rem] min-w-full')}
     >
-      {!filter.trim() && !hasActiveAgents && (
-        <li className="border-b border-border/60 px-3 py-2 text-xs text-muted-foreground">
-          {noActiveAgentsText}
-        </li>
-      )}
+      {!filter.trim() && !hasActiveAgents && <li className="menu-label type-small">No active agents available</li>}
       {filteredOptions.length === 0 ? (
-        <li className="px-3 py-2 text-sm text-muted-foreground">{noResultsText}</li>
+        <li className="menu-label type-small">No matching assignees</li>
       ) : (
-        filteredOptions.map((option, index) => {
-          const highlighted = index === resolvedHighlightedIndex;
-          const selected = option.value === value;
-          return (
-            <li
-              key={`${option.value}-${index}`}
-              id={`${inputId}-option-${index}`}
-              role="option"
-              aria-selected={selected}
-              aria-disabled={option.disabled}
-              className={cn(
-                'px-3 py-2 text-sm',
-                highlighted ? 'bg-secondary/80 text-foreground' : selected ? 'bg-secondary text-foreground' : 'text-foreground/85',
-                option.disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-secondary/80 hover:text-foreground',
-              )}
-              onPointerDown={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                selectOption(option);
-              }}
-              onPointerEnter={() => setHighlightedIndex(index)}
-            >
-              {option.label}
-            </li>
-          );
-        })
+        filteredOptions.map((option, index) => (
+          <li
+            key={`${option.value}-${index}`}
+            id={`${inputId}-option-${index}`}
+            role="option"
+            aria-selected={option.value === value}
+            aria-disabled={option.disabled}
+            className="menu-item"
+            data-highlighted={index === resolvedHighlightedIndex ? '' : undefined}
+            data-disabled={option.disabled ? '' : undefined}
+            data-state={option.value === value ? 'checked' : undefined}
+            onPointerDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              selectOption(option);
+            }}
+            onPointerEnter={() => setHighlightedIndex(index)}
+          >
+            {option.label}
+          </li>
+        ))
       )}
     </ul>
   ) : null;
 
   const menu = menuContent && !inline ? createPortal(menuContent, document.body) : menuContent;
 
+  // While the list is open the field is a filter, and the picked name stays behind it as the hint
   return (
-    <div ref={containerRef} className={cn('relative', className)}>
-      <Input
-        id={inputId}
-        ref={inputRef}
-        type="text"
-        role="combobox"
-        aria-label={ariaLabel}
-        aria-controls={open ? listboxId : undefined}
-        aria-expanded={open}
-        aria-activedescendant={activeDescendantId}
-        aria-autocomplete="list"
-        disabled={disabled}
-        value={displayValue}
-        placeholder={placeholder}
-        onFocus={openPopup}
-        onClick={openPopup}
-        onChange={(event) => setFilter(event.target.value)}
-        onKeyDown={handleKeyDown}
-      />
+    <div ref={containerRef} className={cn('relative inline-flex max-w-full', className)} data-owns-escape={open ? '' : undefined}>
+      <label className="setting cursor-text" data-disabled={disabled ? '' : undefined}>
+        <input
+          id={inputId}
+          ref={inputRef}
+          type="text"
+          className="setting-text"
+          role="combobox"
+          aria-label={ariaLabel}
+          aria-controls={open ? listboxId : undefined}
+          aria-expanded={open}
+          aria-activedescendant={activeDescendantId}
+          aria-autocomplete="list"
+          autoComplete="off"
+          disabled={disabled}
+          value={displayValue}
+          placeholder={(open && selectedOption?.label) || PLACEHOLDER}
+          style={{ '--setting-length': (displayValue || selectedOption?.label || PLACEHOLDER).length } as React.CSSProperties}
+          onFocus={openPopup}
+          onClick={openPopup}
+          onChange={(event) => setFilter(event.target.value)}
+          onKeyDown={handleKeyDown}
+        />
+        <ChevronDown aria-hidden="true" />
+      </label>
       {menu}
     </div>
   );

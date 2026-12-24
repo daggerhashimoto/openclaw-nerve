@@ -1,5 +1,5 @@
 /**
- * FileTreePanel: Collapsible file tree sidebar on the far left.
+ * FileTreePanel: the Files column, or the drawer of a compact layout.
  *
  * Shows workspace files in a tree structure. Directories lazy-load on expand.
  * Double-click a file to open it as an editor tab.
@@ -7,16 +7,21 @@
 
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useRef, useState, useCallback, useEffect, useMemo } from 'react';
-import { PanelLeftClose, RefreshCw, Search, X } from 'lucide-react';
+import { PanelLeft, RefreshCw, Search, X } from 'lucide-react';
+import { ColumnEdge } from '@/components/ColumnEdge';
+import { ToolButton } from '@/components/ui/ToolButton';
+import { WordButton } from '@/components/ui/WordButton';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { FileSearch } from './FileSearch';
 import { FileTreeNode } from './FileTreeNode';
 import { buildFileTreeMenuActions } from './fileTreeMenuActions';
 import {
   FILE_TREE_OVERSCAN_ROWS,
-  FILE_TREE_ROW_HEIGHT,
+  fileRowHeight,
   flattenVisibleFileTree,
 } from './fileTreeRows';
 import { useFileSearch } from './hooks/useFileSearch';
+import { FILES_LEAST, FILES_MOST, FILES_WIDTH } from './hooks/useFilesColumn';
 import { useFileTree, type TreeSnapshot } from './hooks/useFileTree';
 import type { RecentWorkspaces } from '@/features/workspace/recentWorkspaces';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
@@ -26,16 +31,8 @@ import { useSettings } from '@/contexts/SettingsContext';
 import type { TreeEntry } from './types';
 import { opensInEditor } from './utils/fileTypes';
 
-const MIN_WIDTH = 160;
-const MAX_WIDTH = 400;
-const DEFAULT_WIDTH = 248;
-/** Sentinel value for width state when collapsed. */
 /** How long a file change waits for the run state that explains it before it is forgotten. */
 const PENDING_CHANGE_WINDOW_MS = 10_000;
-
-const COLLAPSED_WIDTH = 0;
-
-const WIDTH_STORAGE_KEY = 'nerve-file-tree-width';
 const MENU_VIEWPORT_PADDING = 8;
 const MENU_CURSOR_OFFSET = 6;
 const MENU_ROW_TOP_OFFSET = 2;
@@ -45,14 +42,6 @@ const UNDO_TOAST_TTL_MS = 10_000;
 const NO_FILE_CHANGES: FileTreeChangeEvent[] = [];
 /** Requests that change a path the watcher then reports under both names. */
 const PATH_CHANGE_ENDPOINTS = new Set(['/api/files/rename', '/api/files/move', '/api/files/restore']);
-
-/** Load persisted file tree width from localStorage. */
-function loadWidth(): number {
-  try {
-    const v = localStorage.getItem(WIDTH_STORAGE_KEY);
-    return v ? Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Number(v))) : DEFAULT_WIDTH;
-  } catch { return DEFAULT_WIDTH; }
-}
 
 /** Get parent directory path from a file path. */
 function getParentDir(filePath: string): string {
@@ -70,6 +59,8 @@ export interface FileTreeChangeEvent {
   path: string;
   agentId: string;
   sequence: number;
+  /** When the server noticed it, in ms. */
+  ts?: number;
 }
 
 interface FileTreePanelProps {
@@ -93,12 +84,17 @@ interface FileTreePanelProps {
   revealRequest?: { id: number; path: string; kind: 'file' | 'directory'; agentId: string } | null;
   /** The tree took on a reveal request. Drop it, or a panel that mounts later shows the path again. */
   onRevealHandled?: (id: number) => void;
-  /** Layout hint retained for compatibility with existing callers. */
+  /** The drawer of a compact layout, not a column beside the chat. */
   isCompactLayout?: boolean;
-  /** Callback to notify parent of collapse state changes */
-  onCollapseChange: (collapsed: boolean) => void;
-  /** External control of collapsed state */
+  /** The operator put the files away. */
+  onHide: () => void;
+  /** Put away: the column slides out of sight and stays as it is until it is back. */
   collapsed: boolean;
+  /** Width of the column, in design pixels. */
+  width?: number;
+  onWidthChange?: (width: number) => void;
+  /** The file open in the center column; its row is tinted. */
+  openPath?: string | null;
   /** Whether the agent is running now; files changed during a run are lit as live work. */
   agentRunning?: boolean;
 }
@@ -149,11 +145,14 @@ export function FileTreePanel({
   revealRequest,
   onRevealHandled,
   isCompactLayout = false,
-  onCollapseChange,
+  onHide,
   collapsed,
+  width = FILES_WIDTH,
+  onWidthChange,
+  openPath = null,
   agentRunning = false,
 }: FileTreePanelProps) {
-  const { showHiddenWorkspaceEntries } = useSettings();
+  const { showHiddenWorkspaceEntries, fontSize: textSize = 15 } = useSettings();
   const {
     entries, loading, error, expandedPaths, selectedPath,
     loadingPaths, workspaceInfo, toggleDirectory, selectFile, refresh, applyPathChange: applyPathChangeToTree,
@@ -167,8 +166,11 @@ export function FileTreePanel({
     void applyPathChangeToTree(from, to, targetAgentId);
     searchAgain();
   }, [applyPathChangeToTree, searchAgain]);
+  // A folder that a link, a path or the search showed here, until the operator picks something
+  const [pointedOutPath, setPointedOutPath] = useState<string | null>(null);
   const selectEntry = useCallback((path: string) => {
     onUserSelect?.();
+    setPointedOutPath(null);
     selectFile(path);
   }, [onUserSelect, selectFile]);
   const closeSearch = useCallback(() => {
@@ -254,24 +256,16 @@ export function FileTreePanel({
       await revealPath(path, kind, workspaceAgentId);
       // Only a file is selected as well, and the tree scrolls to what is selected.
       if (kind === 'file') setShownCount((count) => count + 1);
+      else setPointedOutPath(path);
     })();
   }, [onRevealHandled, revealPath, revealRequest, workspaceAgentId]);
 
   const panelRef = useRef<HTMLDivElement>(null);
   const treeScrollRef = useRef<HTMLDivElement>(null);
-  const widthRef = useRef(loadWidth());
-  const draggingRef = useRef(false);
-  const [width, setWidth] = useState(() => {
-    return collapsed ? COLLAPSED_WIDTH : loadWidth();
-  });
   const [treeScrollTop, setTreeScrollTop] = useState(0);
+  // The row the arrow keys moved to. It may lie outside the rows that are drawn, so it is scrolled in first.
+  const [focusPath, setFocusPath] = useState<string | null>(null);
   const [treeViewportHeight, setTreeViewportHeight] = useState(0);
-
-  // Handle external collapsed state changes (e.g., from mobile button)
-  useEffect(() => {
-    const targetWidth = collapsed ? COLLAPSED_WIDTH : widthRef.current;
-    setWidth(targetWidth);
-  }, [collapsed]);
 
   useEffect(() => {
     const scrollEl = treeScrollRef.current;
@@ -306,6 +300,8 @@ export function FileTreePanel({
 
   const [dragSource, setDragSource] = useState<ScopedDragSource | null>(null);
   const [dropTargetPath, setDropTargetPath] = useState<ScopedPathState | null>(null);
+  // Moving without dragging: the entry waits here until a folder is picked
+  const [moving, setMoving] = useState<ScopedDragSource | null>(null);
 
   const [toast, setToast] = useState<FileTreeToast | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -379,6 +375,7 @@ export function FileTreePanel({
       showToastForAgent(workspaceAgentId, { type: 'error', message: `Could not show ${entry.name} in the tree` }, 4500);
       return;
     }
+    setPointedOutPath(entry.path);
     setShownCount((count) => count + 1);
   }, [closeSearch, onOpenFile, onUserSelect, revealPath, showToastForAgent, workspaceAgentId]);
 
@@ -390,8 +387,10 @@ export function FileTreePanel({
   const visibleRenameState = renameState?.agentId === workspaceAgentId ? renameState : null;
   const visibleDragSource = dragSource?.agentId === workspaceAgentId ? dragSource.entry : null;
   const visibleDropTargetPath = dropTargetPath?.agentId === workspaceAgentId ? dropTargetPath.path : null;
+  const movingEntry = moving?.agentId === workspaceAgentId ? moving.entry : null;
   const flatRows = useMemo(() => flattenVisibleFileTree(entries, expandedPaths), [entries, expandedPaths]);
-  const rowHeight = isCompactLayout ? 44 : FILE_TREE_ROW_HEIGHT;
+  const touch = useMediaQuery('(pointer: coarse)') || isCompactLayout;
+  const rowHeight = fileRowHeight(textSize, touch);
   const rawStartIndex = Math.floor(treeScrollTop / rowHeight) - FILE_TREE_OVERSCAN_ROWS;
   const maxStartIndex = Math.max(0, flatRows.length - 1);
   const visibleStartIndex = Math.min(maxStartIndex, Math.max(0, rawStartIndex));
@@ -403,6 +402,23 @@ export function FileTreePanel({
   const virtualTreeHeight = flatRows.length * rowHeight;
   // Not the height itself: the tree also gets shorter when the search bar opens, and stays where it is then.
   const treeHasHeight = treeViewportHeight > 0;
+
+  useEffect(() => {
+    const scrollEl = treeScrollRef.current;
+    if (focusPath === null || !scrollEl) return;
+    const index = flatRows.findIndex((row) => row.entry.path === focusPath);
+    const row = scrollEl.querySelector<HTMLElement>(`[data-tree-path="${CSS.escape(focusPath)}"]`);
+    // A renamed row comes with the next reading of its folder. The focus waits for it, unless it is needed elsewhere.
+    if (index < 0 && !row && document.activeElement === document.body) return;
+    if (index >= 0 && !row) {
+      scrollEl.scrollTop = Math.max(0, (index + 1) * rowHeight - scrollEl.clientHeight);
+      setTreeScrollTop(scrollEl.scrollTop);
+      return;
+    }
+    row?.focus();
+    row?.scrollIntoView?.({ block: 'nearest' });
+    setFocusPath(null);
+  }, [flatRows, focusPath, rowHeight, treeScrollTop]);
 
   useEffect(() => {
     if (!selectedPath) return;
@@ -451,7 +467,10 @@ export function FileTreePanel({
     if (dropTargetPath && dropTargetPath.agentId !== workspaceAgentId) {
       setDropTargetPath(null);
     }
-  }, [contextMenu, deleteConfirmation, dismissToast, dragSource, dropTargetPath, renameState, toast, workspaceAgentId]);
+    if (moving && moving.agentId !== workspaceAgentId) {
+      setMoving(null);
+    }
+  }, [contextMenu, deleteConfirmation, dismissToast, dragSource, dropTargetPath, moving, renameState, toast, workspaceAgentId]);
 
   useEffect(() => () => clearToastTimer(), [clearToastTimer]);
 
@@ -528,6 +547,46 @@ export function FileTreePanel({
     }
   }, [visibleContextMenu]);
 
+  // A menu takes the focus when it opens, and hands it back to the row it came from
+  const menuPath = visibleContextMenu?.entry.path;
+  useEffect(() => {
+    if (menuPath === undefined) return;
+    const before = document.activeElement;
+    contextMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+    const menu = contextMenuRef.current;
+    return () => {
+      const lost = document.activeElement === document.body || menu?.contains(document.activeElement);
+      if (lost && before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
+    };
+  }, [menuPath]);
+
+  const handleMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const next = event.key === 'ArrowDown' ? (at + 1) % items.length
+      : event.key === 'ArrowUp' ? (at - 1 + items.length) % items.length
+      : event.key === 'Home' ? 0
+      : event.key === 'End' ? items.length - 1
+      : -1;
+    if (event.key === 'Tab') setContextMenu(null);
+    if (next < 0 || items.length === 0) return;
+    event.preventDefault();
+    items[next].focus();
+  };
+
+  // Escape ends a move that waits for its folder, before it does anything else
+  const isMoving = movingEntry !== null;
+  useEffect(() => {
+    if (!isMoving) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || panelRef.current?.checkVisibility?.() === false) return;
+      event.preventDefault();
+      setMoving(null);
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [isMoving]);
+
   // Escape closes the search from anywhere in the panel, and while nothing has the focus: a row that had it goes
   // away with a rename or a trashed file. A menu or a rename that closes on Escape uses the key up first.
   const searchIsOpen = search.isOpen;
@@ -547,53 +606,6 @@ export function FileTreePanel({
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [closeSearch, searchIsOpen]);
-
-  const toggleCollapsed = useCallback(() => {
-    onCollapseChange(!collapsed);
-  }, [collapsed, onCollapseChange]);
-
-  // Resize drag handling
-  const handleMouseDown = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    draggingRef.current = true;
-    const startX = e.clientX;
-    const startWidth = widthRef.current;
-
-    const onMouseMove = (ev: MouseEvent) => {
-      const delta = ev.clientX - startX;
-      const newWidth = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, startWidth + delta));
-      widthRef.current = newWidth;
-      if (panelRef.current) {
-        panelRef.current.style.width = `${newWidth}px`;
-      }
-    };
-
-    const onMouseUp = () => {
-      draggingRef.current = false;
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      try { localStorage.setItem(WIDTH_STORAGE_KEY, String(widthRef.current)); } catch {
-        /* ignore */
-      }
-      setWidth(widthRef.current);
-    };
-
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
-  }, []);
-
-  const handleDoubleClickResize = useCallback(() => {
-    widthRef.current = DEFAULT_WIDTH;
-    if (panelRef.current) panelRef.current.style.width = `${DEFAULT_WIDTH}px`;
-    try { localStorage.setItem(WIDTH_STORAGE_KEY, String(DEFAULT_WIDTH)); } catch {
-      /* ignore */
-    }
-    setWidth(DEFAULT_WIDTH);
-  }, []);
 
   const postFileOp = useCallback(async <T extends { ok?: boolean; error?: string }>(
     endpoint: string,
@@ -626,7 +638,20 @@ export function FileTreePanel({
     return data;
   }, [onPathChangeStart, workspaceAgentId]);
 
+  /** Gives the focus to a row, after what had it here has gone. Somebody who moved on meanwhile keeps theirs. */
+  const takeFocus = useCallback((path: string | undefined) => {
+    const active = document.activeElement;
+    if (path !== undefined && (!active || active === document.body || active.closest('[data-files], [role="menu"], [role="dialog"]'))) setFocusPath(path);
+  }, []);
+  /** For a row that is about to go: the one beside it takes the focus afterwards. */
+  const focusBeside = useCallback((path: string) => {
+    const at = flatRows.findIndex((row) => row.entry.path === path);
+    const beside = (flatRows[at + 1] ?? flatRows[at - 1])?.entry.path;
+    return () => takeFocus(beside);
+  }, [flatRows, takeFocus]);
+
   const runMove = useCallback(async (sourcePath: string, targetDirPath: string) => {
+    const focusNext = focusBeside(sourcePath);
     try {
       // Dragging onto .trash behaves like explicit trash action.
       if (targetDirPath === '.trash' && !sourcePath.startsWith('.trash/')) {
@@ -637,6 +662,7 @@ export function FileTreePanel({
             targetDirPath: '.trash',
           });
           applyPathChange(result.from, result.to, workspaceAgentId);
+          focusNext();
           onRemapOpenPaths?.(result.from, result.to, workspaceAgentId);
           selectFile(result.to, workspaceAgentId);
           showToastForAgent(workspaceAgentId, { type: 'success', message: `Moved ${basename(result.from)} to .trash` }, 3000);
@@ -646,6 +672,7 @@ export function FileTreePanel({
         const result = await postFileOp<FileOpResult>('/api/files/trash', { path: sourcePath });
         onCloseOpenPaths?.(result.from, workspaceAgentId);
         applyPathChange(result.from, result.to, workspaceAgentId);
+        focusNext();
         showToastForAgent(
           workspaceAgentId,
           {
@@ -664,6 +691,7 @@ export function FileTreePanel({
         targetDirPath,
       });
       applyPathChange(result.from, result.to, workspaceAgentId);
+      focusNext();
       onRemapOpenPaths?.(result.from, result.to, workspaceAgentId);
       selectFile(result.to, workspaceAgentId);
       showToastForAgent(workspaceAgentId, { type: 'success', message: `Moved ${basename(result.from)}` }, 3000);
@@ -671,7 +699,7 @@ export function FileTreePanel({
       const message = err instanceof Error ? err.message : 'Move failed';
       showToastForAgent(workspaceAgentId, { type: 'error', message }, 4500);
     }
-  }, [applyPathChange, onCloseOpenPaths, onRemapOpenPaths, postFileOp, selectFile, showToastForAgent, workspaceAgentId, workspaceInfo]);
+  }, [focusBeside, applyPathChange, onCloseOpenPaths, onRemapOpenPaths, postFileOp, selectFile, showToastForAgent, workspaceAgentId, workspaceInfo]);
 
   const canDropToTarget = useCallback((source: TreeEntry, targetDirPath: string): boolean => {
     if (source.path === '.trash') return false;
@@ -770,9 +798,11 @@ export function FileTreePanel({
     });
   }, [workspaceAgentId]);
 
+  const renamedPath = renameState?.path;
   const cancelRename = useCallback(() => {
     setRenameState(null);
-  }, []);
+    if (renamedPath !== undefined) setFocusPath(renamedPath);
+  }, [renamedPath]);
 
   const commitRename = useCallback(async () => {
     if (!renameState) return;
@@ -781,11 +811,14 @@ export function FileTreePanel({
     const renameSessionKey = `${renameSession.agentId}:${renameSession.sessionId}`;
     if (renameInFlightRef.current.has(renameSessionKey)) return;
 
+    // Done with Enter the field still has the focus, and its row takes it back. Somebody who pressed elsewhere is there already.
+    const withKey = document.activeElement?.classList.contains('file-rename') ?? false;
     const targetAgentId = renameSession.agentId;
     const nextName = renameSession.value.trim();
     if (!nextName) {
       showToastForAgent(targetAgentId, { type: 'error', message: 'Name cannot be empty' }, 3000);
       clearRenameIfCurrent(renameSession);
+      if (withKey) setFocusPath(renameSession.path);
       return;
     }
 
@@ -799,11 +832,13 @@ export function FileTreePanel({
       applyPathChange(result.from, result.to, targetAgentId);
       onRemapOpenPaths?.(result.from, result.to, targetAgentId);
       selectFile(result.to, targetAgentId);
+      if (withKey) setFocusPath(result.to);
       showToastForAgent(targetAgentId, { type: 'success', message: `Renamed to ${basename(result.to)}` }, 3000);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Rename failed';
       showToastForAgent(targetAgentId, { type: 'error', message }, 4500);
       clearRenameIfCurrent(renameSession);
+      if (withKey) setFocusPath(renameSession.path);
     } finally {
       renameInFlightRef.current.delete(renameSessionKey);
     }
@@ -834,11 +869,13 @@ export function FileTreePanel({
     }
 
     // Normal trash behavior (no confirmation)
+    const focusNext = focusBeside(entry.path);
     try {
       const result = await postFileOp<FileOpResult>('/api/files/trash', { path: entry.path }, targetAgentId);
       onCloseOpenPaths?.(result.from, targetAgentId);
       applyPathChange(result.from, result.to, targetAgentId);
       clearContextMenuIfCurrent(originatingContextMenu);
+      focusNext();
       showToastForAgent(
         targetAgentId,
         {
@@ -854,7 +891,7 @@ export function FileTreePanel({
       showToastForAgent(targetAgentId, { type: 'error', message }, 4500);
       clearContextMenuIfCurrent(originatingContextMenu);
     }
-  }, [applyPathChange, clearContextMenuIfCurrent, onCloseOpenPaths, postFileOp, showToastForAgent, visibleContextMenu, workspaceAgentId, workspaceInfo]);
+  }, [focusBeside, applyPathChange, clearContextMenuIfCurrent, onCloseOpenPaths, postFileOp, showToastForAgent, visibleContextMenu, workspaceAgentId, workspaceInfo]);
 
   const confirmPermanentDelete = useCallback(async (confirmation: ScopedDeleteConfirmation) => {
     const targetAgentId = confirmation.agentId;
@@ -881,12 +918,13 @@ export function FileTreePanel({
       applyPathChange(result.from, result.to, targetAgentId);
       onRemapOpenPaths?.(result.from, result.to, targetAgentId);
       selectFile(result.to, targetAgentId);
+      takeFocus(result.to);
       showToastForAgent(targetAgentId, { type: 'success', message: `Restored ${basename(result.to)}` }, 3000);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Restore failed';
       showToastForAgent(targetAgentId, { type: 'error', message }, 4500);
     }
-  }, [applyPathChange, onRemapOpenPaths, postFileOp, selectFile, showToastForAgent, workspaceAgentId]);
+  }, [takeFocus, applyPathChange, onRemapOpenPaths, postFileOp, selectFile, showToastForAgent, workspaceAgentId]);
 
   const handleUndoToast = useCallback(async () => {
     if (!visibleToast || visibleToast.type !== 'undo') return;
@@ -956,10 +994,41 @@ export function FileTreePanel({
     void runMove(source.path, '');
   }, [canDropToTarget, runMove, visibleDragSource]);
 
-  // Collapsed state - hide the panel and let the chat header host the reopen control.
-  if (collapsed) {
-    return null;
-  }
+  const moveTo = (targetDirPath: string) => {
+    if (!movingEntry) return;
+    setMoving(null);
+    void runMove(movingEntry.path, targetDirPath);
+  };
+
+  // As in any tree: up and down move through the rows, right opens a folder, left closes it or goes to its parent
+  const handleTreeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const row = event.target as HTMLElement;
+    const path = row.dataset.treePath;
+    if (path === undefined || event.altKey || event.ctrlKey || event.metaKey) return;
+    const at = flatRows.findIndex((candidate) => candidate.entry.path === path);
+    const { entry } = flatRows[at] ?? {};
+    if (!entry) return;
+    const isOpenFolder = entry.type === 'directory' && expandedPaths.has(entry.path);
+    let next: string | undefined;
+    switch (event.key) {
+      case 'ArrowDown': next = flatRows[at + 1]?.entry.path; break;
+      case 'ArrowUp': next = flatRows[at - 1]?.entry.path; break;
+      case 'Home': next = flatRows[0]?.entry.path; break;
+      case 'End': next = flatRows[flatRows.length - 1]?.entry.path; break;
+      case 'ArrowRight':
+        if (isOpenFolder) next = flatRows[at + 1]?.entry.path;
+        else if (entry.type === 'directory') toggleDirectory(entry.path);
+        break;
+      case 'ArrowLeft':
+        if (isOpenFolder) toggleDirectory(entry.path);
+        else next = getParentDir(entry.path) || undefined;
+        break;
+      case 'F2': startRename(entry); break;
+      default: return;
+    }
+    event.preventDefault();
+    if (next !== undefined) setFocusPath(next);
+  };
 
   const menuEntry = visibleContextMenu?.entry ?? null;
   const menuActions = menuEntry
@@ -982,85 +1051,74 @@ export function FileTreePanel({
             });
         },
         onRename: () => startRename(menuEntry),
+        onMove: () => setMoving({ agentId: workspaceAgentId, entry: menuEntry }),
         onTrash: () => { void moveToTrash(menuEntry); },
       })
     : [];
 
+  // One row takes the focus of the Tab key: the selected one while it is drawn, else the first
+  const tabStop = virtualRows.find((row) => row.entry.path === selectedPath)?.entry.path ?? virtualRows[0]?.entry.path;
+
   return (
     <div
       ref={panelRef}
-      className={`relative flex h-full min-h-0 w-full shrink-0 flex-col overflow-visible ${isCompactLayout ? '[--row-unit:44px]' : ''}`}
-      style={isCompactLayout ? undefined : { width }}
+      className="flex h-full min-h-0 w-full flex-col"
+      onContextMenu={(e) => {
+        // Right-click on empty panel area closes any open context menu.
+        if (e.target === e.currentTarget) {
+          e.preventDefault();
+          setContextMenu(null);
+        }
+      }}
     >
       <div
-        className="shell-panel flex h-full min-h-0 w-full shrink-0 flex-col overflow-hidden"
-        onContextMenu={(e) => {
-          // Right-click on empty panel area closes any open context menu.
-          if (e.target === e.currentTarget) {
-            e.preventDefault();
-            setContextMenu(null);
-          }
+        className="column-head gap-0 pl-[1.6rem] pr-[0.8rem]"
+        data-drop={visibleDropTargetPath === '.' || undefined}
+        onDragOver={handleRootDragOver}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          if (visibleDropTargetPath === '.') setDropTargetPath(null);
         }}
+        onDrop={handleRootDrop}
       >
-        {/* Header */}
-        <div
-          className={`panel-header justify-between ${visibleDropTargetPath === '.' ? 'bg-raised! ring-1 ring-inset ring-muted-foreground' : ''}`}
-          onDragOver={handleRootDragOver}
-          onDragLeave={(e) => {
-            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-            if (visibleDropTargetPath === '.') setDropTargetPath(null);
+        <h2 className="type-card min-w-0 flex-1 truncate leading-[1.5rem]">Files</h2>
+        {!cannotListFiles && (
+          <ToolButton
+            ref={searchToggleRef}
+            icon={Search}
+            label="Search files"
+            onClick={search.isOpen ? closeSearch : search.open}
+            aria-expanded={search.isOpen}
+          />
+        )}
+        <ToolButton
+          icon={RefreshCw}
+          label="Refresh files"
+          onClick={() => {
+            refresh(workspaceAgentId);
+            searchAgain({ fresh: true });
           }}
-          onDrop={handleRootDrop}
-        >
-          <span className="panel-label min-w-0">
-            {workspaceInfo?.isCustomWorkspace ? (
-              <span className="truncate font-mono text-[0.8rem] font-normal" title={workspaceInfo.rootPath}>
-                {workspaceInfo.rootPath}
-              </span>
-            ) : <span className="truncate">Workspace</span>}
-          </span>
-          <div className="flex shrink-0 items-center">
-            {!cannotListFiles && (
-              <button
-                ref={searchToggleRef}
-                type="button"
-                onClick={search.isOpen ? closeSearch : search.open}
-                className="shell-icon-button px-0"
-                data-active={search.isOpen}
-                title="Search files"
-                aria-label="Search files"
-                aria-expanded={search.isOpen}
-              >
-                <Search size={14} />
-              </button>
-            )}
-            <button
-              onClick={() => {
-                refresh(workspaceAgentId);
-                searchAgain({ fresh: true });
-              }}
-              className="shell-icon-button px-0"
-              title="Refresh file tree"
-              aria-label="Refresh file tree"
-            >
-              <RefreshCw size={14} />
-            </button>
-            <button
-              onClick={toggleCollapsed}
-              className="shell-icon-button px-0"
-              title="Close file explorer (Ctrl+B)"
-              aria-label="Close file explorer"
-            >
-              <PanelLeftClose size={14} />
-            </button>
-          </div>
+        />
+        <ToolButton icon={PanelLeft} label="Hide files" title="Hide files (Ctrl+B)" data-files-tool onClick={onHide} />
+      </div>
+      {workspaceInfo?.isCustomWorkspace && (
+        <p className="type-mono shrink-0 truncate border-b border-border px-[1.6rem] py-[0.4rem]" title={workspaceInfo.rootPath}>
+          {workspaceInfo.rootPath}
+        </p>
+      )}
+      {movingEntry && (
+        <div role="status" className="type-small flex shrink-0 flex-wrap items-baseline gap-x-[0.8rem] border-b border-border px-[1.6rem] py-[0.5333rem]">
+          <span className="min-w-0 flex-[1_1_100%] break-words text-foreground">Pick a folder for {movingEntry.name}.</span>
+          {canDropToTarget(movingEntry, '') && <WordButton tone="info" onClick={() => moveTo('')}>Top of the workspace</WordButton>}
+          <WordButton onClick={() => setMoving(null)}>Cancel</WordButton>
         </div>
+      )}
 
         {/* Tree content */}
         {error && entries.length > 0 && (
-          <div role="alert" className="flex items-center gap-2 px-3 text-[0.8rem] text-destructive">
+          <div role="alert" className="type-small flex flex-wrap items-baseline gap-x-[0.8rem] border-b border-border px-[1.6rem] py-[0.5333rem] text-red-text">
             Could not refresh. Showing the last file list.
-            <button className="ml-auto min-h-11 px-2 underline" onClick={() => refresh(workspaceAgentId)}>Retry</button>
+            <WordButton onClick={() => refresh(workspaceAgentId)}>Retry</WordButton>
           </div>
         )}
         <FileSearch
@@ -1080,29 +1138,23 @@ export function FileTreePanel({
         >
           <div
             ref={treeScrollRef}
-            className="flex-1 overflow-y-auto overflow-x-hidden"
+            className="file-scroll"
             role="tree"
-            aria-label="File explorer"
+            aria-label="Files"
+            onKeyDown={handleTreeKeyDown}
             onScroll={(event) => setTreeScrollTop(event.currentTarget.scrollTop)}
           >
             {loading ? (
               <LoadingStatus label="Loading files" />
             ) : error && entries.length === 0 ? (
-              <div role="alert" className="px-3 py-2 text-[0.8rem] text-destructive">
-                {error}
-                <button
-                  onClick={() => refresh(workspaceAgentId)}
-                  className="mt-1 -ml-2 flex min-h-[var(--row-unit)] items-center rounded-[3px] px-2 text-[0.867rem] text-foreground transition-colors duration-[120ms] hover:bg-raised"
-                >
-                  Retry
-                </button>
+              <div role="alert" className="type-small px-[1.6rem] text-red-text">
+                <p className="mb-[0.5333rem]">{error}</p>
+                <WordButton onClick={() => refresh(workspaceAgentId)}>Retry</WordButton>
               </div>
             ) : entries.length === 0 && cannotListFiles ? (
               <GatewayUnavailable what="workspace files" />
             ) : entries.length === 0 ? (
-              <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">
-                Empty workspace
-              </div>
+              <p className="type-small px-[1.6rem]">Empty workspace</p>
             ) : (
               <div className="relative" style={{ height: virtualTreeHeight }}>
                 {virtualRows.map((row) => (
@@ -1119,6 +1171,9 @@ export function FileTreePanel({
                       depth={row.depth}
                       expandedPaths={expandedPaths}
                       selectedPath={selectedPath}
+                      openPath={openPath}
+                      pointedOut={row.entry.path === pointedOutPath}
+                      tabStop={row.entry.path === tabStop}
                       loadingPaths={loadingPaths}
                       onToggleDir={toggleDirectory}
                       onOpenFile={onOpenFile}
@@ -1140,6 +1195,7 @@ export function FileTreePanel({
                       renderChildren={false}
                       compact={isCompactLayout}
                       onOpenActions={openCompactActionsMenu}
+                      onMoveHere={movingEntry && row.entry.type === 'directory' && canDropToTarget(movingEntry, row.entry.path) ? moveTo : undefined}
                       livePath={livePath}
                     />
                   </div>
@@ -1148,20 +1204,20 @@ export function FileTreePanel({
             )}
           </div>
         </FileSearch>
-      </div>
 
       {/* Context menu */}
       {visibleContextMenu && menuEntry && (
         <div
           ref={contextMenuRef}
-          className="fixed z-50 min-w-[180px] rounded-[3px] border border-border bg-popover py-1 text-popover-foreground nerve-menu-shadow select-none touch-manipulation"
+          role="menu"
+          aria-label={`Actions for ${menuEntry.name}`}
+          className="menu surface-float fixed touch-manipulation select-none"
           style={{
             left: visibleContextMenu.x,
             top: visibleContextMenu.y,
-            userSelect: 'none',
-            WebkitUserSelect: 'none',
             WebkitTouchCallout: 'none',
           }}
+          onKeyDown={handleMenuKeyDown}
         >
           {menuActions.length > 0 ? (
             menuActions.map((action) => {
@@ -1169,66 +1225,52 @@ export function FileTreePanel({
               return (
                 <button
                   key={action.id}
-                  className={`flex min-h-[var(--row-unit)] w-full items-center gap-2 px-3 text-left text-[0.867rem] transition-colors duration-[120ms] ${
-                    action.destructive
-                      ? 'text-destructive hover:bg-destructive/10'
-                      : 'text-foreground hover:bg-raised'
-                  }`}
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className="menu-item w-full"
+                  data-tone={action.destructive ? 'failed' : undefined}
                   onClick={() => {
                     setContextMenu(null);
                     action.onSelect();
                   }}
                 >
-                  <Icon size={14} />
+                  <Icon aria-hidden="true" />
                   {action.label}
                 </button>
               );
             })
           ) : (
-            <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">
-              No actions
-            </div>
+            <p className="menu-label type-small">No actions</p>
           )}
         </div>
       )}
 
       {/* Toast */}
       {visibleToast && (
-        <div className="fixed bottom-4 left-2 right-2 z-[70] flex w-auto min-w-0 max-w-[min(92vw,680px)] items-center gap-2 rounded-[3px] border border-border bg-popover py-1 pl-3 pr-1 text-[0.867rem] text-popover-foreground nerve-menu-shadow sm:left-4 sm:right-auto sm:min-w-[320px]">
-          <span className={`flex-1 ${visibleToast.type === 'error' ? 'text-destructive' : 'text-foreground'}`}>
+        <div className="file-toast toast surface-float type-text">
+          <span role={visibleToast.type === 'error' ? 'alert' : 'status'} className={visibleToast.type === 'error' ? 'text-red-text' : 'text-heading'}>
             {visibleToast.message}
           </span>
-          {visibleToast.type === 'undo' && (
-            <button
-              className="flex min-h-[var(--row-unit)] shrink-0 items-center rounded-[3px] px-2 font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised"
-              onClick={() => { void handleUndoToast(); }}
-            >
-              Undo
-            </button>
-          )}
-          <button
-            className="shell-icon-button shrink-0"
-            onClick={dismissToast}
-            aria-label="Dismiss"
-          >
-            <X size={14} />
+          {visibleToast.type === 'undo' && <WordButton onClick={() => { void handleUndoToast(); }}>Undo</WordButton>}
+          <button type="button" className="reach self-center text-muted-foreground hover:text-heading" onClick={dismissToast} aria-label="Dismiss">
+            <X className="size-[0.9333rem]" aria-hidden="true" />
           </button>
         </div>
       )}
 
-      {/* Resize handle */}
-      {!isCompactLayout && (
-        <div
-          className="group absolute top-0 -right-1 z-20 h-full w-2 cursor-col-resize"
-          onMouseDown={handleMouseDown}
-          onDoubleClick={handleDoubleClickResize}
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize file explorer"
-        >
-          {/* Invisible hit area centred on the column rule; the rule itself is drawn by the column border */}
-          <div className="pointer-events-none absolute inset-y-0 right-1 w-px bg-transparent transition-colors duration-[120ms] group-hover:bg-pane-edge group-active:bg-pane-edge" />
-        </div>
+      {!isCompactLayout && onWidthChange && (
+        <ColumnEdge
+          label="Width of the files"
+          width={width}
+          least={FILES_LEAST}
+          most={FILES_MOST}
+          usual={FILES_WIDTH}
+          textSize={textSize}
+          onDrag={(next) => panelRef.current?.closest<HTMLElement>('.files-column')?.style.setProperty('--files-width', String(next))}
+          onChange={onWidthChange}
+          className="-right-[5px]"
+        />
       )}
 
       {/* Permanent delete confirmation dialog */}

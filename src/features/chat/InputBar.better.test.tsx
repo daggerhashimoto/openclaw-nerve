@@ -118,7 +118,7 @@ describe('InputBar Better button', () => {
   });
 
   const bar = (onSend = vi.fn()) => {
-    const view = render(<InputBar onSend={onSend} isGenerating={false} />);
+    const view = render(<InputBar onSend={onSend} />);
     return { ...view, onSend };
   };
   const textarea = () => screen.getByLabelText('Message input') as HTMLTextAreaElement;
@@ -136,16 +136,13 @@ describe('InputBar Better button', () => {
     expect(spies.flatMap((spy) => spy.mock.calls)).toHaveLength(0);
   });
 
-  it('shows the button when the method is listed, disabled until the draft has text', () => {
+  it('shows the button when the method is listed, once the draft has text', () => {
     bar();
-    const button = betterButton();
-    expect(button).toBeInTheDocument();
-    expect(button).toBeDisabled();
-    expect(button).toHaveAttribute('data-better-native');
-    expect(button).toHaveAttribute('title', 'Better: type a prompt first');
-
+    expect(screen.queryByLabelText('Better: deepen this draft')).toBeNull();
     type('ship the thing');
+    const button = betterButton();
     expect(button).toBeEnabled();
+    expect(button).toHaveAttribute('data-better-native');
     expect(button).toHaveAttribute('title', 'Better: deepen this draft with the helper (read-only)');
   });
 
@@ -251,14 +248,13 @@ describe('InputBar Better button', () => {
       if (params.op === 'active') return { runId: 'run-1', progress: { tools: [], toolCount: 0, failedCount: 0, done: false } };
       throw new Error(`unexpected ${String(params.op)}`);
     });
-    const { rerender } = render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    const { rerender } = render(<InputBar onSend={vi.fn()} />);
     type('chat a draft');
     fireEvent.click(betterButton());
 
     sessionMock.currentSession = 'agent:main:chat-b';
-    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    rerender(<InputBar onSend={vi.fn()} />);
     expect(textarea().value).toBe('');
-    expect(betterButton()).toBeDisabled();
     type('chat b draft');
     expect(betterButton()).toBeEnabled();
     fireEvent.click(betterButton());
@@ -350,19 +346,19 @@ describe('InputBar Better button', () => {
       if (params.op === 'cancel') return { cancelled: true };
       throw new Error(`unexpected ${String(params.op)}`);
     });
-    const { rerender } = render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    const { rerender } = render(<InputBar onSend={vi.fn()} />);
     type('keep me');
     fireEvent.click(betterButton());
     await screen.findByText('Improving your prompt');
 
     gatewayMock.connectionState = 'disconnected';
-    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    rerender(<InputBar onSend={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(rpcOps()).not.toContain('cancel');
-    expect(screen.getByText('Stopping Better…')).toBeInTheDocument();
+    expect(screen.getByText('Stopping Better')).toBeInTheDocument();
 
     gatewayMock.connectionState = 'connected';
-    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    rerender(<InputBar onSend={vi.fn()} />);
     expect(await screen.findByText('Better stopped')).toBeInTheDocument();
     expect(rpcOps()).toContain('cancel');
     expect(textarea().value).toBe('keep me');
@@ -384,7 +380,7 @@ describe('InputBar Better button', () => {
     await waitFor(() => expect(rpcOps()).toContain('take'));
 
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
-    expect(screen.getByText('Stopping Better…')).toBeInTheDocument();
+    expect(screen.getByText('Stopping Better')).toBeInTheDocument();
     await act(async () => { taken.resolve({ improved: 'the late rewrite' }); });
     expect(textarea().value).toBe('my draft');
 
@@ -426,13 +422,13 @@ describe('InputBar Better button', () => {
       if (params.op === 'take') return { improved: 'the rewrite' };
       throw new Error(`unexpected ${String(params.op)}`);
     });
-    const { rerender } = render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    const { rerender } = render(<InputBar onSend={vi.fn()} />);
     type('original prompt');
     fireEvent.click(betterButton());
     await screen.findByText('Improving your prompt');
 
     sessionMock.currentSession = 'agent:main:chat-b';
-    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    rerender(<InputBar onSend={vi.fn()} />);
     type('draft for chat b');
     phase = 'done';
     await waitFor(() => expect(rpcOps()).toContain('take'));
@@ -440,14 +436,14 @@ describe('InputBar Better button', () => {
     expect(card()).toBeNull();
 
     sessionMock.currentSession = 'agent:main:chat-a';
-    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    rerender(<InputBar onSend={vi.fn()} />);
     expect(await screen.findByRole('button', { name: 'Use this' })).toBeInTheDocument();
     expect(textarea().value).toBe('original prompt');
 
     fireEvent.click(screen.getByRole('button', { name: 'Use this' }));
     expect(textarea().value).toBe('the rewrite');
     sessionMock.currentSession = 'agent:main:chat-b';
-    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    rerender(<InputBar onSend={vi.fn()} />);
     expect(textarea().value).toBe('draft for chat b');
   });
 
@@ -549,13 +545,13 @@ describe('InputBar Better button', () => {
       if (params.op === 'take') return { improved: 'the rewrite' };
       throw new Error(`unexpected ${String(params.op)}`);
     });
-    const { rerender } = render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    const { rerender } = render(<InputBar onSend={vi.fn()} />);
     type('my draft');
     fireEvent.click(betterButton());
     await screen.findByText('Improving your prompt');
 
     voiceMock.voiceState = 'recording';
-    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    rerender(<InputBar onSend={vi.fn()} />);
     done = true;
     expect(await screen.findByRole('button', { name: 'Use this' })).toBeInTheDocument();
     expect(textarea().value).toBe('my draft');
@@ -563,7 +559,7 @@ describe('InputBar Better button', () => {
     expect(textarea().value).toBe('my draft');
 
     voiceMock.voiceState = 'idle';
-    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    rerender(<InputBar onSend={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Use this' }));
     expect(textarea().value).toBe('the rewrite');
   });
@@ -609,19 +605,19 @@ describe('InputBar Better button', () => {
       if (params.op === 'active') { active += 1; return { runId: 'run-1', progress: { tools: [], toolCount: 0, failedCount: 0, done: false } }; }
       throw new Error(`unexpected ${String(params.op)}`);
     });
-    const { rerender } = render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    const { rerender } = render(<InputBar onSend={vi.fn()} />);
     type('draft');
     fireEvent.click(betterButton());
     await waitFor(() => expect(active).toBeGreaterThan(0));
 
     gatewayMock.connectionState = 'disconnected';
-    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    rerender(<InputBar onSend={vi.fn()} />);
     const pausedAt = active;
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(active).toBe(pausedAt);
 
     gatewayMock.connectionState = 'connected';
-    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    rerender(<InputBar onSend={vi.fn()} />);
     await waitFor(() => expect(active).toBeGreaterThan(pausedAt));
   });
 
@@ -632,20 +628,20 @@ describe('InputBar Better button', () => {
       if (params.op === 'active') { active += 1; return { runId: 'run-1', progress: { tools: [], toolCount: 0, failedCount: 0, done: false } }; }
       throw new Error(`unexpected ${String(params.op)}`);
     });
-    const { rerender } = render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    const { rerender } = render(<InputBar onSend={vi.fn()} />);
     type('draft');
     fireEvent.click(betterButton());
     await waitFor(() => expect(active).toBeGreaterThan(0));
 
     gatewayMock.methods = null;
-    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    rerender(<InputBar onSend={vi.fn()} />);
     const pausedAt = active;
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(active).toBe(pausedAt);
     expect(screen.queryByLabelText('Better: deepen this draft')).toBeNull();
 
     gatewayMock.methods = new Set([BETTER_METHOD]);
-    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    rerender(<InputBar onSend={vi.fn()} />);
     await waitFor(() => expect(active).toBeGreaterThan(pausedAt));
   });
 

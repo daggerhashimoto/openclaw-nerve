@@ -6,7 +6,7 @@
 
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import { resolveApproval, type ApprovalDecision } from './execApprovals';
-import type { DeferredActions, PendingAction } from './deferredActions';
+import type { DeferredActions, Done, PendingAction } from './deferredActions';
 import { useComposerField } from './triage';
 import type { AttentionItem } from './types';
 
@@ -24,8 +24,11 @@ export type ActionId =
   | 'deny'
   /** Parks the item on the board's Later list; never one of an item's own actions. */
   | 'later'
-  /** Skips an `ask_user` prompt on the board; sent through the questions API, not postAction. */
-  | 'skip-question';
+  /** Skips an `ask_user` prompt, or answers it; both go through the questions API, not postAction. */
+  | 'skip-question'
+  | 'answer-question'
+  /** Takes a failure off the board until it fails again. */
+  | 'mark-seen';
 
 interface ActionCopy {
   label: string;
@@ -36,19 +39,21 @@ interface ActionCopy {
 }
 
 export const ACTION_COPY: Record<ActionId, ActionCopy> = {
-  approve: { label: 'Approve', pending: 'Approving...', done: 'Approved', verb: 'approve' },
-  'request-changes': { label: 'Request changes', pending: 'Sending...', done: 'Changes requested', verb: 'request changes' },
-  'approve-proposal': { label: 'Approve', pending: 'Approving...', done: 'Approved', verb: 'approve' },
-  'reject-proposal': { label: 'Reject', pending: 'Rejecting...', done: 'Rejected', verb: 'reject' },
-  retry: { label: 'Retry', pending: 'Retrying...', done: 'Started', verb: 'retry' },
-  stop: { label: 'Stop', pending: 'Stopping...', done: 'Stopped', verb: 'stop' },
-  'run-cron': { label: 'Run now', pending: 'Starting...', done: 'Started', verb: 'run' },
-  'pause-cron': { label: 'Pause', pending: 'Pausing...', done: 'Paused', verb: 'pause' },
-  'allow-once': { label: 'Allow', pending: 'Allowing...', done: 'Allowed', verb: 'allow' },
-  'allow-always': { label: 'Allow always', pending: 'Allowing...', done: 'Allowed always', verb: 'allow always' },
-  deny: { label: 'Deny', pending: 'Denying...', done: 'Denied', verb: 'deny' },
-  later: { label: 'Later', pending: 'Setting Later...', done: 'Later', verb: 'set Later' },
-  'skip-question': { label: 'Skip', pending: 'Skipping...', done: 'Skipped', verb: 'skip' },
+  approve: { label: 'Approve', pending: 'Approving', done: 'Approved', verb: 'approve' },
+  'request-changes': { label: 'Send back', pending: 'Sending back', done: 'Sent back', verb: 'send back' },
+  'approve-proposal': { label: 'Approve', pending: 'Approving', done: 'Approved', verb: 'approve' },
+  'reject-proposal': { label: 'Reject', pending: 'Rejecting', done: 'Rejected', verb: 'reject' },
+  retry: { label: 'Retry', pending: 'Retrying', done: 'Started', verb: 'retry' },
+  stop: { label: 'Stop', pending: 'Stopping', done: 'Stopped', verb: 'stop' },
+  'run-cron': { label: 'Run now', pending: 'Starting', done: 'Started', verb: 'run' },
+  'pause-cron': { label: 'Pause', pending: 'Pausing', done: 'Paused', verb: 'pause' },
+  'allow-once': { label: 'Allow once', pending: 'Allowing', done: 'Allowed', verb: 'allow' },
+  'allow-always': { label: 'Always allow', pending: 'Allowing', done: 'Always allowed', verb: 'always allow' },
+  deny: { label: 'Deny', pending: 'Denying', done: 'Denied', verb: 'deny' },
+  later: { label: 'Later', pending: 'Setting Later', done: 'Later', verb: 'set Later' },
+  'skip-question': { label: 'Skip', pending: 'Skipping', done: 'Skipped', verb: 'skip' },
+  'answer-question': { label: 'Submit answer', pending: 'Sending', done: 'Answered', verb: 'answer' },
+  'mark-seen': { label: 'Mark seen', pending: 'Marking', done: 'Seen', verb: 'mark as seen' },
 };
 
 /** The board's keyboard shortcut for each action, shown as a faint keycap on desktop. */
@@ -65,6 +70,14 @@ export const KEY_FOR_ACTION: Partial<Record<ActionId, string>> = {
   stop: 's',
   later: 'h',
 };
+
+/** Actions that go over the socket to the gateway. The others are requests to Nerve's own server. */
+const OVER_THE_SOCKET: ReadonlySet<ActionId> = new Set(['allow-once', 'allow-always', 'deny', 'skip-question', 'answer-question']);
+
+/** Whether an action can go out at the moment. Over a line that is down it would only be lost. */
+export function canGoOut(action: ActionId, { connected, online }: { connected: boolean; online: boolean }): boolean {
+  return OVER_THE_SOCKET.has(action) ? connected : online;
+}
 
 const APPROVAL_DECISIONS: Partial<Record<ActionId, ApprovalDecision>> = {
   'allow-once': 'allow-once',
@@ -119,18 +132,48 @@ function postInit(body: unknown, keepalive: boolean): RequestInit {
   return keepalive ? { ...init, keepalive: true } : init;
 }
 
-async function kanbanPost(url: string, body?: unknown, keepalive = false): Promise<void> {
+/** The answer of the board to one request: the task as it is now, for the requests that return one. */
+interface BoardAnswer {
+  version?: number;
+  status?: string;
+  startError?: { details?: string };
+}
+
+const CHANGED = 'somebody changed the task meanwhile, so it was left as it is';
+
+async function kanbanPost(url: string, body?: unknown, keepalive = false): Promise<BoardAnswer> {
   const res = await fetch(url, postInit(body, keepalive));
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { details?: string; error?: string };
-    throw new Error(data.details || data.error || `HTTP ${res.status}`);
-  }
+  const data = await res.json().catch(() => null) as (BoardAnswer & { details?: string; error?: string }) | null;
+  if (!res.ok) throw new Error(data?.error === 'version_conflict' ? CHANGED : data?.details || data?.error || `HTTP ${res.status}`);
+  return data ?? {};
+}
+
+function taskOf({ version, status }: BoardAnswer): Done | void {
+  if (version !== undefined && status !== undefined) return { task: { version, status } };
 }
 
 async function cronPost(url: string, body?: unknown, keepalive = false): Promise<void> {
   const res = await fetch(url, postInit(body, keepalive));
   const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
   if (!res.ok || !data?.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+}
+
+/**
+ * Back to its agent with a note. One request saves the note and starts the agent, so that a window that is
+ * closed right after cannot leave the half of it. When only the start fails, the words say what is left.
+ */
+async function sendTaskBack(item: AttentionItem, note: string, keepalive: boolean): Promise<Done | void> {
+  const { version } = item.detail;
+  const returned = await kanbanPost(
+    `/api/kanban/tasks/${encodeURIComponent(item.sourceId)}/reject`,
+    { note, start: true, ...(version === undefined ? {} : { version }) },
+    keepalive,
+  );
+  const { startError } = returned;
+  return {
+    ...taskOf(returned),
+    ...(startError ? { text: `Sent back ‘${item.title}’, but its agent did not start: ${startError.details ?? 'the server gave no reason'}` } : {}),
+  };
 }
 
 type Rpc = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -144,41 +187,44 @@ export async function postAction(
   action: ActionId,
   note?: string,
   rpc?: Rpc,
-  { keepalive = false, night = false }: { keepalive?: boolean; night?: boolean } = {},
-): Promise<void> {
+  { keepalive = false }: { keepalive?: boolean } = {},
+): Promise<Done | void> {
   const id = encodeURIComponent(item.sourceId);
   const trimmed = note?.trim();
   const decision = APPROVAL_DECISIONS[action];
   // An approval may expire during the Undo window, after its row left the queue.
-  if (decision && night && item.deadline !== undefined && item.deadline <= Date.now()) {
-    throw new Error('This approval expired. Refresh Desk to see current requests.');
+  if (decision && item.deadline !== undefined && item.deadline <= Date.now()) {
+    throw new Error('time ran out before it was sent');
   }
   if (decision) return resolveApproval(rpc, item.sourceId, decision);
   switch (action) {
     case 'approve': {
       // The version the card showed: a result sent back to review since is not approved unseen
       const version = item.detail.version;
-      return kanbanPost(`/api/kanban/tasks/${id}/approve`, {
+      return taskOf(await kanbanPost(`/api/kanban/tasks/${id}/approve`, {
         ...(trimmed ? { note: trimmed } : {}),
         ...(version !== undefined ? { version } : {}),
-      }, keepalive);
+      }, keepalive));
     }
     case 'request-changes':
       if (!trimmed) throw new Error('A note is required');
-      return kanbanPost(`/api/kanban/tasks/${id}/reject`, { note: trimmed }, keepalive);
+      return sendTaskBack(item, trimmed, keepalive);
     case 'approve-proposal':
-      return kanbanPost(`/api/kanban/proposals/${id}/approve`, undefined, keepalive);
+      await kanbanPost(`/api/kanban/proposals/${id}/approve`, undefined, keepalive);
+      return;
     case 'reject-proposal':
-      return kanbanPost(`/api/kanban/proposals/${id}/reject`, trimmed ? { reason: trimmed } : {}, keepalive);
+      await kanbanPost(`/api/kanban/proposals/${id}/reject`, trimmed ? { reason: trimmed } : {}, keepalive);
+      return;
     case 'retry': {
       const { resultRunKey, version } = item.detail;
       if (resultRunKey) {
-        return kanbanPost(`/api/kanban/tasks/${id}/retry-result`, { sessionKey: resultRunKey, version }, keepalive);
+        await kanbanPost(`/api/kanban/tasks/${id}/retry-result`, { sessionKey: resultRunKey, version }, keepalive);
+        return;
       }
-      return kanbanPost(`/api/kanban/tasks/${id}/execute`, { version }, keepalive);
+      return taskOf(await kanbanPost(`/api/kanban/tasks/${id}/execute`, { version }, keepalive));
     }
     case 'stop':
-      return kanbanPost(`/api/kanban/tasks/${id}/abort`, { expectedRunKey: item.detail.expectedRunKey }, keepalive);
+      return taskOf(await kanbanPost(`/api/kanban/tasks/${id}/abort`, { expectedRunKey: item.detail.expectedRunKey }, keepalive));
     case 'run-cron':
       return cronPost(`/api/crons/${id}/run`, undefined, keepalive);
     case 'pause-cron':
@@ -219,7 +265,6 @@ export interface ItemActionsState {
 }
 
 export interface AttentionActionsConfig {
-  night?: boolean;
   kanbanEnabled: boolean;
   /** Called after a request succeeds, to re-read the sources. */
   onDone: (item: AttentionItem, action: ActionId) => void;
@@ -227,6 +272,8 @@ export interface AttentionActionsConfig {
   rpc?: Rpc;
   /** The socket is up; approval decisions wait for it. */
   connected?: boolean;
+  /** The browser has a network. */
+  online?: boolean;
   /**
    * Deferred sends with undo. With it an action applies at once and its request waits for the
    * undo window; the store calls back when it is sent. Without it each action is sent at once.
@@ -307,7 +354,7 @@ export function useItemActions(item: AttentionItem, config: AttentionActionsConf
 
   const run = async (action: ActionId) => {
     if (isLocked(action) || !config) return;
-    if (config.night && item.kind === 'approval' && item.deadline !== undefined && item.deadline <= Date.now()) {
+    if (item.kind === 'approval' && item.deadline !== undefined && item.deadline <= Date.now()) {
       setError('This approval expired.');
       return;
     }
@@ -354,7 +401,7 @@ export function useItemActions(item: AttentionItem, config: AttentionActionsConf
 
   const labelOf = (action: ActionId) => {
     if (action === 'retry' && item.detail.resultRunKey) {
-      if (busy === action) return 'Fetching result…';
+      if (busy === action) return 'Fetching result';
       return doneAction === action ? 'Result recovered' : 'Retry result';
     }
     const copy = ACTION_COPY[action];

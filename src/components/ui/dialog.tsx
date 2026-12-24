@@ -97,11 +97,14 @@ function DialogContent({
   children,
   showCloseButton = true,
   onEscapeKeyDown,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
   const back = React.useContext(DialogBackContext)
+  const opener = React.useRef<Element | null>(null)
   // A parent can render DialogContent inside a closed Dialog (Radix then renders nothing),
   // so the handler follows the root's open state, not this component's lifetime.
   useBackHandler(Boolean(back?.open && back.close), () => back?.close?.(), BACK_PRIORITY_OVERLAY)
@@ -114,10 +117,24 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "bg-popover data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed top-[calc(50%_+_(env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))_/_2)] left-[calc(50%_+_(env(safe-area-inset-left,0px)_-_env(safe-area-inset-right,0px))_/_2)] z-50 grid max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full max-w-[calc(100%-2rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto overscroll-contain rounded-md border border-border p-5 nerve-dialog-shadow duration-150 outline-none sm:max-w-lg",
+          "surface-float data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed top-[calc(50%_+_(env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))_/_2)] left-[calc(50%_+_(env(safe-area-inset-left,0px)_-_env(safe-area-inset-right,0px))_/_2)] z-50 grid grid-cols-[minmax(0,1fr)] max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full max-w-[calc(100%-2rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto overscroll-contain p-[1.333rem] duration-150 outline-none sm:max-w-lg",
           className
         )}
         {...props}
+        onOpenAutoFocus={(event) => {
+          // Called before the focus moves into the window
+          opener.current = document.activeElement
+          onOpenAutoFocus?.(event)
+        }}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event)
+          if (event.defaultPrevented) return
+          // Radix gives the focus back to a DialogTrigger only, and most windows here are opened by state
+          event.preventDefault()
+          // Whatever closed the window may have put the focus somewhere already
+          if (document.activeElement && document.activeElement !== document.body) return
+          if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus()
+        }}
         onEscapeKeyDown={(event) => {
           // The dialog hears Escape before anything inside it. A picker whose list is showing
           // (InlineSelect, a combobox) closes on this Escape instead, and the dialog stays open.
@@ -130,7 +147,7 @@ function DialogContent({
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
-            className="ring-offset-background focus:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground absolute top-2 right-2 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none sm:top-4 sm:right-4 sm:min-h-0 sm:min-w-0 sm:size-6 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+            className="tool absolute top-2 right-2 max-sm:min-h-[44px] max-sm:min-w-[44px] sm:top-3 sm:right-3"
           >
             <XIcon />
             <span className="sr-only">Close</span>
@@ -145,7 +162,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-2 text-center sm:text-left", className)}
+      className={cn("flex flex-col gap-2 text-left in-[:has(>[data-slot=dialog-close])]:pr-[2.1333rem]", className)}
       {...props}
     />
   )
@@ -185,7 +202,7 @@ function DialogTitle({
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("text-lg leading-none font-semibold", className)}
+      className={cn("type-title", className)}
       {...props}
     />
   )
@@ -198,7 +215,7 @@ function DialogDescription({
   return (
     <DialogPrimitive.Description
       data-slot="dialog-description"
-      className={cn("text-muted-foreground text-sm", className)}
+      className={cn("type-small", className)}
       {...props}
     />
   )

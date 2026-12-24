@@ -1,623 +1,443 @@
 /**
- * CronsTab: visual cron job management.
+ * The Crons panel: a day with one lane per cron, one cron's page, and the form for a new or an old one.
  *
- * Each job is a row in the Night light world: its pane is blue while a run is in
- * flight, red when the last run of an enabled job broke, and off otherwise. The
- * name toggles history. The settings menu keeps shortcuts available on smaller screens.
+ * This holds what the three share: whose crons show, the search, the day, the runs of that day, and
+ * what a press does. How a run or a schedule reads is in ../crons and ../schedule, and what a save may
+ * send in ../cronForm.
  */
 
-import { LoadingStatus } from '@/components/ui/LoadingStatus';
-import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { RefreshCw, Play, Plus, Trash2, Pencil, History, Loader2, Ellipsis, ChevronRight, Clock3 } from 'lucide-react';
-import { WorkspaceFilter } from '../WorkspaceFilter';
-import { cronRunsUrl, type CronJob, type CronRun, type CronsState } from '../hooks/useCrons';
-import { CronDialog } from './CronDialog';
+import '../crons/crons.css';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { ToolButton } from '@/components/ui/ToolButton';
 import { useSessionContext } from '@/contexts/SessionContext';
-import { Pane } from '@/components/ui/Pane';
-import { paneStateLabel, type PaneState } from '@/lib/paneState';
-import { CronReceiptFacts } from '../CronReceiptFacts';
-import { goodCheckSince, isFailedCronStatus, isOkCronStatus } from '../cronStatus';
-import { cronTitle } from '../cronTitle';
-import { EffortBars } from '@/features/models/EffortBars';
-import { useKnownModel } from '@/lib/knownModels';
-import { modelDisplay, modelRefDisplay } from '@/lib/modelLabels';
-import { splitModelPin } from '@/lib/modelRef';
-import { GatewayUnavailable } from '@/components/GatewayUnavailable';
+import type { SourceStatus } from '@/features/attention/types';
+import { useStableOrder } from '@/features/attention/useStableOrder';
+import { useAgents, type KnownAgent } from '@/features/sessions/useAgents';
+import { useMinute } from '@/hooks/useMinute';
 import { useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
+import { formatClock, formatDay } from '@/lib/timeWords';
+import { getSessionKey } from '@/types';
+import { agentOfJob, agentOfSessionKey, cronChanges, rebaseCronForm } from '../cronForm';
+import { cronTitle } from '../cronTitle';
+import { cronRunsUrl, type CronJob, type CronsState } from '../hooks/useCrons';
+import { useCronRuns } from '../hooks/useCronRuns';
+import { useServerZone } from '../hooks/useServerZone';
+import {
+  AgentKeys, PANEL_WORDS, PanelBar, PanelLead, PanelPages, PanelPart, PanelScroll, PanelSearch, useChanges, usePanel, usePanelLoad, usePanelPage,
+} from '../panel';
+import { openPageOf } from '../panel/panelPages';
+import { dayRange, firstRunsSentence, readerTimeZone, runDay, scheduleOfJob, scheduleOnTwoClocks } from '../schedule';
+import { draftOf, formOfDraft, newDraft, type CronDraft, type Starter } from '../crons/cronDraft';
+import { draftFor, keepDraft, setSaving, useKeptDraft } from '../crons/cronDrafts';
+import { placeInDay, scaleHours } from '../crons/cronDay';
+import { CronFormPage } from '../crons/CronFormPage';
+import { CronPage } from '../crons/CronPage';
+import { CronRow, type RunsRead, type ShownDay } from '../crons/CronRow';
+import { cronStanding, headline, matchesSearch, scheduleLine, untilInWords } from '../crons/cronWords';
+import { nextRunOf } from '../crons/upNext';
 
-type CronRowJob = CronJob;
+/** The arrows go this many days back and ahead. */
+const DAYS = 7;
 
-/** What a job without an agent is, where the others name their model. */
-const NO_AGENT_LABELS: Partial<Record<CronJob['payloadKind'], string>> = { systemEvent: 'Main thread event', command: 'Command' };
+/** Pages of this tab that are forms: `new`, `new:brief` from a starter, `edit:<id>`. Any other is a cron. */
+const NEW = 'new';
+const EDIT = 'edit:';
+const isForm = (page: string) => page === NEW || page.startsWith(`${NEW}:`) || page.startsWith(EDIT);
 
-/** On, its last run failed, and no check since says it is well again. */
-function isBroken(job: CronJob): boolean {
-  const ranAt = job.lastRun ? Date.parse(job.lastRun) : undefined;
-  return job.enabled && isFailedCronStatus(job.lastStatus) && goodCheckSince(job, ranAt) === undefined;
+const STARTERS: { id: string; name: string; when: string; does: string; use: Starter }[] = [
+  { id: 'brief', name: 'Morning brief', when: 'Weekdays at 08:00', does: 'Write the morning brief. Keep it under 200 words.', use: { name: 'Morning brief', message: 'Write the morning brief. Keep it under 200 words.' } },
+  { id: 'triage', name: 'Inbox triage', when: 'Every 30 minutes', does: 'Sort the new mail. Flag anything from a customer.', use: { name: 'Inbox triage', message: 'Sort the new mail. Flag anything from a customer.', when: 'every', count: '30', unit: 'minute' } },
+  { id: 'reminder', name: 'A reminder', when: 'Once', does: "A line in an agent's main chat, when the time comes.", use: { payloadKind: 'systemEvent', when: 'once' } },
+];
+
+/** What to say when the operator and somebody else both changed the same part of a cron. */
+function clashNotice(parts: string[]): string {
+  const [verb, pronoun] = parts.length === 1 ? ['was', 'it'] : ['were', 'them'];
+  return `The ${parts.join(' and the ')} ${verb} changed somewhere else while this was open. Save again to replace ${pronoun} with yours, or cancel to keep ${pronoun}.`;
 }
 
-function everyPhrase(count: number, unit: string): string {
-  return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
+/** What to say when somebody else took away the part of a cron that the operator changed. */
+function goneNotice(parts: string[]): string {
+  return `Somewhere else this cron was made into one without the ${parts.join(' and the ')} you changed, so ${parts.length > 1 ? 'those changes are' : 'that change is'} not saved. This is the cron as it is now.`;
 }
 
-/** Convert cron-like schedule to human-readable string */
-function humanSchedule(job: CronJob): string {
-  if (job.scheduleKind === 'at' && job.at) {
-    try {
-      return `Once on ${new Date(job.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
-    } catch {
-      return `At: ${job.at}`;
-    }
-  }
-  if (job.scheduleKind === 'every' && job.everyMs) {
-    const mins = job.everyMs / 60000;
-    if (mins < 60) return everyPhrase(mins, 'minute');
-    const hours = mins / 60;
-    if (hours < 24) return everyPhrase(hours, 'hour');
-    return everyPhrase(hours / 24, 'day');
-  }
-  if (job.scheduleKind === 'cron' && job.schedule) {
-    return parseCronExpression(job.schedule);
-  }
-  return 'Unknown schedule';
+/** "First run at 14:00, in 3 hours 34 minutes." */
+function createdWords(at: number, once: boolean, zone: string): string {
+  const now = Date.now();
+  return firstRunsSentence([at], now, zone, untilInWords(at, now), once);
 }
 
-function parseCronExpression(expr: string): string {
-  const parts = expr.trim().split(/\s+/);
-  if (parts.length < 5) return expr;
-  const [min, hour, dom, , dow] = parts;
-
-  if (min === '0' && hour !== '*' && dom === '*' && dow === '*') {
-    return `Every day at ${hour}:00`;
-  }
-  if (min === '0' && hour !== '*' && dom === '*' && dow === '1') {
-    return `Every Monday at ${hour}:00`;
-  }
-  if (min.startsWith('*/')) {
-    return `Every ${min.slice(2)} minutes`;
-  }
-  if (hour.startsWith('*/')) {
-    return `Every ${hour.slice(2)} hours`;
-  }
-  return expr;
-}
-
-function relativeTime(ts: string): string {
-  const diff = Date.now() - new Date(ts).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
-}
-
-function relativeUntil(ts: string): string {
-  const diff = new Date(ts).getTime() - Date.now();
-  if (Number.isNaN(diff)) return 'unknown';
-  if (diff <= 0) return 'due now';
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'in <1m';
-  if (mins < 60) return `in ${mins}m`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) {
-    const remMins = mins % 60;
-    return remMins === 0 ? `in ${hours}h` : `in ${hours}h ${remMins}m`;
-  }
-  const days = Math.floor(hours / 24);
-  const remHours = hours % 24;
-  return remHours === 0 ? `in ${days}d` : `in ${days}d ${remHours}h`;
-}
-
-function fullTime(ts?: string): string | undefined {
-  if (!ts) return undefined;
-  const date = new Date(ts);
-  return Number.isNaN(date.getTime()) ? ts : date.toLocaleString();
-}
-
-const menuItemClass =
-  'flex min-h-[var(--row-unit)] w-full items-center gap-2 px-2.5 text-[0.867rem] text-foreground transition-colors duration-[120ms] hover:bg-raised max-sm:min-h-11';
-
-/** What a job's agent runs on, and the way to change it. A job that sets no model takes its agent's. */
-function CronModel({ job, onOpen }: { job: CronJob; onOpen?: (id: string) => void }) {
-  const ref = splitModelPin(job.model).model || null;
-  const known = useKnownModel(ref);
-  const name = ref === null ? 'Default model' : (known ? modelDisplay(known) : modelRefDisplay(ref)).name;
-  const words = (
-    <>
-      <span className={ref === null ? 'truncate' : 'truncate font-mono text-foreground'}>{name}</span>
-      {job.thinking && (
-        <span className="flex shrink-0 items-center gap-1.5 text-foreground">
-          <EffortBars effort={job.thinking} levels={known?.levels} />
-          {job.thinking}
-        </span>
-      )}
-    </>
-  );
-  if (!onOpen) return <span className="flex min-w-0 items-center gap-2.5">{words}</span>;
-  return (
-    <button
-      type="button"
-      onClick={() => onOpen(job.id)}
-      title="Change model and effort"
-      aria-label={`${cronTitle(job)} runs on ${[name, job.thinking].filter(Boolean).join(', ')}. Change`}
-      className="job-model -mx-1 flex min-w-0 cursor-pointer items-center gap-2.5 rounded-[3px] px-1 text-left transition-colors duration-[120ms] hover:bg-accent max-sm:min-h-11"
-    >
-      {words}
-    </button>
-  );
-}
-
-function CronRow({ job, starting, consumeFocus, onToggle, onRun, onDelete, onEdit, onFetchRuns, onOpenModels }: {
-  job: CronRowJob;
-  starting: boolean;
-  /** Only the requested job can claim a pending jump from the Desk. */
-  consumeFocus?: () => boolean;
-  onToggle: (id: string, enabled: boolean) => void;
-  onRun: (id: string) => Promise<boolean | undefined>;
-  onDelete: (id: string) => void;
-  onEdit: (job: CronJob) => void;
-  onFetchRuns: (id: string, onCoverage?: (note: string) => void) => Promise<CronRun[]>;
-  onOpenModels?: (id: string) => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [coverage, setCoverage] = useState('');
-  const [shown, setShown] = useState(20);
-  const [runs, setRuns] = useState<CronRun[]>([]);
-  const running = starting || Boolean(job.running);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [actionsOpen, setActionsOpen] = useState(false);
-  const deleteTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const actionsRef = useRef<HTMLDivElement>(null);
-  const rowRef = useRef<HTMLDivElement>(null);
-
-  // Cleanup delete confirmation timer
-  useEffect(() => () => clearTimeout(deleteTimerRef.current), []);
-
-  useEffect(() => {
-    if (!actionsOpen) return;
-
-    const handlePointerDown = (event: MouseEvent) => {
-      if (!actionsRef.current?.contains(event.target as Node)) {
-        setActionsOpen(false);
-      }
-    };
-
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || actionsRef.current?.closest('[hidden], [inert]')) return;
-      // Used up here, so the app's own Escape (which stops a running reply) stands down.
-      event.preventDefault();
-      setActionsOpen(false);
-      actionsRef.current?.querySelector('button')?.focus();
-    };
-
-    actionsRef.current?.lastElementChild?.scrollIntoView?.({ block: 'nearest' });
-    document.addEventListener('mousedown', handlePointerDown);
-    // Capture phase, so a menu open inside a panel or drawer closes before it.
-    document.addEventListener('keydown', handleEscape, true);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleEscape, true);
-    };
-  }, [actionsOpen]);
-
-  const historyUnavailable = useGatewayRouteUnsupported(cronRunsUrl(job.id));
-
-  const showRuns = useCallback(() => onFetchRuns(job.id, setCoverage).then(history => {
-    setShown(20);
-    setRuns(history);
-    setExpanded(true);
-  }), [job.id, onFetchRuns]);
-
-  const handleExpand = useCallback(async () => {
-    if (expanded) {
-      setExpanded(false);
-      return;
-    }
-    await showRuns();
-  }, [expanded, showRuns]);
-
-  // Asked for from outside the tab: bring the row into view and open its history, once per request
-  useEffect(() => {
-    if (!consumeFocus?.()) return;
-    rowRef.current?.scrollIntoView?.({ block: 'start' });
-    void showRuns();
-  }, [consumeFocus, showRuns]);
-
-  const handleRun = useCallback(async () => {
-    const ok = await onRun(job.id);
-    if (ok && expanded) setRuns(await onFetchRuns(job.id, setCoverage));
-  }, [expanded, job.id, onFetchRuns, onRun]);
-
-  const handleDeleteClick = useCallback(() => {
-    if (confirmingDelete) {
-      clearTimeout(deleteTimerRef.current);
-      setConfirmingDelete(false);
-      setActionsOpen(false);
-      onDelete(job.id);
-    } else {
-      setConfirmingDelete(true);
-      deleteTimerRef.current = setTimeout(() => setConfirmingDelete(false), 3000);
-    }
-  }, [confirmingDelete, job.id, onDelete]);
-
-  const name = cronTitle(job);
-  const lastOk = isOkCronStatus(job.lastStatus);
-  const broken = isBroken(job);
-  const paneState: PaneState = running ? 'live' : broken ? 'error' : 'off';
-  const schedule = humanSchedule(job);
-  const outcome = lastOk ? 'Completed'
-    : isFailedCronStatus(job.lastStatus) ? 'Failed' : job.lastStatus === 'skipped' ? 'Skipped' : 'Unknown';
-  const historyLabel = expanded ? 'Hide run history' : 'Show run history';
-
-  return (
-    <div ref={rowRef} data-enabled={job.enabled} data-state={paneState} className="ws-job group relative transition-colors duration-[120ms] hover:bg-raised">
-      <div className="job-head flex min-h-[var(--row-unit)] items-center gap-2 pl-3 pr-1">
-        <Pane state={paneState} label={paneStateLabel(paneState)} />
-        <button
-          type="button"
-          onClick={handleExpand}
-          aria-expanded={expanded}
-          title={historyLabel}
-          className={`job-name min-w-0 flex-1 cursor-pointer truncate border-0 bg-transparent text-left text-[0.867rem] transition-colors duration-[120ms] ${
-            job.enabled ? 'text-foreground' : 'text-muted-foreground'
-          }`}
-        >
-          <span className="ws-clamp" title={name}>{name}</span>
-          <ChevronRight size={13} aria-hidden="true" />
-        </button>
-        <div className="relative flex shrink-0 items-center gap-0.5">
-          {/* The menu also carries these shortcuts on touch and narrow screens. */}
-          <div className="job-shortcuts">
-            <button
-              type="button"
-              onClick={handleRun}
-              disabled={running}
-              className="shell-icon-button disabled:cursor-wait disabled:opacity-60"
-              title={running ? 'Running…' : 'Run now'}
-              aria-label={`Run ${name}`}
-            >
-              {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
-            </button>
-            <button
-              type="button"
-              onClick={handleExpand}
-              className="shell-icon-button"
-              data-active={expanded ? 'true' : 'false'}
-              title={historyLabel}
-              aria-label={historyLabel}
-              aria-expanded={expanded}
-            >
-              <History size={14} />
-            </button>
-          </div>
-          <button
-            type="button"
-            onClick={() => onToggle(job.id, !job.enabled)}
-            className="job-toggle"
-            role="switch"
-            aria-checked={job.enabled}
-            data-active={job.enabled ? 'true' : 'false'}
-            title={job.enabled ? 'Pause job' : 'Enable job'}
-            aria-label={`Schedule ${name}`}
-          >
-            <span className="job-switch" aria-hidden="true" />
-          </button>
-          <div ref={actionsRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setActionsOpen((open) => !open)}
-              className="shell-icon-button"
-              data-active={actionsOpen ? 'true' : 'false'}
-              title="Cron settings"
-              aria-label={`Cron settings for ${name}`}
-              aria-expanded={actionsOpen}
-            >
-              <Ellipsis size={17} aria-hidden="true" />
-            </button>
-            {actionsOpen && (
-              <div className="ws-popover absolute right-0 top-full z-20 mt-1 min-w-[160px] rounded-[3px] border border-border bg-popover py-1 nerve-menu-shadow">
-                <button
-                  type="button"
-                  onClick={() => { setActionsOpen(false); void handleRun(); }}
-                  disabled={running}
-                  className={`${menuItemClass} disabled:opacity-60`}
-                >
-                  <Play size={14} className="text-muted-foreground" />
-                  <span>Run now</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setActionsOpen(false); void handleExpand(); }}
-                  className={menuItemClass}
-                >
-                  <History size={14} className="text-muted-foreground" />
-                  <span>{expanded ? 'Hide history' : 'Show history'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActionsOpen(false);
-                    onEdit(job);
-                  }}
-                  className={menuItemClass}
-                  aria-label={`Edit ${name}`}
-                >
-                  <Pencil size={14} className="text-muted-foreground" />
-                  <span>Edit</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDeleteClick}
-                  className={`${menuItemClass} ${
-                    confirmingDelete ? 'text-destructive' : 'hover:text-destructive'
-                  }`}
-                  aria-label={confirmingDelete ? `Confirm delete ${name}` : `Delete ${name}`}
-                >
-                  <Trash2 size={14} className={confirmingDelete ? undefined : 'text-muted-foreground'} />
-                  <span>{confirmingDelete ? 'Confirm delete' : 'Delete'}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="job-info space-y-0.5 pb-2 pl-[1.917rem] pr-3 text-[0.8rem] leading-5 text-muted-foreground">
-        <div className="job-schedule">
-          <span title={schedule}><Clock3 size={12} aria-hidden="true" />{schedule}</span>
-          {job.enabled && job.nextRun && (
-            <span className="job-next" title={fullTime(job.nextRun)}>Next {relativeUntil(job.nextRun)}</span>
-          )}
-          {!job.enabled && <span>Paused</span>}
-        </div>
-        <div className="flex min-w-0 items-center justify-between gap-3">
-          {job.runsAgent === false
-            ? <span className="min-w-0 truncate">{NO_AGENT_LABELS[job.payloadKind] ?? 'Script'}</span>
-            : <CronModel job={job} onOpen={onOpenModels} />}
-          <span className="job-last shrink-0 font-mono tabular" title={fullTime(job.lastRun)}>
-            {job.lastRun ? (
-              <>
-                <span className="job-outcome">{outcome} </span>
-                {relativeTime(job.lastRun)}
-              </>
-            ) : 'no runs yet'}
-          </span>
-        </div>
-
-        <div aria-live="polite" aria-atomic="true">
-          {running && (
-            <div className="text-live-text">Running now.</div>
-          )}
-          {job.lastError && !lastOk && !running && (
-            <div className={`line-clamp-2 break-words ${broken ? 'text-destructive' : ''}`} title={job.lastError}>
-              {job.lastError}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {expanded && (
-        <div className="job-history pb-1 pl-[1.917rem] pr-3 text-[0.8rem]">
-          {coverage && !historyUnavailable && <div className="py-1 text-muted-foreground">{coverage}</div>}
-          {!runs.length && (!coverage || historyUnavailable) && (
-            <div className="flex min-h-[var(--row-unit)] items-center text-muted-foreground">
-              {historyUnavailable ? 'Run history is not available on this gateway.' : 'No run history yet.'}
-            </div>
-          )}
-          {runs.slice(0, shown).map((r, i) => {
-            const runPane: PaneState = isFailedCronStatus(r.status) ? 'error' : 'off';
-            return (
-              <div className="job-run" key={i}>
-                <div className="flex min-h-[var(--row-unit)] min-w-0 items-center gap-2 text-muted-foreground">
-                  <Pane state={runPane} size="sm" />
-                  <span className="min-w-0 flex-1 truncate font-mono tabular" title={fullTime(r.timestamp)}>
-                    {r.timestamp ? relativeTime(r.timestamp) : 'unknown time'}
-                  </span>
-                  {r.duration !== undefined && (
-                    <span className="shrink-0 font-mono tabular">{Math.round(r.duration / 1000)}s</span>
-                  )}
-                </div>
-                <div className="pb-1 pl-[1.033rem]"><CronReceiptFacts run={r} /></div>
-                {r.error && (
-                  <div className="pb-1 pl-[1.033rem] break-words text-destructive" title={r.error}>{r.error}</div>
-                )}
-                {r.summary && (
-                  <div className="line-clamp-2 pb-1 pl-[1.033rem] text-foreground/80">{r.summary.slice(0, 150)}{r.summary.length > 150 ? '…' : ''}</div>
-                )}
-              </div>
-            );
-          })}
-          {runs.length > shown && (
-            <button type="button" className="py-2 text-muted-foreground hover:text-foreground" onClick={() => setShown(n => n + 20)}>
-              Show earlier runs ({runs.length - shown} more)
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
+/** Off, or without a time, comes last. */
+const byNextRun = (a: CronJob, b: CronJob) => Number(b.enabled) - Number(a.enabled) || (nextRunOf(a) ?? Infinity) - (nextRunOf(b) ?? Infinity) || 0;
 
 interface CronsTabProps {
-  /** The panel's one `useCrons` instance, which its tab badge reads too. */
+  /** The panel's one `useCrons` instance, which its tab's lamp reads too. */
   crons: CronsState;
-  /** Expand and scroll to this cron row when it changes (the tab was opened from outside). */
-  focusCronId?: string | null;
-  /** Changes with each request, so asking for the same cron again expands and scrolls to it again. */
-  focusNonce?: number;
-  /** Opens a cron's model and effort in the Models view. */
+  /** Opens a chat beside the panel: the one of a run. */
+  onOpenSession?: (sessionKey: string) => void;
+  /** Opens a cron's model and effort under Models in Settings. */
   onOpenModels?: (cronId: string) => void;
 }
 
-/** Workspace tab listing cron jobs with create/edit/delete/toggle controls. */
-export function CronsTab({ crons, focusCronId = null, focusNonce, onOpenModels }: CronsTabProps) {
-  const { jobs, isLoading, error, fetchJobs, toggleJob, runJob, fetchRuns, addJob, updateJob, deleteJob, unavailable } = crons;
-  const { refreshSessions } = useSessionContext();
+export function CronsTab({ crons, onOpenSession, onOpenModels }: CronsTabProps) {
+  const { jobs, loaded, loadError, unavailable, started, fetchJobs, toggleJob, runJob, fetchRuns, addJob, updateJob, deleteJob } = crons;
+  const { active, lost, tell, request } = usePanel();
+  const { sessions, defaultSessionKey, currentSession, refreshSessions } = useSessionContext();
+  const changes = useChanges();
+  const agents = useAgents();
+  const now = useMinute();
+  const zone = readerTimeZone();
+  const serverZone = useServerZone();
   const canAdd = !useGatewayLacks('cron.add');
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [dialogMode, setDialogMode] = useState<'create' | 'edit'>('create');
-  const [editingJob, setEditingJob] = useState<CronJob | null>(null);
-  // A filtered row may unmount and return. Keep the receipt here so clearing
-  // the filter never reopens an old run or fetches its history a second time.
-  const consumed = useRef<{ id: string; nonce?: number } | null>(null);
-  const consumeFocus = useCallback(() => {
-    if (!focusCronId) return false;
-    if (consumed.current?.id === focusCronId && consumed.current.nonce === focusNonce) return false;
-    consumed.current = { id: focusCronId, nonce: focusNonce };
-    return true;
-  }, [focusCronId, focusNonce]);
-  // A jump from the Desk must always reveal its target, even after a previous search.
-  const [filter, setFilter] = useState({ nonce: focusNonce, text: '' });
-  const search = filter.nonce === focusNonce ? filter.text : '';
-  const query = search.trim().toLowerCase();
-  const visibleJobs = useMemo(() => query
-    ? jobs.filter(job => [cronTitle(job), job.name, humanSchedule(job), job.effectiveAgentId]
-        .some(value => value?.toLowerCase().includes(query)))
-    : jobs, [jobs, query]);
+  const canAsk = active && lost.since === null;
 
-  const toolbarSummary = useMemo(() => {
-    const enabledJobs = visibleJobs.filter((job) => job.enabled);
-    const failedCount = enabledJobs.filter(isBroken).length;
-    const nextJob = enabledJobs
-      .filter((job) => job.nextRun)
-      .sort((a, b) => new Date(a.nextRun as string).getTime() - new Date(b.nextRun as string).getTime())[0];
-
-    const nextRelative = nextJob?.nextRun ? relativeUntil(nextJob.nextRun) : null;
-
-    return {
-      failedCount,
-      enabledCount: enabledJobs.length,
-      nextRelative,
+  // ── Whose crons, and which ──
+  const defaultId = agentOfSessionKey(defaultSessionKey) ?? agents[0]?.id;
+  const defaultAgent = agents.find(({ id }) => id === defaultId);
+  const agentOf = useMemo(() => {
+    const known = new Map(agents.map((agent) => [agent.id, agent]));
+    const strangers = new Map<string, KnownAgent>();
+    return (job: CronJob): KnownAgent => {
+      const id = agentOfJob(job) ?? defaultId ?? '';
+      const agent = known.get(id) ?? strangers.get(id);
+      if (agent) return agent;
+      // The gateway runs it as an agent that no list names
+      const stranger = { id, name: id || 'The agent', letters: (id || '?').charAt(0).toUpperCase() };
+      strangers.set(id, stranger);
+      return stranger;
     };
-  }, [visibleJobs]);
+  }, [agents, defaultId]);
+  const [search, setSearch] = useState('');
+  const [who, setWho] = useState<string | null>(null);
+  const withCrons = useMemo(() => {
+    if (jobs.length === 0) return agents;
+    const ids = new Map(jobs.map((job) => { const agent = agentOf(job); return [agent.id, agent] as const; }));
+    return [...agents.filter(({ id }) => ids.has(id)), ...[...ids.values()].filter(({ id }) => !agents.some((agent) => agent.id === id))];
+  }, [agents, agentOf, jobs]);
+  const picked = who !== null && withCrons.some(({ id }) => id === who) ? who : null;
+  const query = search.trim();
+  const visible = useMemo(() => jobs
+    .filter((job) => {
+      const agent = agentOf(job);
+      if (picked !== null && agent.id !== picked) return false;
+      if (!query) return true;
+      const schedule = scheduleOfJob(job);
+      return matchesSearch(query, [
+        cronTitle(job), job.name, agent.name, agent.id, scheduleLine(job, { now, serverZone, zone }),
+        schedule ? scheduleOnTwoClocks(schedule, now, serverZone, zone).text : undefined,
+      ]);
+    })
+    .sort(byNextRun), [jobs, agentOf, picked, query, now, serverZone, zone]);
 
-  const handleAdd = useCallback(() => {
-    setDialogMode('create');
-    setEditingJob(null);
-    setDialogOpen(true);
-  }, []);
+  // Rows do not change places under the pointer or the focus when a run ends and a cron is due later
+  const [held, setHeld] = useState(0);
+  const rows = useMemo(() => visible.map((job) => ({ key: job.id, job })), [visible]);
+  const sorted = held > 0 ? `held:${held}:${query}:${picked}` : rows.map(({ key }) => key).join('\n');
+  const { items } = useStableOrder(rows, sorted);
+  const holds = useRef(0);
+  const hold = () => { if (held === 0) { holds.current += 1; setHeld(holds.current); } };
+  const letGo = () => setHeld(0);
 
-  const handleEdit = useCallback((job: CronJob) => {
-    setDialogMode('edit');
-    setEditingJob(job);
-    setDialogOpen(true);
-  }, []);
+  // ── The day and its runs ──
+  const [shift, setShift] = useState(0);
+  const range = useMemo(() => dayRange(now, zone, shift), [now, zone, shift]);
+  const today = shift === 0;
+  const day = useMemo<ShownDay>(() => ({ start: range.start, end: range.end, now: today ? placeInDay(now, zone) : null }), [range.start, range.end, today, now, zone]);
+  const cronsStatus = useMemo<SourceStatus>(() => (loaded ? { state: 'live', checkedAt: 0 } : { state: 'loading' }), [loaded]);
+  const midnight = dayRange(now, zone).start;
+  const readFrom = Math.min(range.start, midnight);
+  const history = useCronRuns({ active: canAsk, crons: jobs, cronsStatus, dayStart: readFrom });
+  const lacksRuns = useGatewayLacks('cron.runs');
+  const refusesRuns = useGatewayRouteUnsupported(cronRunsUrl(jobs[0]?.id ?? ''));
+  const noHistory = lacksRuns || (jobs.length > 0 && refusesRuns);
+  const readOf = (id: string): RunsRead => {
+    // Nothing has run yet on a day to come
+    if (shift > 0) return 'yes';
+    return history.unreadJobs.has(id) ? 'no' : history.partialJobs.has(id) && !noHistory ? 'partly' : 'yes';
+  };
 
-  const handleDialogSubmit = useCallback((changes: Record<string, unknown>, revision?: string) => (
-    dialogMode === 'edit' && editingJob ? updateJob(editingJob.id, changes, revision) : addJob(changes)
-  ), [dialogMode, editingJob, addJob, updateJob]);
+  // ── Pages ──
+  const standsFailed = (job: CronJob) => cronStanding(job, { runs: history.runs[job.id], agent: '', now }).state === 'error';
+  const page = usePanelPage((items.find(({ job }) => standsFailed(job)) ?? items[0])?.job.id ?? null);
+  const { id: pageId, open: openPage, close: closePage } = page;
+  const jobOf = (id: string) => jobs.find((job) => job.id === id);
+  // A page lies over the list, and nobody hears the pointer leave that
+  const openRow = useCallback<typeof openPage>((id, event) => { setHeld(0); openPage(id, event); }, [openPage]);
 
-  // Searching can unmount a row while its request is still in flight.
-  const [starting, setStarting] = useState<Set<string>>(() => new Set());
-  const handleRun = useCallback(async (id: string) => {
-    if (starting.has(id)) return false;
-    setStarting(prev => new Set(prev).add(id));
-    try {
-      const ok = await runJob(id);
-      if (ok) await Promise.all([refreshSessions(), fetchJobs()]);
-      return ok;
-    } finally {
-      setStarting(prev => {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
+  // What another part of the app asks for shows, also after a search: a cron's page, a new one, or the list.
+  // Each request is handed over once.
+  const done = useRef<number>(undefined);
+  useEffect(() => {
+    if (!request || done.current === request.nonce) return;
+    done.current = request.nonce;
+    setSearch('');
+    setWho(null);
+    if (request.cronId) openPage(request.cronId);
+    else closePage();
+  }, [request, openPage, closePage]);
+
+  // A cron that is gone has no page. It may only be newer than the list, so that is read once more first.
+  const missing = loaded && canAsk && pageId !== null
+    && (isForm(pageId) ? pageId.startsWith(EDIT) && draftFor(pageId) === null && !jobOf(pageId.slice(EDIT.length)) : !jobOf(pageId)) ? pageId : null;
+  const [lookedFor, setLookedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (missing === null) return;
+    if (lookedFor !== missing) void fetchJobs().then(() => setLookedFor(missing));
+    else if (loadError === null) closePage();
+  }, [missing, lookedFor, loadError, fetchJobs, closePage]);
+
+  // ── What a press does ──
+  const [starting, setStarting] = useState<ReadonlySet<string>>(() => new Set());
+  const inFlight = useRef(new Set<string>());
+  const running = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => { running.current = new Set(jobs.filter((job) => job.running).map(({ id }) => id)); }, [jobs]);
+  const run = useCallback(async (id: string) => {
+    if (running.current.has(id) || inFlight.current.has(id)) {
+      tell({ text: 'This job is already running.' });
+      return;
     }
-  }, [starting, fetchJobs, refreshSessions, runJob]);
+    inFlight.current.add(id);
+    setStarting(new Set(inFlight.current));
+    try {
+      const ok = await runJob(id, (reason) => tell({ text: reason }));
+      if (ok) await Promise.all([refreshSessions(), fetchJobs()]);
+    } finally {
+      inFlight.current.delete(id);
+      setStarting(new Set(inFlight.current));
+    }
+  }, [runJob, refreshSessions, fetchJobs, tell]);
+  const onRun = useCallback((id: string) => { void run(id); }, [run]);
+  const onToggle = useCallback((id: string, enabled: boolean) => {
+    void toggleJob(id, enabled, (reason) => tell({ text: reason }));
+  }, [toggleJob, tell]);
+  const remove = async (job: CronJob) => {
+    if (!await deleteJob(job.id, (reason) => tell({ text: reason }))) return;
+    keepDraft(EDIT + job.id, null);
+    if (openPageOf('crons') === job.id) closePage();
+    tell({ text: `${cronTitle(job)} deleted.` });
+  };
 
-  if (unavailable) {
-    return (
-      <div className="h-full flex flex-col min-h-0">
-        <GatewayUnavailable what="crons" />
-      </div>
-    );
-  }
+  /** Sends a form. What goes wrong is said in it, and what was typed stays. */
+  const save = async (formId: string, typed: CronDraft) => {
+    let draft = { ...typed, notice: '' };
+    const stop = (notice: string) => keepDraft(formId, { ...draft, tried: true, notice });
+    const leave = (id: string | undefined) => {
+      const inView = openPageOf('crons') === formId;
+      keepDraft(formId, null);
+      if (!inView) return;
+      if (id) openPage(id);
+      else closePage();
+    };
+    setSaving(formId, true);
+    try {
+      for (let attempt = 0; ; attempt += 1) {
+        const { opened } = draft;
+        const built = cronChanges(opened, formOfDraft(draft));
+        if ('error' in built) return stop(built.error);
+        const { changes: sent } = built;
+        if (opened && Object.keys(sent).length === 0) return leave(opened.id);
+
+        if (!opened) {
+          // The default agent gets it in the gateway's default chat. While that is not known, the choice is the gateway's.
+          const usual = !draft.agent || draft.agent === agentOfSessionKey(defaultSessionKey);
+          const result = await addJob({ ...sent, enabled: true, ...(usual && defaultSessionKey ? { sessionKey: defaultSessionKey } : {}) });
+          if (draftFor(formId) === null) return;
+          if (!result.ok) return stop(result.error || 'The gateway did not take it.');
+          leave(result.job?.id);
+          const next = result.job && nextRunOf(result.job);
+          tell({ text: next === undefined ? 'Created.' : `Created. ${createdWords(next, draft.when === 'once', zone)}` });
+          return;
+        }
+
+        const result = await updateJob(opened.id, sent, opened.configRevision);
+        // Cancel was pressed meanwhile
+        if (draftFor(formId) === null) return;
+        if (result.ok) return leave(opened.id);
+        if (!result.latest) return stop(result.error || 'The gateway did not take it.');
+        // Somebody changed the cron meanwhile. What the operator changed goes on top of it, unless both changed the same part.
+        const rebased = rebaseCronForm(opened, result.latest, formOfDraft(draft));
+        draft = draftOf(result.latest, Date.now(), rebased.form);
+        keepDraft(formId, draft);
+        const clash = rebased.clashes.length > 0 ? [clashNotice(rebased.clashes)] : [];
+        if (rebased.gone.length > 0) return stop([goneNotice(rebased.gone), ...clash].join(' '));
+        if (clash.length > 0) return stop(clash[0]);
+        if (attempt > 0) return stop('This cron keeps changing. Try again in a moment.');
+      }
+    } finally {
+      setSaving(formId, false);
+    }
+  };
+  // ── What shows ──
+  const load = usePanelLoad({ words: PANEL_WORDS.crons, offered: !unavailable, known: loaded, error: loadError, retry: () => void fetchJobs() });
+  const lead = query ? null : headline(jobs, { started, now });
+  const nothing = jobs.length === 0;
+
+  const list = (
+    <>
+      {load.bar && (
+        <PanelBar>
+          <AgentKeys all label="Whose crons to show" agents={withCrons} picked={picked} onPick={setWho} />
+          <PanelSearch label="Search crons" value={search} onChange={setSearch} />
+          {canAdd && <Button {...changes} size="row" data-row={NEW} onClick={(event) => openPage(NEW, event)}><Plus aria-hidden="true" />New cron</Button>}
+        </PanelBar>
+      )}
+      <PanelScroll className="crons">
+        {nothing
+          ? <PanelLead load={load} title="Nothing runs by itself yet" note="A cron gives an agent a task on a schedule, or posts a reminder." />
+          : items.length === 0
+            ? <PanelLead load={load} title="No cron matches" note="Try the name of a cron, an agent or a day." />
+            : <PanelLead load={load} title={lead?.title} note={lead?.note} />}
+        {load.readable && nothing && canAdd && load.state === 'ready' && (
+          <PanelPart name="Start with">
+            <div className="cron-starters">
+              {STARTERS.map(({ id, name, when, does, use }) => (
+                <button
+                  key={id}
+                  type="button"
+                  {...changes}
+                  className="cron-starter surface-plate"
+                  data-lift="near"
+                  data-row={`${NEW}:${id}`}
+                  onClick={(event) => {
+                    // One that was begun goes on
+                    if (!draftFor(`${NEW}:${id}`)) keepDraft(`${NEW}:${id}`, newDraft(Date.now(), use));
+                    openPage(`${NEW}:${id}`, event);
+                  }}
+                >
+                  <span className="type-card">{name}</span>
+                  <span className="type-small">{when}</span>
+                  <span className="type-small">{does}</span>
+                </button>
+              ))}
+            </div>
+          </PanelPart>
+        )}
+        {load.readable && items.length > 0 && (
+          <>
+            <div className="cron-row cron-scale panel-ground">
+              <div className="cron-day">
+                <ToolButton icon={ChevronLeft} label="The day before" disabled={shift <= -DAYS} onClick={() => setShift(shift - 1)} />
+                <button type="button" className="cron-date type-text text-heading" aria-label={`Showing ${formatDay(range.start, now)}`} title="Back to today" onClick={() => setShift(0)}>
+                  {today ? 'Today' : shift === -1 ? 'Yesterday' : shift === 1 ? 'Tomorrow' : runDay(range.start, now, zone)}
+                </button>
+                <ToolButton icon={ChevronRight} label="The day after" disabled={shift >= DAYS} onClick={() => setShift(shift + 1)} />
+              </div>
+              <div className="cron-hours type-mono" aria-hidden="true">
+                {scaleHours(day.now).map(({ hour, at, far }) => (
+                  <span key={hour} data-end={at === 0 ? 'first' : at === 48 ? 'last' : undefined} style={{ '--at': at, '--far': far } as CSSProperties}>{hour}</span>
+                ))}
+                {day.now !== null && <span data-now="" style={{ '--at': day.now.toFixed(2) } as CSSProperties}>{formatClock(now)}</span>}
+              </div>
+            </div>
+            <div
+              onPointerEnter={hold}
+              onPointerMove={hold}
+              onPointerLeave={(event) => { if (!event.currentTarget.contains(document.activeElement)) letGo(); }}
+              onFocus={hold}
+              onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) letGo(); }}
+            >
+              {items.map(({ job }) => (
+                <CronRow
+                  key={job.id}
+                  job={job}
+                  agent={agentOf(job)}
+                  day={day}
+                  now={now}
+                  zone={zone}
+                  serverZone={serverZone}
+                  runs={history.runs[job.id]}
+                  read={readOf(job.id)}
+                  started={started[job.id]}
+                  starting={starting.has(job.id)}
+                  picked={page.shown === job.id || page.shown === EDIT + job.id}
+                  onOpen={openRow}
+                  onRun={onRun}
+                  onToggle={onToggle}
+                />
+              ))}
+            </div>
+            {noHistory && <p className="type-small px-[var(--panel-side)] pt-[1.0667rem]">Run history is not available on this gateway.</p>}
+          </>
+        )}
+      </PanelScroll>
+    </>
+  );
 
   return (
-    <div className="h-full flex flex-col min-h-0">
-      <div className="ws-scroll flex-1 overflow-y-auto">
-        <div className="ws-toolbar flex min-h-[var(--row-unit)] items-center gap-2 border-b border-border pl-3 pr-1">
-          <WorkspaceFilter label="Search crons" value={search} onChange={text => setFilter({ nonce: focusNonce, text })} />
-          {canAdd && (
-            <button
-              type="button"
-              onClick={handleAdd}
-              aria-label="Add cron job"
-              title="Add cron job"
-              className="shell-chip ws-new"
-            >
-              <Plus size={14} />
-              <span>New</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={fetchJobs}
-            disabled={isLoading}
-            aria-label="Refresh crons"
-            title="Refresh crons"
-            className="shell-icon-button shrink-0 disabled:opacity-60"
-          >
-            <RefreshCw size={14} className={isLoading ? 'animate-spin' : undefined} />
-          </button>
-        </div>
-
-        <div aria-live="polite" aria-atomic="true">
-          {error && (
-            <div className="ws-cron-notice px-3 py-2">
-              <div role="alert" className="cockpit-note" data-tone="danger">{error}</div>
-            </div>
-          )}
-        </div>
-
-        {isLoading && !jobs.length && !error && (
-          <LoadingStatus label="Loading crons…" />
-        )}
-
-        {!isLoading && !jobs.length && !error && (
-          <div className="ws-empty space-y-1 px-3 py-4 text-center">
-            <div className="text-[0.867rem] font-medium text-foreground">No scheduled tasks yet</div>
-            <p className="text-[0.8rem] leading-relaxed text-muted-foreground">
-              Create one to schedule a private task or a main-thread reminder.
-            </p>
-          </div>
-        )}
-
-        {visibleJobs.length > 0 && (
-          <div className="job-summary">
-            <span>{toolbarSummary.enabledCount} enabled</span>
-            {toolbarSummary.failedCount > 0 && <span className="text-destructive">{toolbarSummary.failedCount} failed</span>}
-            {toolbarSummary.nextRelative && <span className="job-next">Next {toolbarSummary.nextRelative}</span>}
-          </div>
-        )}
-        {jobs.length > 0 && !visibleJobs.length && <p role="status" className="ws-empty">No matching crons</p>}
-        {visibleJobs.map(job => {
+    <PanelPages page={page} list={list}>
+      {(id) => {
+        if (isForm(id)) {
+          const job = id.startsWith(EDIT) ? jobOf(id.slice(EDIT.length)) : undefined;
+          if (id.startsWith(EDIT) && !job && draftFor(id) === null) return null;
+          return (
+            <Form
+              key={id}
+              formId={id}
+              job={job}
+              agents={agents}
+              defaultAgent={defaultAgent}
+              sessionOfAgent={(agent) => sessions.find((session) => getSessionKey(session) === `agent:${agent}:main`)}
+              now={now}
+              zone={zone}
+              serverZone={serverZone}
+              onSave={(draft) => void save(id, draft)}
+              onBack={() => { if (id.startsWith(EDIT)) openPage(id.slice(EDIT.length)); else closePage(); }}
+            />
+          );
+        }
+        const job = jobOf(id);
+        if (!job) return null;
         return (
-          <CronRow
-            key={job.id}
+          <CronPage
             job={job}
+            agent={agentOf(job)}
+            now={now}
+            zone={zone}
+            serverZone={serverZone}
+            started={started[job.id]}
             starting={starting.has(job.id)}
-            consumeFocus={job.id === focusCronId ? consumeFocus : undefined}
-            onToggle={toggleJob}
-            onRun={handleRun}
-            onDelete={deleteJob}
-            onEdit={handleEdit}
-            onFetchRuns={fetchRuns}
+            chatOffersRun={currentSession.includes(`:cron:${job.id}`) && standsFailed(job)}
+            fetchRuns={fetchRuns}
+            onBack={closePage}
+            onEdit={() => openPage(EDIT + job.id)}
+            onRun={onRun}
+            onToggle={onToggle}
+            onDelete={(gone) => void remove(gone)}
+            onOpenChat={onOpenSession}
             onOpenModels={onOpenModels}
           />
         );
-        })}
-      </div>
+      }}
+    </PanelPages>
+  );
+}
 
-      <CronDialog
-        key={`${dialogMode}-${editingJob?.id ?? 'new'}`}
-        open={dialogOpen}
-        onClose={() => setDialogOpen(false)}
-        onSubmit={handleDialogSubmit}
-        mode={dialogMode}
-        initialData={editingJob}
-      />
-    </div>
+type FormProps = Omit<Parameters<typeof CronFormPage>[0], 'draft' | 'on' | 'onChange' | 'onSave' | 'onCancel' | 'onLeave'> & {
+  job: CronJob | undefined;
+  onSave: (draft: CronDraft) => void;
+  onBack: () => void;
+};
+
+/** A form with its draft. Until something is typed there is none, and the form follows the cron. */
+function Form({ job, onSave, onBack, ...rest }: FormProps) {
+  const { formId } = rest;
+  const kept = useKeptDraft(formId);
+  const [opened] = useState(() => job);
+  const [openedAt] = useState(() => Date.now());
+  const fresh = useMemo(() => (opened ? draftOf(opened, openedAt) : newDraft(openedAt)), [opened, openedAt]);
+  const draft = kept ?? fresh;
+  return (
+    <CronFormPage
+      {...rest}
+      draft={draft}
+      // Its switch stands beside the form in a wide panel
+      on={(job ?? draft.opened)?.enabled ?? true}
+      onChange={(next) => keepDraft(formId, next)}
+      onSave={() => { keepDraft(formId, draft); onSave(draft); }}
+      onCancel={() => { keepDraft(formId, null); onBack(); }}
+      onLeave={onBack}
+    />
   );
 }

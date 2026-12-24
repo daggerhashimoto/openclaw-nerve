@@ -1,0 +1,252 @@
+/* The page that shows every part. Measures of the page itself, not of the parts. */
+html:has(.parts-page) {
+  scrollbar-gutter: auto;
+}
+.parts-content {
+  position: relative;
+}
+.parts-type-large,
+.parts-type-small,
+.parts-lamp,
+.parts-steps,
+.parts-steps-timed,
+.step-line.parts-step-line,
+.option-list.parts-options,
+.toast.parts-toast,
+.parts-sentence {
+  position: absolute;
+}
+.parts-type-large {
+  top: calc(26 * var(--u));
+  gap: calc(26.5 * var(--u));
+}
+.parts-type-small {
+  top: calc(82 * var(--u));
+  gap: calc(26 * var(--u));
+}
+.parts-lamp {
+  top: calc(20 * var(--u));
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+}
+.parts-steps {
+  top: calc(20 * var(--u));
+}
+.parts-steps-timed {
+  top: calc(23.5 * var(--u));
+  left: calc(240 * var(--u));
+  width: calc(275.5 * var(--u));
+}
+.step-line.parts-step-line {
+  top: calc(31.5 * var(--u));
+  left: calc(547.5 * var(--u));
+}
+.option-list.parts-options {
+  top: calc(20 * var(--u));
+  width: calc(470 * var(--u));
+}
+.toast.parts-toast {
+  top: calc(20 * var(--u));
+  left: calc(500 * var(--u));
+}
+.parts-field {
+  width: calc(210 * var(--u));
+}
+.parts-sentence {
+  top: calc(104 * var(--u));
+}
+.parts-sentence > .type-title {
+  display: block;
+  line-height: calc(34 * var(--u));
+}
+.parts-sentence > .type-mono {
+  margin-top: calc(9 * var(--u));
+}
+.parts-page {
+  min-height: 100dvh;
+  overflow-x: auto;
+}
+.parts-bar {
+  position: sticky;
+  z-index: 50;
+  top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  padding: calc(12 * var(--u)) calc(28 * var(--u));
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-background);
+}
+.parts-sheet {
+  position: relative;
+  width: calc(900 * var(--u));
+}
+.parts-row {
+  display: grid;
+  grid-template-columns: calc(120 * var(--u)) minmax(0, 1fr);
+  column-gap: calc(28 * var(--u));
+  padding-inline: calc(28 * var(--u));
+}
+.parts-row + .parts-row,
+.parts-more {
+  border-top: 1px solid var(--color-border);
+}
+.parts-row > * {
+  min-width: 0;
+}
+.parts-line {
+  display: flex;
+  align-items: baseline;
+  white-space: nowrap;
+}
+.parts-shown {
+  position: absolute;
+  top: calc(20 * var(--u));
+}
+.parts-pieces {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  min-height: calc(36 * var(--u));
+}
+.parts-shown > .type-mono {
+  display: block;
+  margin-top: calc(9 * var(--u));
+  white-space: nowrap;
+}
+.parts-swatches .type-mono {
+  margin-top: calc(8 * var(--u));
+}
+.parts-swatch {
+  width: calc(54 * var(--u));
+  height: calc(36 * var(--u));
+  border: 1px solid var(--color-border);
+  border-radius: calc(4 * var(--u));
+}
+.parts-more {
+  width: calc(900 * var(--u));
+  padding: calc(28 * var(--u));
+}
+.parts-group {
+  display: grid;
+  grid-template-columns: calc(120 * var(--u)) minmax(0, 1fr);
+  gap: calc(18 * var(--u)) calc(28 * var(--u));
+  padding-block: calc(20 * var(--u));
+  border-top: 1px solid var(--color-border);
+}
+.parts-states {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: calc(18 * var(--u)) calc(28 * var(--u));
+  min-width: 0;
+}
+.parts-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(8 * var(--u));
+  min-width: 0;
+}
+.parts-state-wide {
+  align-items: stretch;
+  width: 100%;
+}
+.parts-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(4 * var(--u));
+}
+/* The focus ring, drawn without the focus */
+.parts-focus > * {
+  outline: calc(3 * var(--u)) solid var(--color-ring);
+  outline-offset: calc(2 * var(--u));
+}
+.parts-cross {
+  position: relative;
+  display: block;
+  width: calc(80 * var(--u));
+  height: calc(36 * var(--u));
+  background: linear-gradient(var(--color-border), var(--color-border)) center / 100% 1px no-repeat;
+}
+.parts-cross-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 0.5px);
+  width: 1px;
+  background-color: var(--color-border);
+}
+.parts-place {
+  position: relative;
+  height: calc(130 * var(--u));
+  border: 1px solid var(--color-border);
+}
+.parts-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(10 * var(--u));
+}
+.parts-card {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--u));
+  width: calc(190 * var(--u));
+  padding: calc(10 * var(--u)) calc(10 * var(--u)) calc(14 * var(--u)) calc(13 * var(--u));
+}
+.parts-state-wide > .parts-card {
+  width: calc(420 * var(--u));
+}
+.parts-board {
+  position: relative;
+  width: calc(300 * var(--u));
+  height: calc(150 * var(--u));
+  border: 1px solid var(--color-border);
+}
+.parts-board > .paper-hatch {
+  position: absolute;
+  inset: calc(10 * var(--u)) calc(10 * var(--u)) calc(70 * var(--u)) calc(70 * var(--u));
+}
+.parts-board > .parts-card {
+  position: absolute;
+  top: calc(40 * var(--u));
+  left: calc(20 * var(--u));
+  rotate: 1.4deg;
+}
+.parts-pad {
+  padding: calc(10 * var(--u));
+}
+.parts-panels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(24 * var(--u));
+}
+.parts-panel {
+  display: flex;
+  flex: none;
+  height: calc(420 * var(--u));
+  border: 1px solid var(--color-border);
+}
+
+.parts-boxes {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: calc(28 * var(--u));
+  width: calc(784 * var(--u));
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+}
+.parts-horizon {
+  position: relative;
+  isolation: isolate;
+  padding-top: calc(60 * var(--u));
+}
+.parts-box {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--u));
+}

@@ -39,7 +39,7 @@ describe('ErrorBoundary', () => {
       </ErrorBoundary>,
     );
 
-    expect(screen.getByText('Something went wrong')).toBeInTheDocument();
+    expect(screen.getByText('Nerve could not draw this page')).toBeInTheDocument();
     expect(screen.getByText('test crash')).toBeInTheDocument();
   });
 

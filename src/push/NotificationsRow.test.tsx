@@ -13,7 +13,7 @@ describe('NotificationsRow', () => {
   it('shows a neutral checking state before the first result and offers no switch', () => {
     renderRow({ snapshot: null });
 
-    expect(screen.getByText('Checking this device…')).toBeInTheDocument();
+    expect(screen.getByText('Checking this device.')).toBeInTheDocument();
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   });
 
@@ -29,7 +29,7 @@ describe('NotificationsRow', () => {
 
     expect(onEnable).toHaveBeenCalledTimes(1);
     expect(onDisable).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: /send test/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /send a test/i })).not.toBeInTheDocument();
   });
 
   it('enabled: an on switch that disables, and a test button', async () => {
@@ -40,7 +40,7 @@ describe('NotificationsRow', () => {
     const toggle = screen.getByRole('switch', { name: 'Notifications' });
     expect(toggle).toHaveAttribute('aria-checked', 'true');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Send test notification' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Send a test notification' }));
     expect(onTest).toHaveBeenCalledTimes(1);
 
     await userEvent.click(toggle);
@@ -52,13 +52,13 @@ describe('NotificationsRow', () => {
     renderRow({ snapshot: { status: 'enabled', endpoint: 'e' }, busy: 'test' });
 
     expect(screen.getByRole('switch')).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Sending…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send a test notification' })).toHaveAttribute('aria-busy', 'true');
   });
 
   it('denied: explains how to unblock and offers no switch', () => {
     renderRow({ snapshot: { status: 'denied' } });
 
-    expect(screen.getByTestId('push-notifications-description')).toHaveTextContent(/blocked in your browser settings/i);
+    expect(screen.getByTestId('push-notifications-description')).toHaveTextContent(/your browser blocks them/i);
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   });
 
@@ -89,7 +89,7 @@ describe('NotificationsRow', () => {
         onTest={vi.fn()}
       />,
     );
-    expect(screen.getByTestId('push-notifications-description')).toHaveTextContent(/does not support push/i);
+    expect(screen.getByTestId('push-notifications-description')).toHaveTextContent(/cannot show push/i);
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   });
 

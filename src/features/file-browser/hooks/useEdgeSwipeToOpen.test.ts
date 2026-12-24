@@ -3,18 +3,22 @@ import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { useEdgeSwipeToOpen } from './useEdgeSwipeToOpen';
 
-function createPointerEvent(overrides: Partial<React.PointerEvent<HTMLDivElement>> = {}) {
+interface Finger {
+  identifier?: number;
+  clientX: number;
+  clientY: number;
+  /** Every finger on the glass, when there are more than this one. */
+  touches?: number[];
+  target?: Element;
+}
+
+function touchEvent({ identifier = 1, clientX, clientY, touches = [identifier], target }: Finger) {
   return {
-    pointerType: 'touch',
-    pointerId: 1,
-    clientX: 0,
-    clientY: 0,
-    currentTarget: {
-      setPointerCapture: vi.fn(),
-      releasePointerCapture: vi.fn(),
-    },
-    ...overrides,
-  } as unknown as React.PointerEvent<HTMLDivElement>;
+    changedTouches: [{ identifier, clientX, clientY }],
+    touches: touches.map((id) => ({ identifier: id })),
+    target: target ?? document.body,
+    currentTarget: document.body,
+  } as unknown as React.TouchEvent<HTMLDivElement>;
 }
 
 describe('useEdgeSwipeToOpen', () => {
@@ -23,14 +27,14 @@ describe('useEdgeSwipeToOpen', () => {
     const { result } = renderHook(() => useEdgeSwipeToOpen({ enabled: true, onOpen }));
 
     act(() => {
-      result.current.bind.onPointerDown(createPointerEvent({
+      result.current.bind.onTouchStart(touchEvent({
         clientX: 12,
         clientY: 40,
       }));
     });
 
     act(() => {
-      result.current.bind.onPointerMove(createPointerEvent({
+      result.current.bind.onTouchMove(touchEvent({
         clientX: 92,
         clientY: 44,
       }));
@@ -44,14 +48,14 @@ describe('useEdgeSwipeToOpen', () => {
     const { result } = renderHook(() => useEdgeSwipeToOpen({ enabled: true, onOpen }));
 
     act(() => {
-      result.current.bind.onPointerDown(createPointerEvent({
+      result.current.bind.onTouchStart(touchEvent({
         clientX: 48,
         clientY: 40,
       }));
     });
 
     act(() => {
-      result.current.bind.onPointerMove(createPointerEvent({
+      result.current.bind.onTouchMove(touchEvent({
         clientX: 140,
         clientY: 44,
       }));
@@ -65,46 +69,23 @@ describe('useEdgeSwipeToOpen', () => {
     const { result } = renderHook(() => useEdgeSwipeToOpen({ enabled: true, onOpen }));
 
     act(() => {
-      result.current.bind.onPointerDown(createPointerEvent({
+      result.current.bind.onTouchStart(touchEvent({
         clientX: 10,
         clientY: 20,
       }));
     });
 
     act(() => {
-      result.current.bind.onPointerMove(createPointerEvent({
+      result.current.bind.onTouchMove(touchEvent({
         clientX: 45,
         clientY: 72,
       }));
     });
 
     act(() => {
-      result.current.bind.onPointerMove(createPointerEvent({
+      result.current.bind.onTouchMove(touchEvent({
         clientX: 110,
         clientY: 74,
-      }));
-    });
-
-    expect(onOpen).not.toHaveBeenCalled();
-  });
-
-  it('ignores non-touch pointers', () => {
-    const onOpen = vi.fn();
-    const { result } = renderHook(() => useEdgeSwipeToOpen({ enabled: true, onOpen }));
-
-    act(() => {
-      result.current.bind.onPointerDown(createPointerEvent({
-        pointerType: 'mouse',
-        clientX: 8,
-        clientY: 30,
-      }));
-    });
-
-    act(() => {
-      result.current.bind.onPointerMove(createPointerEvent({
-        pointerType: 'mouse',
-        clientX: 120,
-        clientY: 30,
       }));
     });
 
@@ -116,29 +97,60 @@ describe('useEdgeSwipeToOpen', () => {
     const { result } = renderHook(() => useEdgeSwipeToOpen({ enabled: true, onOpen }));
 
     act(() => {
-      result.current.bind.onPointerDown(createPointerEvent({
-        pointerId: 1,
+      result.current.bind.onTouchStart(touchEvent({
+        identifier: 1,
         clientX: 10,
         clientY: 20,
       }));
     });
 
     act(() => {
-      result.current.bind.onPointerDown(createPointerEvent({
-        pointerId: 2,
+      result.current.bind.onTouchStart(touchEvent({
+        identifier: 2,
+        touches: [1, 2],
         clientX: 12,
         clientY: 22,
       }));
     });
 
     act(() => {
-      result.current.bind.onPointerMove(createPointerEvent({
-        pointerId: 1,
+      result.current.bind.onTouchMove(touchEvent({
+        identifier: 1,
         clientX: 96,
         clientY: 24,
       }));
     });
 
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes a new swipe when the end of the last touch never arrived', () => {
+    const onOpen = vi.fn();
+    const { result } = renderHook(() => useEdgeSwipeToOpen({ enabled: true, onOpen }));
+
+    act(() => result.current.bind.onTouchStart(touchEvent({ identifier: 1, clientX: 10, clientY: 20 })));
+    act(() => result.current.bind.onTouchStart(touchEvent({ identifier: 2, clientX: 10, clientY: 20 })));
+    act(() => result.current.bind.onTouchMove(touchEvent({ identifier: 2, clientX: 96, clientY: 24 })));
+
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the finger to something that can still scroll back, such as wide code', () => {
+    const wide = document.createElement('pre');
+    const target = document.createElement('code');
+    wide.appendChild(target);
+    wide.scrollLeft = 40;
+    const onOpen = vi.fn();
+    const { result } = renderHook(() => useEdgeSwipeToOpen({ enabled: true, onOpen }));
+
+    act(() => result.current.bind.onTouchStart(touchEvent({ clientX: 10, clientY: 20, target })));
+    act(() => result.current.bind.onTouchMove(touchEvent({ clientX: 96, clientY: 24, target })));
+    expect(onOpen).not.toHaveBeenCalled();
+
+    wide.scrollLeft = 0;
+    act(() => result.current.bind.onTouchEnd(touchEvent({ clientX: 96, clientY: 24, target })));
+    act(() => result.current.bind.onTouchStart(touchEvent({ clientX: 10, clientY: 20, target })));
+    act(() => result.current.bind.onTouchMove(touchEvent({ clientX: 96, clientY: 24, target })));
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
@@ -150,8 +162,8 @@ describe('useEdgeSwipeToOpen', () => {
     );
 
     act(() => {
-      result.current.bind.onPointerDown(createPointerEvent({
-        pointerId: 7,
+      result.current.bind.onTouchStart(touchEvent({
+        identifier: 7,
         clientX: 10,
         clientY: 20,
       }));
@@ -161,8 +173,8 @@ describe('useEdgeSwipeToOpen', () => {
     rerender({ enabled: true });
 
     act(() => {
-      result.current.bind.onPointerMove(createPointerEvent({
-        pointerId: 7,
+      result.current.bind.onTouchMove(touchEvent({
+        identifier: 7,
         clientX: 100,
         clientY: 24,
       }));
@@ -176,30 +188,30 @@ describe('useEdgeSwipeToOpen', () => {
     const { result } = renderHook(() => useEdgeSwipeToOpen({ enabled: false, onOpen }));
 
     act(() => {
-      result.current.bind.onPointerDown(createPointerEvent({ clientX: 10, clientY: 20 }));
+      result.current.bind.onTouchStart(touchEvent({ clientX: 10, clientY: 20 }));
     });
 
     act(() => {
-      result.current.bind.onPointerMove(createPointerEvent({ clientX: 120, clientY: 22 }));
+      result.current.bind.onTouchMove(touchEvent({ clientX: 120, clientY: 22 }));
     });
 
     expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it('forgets the swipe when the browser cancels the pointer, as it does when a scroll takes over', () => {
+  it('forgets the swipe when the browser cancels the touch', () => {
     const onOpen = vi.fn();
     const { result } = renderHook(() => useEdgeSwipeToOpen({ enabled: true, onOpen }));
 
     act(() => {
-      result.current.bind.onPointerDown(createPointerEvent({ clientX: 10, clientY: 20 }));
+      result.current.bind.onTouchStart(touchEvent({ clientX: 10, clientY: 20 }));
     });
 
     act(() => {
-      result.current.bind.onPointerCancel(createPointerEvent({ clientX: 30, clientY: 40 }));
+      result.current.bind.onTouchCancel(touchEvent({ clientX: 30, clientY: 40 }));
     });
 
     act(() => {
-      result.current.bind.onPointerMove(createPointerEvent({ clientX: 120, clientY: 42 }));
+      result.current.bind.onTouchMove(touchEvent({ clientX: 120, clientY: 42 }));
     });
 
     expect(onOpen).not.toHaveBeenCalled();
@@ -210,41 +222,14 @@ describe('useEdgeSwipeToOpen', () => {
     const { result } = renderHook(() => useEdgeSwipeToOpen({ enabled: true, onOpen }));
 
     act(() => {
-      result.current.bind.onPointerDown(createPointerEvent({ clientX: 8, clientY: 200 }));
+      result.current.bind.onTouchStart(touchEvent({ clientX: 8, clientY: 200 }));
     });
 
     act(() => {
-      result.current.bind.onPointerUp(createPointerEvent({ clientX: 8, clientY: 200 }));
+      result.current.bind.onTouchEnd(touchEvent({ clientX: 8, clientY: 200 }));
     });
 
     expect(onOpen).not.toHaveBeenCalled();
-  });
-
-  it('never takes pointer capture, so the click after a tap in the edge strip still reaches the control under the finger', () => {
-    const onOpen = vi.fn();
-    const target = {
-      setPointerCapture: vi.fn(),
-      releasePointerCapture: vi.fn(),
-    };
-    const { result } = renderHook(() => useEdgeSwipeToOpen({ enabled: true, onOpen }));
-
-    // A tap, then a full swipe: neither may capture the pointer.
-    act(() => {
-      result.current.bind.onPointerDown(createPointerEvent({ pointerId: 1, clientX: 8, clientY: 200, currentTarget: target as never }));
-    });
-    act(() => {
-      result.current.bind.onPointerUp(createPointerEvent({ pointerId: 1, clientX: 8, clientY: 200, currentTarget: target as never }));
-    });
-    act(() => {
-      result.current.bind.onPointerDown(createPointerEvent({ pointerId: 2, clientX: 8, clientY: 200, currentTarget: target as never }));
-    });
-    act(() => {
-      result.current.bind.onPointerMove(createPointerEvent({ pointerId: 2, clientX: 100, clientY: 204, currentTarget: target as never }));
-    });
-
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(target.setPointerCapture).not.toHaveBeenCalled();
-    expect(target.releasePointerCapture).not.toHaveBeenCalled();
   });
 
   describe('while a modal is open over the app', () => {
@@ -276,10 +261,10 @@ describe('useEdgeSwipeToOpen', () => {
         const { result } = renderHook(() => useEdgeSwipeToOpen({ enabled: true, onOpen }));
 
         act(() => {
-          result.current.bind.onPointerDown(createPointerEvent({ clientX: 8, clientY: 200 }));
+          result.current.bind.onTouchStart(touchEvent({ clientX: 8, clientY: 200 }));
         });
         act(() => {
-          result.current.bind.onPointerMove(createPointerEvent({ clientX: 120, clientY: 204 }));
+          result.current.bind.onTouchMove(touchEvent({ clientX: 120, clientY: 204 }));
         });
 
         expect(onOpen).not.toHaveBeenCalled();
@@ -298,10 +283,10 @@ describe('useEdgeSwipeToOpen', () => {
       const { result } = renderHook(() => useEdgeSwipeToOpen({ enabled: true, onOpen }));
 
       act(() => {
-        result.current.bind.onPointerDown(createPointerEvent({ clientX: 8, clientY: 200 }));
+        result.current.bind.onTouchStart(touchEvent({ clientX: 8, clientY: 200 }));
       });
       act(() => {
-        result.current.bind.onPointerMove(createPointerEvent({ clientX: 120, clientY: 204 }));
+        result.current.bind.onTouchMove(touchEvent({ clientX: 120, clientY: 204 }));
       });
 
       expect(onOpen).toHaveBeenCalledTimes(1);

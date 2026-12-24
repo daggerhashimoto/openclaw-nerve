@@ -1,224 +1,135 @@
-import { act, render, screen, fireEvent } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
-import { ResizablePanels } from './ResizablePanels';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ResizablePanels, type RightColumn } from './ResizablePanels';
+
+const column = (rest: Partial<RightColumn> = {}): RightColumn => ({
+  width: 608, usual: () => 608, least: () => 440, most: (room) => room - 520, onChange: vi.fn(), ...rest,
+});
+
+let room = 1440;
+
+function renderPanels(props: Partial<React.ComponentProps<typeof ResizablePanels>> = {}) {
+  const element = (extra: typeof props = {}) => (
+    <ResizablePanels left={<div>chat</div>} right={<div>panel</div>} column={column()} textSize={15} edgeLabel="Panel width" {...props} {...extra} />
+  );
+  const view = render(element());
+  return { ...view, update: (extra: typeof props) => view.rerender(element(extra)) };
+}
+const aside = () => screen.getByText('panel').closest<HTMLElement>('.columns-right')!;
+const width = () => Number(aside().style.getPropertyValue('--column-width'));
+const edge = () => screen.getByRole('separator', { name: 'Panel width' });
 
 describe('ResizablePanels', () => {
-  it('keeps the divider interactive when right pane width is fixed', () => {
-    const onResize = vi.fn();
-    const onRightWidthChange = vi.fn();
-
-    render(
-      <ResizablePanels
-        left={<div>left</div>}
-        right={<div>right</div>}
-        leftPercent={55}
-        onResize={onResize}
-        rightWidthPx={320}
-        onRightWidthChange={onRightWidthChange}
-      />,
-    );
-
-    const container = screen.getByText('left').parentElement?.parentElement as HTMLDivElement;
-    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: 1000,
-      bottom: 600,
-      width: 1000,
-      height: 600,
-      toJSON: () => ({}),
-    });
-
-    const separator = screen.getByRole('separator', { name: 'Resize panels' });
-    fireEvent.mouseDown(separator, { clientX: 680 });
-    fireEvent.mouseMove(window, { clientX: 700 });
-    fireEvent.mouseUp(window);
-
-    expect(onRightWidthChange).toHaveBeenCalledWith(300);
-    expect(onResize).toHaveBeenCalledWith(70);
+  beforeEach(() => {
+    room = 1440;
+    vi.useFakeTimers();
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width: room, height: 900, x: 0, y: 0, top: 0, left: 0, right: room, bottom: 900, toJSON: () => ({}) }));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
-  it('supports keyboard resizing via ArrowLeft, ArrowRight, Home, and End', () => {
-    const onResize = vi.fn();
-
-    render(
-      <ResizablePanels
-        left={<div>left</div>}
-        right={<div>right</div>}
-        leftPercent={55}
-        minLeftPercent={30}
-        maxLeftPercent={85}
-        onResize={onResize}
-      />,
-    );
-
-    const separator = screen.getByRole('separator', { name: 'Resize panels' });
-    expect(separator).toHaveAttribute('tabindex', '0');
-    expect(separator).toHaveAttribute('aria-valuenow', '55');
-
-    fireEvent.keyDown(separator, { key: 'ArrowLeft' });
-    expect(onResize).toHaveBeenLastCalledWith(53);
-    expect(separator).toHaveAttribute('aria-valuenow', '53');
-
-    fireEvent.keyDown(separator, { key: 'ArrowRight', shiftKey: true });
-    expect(onResize).toHaveBeenLastCalledWith(58);
-
-    fireEvent.keyDown(separator, { key: 'Home' });
-    expect(onResize).toHaveBeenLastCalledWith(30);
-
-    fireEvent.keyDown(separator, { key: 'End' });
-    expect(onResize).toHaveBeenLastCalledWith(85);
+  it('gives the column its width, and never more than leaves the chat its room', () => {
+    const { update } = renderPanels();
+    expect(width()).toBe(608);
+    expect(edge()).toHaveAttribute('aria-valuenow', '608');
+    expect(edge()).toHaveAttribute('aria-valuemin', '440');
+    expect(edge()).toHaveAttribute('aria-valuemax', '920');
+    update({ column: column({ width: 2000 }) });
+    expect(width()).toBe(920);
   });
 
-  it('steps arrow keys from the displayed split when the right pane width is fixed', () => {
-    const onResize = vi.fn();
-    const onRightWidthChange = vi.fn();
-
-    // 1000px wide with a 320px right pane shows a 68% split, while the stored percentage is 55.
-    render(
-      <ResizablePanels
-        left={<div>left</div>}
-        right={<div>right</div>}
-        leftPercent={55}
-        minLeftPercent={30}
-        maxLeftPercent={85}
-        onResize={onResize}
-        rightWidthPx={320}
-        onRightWidthChange={onRightWidthChange}
-      />,
-    );
-
-    const container = screen.getByText('left').parentElement?.parentElement as HTMLDivElement;
-    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: 1000,
-      bottom: 600,
-      width: 1000,
-      height: 600,
-      toJSON: () => ({}),
-    });
-    const rightPane = screen.getByText('right').parentElement as HTMLDivElement;
-    const separator = screen.getByRole('separator', { name: 'Resize panels' });
-    const lastRightWidth = () => onRightWidthChange.mock.lastCall?.[0] as number;
-    const lastPercent = () => onResize.mock.lastCall?.[0] as number;
-
-    // ArrowRight moves the divider right: the fixed right pane shrinks from 320px.
-    fireEvent.keyDown(separator, { key: 'ArrowRight' });
-    expect(lastPercent()).toBeCloseTo(70);
-    expect(lastRightWidth()).toBeCloseTo(300);
-    expect(parseFloat(rightPane.style.width)).toBeCloseTo(300);
-
-    // ArrowLeft moves it back left from where it now is.
-    fireEvent.keyDown(separator, { key: 'ArrowLeft', shiftKey: true });
-    expect(lastPercent()).toBeCloseTo(65);
-    expect(lastRightWidth()).toBeCloseTo(350);
-    expect(parseFloat(rightPane.style.width)).toBeCloseTo(350);
-
-    // Home and End stay absolute.
-    fireEvent.keyDown(separator, { key: 'Home' });
-    expect(lastPercent()).toBe(30);
-    expect(lastRightWidth()).toBeCloseTo(700);
-    fireEvent.keyDown(separator, { key: 'End' });
-    expect(lastPercent()).toBe(85);
-    expect(lastRightWidth()).toBeCloseTo(150);
+  it('keeps what stands at the left when the column goes: a window that got narrow', () => {
+    const { update } = renderPanels({ left: <input aria-label="Message" /> });
+    const field = screen.getByLabelText('Message');
+    act(() => field.focus());
+    update({ right: null });
+    expect(screen.queryByText('panel')).toBeNull();
+    expect(screen.getByLabelText('Message')).toBe(field);
+    expect(field).toHaveFocus();
+    update({});
+    expect(width()).toBe(608);
+    expect(field).toHaveFocus();
   });
 
-  it('ignores drag updates when container width is zero and restores body styles on unmount mid-drag', () => {
-    const onResize = vi.fn();
+  it('counts in design pixels, so a larger text leaves less room for the column', () => {
+    renderPanels({ textSize: 24, column: column({ width: 608 }) });
+    // 1440 at a text size of 24 are 900 design pixels: too few for both, so the column is as narrow as it gets
+    expect(width()).toBe(440);
+  });
 
-    const { unmount } = render(
-      <ResizablePanels
-        left={<div>left</div>}
-        right={<div>right</div>}
-        leftPercent={55}
-        onResize={onResize}
-      />,
-    );
-
-    const container = screen.getByText('left').parentElement?.parentElement as HTMLDivElement;
-    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: 0,
-      bottom: 0,
-      width: 0,
-      height: 0,
-      toJSON: () => ({}),
-    });
-
-    const separator = screen.getByRole('separator', { name: 'Resize panels' });
-    fireEvent.mouseDown(separator, { clientX: 200 });
+  it('follows the pointer once a frame without a render, and keeps the width when the edge is let go', () => {
+    const onChange = vi.fn();
+    renderPanels({ column: column({ onChange }) });
+    fireEvent.pointerDown(edge(), { button: 0, pointerId: 1, clientX: 832 });
+    fireEvent.pointerMove(edge(), { pointerId: 1, clientX: 782 });
+    fireEvent.pointerMove(edge(), { pointerId: 1, clientX: 732 });
+    expect(width()).toBe(608);
+    act(() => { vi.advanceTimersByTime(20); });
+    expect(width()).toBe(708);
+    expect(onChange).not.toHaveBeenCalled();
     expect(document.body.style.cursor).toBe('col-resize');
-    expect(document.body.style.userSelect).toBe('none');
-
-    fireEvent.mouseMove(window, { clientX: 300 });
-    expect(separator).toHaveAttribute('aria-valuenow', '55');
-
-    unmount();
+    fireEvent.pointerMove(edge(), { pointerId: 1, clientX: 0 });
+    fireEvent.pointerUp(edge(), { pointerId: 1 });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(920);
+    expect(width()).toBe(920);
     expect(document.body.style.cursor).toBe('');
-    expect(document.body.style.userSelect).toBe('');
   });
 
-  it('reports the displayed split in aria-valuenow in fixed-width mode and updates when the container resizes', () => {
-    let observedWidth = 1000;
-    let resizeCallback: ResizeObserverCallback | null = null;
-    const originalResizeObserver = globalThis.ResizeObserver;
-
-    class MockResizeObserver {
-      constructor(cb: ResizeObserverCallback) {
-        resizeCallback = cb;
-      }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
+  it('moves by 24 with the arrow keys, to the ends with Home and End, and back with Enter and a double click', () => {
+    const onChange = vi.fn();
+    renderPanels({ column: column({ width: 700, onChange }) });
+    for (const [key, to] of [['ArrowLeft', 724], ['ArrowRight', 676], ['Home', 920], ['End', 440], ['Enter', 608]] as const) {
+      fireEvent.keyDown(edge(), { key });
+      expect(onChange).toHaveBeenLastCalledWith(to);
     }
+    onChange.mockClear();
+    fireEvent.doubleClick(edge());
+    expect(onChange).toHaveBeenCalledWith(608);
+    onChange.mockClear();
+    fireEvent.keyDown(edge(), { key: 'ArrowLeft', altKey: true });
+    fireEvent.keyDown(edge(), { key: 'a' });
+    expect(onChange).not.toHaveBeenCalled();
+  });
 
-    vi.stubGlobal('ResizeObserver', MockResizeObserver);
-    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: observedWidth,
-      bottom: 600,
-      width: observedWidth,
-      height: 600,
-      toJSON: () => ({}),
-    }));
+  it('has no edge while its width is fixed', () => {
+    renderPanels({ column: column({ width: 360, least: () => 360, most: () => 360, onChange: undefined }) });
+    expect(width()).toBe(360);
+    expect(screen.queryByRole('separator')).toBeNull();
+  });
 
-    try {
-      render(
-        <ResizablePanels
-          left={<div>left</div>}
-          right={<div>right</div>}
-          leftPercent={55}
-          minLeftPercent={30}
-          maxLeftPercent={85}
-          onResize={vi.fn()}
-          rightWidthPx={320}
-        />,
-      );
+  it('slides to a width that was set, but not after a drag or when the window changes', () => {
+    const { update } = renderPanels({ column: column({ width: 360 }) });
+    update({ column: column({ width: 608 }) });
+    expect(aside().dataset.moves).toBe('');
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(aside().dataset.moves).toBeUndefined();
 
-      const separator = screen.getByRole('separator', { name: 'Resize panels' });
-      // (1000 - 320) / 1000 = 68%
-      expect(separator).toHaveAttribute('aria-valuenow', '68');
+    fireEvent.pointerDown(edge(), { button: 0, pointerId: 1, clientX: 832 });
+    fireEvent.pointerMove(edge(), { pointerId: 1, clientX: 782 });
+    fireEvent.pointerUp(edge(), { pointerId: 1 });
+    update({ column: column({ width: 658 }) });
+    expect(aside().dataset.moves).toBeUndefined();
+    expect(width()).toBe(658);
+  });
 
-      // Container resizes to 800px while right pane stays 320px -> (800 - 320) / 800 = 60%
-      observedWidth = 800;
-      act(() => {
-        resizeCallback?.([], {} as ResizeObserver);
-      });
-      expect(separator).toHaveAttribute('aria-valuenow', '60');
-    } finally {
-      rectSpy.mockRestore();
-      vi.stubGlobal('ResizeObserver', originalResizeObserver);
-    }
+  it('gives the column the whole room, with the chat still mounted out of sight', () => {
+    const { update } = renderPanels({ nodes: <i data-testid="node" /> });
+    expect(screen.getByTestId('node')).toBeInTheDocument();
+    const chat = screen.getByText('chat');
+    update({ whole: true });
+    expect(screen.getByText('chat')).toBe(chat);
+    expect(chat.closest('.columns')).toHaveAttribute('data-whole');
+    expect(screen.queryByRole('separator')).toBeNull();
+    expect(screen.queryByTestId('node')).toBeNull();
+  });
+
+  it('leaves the page as it was when it goes in the middle of a drag', () => {
+    const { unmount } = renderPanels();
+    fireEvent.pointerDown(edge(), { button: 0, pointerId: 1, clientX: 832 });
+    expect(document.body.style.userSelect).toBe('none');
+    unmount();
+    expect(document.body.style.userSelect).toBe('');
   });
 });

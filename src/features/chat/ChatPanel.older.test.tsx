@@ -170,7 +170,7 @@ function layOut(list: HTMLElement) {
 /** A room of the rows from `from` to `to`, opened at its end and then scrolled back to `top`. */
 function openAndScrollTo(top: number, from = 10, to = 30) {
   const view = render(panel({ messages: rows(from, to), hasMore: true, loadMore: vi.fn(() => true) }));
-  const list = screen.getByRole('log', { name: 'Chat messages' });
+  const list = screen.getByRole('log', { name: /^Chat: / });
   layOut(list);
   // Following the conversation: the room opens at its end
   view.rerender(panel({ messages: rows(from, to), hasMore: true, loadMore: vi.fn(() => true) }));
@@ -216,8 +216,14 @@ describe('the top of the transcript', () => {
   });
 
   it('marks the start of the conversation once nothing older remains', () => {
-    render(panel({ messages: rows(10, 14), older: { ...IDLE, start: true } }));
+    const view = render(panel({ messages: rows(12, 14), hasMore: true }));
+    view.rerender(panel({ messages: rows(10, 14), older: { ...IDLE, start: true } }));
     expect(screen.getByRole('separator', { name: 'Start of conversation' })).toBeTruthy();
+  });
+
+  it('says nothing of the start in a chat that was there whole when it opened', () => {
+    render(panel({ messages: rows(10, 14), older: { ...IDLE, start: true } }));
+    expect(screen.queryByRole('separator', { name: 'Start of conversation' })).toBeNull();
   });
 
   it('keeps the start marker away while rows are still hidden above the window, and from an empty room', () => {
@@ -235,7 +241,7 @@ describe('the top of the transcript', () => {
   it('reads ahead above the viewport only while scrolling back', () => {
     const loadMore = vi.fn(() => true);
     const view = render(panel({ messages: rows(10, 17), hasMore: true, loadMore }));
-    const list = screen.getByRole('log', { name: 'Chat messages' });
+    const list = screen.getByRole('log', { name: /^Chat: / });
     layOut(list);
     view.rerender(panel({ messages: rows(10, 17), hasMore: true, loadMore }));
     expect(scrollTop).toBe(200);
@@ -292,20 +298,20 @@ describe('the top of the transcript', () => {
 describe('the count of unread messages', () => {
   it('counts only rows that arrived after the newest one, not older rows that came in above', () => {
     const { view } = openAndScrollTo(700);
-    const button = () => screen.getByRole('button', { name: /^Scroll to bottom/ });
-    expect(button().getAttribute('aria-label')).toBe('Scroll to bottom');
+    const button = () => screen.getByRole('button', { name: /^Latest message/ });
+    expect(button().textContent).toBe('Latest message');
 
     // 10 older rows are shown above what the reader sees
     view.rerender(panel({ messages: rows(0, 30), hasMore: true, loadMore: vi.fn(() => true) }));
-    expect(button().getAttribute('aria-label')).toBe('Scroll to bottom');
+    expect(button().textContent).toBe('Latest message');
 
     // Two replies arrive at the end
     view.rerender(panel({ messages: rows(0, 32), hasMore: true, loadMore: vi.fn(() => true) }));
-    expect(button().getAttribute('aria-label')).toBe('Scroll to bottom, 2 unread messages');
+    expect(button().textContent).toBe('Latest message, 2 new');
 
     // More older rows above, one more reply below
     view.rerender(panel({ messages: [...rows(0, 5).map((m) => ({ ...m, msgId: `${m.msgId}-older` })), ...rows(0, 33)], hasMore: true, loadMore: vi.fn(() => true) }));
-    expect(button().getAttribute('aria-label')).toBe('Scroll to bottom, 3 unread messages');
+    expect(button().textContent).toBe('Latest message, 3 new');
   });
 });
 
@@ -342,7 +348,7 @@ describe('the divider that says loaded pages were dropped', () => {
   it('is dismissed at once when the chat follows the conversation', () => {
     const onDismissReloaded = vi.fn();
     const following = render(panel({ messages: rows(10, 30), hasMore: true, loadMore: vi.fn(() => true) }));
-    layOut(screen.getByRole('log', { name: 'Chat messages' }));
+    layOut(screen.getByRole('log', { name: /^Chat: / }));
     following.rerender(panel({ messages: rows(10, 30), hasMore: true, loadMore: vi.fn(() => true), older: reloaded, onDismissReloaded }));
     expect(onDismissReloaded).toHaveBeenCalledTimes(1);
   });
@@ -445,7 +451,7 @@ describe('the reading position as rows come in above it', () => {
 
   it('keeps the end in view while the chat follows the conversation, whatever comes in above', () => {
     const view = render(panel({ messages: rows(10, 30), hasMore: true, loadMore: vi.fn(() => true) }));
-    layOut(screen.getByRole('log', { name: 'Chat messages' }));
+    layOut(screen.getByRole('log', { name: /^Chat: / }));
     view.rerender(panel({ messages: rows(10, 30), hasMore: true, loadMore: vi.fn(() => true) }));
     view.rerender(panel({ messages: rows(0, 30), hasMore: true, loadMore: vi.fn(() => true) }));
     expect(scrollTop).toBe(contentHeight() - VIEWPORT);
@@ -473,7 +479,7 @@ describe('a room opened again', () => {
   /** A room read above its end: `shown` rows on screen, scrolled to `top`. */
   function readingRoom(shown: ChatMsg[], top: number) {
     const view = render(panel({ messages: shown, hasMore: true, loadMore: more(), roomKey: 'a' }));
-    const list = screen.getByRole('log', { name: 'Chat messages' });
+    const list = screen.getByRole('log', { name: /^Chat: / });
     layOut(list);
     // Opened at its end, as a room opens
     view.rerender(panel({ messages: [...shown], hasMore: true, loadMore: more(), roomKey: 'a' }));
@@ -496,7 +502,7 @@ describe('a room opened again', () => {
     switchTo(view, rows(100, 110), shown, 'a');
     expect(offsetOf(reading) - scrollTop).toBe(topBefore);
     expect(scrollTop).toBe(3000);
-    expect(screen.queryByRole('button', { name: /^Scroll to bottom/ })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: /^Latest message/ })).not.toBeNull();
   });
 
   it('shows how many rows arrived while it was away, on the way down', () => {
@@ -504,7 +510,7 @@ describe('a room opened again', () => {
     const { view } = readingRoom(shown, 3000);
     switchTo(view, shown, rows(100, 110), 'b');
     switchTo(view, rows(100, 110), [...shown, ...rows(80, 83)], 'a');
-    expect(screen.getByRole('button', { name: 'Scroll to bottom, 3 unread messages' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Latest message, 3 new' })).toBeTruthy();
   });
 
   it('opens at its newest message when no more than the default window was shown', () => {
@@ -514,13 +520,13 @@ describe('a room opened again', () => {
     switchTo(view, shown, rows(100, 110), 'b');
     switchTo(view, rows(100, 110), shown, 'a');
     expect(scrollTop).toBe(contentHeight() - VIEWPORT);
-    expect(screen.queryByRole('button', { name: /^Scroll to bottom/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Latest message/ })).toBeNull();
   });
 
   it('opens at its newest message when it was left at the end', () => {
     const shown = rows(0, 80);
     const view = render(panel({ messages: shown, hasMore: true, loadMore: more(), roomKey: 'a' }));
-    layOut(screen.getByRole('log', { name: 'Chat messages' }));
+    layOut(screen.getByRole('log', { name: /^Chat: / }));
     view.rerender(panel({ messages: [...shown], hasMore: true, loadMore: more(), roomKey: 'a' }));
     expect(scrollTop).toBe(contentHeight() - VIEWPORT);
     switchTo(view, shown, rows(100, 110), 'b');

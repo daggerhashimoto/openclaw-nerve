@@ -119,14 +119,14 @@ describe('notes store', () => {
     await store.capture('Keep');
     await settle();
     expect(store.getState().outbox[0].delivery).toBe('pending');
-    expect(saveNotice(store.getState())).toBe('Saved on this device');
+    expect(saveNotice(store.getState())).toBe('Saved on this device.');
     release();
     await settle();
     expect(store.getState().outbox[0].delivery).toBe('refused');
     expect(saveNotice(store.getState())).toBe('Nerve did not accept this note.');
     server.replyWith = null;
     await store.resend(store.getState().outbox[0].id);
-    expect(saveNotice(store.getState())).toBe('Note saved');
+    expect(saveNotice(store.getState())).toBe('Note saved.');
   });
 
   it.each([true, false])('ignores late writes after sign-out (restarted: %s)', async (restart) => {

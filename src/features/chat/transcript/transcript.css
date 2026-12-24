@@ -1,0 +1,1176 @@
+/* The conversation: a ruled transcript. What was asked heads each turn in serif, the work behind the
+   answer is one line that opens, the answer is plain text. --u is one design pixel. */
+@layer components {
+  /* === The column === */
+  .chat {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    height: 100%;
+    container: chat / inline-size;
+    /* The equalizer lies behind everything in here, and in front of the sheet */
+    isolation: isolate;
+  }
+  .chat-head {
+    position: relative;
+    gap: calc(12 * var(--u));
+    padding: 0 calc(16 * var(--u)) 0 calc(24 * var(--u));
+  }
+  .chat-head > h1 {
+    flex: 0 1 auto;
+    min-width: calc(72 * var(--u));
+    margin: 0 0 calc(2 * var(--u));
+    line-height: 1.3;
+  }
+  .chat-kind {
+    flex: 0 9999 auto;
+    min-width: 0;
+  }
+  .chat-tools {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: calc(2 * var(--u));
+    margin-left: auto;
+  }
+
+  /* === Search === */
+  .chat-search {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: calc(12 * var(--u));
+    padding: calc(8 * var(--u)) calc(16 * var(--u)) calc(8 * var(--u)) calc(24 * var(--u));
+    border-bottom: 1px solid var(--color-bar-line);
+  }
+  .chat-search-count {
+    flex: none;
+    font-family: var(--font-mono);
+    font-size: calc(13 * var(--u));
+    color: var(--color-muted-foreground);
+  }
+
+  /* === What runs in the background === */
+  .process-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .process-list > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(8 * var(--u)) calc(16 * var(--u));
+    padding: calc(12 * var(--u)) 0;
+  }
+  .process-list > li + li {
+    border-top: 1px solid var(--color-border);
+  }
+  .process-name {
+    flex: 1 1 calc(200 * var(--u));
+    min-width: 0;
+  }
+  .process-list p {
+    overflow-wrap: anywhere;
+  }
+  .process-confirm,
+  .process-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(8 * var(--u));
+  }
+  .process-foot {
+    justify-content: space-between;
+  }
+
+  /* It gives way before the box under it does */
+  .chat-view {
+    position: relative;
+    display: flex;
+    flex: 1 1 0;
+    min-height: 0;
+    flex-direction: column;
+  }
+  /* The nodes of the turns stand on the column's own rule, 4 to the left of the text's column */
+  .chat-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    margin-left: calc(-5 * var(--u));
+    padding-left: calc(5 * var(--u));
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    /* The panel holds the row in view still itself (see scrollAnchor); the browser must not move it as well */
+    overflow-anchor: none;
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  .chat-scroll:hover,
+  .chat-scroll:focus-visible {
+    scrollbar-color: var(--color-edge) transparent;
+  }
+  .chat-scroll:focus-visible {
+    outline-offset: calc(-3 * var(--u));
+  }
+  .chat-empty {
+    padding: calc(96 * var(--u)) calc(24 * var(--u));
+    text-align: center;
+  }
+  .chat-empty > p {
+    margin: 0;
+  }
+  .chat-foot {
+    position: relative;
+  }
+  .btn.chat-latest {
+    position: absolute;
+    bottom: calc(14 * var(--u));
+    left: 50%;
+    z-index: 3;
+    background-color: var(--color-popover);
+    transform: translateX(-50%);
+  }
+
+  /* === Lines between turns === */
+  .divider-line {
+    display: flex;
+    align-items: center;
+    gap: calc(14 * var(--u));
+    font-size: calc(13 * var(--u));
+    line-height: calc(19.5 * var(--u));
+    color: var(--color-muted-foreground);
+  }
+  .divider-line::after {
+    content: '';
+    flex: 1 1 auto;
+    height: 1px;
+    background-color: var(--color-border);
+  }
+  .divider-line.is-day {
+    padding: calc(20 * var(--u)) calc(88 * var(--u)) 0;
+  }
+
+  /* === A few turns, which rest together. The last ones grow, so each of them rests alone. ===
+     Never both: what rests inside something at rest wakes up only once it is in view, and its new height would push the text. */
+  .turn-group {
+    /* Resting cuts off what stands out, and the nodes of the rules stand half out at the left */
+    margin-left: calc(-5 * var(--u));
+    padding-left: calc(5 * var(--u));
+    contain-intrinsic-height: auto calc(3600 * var(--u));
+  }
+  .turn-group[data-rests]:not(:last-child) {
+    content-visibility: auto;
+  }
+
+  /* === A turn === */
+  .turn {
+    position: relative;
+    display: grid;
+    grid-template-columns: calc(64 * var(--u)) minmax(0, calc(648 * var(--u)));
+    padding: calc(26 * var(--u)) calc(88 * var(--u)) calc(30 * var(--u)) calc(24 * var(--u));
+    /* The browser remembers the height it had */
+    contain-intrinsic-height: auto calc(320 * var(--u));
+  }
+  /* Out of view it keeps that height and is not drawn */
+  .turn-group:last-child > .turn[data-rests] {
+    content-visibility: auto;
+  }
+  .turn-rule {
+    position: relative;
+    height: 1px;
+    background-color: var(--color-border);
+  }
+  /* A new day begins under the rule of the turn before it */
+  .divider-line.is-day.is-under {
+    position: relative;
+    border-top: 1px solid var(--color-border);
+  }
+  .turn-node {
+    top: 0.5px;
+  }
+  .turn-side {
+    display: flex;
+    flex-direction: column;
+    grid-column: 1;
+    align-items: flex-start;
+  }
+  .turn-time {
+    padding-top: calc(5 * var(--u));
+  }
+  .turn-head {
+    grid-column: 2;
+    min-width: 0;
+  }
+  .turn-key {
+    grid-column: 1;
+    place-self: start;
+    margin-top: calc(16 * var(--u));
+  }
+  .turn-reply {
+    display: flex;
+    flex-direction: column;
+    grid-column: 2;
+    gap: calc(16 * var(--u));
+    min-width: 0;
+    margin-top: calc(16 * var(--u));
+  }
+  /* Nobody asked: the reply stands level with the time */
+  .turn:not(:has(> .turn-head)) > .turn-reply {
+    grid-row: 1 / span 2;
+    margin-top: 0;
+  }
+
+  .turn-work + .turn-answer,
+  .turn-work + .turn-body {
+    margin-top: calc(-6 * var(--u));
+  }
+  .turn-work:empty {
+    display: none;
+  }
+
+  /* === What was asked === */
+  .turn-ask {
+    position: relative;
+    min-width: 0;
+    font-family: var(--font-serif);
+    font-size: calc(21.6 * var(--u));
+    line-height: calc(30 * var(--u));
+    letter-spacing: 0.005em;
+    color: var(--color-heading);
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+  }
+  .turn-ask.is-long {
+    font-size: calc(18.4 * var(--u));
+    line-height: calc(27 * var(--u));
+    letter-spacing: 0;
+  }
+  .turn-voice {
+    float: left;
+    width: calc(16 * var(--u));
+    height: calc(30 * var(--u));
+    margin-right: calc(10 * var(--u));
+    color: var(--color-muted-foreground);
+  }
+  .turn-under {
+    margin: calc(4 * var(--u)) 0 0;
+    font-size: calc(13 * var(--u));
+    line-height: calc(19.5 * var(--u));
+    color: var(--color-muted-foreground);
+  }
+  .turn-from {
+    text-align: left;
+    cursor: pointer;
+  }
+  .turn-from:hover {
+    color: var(--color-heading);
+    text-decoration: underline;
+    text-decoration-color: var(--color-edge);
+    text-underline-offset: calc(4 * var(--u));
+  }
+  .turn-pictures {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(8 * var(--u));
+    margin-top: calc(10 * var(--u));
+  }
+  .turn-charts {
+    margin-top: calc(18 * var(--u));
+  }
+  .picture-button {
+    align-self: flex-start;
+    width: fit-content;
+    max-width: 100%;
+    border-radius: calc(4 * var(--u));
+    cursor: pointer;
+  }
+  .picture {
+    max-width: min(100%, calc(512 * var(--u)));
+    max-height: calc(512 * var(--u));
+    border: 1px solid var(--color-border);
+    border-radius: calc(4 * var(--u));
+    object-fit: contain;
+  }
+  .picture-gone {
+    display: block;
+  }
+  .picture-large {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: max(calc(16 * var(--u)), env(safe-area-inset-top, 0px)) calc(16 * var(--u)) max(calc(16 * var(--u)), env(safe-area-inset-bottom, 0px));
+    outline: none;
+  }
+  .picture-large > img {
+    max-width: 90vw;
+    max-height: 85dvh;
+    border-radius: calc(4 * var(--u));
+    box-shadow: var(--shadow-float);
+    object-fit: contain;
+  }
+  .picture-tools {
+    position: absolute;
+    top: max(calc(16 * var(--u)), env(safe-area-inset-top, 0px));
+    right: max(calc(16 * var(--u)), env(safe-area-inset-right, 0px));
+    display: flex;
+    align-items: center;
+    gap: calc(4 * var(--u));
+    padding: calc(4 * var(--u));
+  }
+  .show-more {
+    margin: calc(6 * var(--u)) 0 0;
+    font-size: calc(13 * var(--u));
+    line-height: calc(20 * var(--u));
+    color: var(--color-muted-foreground);
+  }
+  .turn-picture {
+    width: auto;
+    max-width: 100%;
+    height: calc(96 * var(--u));
+    border: 1px solid var(--color-border);
+    border-radius: calc(4 * var(--u));
+    object-fit: contain;
+    cursor: pointer;
+  }
+  .files {
+    display: flex;
+    flex-direction: column;
+    gap: calc(2 * var(--u));
+    margin: calc(8 * var(--u)) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .files > li {
+    display: flex;
+    min-width: 0;
+    align-items: baseline;
+    gap: calc(12 * var(--u));
+    min-height: calc(28 * var(--u));
+    padding-top: calc(4 * var(--u));
+    font-size: calc(13 * var(--u));
+    line-height: calc(20 * var(--u));
+    color: var(--color-muted-foreground);
+  }
+  .files > li > :not(:first-child) {
+    flex: none;
+  }
+  .turn-memories {
+    max-height: calc(200 * var(--u));
+    margin-top: calc(6 * var(--u));
+    padding-left: calc(14 * var(--u));
+    overflow-y: auto;
+    border-left: 1px solid var(--color-edge);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--color-foreground);
+  }
+
+  /* === The work behind an answer === */
+  .work-head {
+    display: flex;
+    align-items: center;
+    gap: calc(16 * var(--u));
+  }
+  .work-line {
+    position: relative;
+    display: flex;
+    flex: 0 1 auto;
+    min-width: 0;
+    min-height: calc(28 * var(--u));
+    align-items: center;
+    gap: calc(12 * var(--u));
+    text-align: left;
+    color: var(--color-muted-foreground);
+    transition: color var(--motion-touch) var(--motion-ease);
+  }
+  .work-head:not(:has(.plan-actions)) > .work-line {
+    flex: 1 1 auto;
+  }
+  button.work-line,
+  .work-press {
+    cursor: pointer;
+  }
+  .work-press {
+    position: absolute;
+    inset: 0;
+    border-radius: calc(4 * var(--u));
+  }
+  .work-line > :not(.work-press) {
+    position: relative;
+    pointer-events: none;
+  }
+  .work-line:hover {
+    color: var(--color-heading);
+  }
+  .work-line .step-subject {
+    font-size: calc(13.02 * var(--u));
+    color: inherit;
+  }
+  .work-line .step-file {
+    pointer-events: auto;
+  }
+  .work-arrow {
+    flex: none;
+    width: calc(10 * var(--u));
+    height: calc(10 * var(--u));
+    transition: transform var(--motion-touch) var(--motion-ease);
+  }
+  :is(.work-arrow, .step-arrow)[data-open] {
+    transform: rotate(90deg);
+  }
+  .work-steps {
+    padding: calc(4 * var(--u)) 0 calc(8 * var(--u));
+  }
+  .work-head + .work-steps {
+    padding-top: calc(8 * var(--u));
+  }
+  .work-steps[data-folding] {
+    display: grid;
+    overflow: hidden;
+    padding-block: 0;
+    animation: work-fold var(--motion-fold) var(--motion-ease) both;
+  }
+  /* Whoever reads further up keeps their line where it is, so nothing slides */
+  .chat-scroll[data-reading] .work-steps[data-folding] {
+    animation: none;
+    grid-template-rows: 0fr;
+    height: 0;
+    opacity: 0;
+  }
+  .work-earlier {
+    margin-bottom: calc(9 * var(--u));
+    font-size: calc(13 * var(--u));
+    line-height: calc(20 * var(--u));
+    color: var(--color-muted-foreground);
+  }
+  .work-earlier > .steps {
+    margin-top: calc(9 * var(--u));
+  }
+  .run-silence {
+    margin: calc(9 * var(--u)) 0 0;
+  }
+  .turn-step .step-open {
+    text-align: left;
+    cursor: pointer;
+  }
+  .turn-step .step-open:hover {
+    color: var(--color-heading);
+  }
+  .turn-step .step-words {
+    overflow-wrap: anywhere;
+  }
+  .step-subject {
+    font-family: var(--font-mono);
+    font-size: calc(12.5 * var(--u));
+    letter-spacing: 0;
+    color: var(--color-muted-foreground);
+  }
+  .step-file {
+    display: inline;
+    cursor: pointer;
+  }
+  .step-file:hover,
+  .step-file:focus-visible {
+    color: var(--color-heading);
+    text-decoration: underline;
+    text-decoration-color: var(--color-edge);
+    text-underline-offset: calc(4 * var(--u));
+  }
+  .step-added {
+    color: var(--color-muted-foreground);
+  }
+  .step-arrow {
+    display: inline-block;
+    width: calc(10 * var(--u));
+    height: calc(10 * var(--u));
+    margin-left: calc(8 * var(--u));
+    color: var(--color-muted-foreground);
+    opacity: 0;
+    transition: opacity var(--motion-touch) var(--motion-ease), transform var(--motion-touch) var(--motion-ease);
+  }
+  .step-words:hover > .step-arrow,
+  .step-words:focus-within > .step-arrow,
+  .step-arrow[data-open] {
+    opacity: 1;
+  }
+  .step-away {
+    display: inline;
+    width: calc(12 * var(--u));
+    height: calc(12 * var(--u));
+    margin-left: calc(4 * var(--u));
+  }
+  .step-below {
+    display: flex;
+    flex-direction: column;
+    gap: calc(10 * var(--u));
+    margin: calc(11 * var(--u)) 0;
+  }
+  /* A diff takes the whole width, the place of the times too */
+  .turn-step:has(.step-below) {
+    grid-template-columns: calc(7 * var(--u)) minmax(0, 1fr);
+  }
+  .turn-step:has(.step-below) > .step-time {
+    position: absolute;
+    top: calc(3 * var(--u));
+    right: 0;
+  }
+  .step-text {
+    max-height: calc(300 * var(--u));
+    padding-left: calc(14 * var(--u));
+    overflow-y: auto;
+    border-left: 1px solid var(--color-edge);
+  }
+  .step-text[data-failed] {
+    border-left-color: var(--color-red);
+  }
+  .step-input,
+  .step-result {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: calc(12 * var(--u));
+    line-height: calc(20 * var(--u));
+    letter-spacing: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--color-muted-foreground);
+  }
+  .step-input {
+    color: var(--color-foreground);
+  }
+  .step-input + .step-result {
+    margin-top: calc(8 * var(--u));
+    padding-top: calc(8 * var(--u));
+    border-top: 1px solid var(--color-border);
+  }
+  .step-text[data-failed] > .step-result {
+    color: var(--color-red-text);
+  }
+  .step-thought,
+  .step-message {
+    display: flex;
+    flex-direction: column;
+    gap: calc(8 * var(--u));
+    padding-left: calc(14 * var(--u));
+    border-left: 1px solid var(--color-edge);
+    color: var(--color-foreground);
+  }
+  .step-message p {
+    margin: 0;
+  }
+
+  /* === A plan === */
+  .plan-notes {
+    margin: calc(10 * var(--u)) 0 0;
+    font-size: calc(13 * var(--u));
+    line-height: calc(20 * var(--u));
+    color: var(--color-muted-foreground);
+  }
+  .plan-notes > p {
+    margin: 0;
+  }
+  .plan-notes > p + p {
+    margin-top: calc(6 * var(--u));
+  }
+  .plan-actions {
+    display: flex;
+    flex: none;
+    gap: calc(14 * var(--u));
+    font-size: calc(13 * var(--u));
+    line-height: calc(20 * var(--u));
+    color: var(--color-muted-foreground);
+    opacity: 0;
+    transition: opacity var(--motion-touch) var(--motion-ease);
+  }
+  .turn:hover .plan-actions,
+  .turn:focus-within .plan-actions {
+    opacity: 1;
+  }
+  .work-steps > .plan-actions {
+    position: absolute;
+    right: calc(88 * var(--u));
+    bottom: calc(6 * var(--u));
+  }
+
+  /* === One line in a turn === */
+  .turn-line {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+    min-height: calc(28 * var(--u));
+    align-items: center;
+    gap: calc(10 * var(--u));
+    margin: 0;
+    text-align: left;
+    font-size: calc(13 * var(--u));
+    line-height: calc(20 * var(--u));
+    color: var(--color-muted-foreground);
+  }
+  button.turn-line {
+    cursor: pointer;
+  }
+  button.turn-line:hover {
+    color: var(--color-heading);
+  }
+  .turn-line > .lamp {
+    align-self: flex-start;
+    margin-top: calc(8 * var(--u));
+  }
+  .turn-line-text {
+    margin: calc(4 * var(--u)) 0 calc(8 * var(--u));
+    font-size: calc(13 * var(--u));
+    line-height: calc(20 * var(--u));
+    color: var(--color-muted-foreground);
+  }
+
+  /* === Copy and Pin === */
+  .turn-tools {
+    position: absolute;
+    top: calc(25 * var(--u));
+    right: calc(46 * var(--u));
+    display: flex;
+    flex-direction: column;
+    opacity: 0;
+    transition: opacity 100ms ease;
+  }
+  .turn:hover > .turn-tools,
+  .turn:focus-within > .turn-tools,
+  .turn-tools[data-shown] {
+    opacity: 1;
+  }
+  .turn-tools > [aria-pressed="true"] {
+    color: var(--color-info);
+  }
+
+  /* === Work handed to another agent === */
+  .handed {
+    display: flex;
+    width: 100%;
+    box-sizing: border-box;
+    align-items: center;
+    gap: calc(14 * var(--u));
+    padding: calc(13 * var(--u)) calc(16 * var(--u)) calc(15 * var(--u)) calc(14 * var(--u));
+    text-align: left;
+    color: var(--color-foreground);
+    cursor: pointer;
+  }
+  .handed:disabled {
+    cursor: default;
+  }
+  .handed-arrow {
+    flex: none;
+    width: calc(12 * var(--u));
+    height: calc(12 * var(--u));
+  }
+
+  /* === The ruler === */
+  .ruler {
+    position: absolute;
+    top: calc(24 * var(--u));
+    right: calc(18 * var(--u));
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .ruler i {
+    width: calc(6 * var(--u));
+    height: 1px;
+    margin: calc(3 * var(--u)) 0;
+    background-color: var(--color-edge);
+  }
+  .ruler-tick {
+    position: relative;
+    display: flex;
+    width: calc(28 * var(--u));
+    height: calc(21 * var(--u));
+    align-items: center;
+    justify-content: flex-end;
+    margin: calc(-4 * var(--u)) 0;
+    cursor: pointer;
+  }
+  .ruler-tick::before {
+    content: '';
+    width: calc(14 * var(--u));
+    height: 1px;
+    background-color: var(--color-muted-foreground);
+  }
+  /* Only the pointer moves a tick. The one in view changes with every turn that goes by. */
+  .ruler:hover .ruler-tick::before {
+    transition: width var(--motion-touch) var(--motion-ease), background-color var(--motion-touch) var(--motion-ease);
+  }
+  .ruler-tick:is([data-here], :hover)::before {
+    width: calc(20 * var(--u));
+    background-color: var(--color-heading);
+  }
+  .ruler-tick[data-pinned]::after {
+    content: '';
+    position: absolute;
+    top: calc(7 * var(--u));
+    left: 0;
+    width: calc(7 * var(--u));
+    height: calc(7 * var(--u));
+    background-color: var(--color-info);
+    transform: rotate(45deg);
+  }
+  .ruler-tick > span {
+    position: absolute;
+    top: 50%;
+    right: calc(36 * var(--u));
+    display: none;
+    width: max-content;
+    max-width: calc(300 * var(--u));
+    padding: calc(7 * var(--u)) calc(12 * var(--u)) calc(9 * var(--u));
+    border: 1px solid var(--color-plate-line);
+    border-radius: calc(4 * var(--u));
+    background-color: var(--color-popover);
+    box-shadow: var(--shadow-float);
+    font-family: var(--font-serif);
+    font-size: calc(15 * var(--u));
+    line-height: calc(21 * var(--u));
+    letter-spacing: 0;
+    text-align: left;
+    color: var(--color-heading);
+    transform: translateY(-50%);
+  }
+  .ruler-tick:is(:hover, :focus-visible) > span {
+    display: block;
+  }
+  .ruler-older {
+    margin: calc(-8 * var(--u)) calc(-9 * var(--u)) calc(4 * var(--u)) 0;
+  }
+
+  /* === Narrow: a pane on the Desk, and a chat column of 620 or less === */
+  .transcript.is-pane .turn {
+    grid-template-columns: calc(52 * var(--u)) minmax(0, 1fr);
+    padding: calc(26 * var(--u)) calc(40 * var(--u)) calc(32 * var(--u));
+  }
+  .transcript.is-pane .divider-line.is-day {
+    padding: calc(20 * var(--u)) calc(40 * var(--u)) 0 calc(92 * var(--u));
+  }
+  .transcript.is-pane .turn-ask {
+    font-size: calc(18.4 * var(--u));
+    line-height: calc(26 * var(--u));
+    letter-spacing: 0;
+  }
+  .transcript.is-pane .turn-time {
+    padding-top: calc(3 * var(--u));
+  }
+  .transcript.is-pane .turn-tools {
+    right: calc(6 * var(--u));
+  }
+  @container chat (width <= 41.3333rem) {
+    .chat-head > h1 {
+      flex: 2 1 0;
+    }
+    .chat-kind {
+      flex: 1 1 0;
+    }
+    .turn {
+      grid-template-columns: calc(52 * var(--u)) minmax(0, 1fr);
+      padding-right: calc(60 * var(--u));
+    }
+    .divider-line.is-day {
+      padding-right: calc(60 * var(--u));
+      padding-left: calc(76 * var(--u));
+    }
+    .turn-tools {
+      right: calc(32 * var(--u));
+    }
+    .work-steps > .plan-actions {
+      right: calc(60 * var(--u));
+    }
+  }
+  /* A phone has no pointer to rest on a ruler */
+  @media (width < 48rem) {
+    .chat-head {
+      height: calc(56 * var(--u));
+      gap: calc(6 * var(--u));
+      padding: 0 calc(8 * var(--u)) 0 calc(16 * var(--u));
+    }
+    /* The title needs the room more */
+    .chat-kind {
+      display: none;
+    }
+    .chat-search {
+      gap: calc(8 * var(--u));
+      padding: calc(6 * var(--u)) calc(8 * var(--u)) calc(6 * var(--u)) calc(16 * var(--u));
+    }
+    .chat-search-where {
+      display: none;
+    }
+    .turn,
+    .transcript.is-pane .turn {
+      grid-template-columns: calc(44 * var(--u)) minmax(0, 1fr);
+      padding: calc(22 * var(--u)) calc(16 * var(--u)) calc(26 * var(--u));
+    }
+    .divider-line.is-day,
+    .transcript.is-pane .divider-line.is-day {
+      padding: calc(16 * var(--u)) calc(16 * var(--u)) 0 calc(60 * var(--u));
+    }
+    .turn-ask,
+    .turn-ask.is-long {
+      font-size: calc(18.4 * var(--u));
+      line-height: calc(26 * var(--u));
+      letter-spacing: 0;
+    }
+    .turn-time {
+      padding-top: calc(3 * var(--u));
+    }
+    .ruler {
+      display: none;
+    }
+    .turn-tools {
+      top: auto;
+      right: calc(8 * var(--u));
+      bottom: 0;
+      flex-direction: row;
+    }
+  }
+  /* A finger needs 44: the lines of the work stand that far apart, and what opens takes the whole height of its line */
+  @media (pointer: coarse) {
+    .work-line {
+      min-height: max(44px, calc(28 * var(--u)));
+    }
+    .work-steps .steps {
+      --step-gap: 44;
+    }
+    /* A name inside the line is too small to hit. The line opens, and in there the file has the room */
+    .work-line .step-file {
+      pointer-events: none;
+    }
+  }
+  /* On a phone a turn's two tools stand under it, so it leaves them their height and they never cover its last line */
+  @media (pointer: coarse) and (width < 48rem) {
+    .turn:has(> .turn-tools),
+    .transcript.is-pane .turn:has(> .turn-tools) {
+      padding-bottom: max(44px, calc(26 * var(--u)));
+    }
+  }
+  /* No pointer rests anywhere: what it would bring stands there */
+  @media (hover: none) {
+    .step-arrow,
+    .plan-actions {
+      opacity: 1;
+    }
+    /* Always there, so they take a line of their own */
+    .work-steps > .plan-actions {
+      position: static;
+      margin-top: calc(8 * var(--u));
+    }
+  }
+}
+
+/* Texts read as Markdown. The renderer's own rules (index.css) stand outside the layers, so these do too. */
+.turn-ask .markdown-content {
+  font: inherit;
+  letter-spacing: inherit;
+}
+.turn-ask .markdown-content > :is(p, h1, h2, h3, h4, h5, h6) {
+  margin: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  white-space: pre-line;
+}
+.turn-ask .markdown-content > * + * {
+  margin-top: calc(10 * var(--u));
+}
+.turn-ask :is(ul, ol) {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.turn-ask ul {
+  list-style: disc;
+}
+.turn-ask ol {
+  list-style: decimal;
+}
+.turn-ask code {
+  padding: 0;
+  background: none;
+  font-size: 0.86em;
+}
+
+/* === Answers === */
+.turn-body,
+.step-said,
+.step-thought {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.turn-body {
+  font-size: calc(16 * var(--u));
+  line-height: calc(26 * var(--u));
+  letter-spacing: -0.012em;
+  text-wrap: pretty;
+  color: var(--color-foreground);
+}
+.turn-body .markdown-content,
+.step-below .markdown-content,
+.step-said .markdown-content,
+.plan-notes .markdown-content,
+.turn-line-text .markdown-content {
+  font: inherit;
+  letter-spacing: inherit;
+}
+.turn-body > *,
+.turn-body > .markdown-content > * {
+  margin-block: calc(14 * var(--u)) 0;
+}
+.turn-body > .markdown-content,
+.turn-body > :first-child,
+.turn-body > .markdown-content:first-child > :first-child {
+  margin-top: 0;
+}
+.turn-body > :is(.chart, .handed, .files, .picture-button, .picture-gone),
+.turn-body > .markdown-content > :is(.table-wrapper, pre, .well, .markdown-flow, .markdown-bars, .google-map-embed, .katex-display) {
+  margin-block: calc(18 * var(--u)) calc(4 * var(--u));
+}
+.turn-body > .markdown-content:first-child > :is(.table-wrapper, pre, .well):first-child {
+  margin-top: calc(4 * var(--u));
+}
+.turn-body > .markdown-content + .markdown-content > :first-child {
+  margin-top: calc(14 * var(--u));
+}
+/* Half a pixel off the type classes, as the header and the board's card have it */
+.chat-head > .chat-kind {
+  line-height: calc(19.5 * var(--u));
+}
+.handed .type-card {
+  line-height: calc(22.5 * var(--u));
+}
+.handed .type-small {
+  line-height: calc(19.5 * var(--u));
+}
+.turn-body strong,
+.step-below strong {
+  font-weight: 400;
+  color: var(--color-heading);
+}
+.turn-body :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-wrap: balance;
+  color: var(--color-heading);
+}
+.turn-body > .markdown-content > :is(h1, h2) {
+  margin-top: calc(24 * var(--u));
+  font-size: calc(18.4 * var(--u));
+  line-height: calc(24 * var(--u));
+}
+.turn-body > .markdown-content > :is(h3, h4, h5, h6) {
+  margin-top: calc(20 * var(--u));
+  font-size: calc(16 * var(--u));
+  line-height: calc(24 * var(--u));
+}
+.turn-body > .markdown-content > :is(h1, h2, h3, h4, h5, h6) + * {
+  margin-top: calc(8 * var(--u));
+}
+.turn-body :is(ul, ol),
+.step-below :is(ul, ol):not(.steps),
+.step-said :is(ul, ol) {
+  padding: 0;
+  list-style: none;
+}
+.turn-body :is(li:not(:where(figure, .files) li), li > ul, li > ol) {
+  margin: calc(6 * var(--u)) 0 0;
+}
+.turn-body :is(ul, ol) > li:first-child {
+  margin-top: 0;
+}
+/* The lists of figures and files are no lists of the text */
+.turn-body li:not(:where(figure, .files) li),
+.step-said li,
+.step-thought li {
+  position: relative;
+  padding-left: calc(19 * var(--u));
+}
+.turn-body li > ul > li:first-child,
+.turn-body li > ol > li:first-child {
+  margin-top: calc(6 * var(--u));
+}
+.turn-body li > p {
+  margin: 0;
+}
+.turn-body li > p + * {
+  margin-top: calc(8 * var(--u));
+}
+:is(.turn-body, .step-said, .step-thought) ul > li:not(.task-list-item, :where(figure, .files) li)::before {
+  content: '';
+  position: absolute;
+  top: 0.65em;
+  left: 0;
+  width: calc(5 * var(--u));
+  height: calc(5 * var(--u));
+  background-color: var(--color-edge);
+  transform: rotate(45deg);
+}
+.turn-body ul > li:not(.task-list-item, :where(figure, .files) li)::before {
+  top: calc(11 * var(--u));
+}
+:is(.turn-body, .step-said, .step-thought) ol > li {
+  padding-left: calc(28 * var(--u));
+}
+:is(.turn-body, .step-said, .step-thought) ol > li::before {
+  content: counter(list-item) '.';
+  position: absolute;
+  left: 0;
+  font-family: var(--font-mono);
+  font-size: calc(12 * var(--u));
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  color: var(--color-muted-foreground);
+}
+.turn-body li > input[type="checkbox"] {
+  position: absolute;
+  top: calc(7 * var(--u));
+  left: 0;
+  width: calc(12 * var(--u));
+  height: calc(12 * var(--u));
+  margin: 0;
+  accent-color: var(--color-live);
+}
+.turn-body blockquote {
+  padding: 0 0 0 calc(16 * var(--u));
+  border-left: 1px solid var(--color-edge);
+  color: var(--color-muted-foreground);
+}
+.turn-body blockquote > * {
+  margin: calc(8 * var(--u)) 0 0;
+}
+.turn-body blockquote > :first-child {
+  margin-top: 0;
+}
+.turn-body hr {
+  height: 1px;
+  border: 0;
+  background-color: var(--color-border);
+}
+:is(.turn-body, .step-said, .step-thought, .turn-line-text, .plan-notes) :not(pre) > code {
+  padding: 0;
+  background: none;
+  font-family: var(--font-mono);
+  font-size: 0.93em;
+  letter-spacing: 0;
+  white-space: break-spaces;
+  color: inherit;
+}
+:is(.turn-body, .step-below, .step-said, .turn-ask, .plan-notes, .turn-line-text) a:not(.word) {
+  color: var(--color-info);
+  text-decoration: underline;
+  text-decoration-color: var(--color-info-line);
+  text-decoration-thickness: 1px;
+  text-underline-offset: calc(4 * var(--u));
+}
+:is(.turn-body, .step-below, .step-said, .turn-ask, .plan-notes, .turn-line-text) a:not(.word):hover {
+  color: var(--color-heading);
+}
+.turn-body .table-wrapper {
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+}
+.turn-body .markdown-content table.markdown-table {
+  width: 100%;
+  margin: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: calc(13 * var(--u));
+  line-height: calc(20 * var(--u));
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+.turn-body .markdown-content table.markdown-table :is(th, td) {
+  padding: calc(10 * var(--u)) calc(14 * var(--u));
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  background: none;
+  text-align: left;
+  vertical-align: top;
+  font-weight: 400;
+  text-wrap: initial;
+}
+.turn-body .markdown-content table.markdown-table thead th {
+  border-top: 0;
+  color: var(--color-muted-foreground);
+}
+.turn-body .markdown-content table.markdown-table tbody tr:hover {
+  background: none;
+}
+.turn-body .markdown-content table.markdown-table tbody td:first-child {
+  color: var(--color-heading);
+}
+.turn-body pre {
+  max-width: 100%;
+  padding: calc(12 * var(--u)) calc(16 * var(--u));
+  overflow-x: auto;
+  border: 1px solid var(--code-line);
+  border-radius: calc(4 * var(--u));
+  background-color: var(--code-ground);
+  font-family: var(--font-mono);
+  font-size: calc(12 * var(--u));
+  line-height: calc(22 * var(--u));
+  letter-spacing: 0;
+  tab-size: 2;
+  color: var(--code-ink);
+}
+.turn-body pre code {
+  padding: 0;
+  background: none;
+  font: inherit;
+  white-space: pre;
+}
+.turn-body pre:has(> .code-block-wrapper) {
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: none;
+}
+.turn-body pre.hljs {
+  position: relative;
+  margin: 0;
+  padding: calc(47 * var(--u)) calc(16 * var(--u)) calc(12 * var(--u));
+}
+.turn-body pre.hljs .code-lang {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  height: calc(34 * var(--u));
+  align-items: center;
+  padding: 0 calc(16 * var(--u));
+  border-bottom: 1px solid var(--code-line);
+  font-size: calc(12 * var(--u));
+  line-height: calc(20 * var(--u));
+  color: var(--code-muted);
+}
+.turn-body .code-block-actions {
+  top: calc(1 * var(--u));
+  right: calc(8 * var(--u));
+}
+.step-said {
+  font-size: calc(14 * var(--u));
+  line-height: calc(20 * var(--u));
+  color: var(--color-foreground);
+}
+:is(.step-said, .step-thought, .plan-notes) .markdown-content > * {
+  margin: calc(8 * var(--u)) 0 0;
+}
+:is(.step-said, .step-thought, .plan-notes) .markdown-content > :first-child {
+  margin-top: 0;
+}
+
+@keyframes work-fold {
+  from {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}

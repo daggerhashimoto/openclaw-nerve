@@ -1,7 +1,8 @@
 /**
  * Entry links for the installed app (and any browser tab):
  *
- *   /?view=desk|chat|tasks|models   (attention, the Desk's former name, still works)
+ *   /?view=desk|chat|tasks   (attention, the Desk's former name, still works)
+ *   /?view=models            (Models in Settings)
  *   /?session=<sessionKey>
  *   /?task=<taskId>
  *   /?proposal=<proposalId>
@@ -22,6 +23,8 @@ import type { ViewMode } from '@/features/command-palette/commands';
 
 export interface AppDeepLink {
   view: ViewMode | null;
+  /** A tab of Settings to open over the view. */
+  settings: 'models' | null;
   sessionKey: string | null;
   taskId: string | null;
   proposalId: string | null;
@@ -38,7 +41,6 @@ const VIEW_BY_PARAM: Record<string, ViewMode> = {
   task: 'kanban',
   kanban: 'kanban',
   board: 'kanban',
-  models: 'models',
 };
 
 function clean(value: string | null | undefined): string | null {
@@ -53,24 +55,29 @@ function viewFor(value: string | null | undefined): ViewMode | null {
   return Object.hasOwn(VIEW_BY_PARAM, key) ? VIEW_BY_PARAM[key] : null;
 }
 
+const settingsFor = (value: string | null | undefined) => (value?.trim().toLowerCase() === 'models' ? 'models' : null);
+
 /** Parse a deep link from a URL search string and (optionally) its pathname. */
 export function parseAppDeepLink(search: string, pathname = '/'): AppDeepLink | null {
   const params = new URLSearchParams(search);
   const link: AppDeepLink = {
     view: viewFor(params.get('view')),
+    settings: settingsFor(params.get('view')),
     sessionKey: clean(params.get('session')),
     taskId: clean(params.get('task')),
     proposalId: clean(params.get('proposal')),
   };
 
   // Path routes are checked only when the query names nothing, so a query always wins.
-  if (!link.view && !link.sessionKey && !link.taskId && !link.proposalId) {
+  if (!link.view && !link.settings && !link.sessionKey && !link.taskId && !link.proposalId) {
     const path = pathname.replace(/\/+$/, '') || '/';
     const segment = /^\/([^/]+)(?:\/(.+))?$/.exec(path);
     if (segment) {
       const [, head, rest] = segment;
-      if (head === 'desk' || head === 'attention' || head === 'chat' || head === 'tasks' || head === 'kanban' || head === 'models') {
+      if (head === 'desk' || head === 'attention' || head === 'chat' || head === 'tasks' || head === 'kanban') {
         link.view = viewFor(head);
+      } else if (head === 'models') {
+        link.settings = settingsFor(head);
       } else if (head === 'session' && rest) {
         try {
           link.sessionKey = clean(decodeURIComponent(rest));
@@ -87,7 +94,7 @@ export function parseAppDeepLink(search: string, pathname = '/'): AppDeepLink | 
     }
   }
 
-  if (!link.view && !link.sessionKey && !link.taskId && !link.proposalId) return null;
+  if (!link.view && !link.settings && !link.sessionKey && !link.taskId && !link.proposalId) return null;
   return link;
 }
 

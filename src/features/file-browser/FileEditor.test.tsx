@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EditorView } from '@codemirror/view';
 import { undo } from '@codemirror/commands';
 import type { Extension } from '@codemirror/state';
+import { keepLineEnds } from '@/lib/text/lineDiff';
 import * as languages from './utils/languageMap';
 import { FileEditor } from './FileEditor';
 import type { OpenFile } from './types';
@@ -60,6 +61,38 @@ describe('FileEditor while highlighting is loading', () => {
     expect(view.dom).not.toHaveAttribute('data-highlighting');
     expect(view.state.doc.toString()).toBe('next');
     expect(props.onContentChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('FileEditor with a text from elsewhere', () => {
+  const file = { ...failedFile, name: 'notes.md', path: 'notes.md', content: 'one\ntwo\n', savedContent: 'one\ntwo\n', error: undefined };
+  const props = { onContentChange: vi.fn(), onSave: vi.fn(), onRetry: vi.fn() };
+  const text = () => EditorView.findFromDOM(screen.getByRole('textbox'))!.state.doc.toString();
+
+  it('takes over both changes put together, and does not go back to a text it was ahead of', () => {
+    const { rerender } = render(<FileEditor {...props} file={file} />);
+    act(() => { EditorView.findFromDOM(screen.getByRole('textbox'))!.dispatch({ changes: { from: 8, insert: 'three\n' } }); });
+    // The state of the tab can be a keystroke behind
+    rerender(<FileEditor {...props} file={{ ...file, content: 'one\ntwo\nthre', dirty: true }} />);
+    expect(text()).toBe('one\ntwo\nthree\n');
+    rerender(<FileEditor {...props} file={{ ...file, content: 'ONE\ntwo\nthree\n', savedContent: 'ONE\ntwo\n', dirty: true, contentSet: 1 }} />);
+    expect(text()).toBe('ONE\ntwo\nthree\n');
+  });
+
+  it.each([
+    ['a Windows file', 'one\r\ntwo\r\n', 'one\ntwo\n'],
+    ['one with a line that a program drew again', 'step 1\rstep 2\ndone\n', 'step 1\rstep 2\ndone\n'],
+    ['one with both in one place', 'one\r\r\ntwo\r\n', 'one\r\ntwo\n'],
+    ['one with every kind', 'one\r\ntwo\nthree\rfour', 'one\ntwo\nthree\rfour'],
+  ])('does not take %s for a changed one', (_, content, inEditor) => {
+    props.onContentChange.mockClear();
+    const { rerender } = render(<FileEditor {...props} file={{ ...file, content, savedContent: content }} />);
+    expect(text()).toBe(inEditor);
+    // Nor after it was read again
+    const newer = `${content}more`;
+    rerender(<FileEditor {...props} file={{ ...file, content: newer, savedContent: newer }} />);
+    expect(text()).toBe(`${inEditor}more`);
+    expect(props.onContentChange.mock.calls.every(([, heard]) => keepLineEnds(newer, heard as string) === newer)).toBe(true);
   });
 });
 

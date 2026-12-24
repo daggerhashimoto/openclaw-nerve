@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fleetActivity, fleetCounts, fleetWords, isSessionLive, isSessionRunning, lastRunEnd, paneActivity, paneActivityLabel, paneStateFor, sessionCounts, sessionPaneState } from './paneState';
+import { fleetCounts, isSessionLive, isSessionRunning, lastRunEnd, paneActivity, paneActivityLabel, paneStateFor, sessionPaneState } from './paneState';
 import type { GranularAgentState, Session } from '@/types';
 
 function session(overrides: Partial<Session> = {}): Session {
@@ -21,39 +21,6 @@ describe('isSessionRunning', () => {
     expect(isSessionRunning(session(), true)).toBe(true);
     expect(isSessionRunning(session({ state: 'running' } as Partial<Session>))).toBe(true);
     expect(isSessionRunning(session({ status: 'busy' } as Partial<Session>))).toBe(true);
-  });
-});
-
-describe('fleetActivity', () => {
-  const quiet = session({ key: 'agent:a' });
-  const other = session({ key: 'agent:b' });
-
-  it('is off when nothing runs and nothing waits', () => {
-    expect(fleetActivity({ sessions: [quiet, other] })).toBe('off');
-  });
-
-  it('lights blue when any session is busy, even if another waits on you', () => {
-    expect(fleetActivity({
-      sessions: [quiet, other],
-      busyState: { 'agent:b': true },
-      unreadSessions: { 'agent:a': true },
-    })).toBe('live');
-  });
-
-  it('lights blue while the open session is generating before the gateway says so', () => {
-    expect(fleetActivity({ sessions: [quiet], generating: true })).toBe('live');
-  });
-
-  it('lights cantaloupe when finished work waits on the operator', () => {
-    expect(fleetActivity({ sessions: [quiet, other], unreadSessions: { 'agent:a': true } })).toBe('operator');
-  });
-
-  it('lights red when a run failed, even while the stale busy flag says it is still working', () => {
-    expect(fleetActivity({
-      sessions: [quiet, other],
-      busyState: { 'agent:a': true, 'agent:b': true },
-      agentStatus: { 'agent:a': { status: 'ERROR', since: 0 } },
-    })).toBe('error');
   });
 });
 
@@ -82,7 +49,6 @@ describe('fleetCounts', () => {
       c,
     ];
     expect(fleetCounts({ sessions })).toEqual({ total: 3, running: 0, waiting: 0, failed: 0 });
-    expect(fleetWords(fleetCounts({ sessions }))).toBe('3 agents, all quiet');
     // Two of a's sessions working is one agent working.
     expect(fleetCounts({ sessions, busyState: { 'agent:a:subagent:x': true, 'agent:a:main': true } }).running).toBe(1);
   });
@@ -97,21 +63,9 @@ describe('fleetCounts', () => {
     expect(fleetCounts({ sessions: [a, b], busyState: { 'agent:a:main': true, 'agent:b:main': true }, generating: true, currentSessionKey: 'agent:a:main' }).running).toBe(2);
   });
 
-  it('says it in words in the heading\'s urgency order: failing, waiting on you, working', () => {
-    expect(fleetWords({ total: 3, running: 1, waiting: 1, failed: 1 })).toBe('1 failing, 1 waiting on you, 1 working');
-    expect(fleetWords({ total: 3, running: 2, waiting: 1, failed: 0 })).toBe('1 waiting on you, 2 working');
-    expect(fleetWords({ total: 2, running: 0, waiting: 0, failed: 0 })).toBe('2 agents, all quiet');
-  });
-});
-
-describe('sessionCounts', () => {
-  const a = session({ key: 'agent:a' });
-  const b = session({ key: 'agent:b' });
-
-  it('counts sessions for the status bar, the generating open session once', () => {
-    expect(sessionCounts({ sessions: [a, b], busyState: { 'agent:b': true } })).toEqual({ total: 2, running: 1, waiting: 0, failed: 0 });
-    expect(sessionCounts({ sessions: [a, b], busyState: { 'agent:b': true }, generating: true, currentSessionKey: 'agent:a' }).running).toBe(2);
-    expect(sessionCounts({ sessions: [a, b], busyState: { 'agent:b': true }, generating: true }).running).toBe(1);
+  it('counts the open session while it generates, also before its key is known', () => {
+    expect(fleetCounts({ sessions: [a], generating: true }).running).toBe(1);
+    expect(fleetCounts({ sessions: [], generating: true }).running).toBe(1);
   });
 });
 
@@ -207,7 +161,6 @@ describe('a question waiting on the operator (ask_user)', () => {
     expect(sessionPaneState(blocked, { awaitingSessions })).toBe('operator');
     const counts = fleetCounts({ sessions: [blocked], awaitingSessions, generating: true, currentSessionKey: 'agent:lifestyle:main' });
     expect(counts).toMatchObject({ running: 0, waiting: 1 });
-    expect(fleetWords(counts)).toBe('1 waiting on you');
   });
 });
 
@@ -235,7 +188,7 @@ describe('paneActivity', () => {
   });
 });
 
-describe('terminal session status precedence (F14) and zero-agent fleetWords (F20)', () => {
+describe('terminal session status precedence (F14)', () => {
   it('does not classify terminal failed or done sessions with stale hasActiveRun or busy as live (F14)', () => {
     const staleFailed = session({ key: 'agent:forge:subagent:crashed', status: 'failed', hasActiveRun: true } as Partial<Session>);
     const staleBusyFailed = session({ key: 'agent:forge:subagent:crashed-busy', status: 'failed', busy: true } as Partial<Session>);
@@ -247,10 +200,5 @@ describe('terminal session status precedence (F14) and zero-agent fleetWords (F2
     expect(isSessionLive(staleDone, {}, {})).toBe(false);
     expect(sessionPaneState(staleFailed, { busyState: {}, unreadSessions: {}, agentStatus: {} })).toBe('error');
     expect(sessionPaneState(staleDone, { busyState: {}, unreadSessions: {}, agentStatus: {} })).toBe('off');
-  });
-
-  it('renders active failing or waiting counts in fleetWords even when total sessions is 0 (F20)', () => {
-    expect(fleetWords({ total: 0, running: 0, waiting: 2, failed: 1 })).toBe('1 failing, 2 waiting on you');
-    expect(fleetWords({ total: 0, running: 0, waiting: 0, failed: 0 })).toBe('No agents');
   });
 });

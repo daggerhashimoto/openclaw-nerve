@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useCallback, useRef } from 'react';
-import { buttonVariants } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { useBackHandler } from '@/hooks/useBackHandler';
 
 /** Props for {@link ConfirmDialog}. */
@@ -136,40 +136,24 @@ export function ConfirmDialog({
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-message"
         tabIndex={-1}
-        className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-w-[320px] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[3px] border border-border bg-popover p-5 outline-none nerve-menu-shadow"
+        className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-w-[min(21.3333rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto surface-float p-[1.333rem] outline-none"
       >
-        <div className="mb-5">
-          <h3 id="confirm-dialog-title" className="text-[1rem] font-semibold text-foreground">{title}</h3>
-          <p id="confirm-dialog-message" className="mt-1 max-w-[52ch] text-[0.867rem] leading-6 text-muted-foreground">{message}</p>
+        <div className="mb-[1.3333rem]">
+          <h3 id="confirm-dialog-title" className="type-title">{title}</h3>
+          <p id="confirm-dialog-message" className="type-text mt-[0.2667rem] max-w-[52ch] text-muted-foreground">{message}</p>
         </div>
-        <div className="flex justify-end gap-2">
-          <button
-            ref={cancelButtonRef}
-            type="button"
-            onClick={onCancel}
-            disabled={busy}
-            className={buttonVariants({ variant: 'outline', size: 'sm' })}
-          >
+        <div className="flex flex-wrap justify-end gap-[0.5333rem]">
+          <Button ref={cancelButtonRef} size="row" onClick={onCancel} disabled={busy}>
             {cancelLabel}
-          </button>
+          </Button>
           {alternateLabel && onAlternate && (
-            <button
-              type="button"
-              onClick={onAlternate}
-              disabled={busy}
-              className={buttonVariants({ variant: 'secondary', size: 'sm' })}
-            >
+            <Button size="row" onClick={onAlternate} disabled={busy}>
               {alternateLabel}
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={busy}
-            className={buttonVariants({ variant: variant === 'danger' ? 'destructive' : 'default', size: 'sm' })}
-          >
+          <Button variant={variant === 'danger' ? 'danger' : 'main'} size="row" onClick={onConfirm} disabled={busy} busy={busy}>
             {confirmLabel}
-          </button>
+          </Button>
         </div>
       </div>
     </>

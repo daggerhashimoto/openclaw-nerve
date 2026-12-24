@@ -4,10 +4,6 @@ function getDraftStorageKey(kind: string, agentId: string): string {
   return getWorkspaceStorageKey(`draft:${kind}`, agentId);
 }
 
-export function encodeDraftPart(value: string): string {
-  return encodeURIComponent(value);
-}
-
 export function readPersistedDraft<T>(kind: string, agentId: string): T | null {
   try {
     const raw = localStorage.getItem(getDraftStorageKey(kind, agentId));

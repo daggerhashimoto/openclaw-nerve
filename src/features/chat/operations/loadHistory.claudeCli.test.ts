@@ -236,6 +236,54 @@ describe('claude-cli tool calls', () => {
     expect(rows[1].toolGroup?.map((entry) => entry.result)).toEqual(['first', 'second']);
   });
 
+  describe('ids that start again with every reply', () => {
+    const run = (id: string, at: number, command: string, answer: string | null, failed = false) => [
+      assistant(`c-${at}`, at, call(id, 'exec', { command })),
+      ...(answer === null ? [] : [userResults(`r-${at}`, at + 1, { ...result(id, 'exec', answer), is_error: failed })]),
+    ];
+    const told = (rows: ReturnType<typeof processChatMessages>) => rows.filter((row) => row.role === 'tool').map((row) => [/make \w+/.exec(row.rawText)?.[0], row.toolResult, row.toolError]);
+
+    it('gives every call the result that came after it', () => {
+      const rows = processChatMessages([
+        prompt('u-1', 0, 'one'), ...run('exec:0', 1, 'make a', 'built a'), finalText('a-1', 3, 'Done.'),
+        prompt('u-2', 4, 'two'), ...run('exec:0', 5, 'make b', 'error b', true), finalText('a-2', 7, 'No.'),
+        prompt('u-3', 8, 'three'), ...run('exec:0', 9, 'make c', 'error c', true), finalText('a-3', 11, 'No.'),
+      ]);
+      expect(told(rows)).toEqual([['make a', 'built a', undefined], ['make b', 'error b', true], ['make c', 'error c', true]]);
+    });
+
+    it('leaves a call that never came back without a result, also when the next one has its id', () => {
+      const rows = processChatMessages([
+        prompt('u-1', 0, 'one'), ...run('exec:0', 1, 'make a', null),
+        prompt('u-2', 4, 'two'), ...run('exec:0', 5, 'make b', 'built b'), finalText('a-2', 7, 'Done.'),
+      ]);
+      expect(told(rows)).toEqual([['make a', undefined, undefined], ['make b', 'built b', undefined]]);
+    });
+
+    it('pairs parallel calls of one reply, and keeps a result whose call is above the page to itself', () => {
+      const rows = processChatMessages([
+        userResults('r-0', 0, result('exec:1', 'exec', 'from above')),
+        prompt('u-1', 1, 'go'),
+        assistant('c-1', 2, call('exec:0', 'exec', { command: 'make a' }), call('exec:1', 'exec', { command: 'make b' })),
+        userResults('r-1', 3, result('exec:1', 'exec', 'built b')),
+        userResults('r-2', 4, result('exec:0', 'exec', 'built a')),
+      ]);
+      const group = rows.find((row) => row.toolGroup)?.toolGroup;
+      expect(group?.map((entry) => [/make \w/.exec(entry.rawText)?.[0], entry.result])).toEqual([['make a', 'built a'], ['make b', 'built b']]);
+      expect(rows[0].toolResult ?? rows[0].rawText).toContain('from above');
+    });
+  });
+
+  it('knows that a write came back although its result says nothing the file does not show', () => {
+    const rows = processChatMessages([
+      prompt('u-1', 0, 'go'),
+      assistant('c-1', 1, call('toolu_a', 'write', { path: 'a.md', content: 'x' })),
+      { role: 'toolResult', toolCallId: 'toolu_a', toolName: 'write', content: 'Successfully wrote 1 bytes to a.md.', timestamp: 2 } as unknown as ChatMessage,
+    ]);
+    expect(rows[1]).toMatchObject({ toolCameBack: true });
+    expect(rows[1].toolResult).toBeUndefined();
+  });
+
   it('keeps each tool block id key working: tool_use_id, toolUseId, tool_call_id and toolCallId', () => {
     for (const key of ['tool_use_id', 'toolUseId', 'tool_call_id', 'toolCallId']) {
       const rows = processChatMessages([

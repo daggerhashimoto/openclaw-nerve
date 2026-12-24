@@ -1,0 +1,166 @@
+/*
+ * The editor of the side panel and the notice above it. The text itself is CodeMirror, whose measures
+ * are in TextEditor.tsx because its own styles would win over these. --u is one pixel of the design at
+ * a text size of 15 (parts.css).
+ */
+@layer components {
+  .editor-page {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  /* === Bar === */
+  .editor-bar .tool {
+    column-gap: calc(8 * var(--u));
+  }
+  .editor-back {
+    flex-shrink: 1;
+    min-width: 0;
+    margin-inline-start: calc(-10 * var(--u));
+  }
+  .editor-name,
+  .editor-whose,
+  .editor-place {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .editor-whose {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .editor-place {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  /* "3 lines changed". It gives way before a name does: "changed" then goes to a second line, which does not show. */
+  .editor-word {
+    flex: 0 100000 auto;
+    height: calc(20 * var(--u));
+    margin-inline-start: auto;
+    overflow: hidden;
+    text-align: end;
+  }
+  .editor-word > span {
+    display: inline-block;
+    white-space: pre;
+  }
+
+  /* === Text: where its columns begin, from the left edge of the panel === */
+  .editor-scroll {
+    background-color: var(--editor-ground);
+  }
+  .text-editor {
+    --editor-numbers: calc(42 * var(--u));
+    --editor-bar: calc(53 * var(--u));
+    --editor-start: calc(68 * var(--u));
+    --editor-end: calc(24 * var(--u));
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+    background-color: var(--editor-ground);
+    cursor: text;
+  }
+
+  /* === What keeps it from being saved, at the foot === */
+  .editor-trouble {
+    display: flex;
+    flex: none;
+    align-items: baseline;
+    column-gap: calc(12 * var(--u));
+    padding: calc(11 * var(--u)) var(--panel-side) calc(12 * var(--u));
+    border-top: 1px solid var(--editor-line);
+    background-color: var(--editor-ground);
+  }
+  .editor-trouble > .lamp {
+    transform: translateY(calc(1 * var(--u)));
+  }
+
+  /* === It changed underneath === */
+  .editor-notice {
+    flex: none;
+    max-height: 60%;
+    overflow-y: auto;
+    border-bottom: 1px solid var(--color-border);
+    background-color: var(--color-plate);
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-edge) transparent;
+  }
+  .change-notice {
+    display: flex;
+    align-items: flex-start;
+    column-gap: calc(14 * var(--u));
+    padding: calc(15 * var(--u)) var(--panel-side, calc(24 * var(--u))) calc(17 * var(--u));
+  }
+  .change-notice > .lamp {
+    margin-top: calc(4 * var(--u));
+  }
+  .change-notice > div {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .change-lines {
+    margin: calc(10 * var(--u)) 0 calc(14 * var(--u));
+    padding: calc(7 * var(--u)) 0 calc(8 * var(--u));
+    border: 1px solid var(--editor-line);
+    border-radius: calc(4 * var(--u));
+    background-color: var(--editor-ground);
+  }
+  .change-lines > p {
+    display: grid;
+    grid-template-columns: calc(24 * var(--u)) minmax(0, 1fr);
+    column-gap: calc(14 * var(--u));
+    padding-inline: calc(14 * var(--u));
+    font-family: var(--font-mono);
+    font-size: calc(13 * var(--u));
+    line-height: calc(22 * var(--u));
+    letter-spacing: 0;
+    color: var(--editor-ink);
+    overflow-wrap: anywhere;
+  }
+  .change-lines > p > span:first-child,
+  .change-more,
+  .change-lines del {
+    color: var(--editor-muted);
+  }
+  .change-lines > p > span:first-child {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .change-lines mark {
+    margin-inline: calc(-2 * var(--u));
+    padding: calc(1 * var(--u)) calc(2 * var(--u)) calc(2 * var(--u));
+    border-radius: calc(2 * var(--u));
+    background-color: var(--editor-changed);
+    color: var(--editor-code);
+    box-decoration-break: clone;
+  }
+  .change-ways {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(8 * var(--u));
+  }
+  .change-notice p + .change-ways {
+    margin-top: calc(12 * var(--u));
+  }
+
+  @container panel (width < 34.667rem) {
+    /* The longest file name needs the room more than the key does */
+    .editor-bar {
+      column-gap: calc(8 * var(--u));
+    }
+    .editor-bar .keycap {
+      display: none;
+    }
+    .text-editor {
+      --editor-numbers: calc(30 * var(--u));
+      --editor-bar: calc(38 * var(--u));
+      --editor-start: calc(52 * var(--u));
+      --editor-end: calc(16 * var(--u));
+    }
+  }
+}

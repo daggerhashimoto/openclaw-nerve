@@ -654,6 +654,14 @@ describe('ChatContext realtime handling (protocol v4)', () => {
     });
   });
 
+  it('says in the chat that a run was stopped somewhere else', async () => {
+    const { emit, getChat } = await setup();
+    await act(async () => { await getChat().handleSend('Go'); });
+    emit('chat', chat({ state: 'aborted', seq: 2 }));
+    await waitFor(() => { expect(getChat().messages.at(-1)).toMatchObject({ rawText: 'Stopped', stopped: 'elsewhere' }); });
+    expect(getChat().isGenerating).toBe(false);
+  });
+
   it('clears voice fallback tracking when the active run aborts', async () => {
     const { emit, getChat } = await setup();
 

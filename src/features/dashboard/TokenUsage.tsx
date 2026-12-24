@@ -1,9 +1,14 @@
-import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useState, useMemo, useEffect } from 'react';
 import { ChevronRight } from 'lucide-react';
+import './usage.css';
 import type { TokenData, TokenEntry, TokenRange } from '@/types';
-import { Pane } from '@/components/ui/Pane';
+import { Choice } from '@/components/ui/Choice';
+import { Lamp } from '@/components/ui/Lamp';
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
+import { Meter, type MeterTone } from '@/components/ui/Meter';
 import { fmtTokens } from '@/lib/formatting';
+import { joinWords } from '@/lib/text/lists';
+import { timeInWords } from '@/lib/timeWords';
 import { useLimits } from './useLimits';
 import type { ProviderLimits } from './useLimits';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
@@ -22,46 +27,21 @@ import {
 
 // ── Times ────────────────────────────────────────────────────────────
 
-function formatResetTime(tsMs: number, opts: { withDate?: boolean } = {}): string {
-  const d = new Date(tsMs);
-  if (opts.withDate) {
-    return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
-  }
-  return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
-}
-
-function formatTimeAgo(tsMs: number, now: number): string {
-  const seconds = Math.floor((now - tsMs) / 1000);
-  if (seconds < 60) return 'just now';
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  return `${Math.floor(minutes / 60)}h ago`;
-}
-
-function fmtDuration(ms: number): string {
-  const minutes = Math.max(1, Math.round(ms / 60_000));
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest ? `${hours}h ${rest}m` : `${hours}h`;
-}
-
 /** A reset this recently passed is under way: the next reading, a minute off at most, brings the new window. */
 const RESET_UNDER_WAY_MS = 120_000;
 
-/** When a window resets: a countdown within the day, a date beyond it. A reset long past means the reading is held over, so it says only that. */
+/** When a window resets, in words. A reset long past means the reading is held over, so it says only that. */
 function resetPhrase(epochMs: number | null, now: number): string | undefined {
   if (epochMs === null) return undefined;
   const left = epochMs - now;
-  if (left <= 0) return left > -RESET_UNDER_WAY_MS ? 'resetting now' : 'reset time passed';
-  if (left < 18 * 3_600_000) return `resets in ${fmtDuration(left)}`;
-  return `resets ${formatResetTime(epochMs, { withDate: true })}`;
+  if (left > 0) return `resets ${timeInWords(epochMs, now)}`;
+  return left > -RESET_UNDER_WAY_MS ? 'resetting now' : 'should have reset by now';
 }
 
 /** The state a window is in, in words, or null at rest. */
 function limitState(percent: number): string | null {
-  if (percent >= 100) return 'limit reached';
-  if (percent >= LIMIT_CRITICAL_PERCENT) return 'critical';
+  if (percent >= 100) return 'used up';
+  if (percent >= LIMIT_CRITICAL_PERCENT) return 'nearly used up';
   if (percent >= LIMIT_WARNING_PERCENT) return 'high';
   return null;
 }
@@ -76,49 +56,14 @@ function useNow(intervalMs: number): number {
   return now;
 }
 
-// ── Meter ────────────────────────────────────────────────────────────
-
-/**
- * A track with a fill, the status bar's context meter idiom. Neutral by
- * default; a limit nearing exhaustion warms to Cantaloupe (the operator should
- * act) and turns Signal Red when it is about to bite. The readout says the same.
- * `bar` is the plan limit weight; `thin` is the share-of-spend hairline.
- */
-function Meter({
-  percent,
-  label,
-  warn = false,
-  size = 'thin',
-}: {
-  percent: number;
-  label: string;
-  warn?: boolean;
-  size?: 'thin' | 'bar';
-}) {
-  const clamped = Math.min(100, Math.max(0, percent));
-  const critical = warn && clamped >= LIMIT_CRITICAL_PERCENT;
-  const warning = warn && !critical && clamped >= LIMIT_WARNING_PERCENT;
-  const fill = critical ? 'bg-destructive' : warning ? 'bg-operator' : 'bg-muted-foreground';
-  const track = size === 'bar' ? 'h-[4px] w-full rounded-[2px]' : 'h-[2px] min-w-0 flex-1 rounded-[1px]';
-  return (
-    <div
-      role="meter"
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(clamped)}
-      className={`overflow-hidden bg-border ${track}`}
-    >
-      <div className={`h-full transition-[width,background-color] duration-[120ms] ${fill}`} style={{ width: `${clamped}%` }} />
-    </div>
-  );
+/** Grey at rest. A limit that nears its end warms to orange, and turns red when it is about to bite. */
+function limitTone(percent: number): MeterTone {
+  if (percent >= LIMIT_CRITICAL_PERCENT) return 'red';
+  if (percent >= LIMIT_WARNING_PERCENT) return 'operator';
+  return 'ran';
 }
 
-function readoutClass(percent: number): string {
-  if (percent >= LIMIT_CRITICAL_PERCENT) return 'text-destructive';
-  if (percent >= LIMIT_WARNING_PERCENT) return 'text-operator-text';
-  return 'text-foreground';
-}
+const TONE_WORDS: Record<MeterTone, string> = { red: 'text-red-text', operator: 'text-operator-text', ran: '', info: '' };
 
 // ── Plan limits ──────────────────────────────────────────────────────
 
@@ -132,32 +77,22 @@ interface LimitRowProps {
   now: number;
 }
 
-/** One quota window: its name, how much is used and in what state, when it resets, and the meter under it. */
+/** One quota window: its name, how much is used and in what state, when it starts over, and a line under them. */
 function LimitRow({ label, usedPercent, resetsAt, now }: LimitRowProps) {
   const state = limitState(usedPercent);
   const reset = resetPhrase(resetsAt, now);
-  const tone = readoutClass(usedPercent);
+  const tone = limitTone(usedPercent);
   return (
-    <div className="py-1">
-      <div className="flex items-baseline gap-2 text-[0.867rem]">
-        <span className="text-muted-foreground">{label}</span>
-        <span className="font-mono tabular">
-          <span className={`text-[1.067rem] ${tone}`}>{Math.round(usedPercent)}%</span>
-          <span className="text-muted-foreground"> used</span>
-        </span>
-        {state && <span className={`text-[0.8rem] ${tone}`}>{state}</span>}
+    <div className="usage-limit">
+      <div className="usage-line">
+        <span>{label}</span>
+        <span className={`type-mono ${TONE_WORDS[tone] || 'text-foreground'}`}>{Math.round(usedPercent)}%</span>
+        {state && <span className={`type-small ${TONE_WORDS[tone]}`}>{state}</span>}
         {reset && (
-          <span
-            className="ml-auto shrink-0 font-mono text-[0.8rem] tabular text-muted-foreground"
-            title={resetsAt !== null ? `Resets ${formatResetTime(resetsAt, { withDate: true })}` : undefined}
-          >
-            {reset}
-          </span>
+          <span className="type-small ml-auto text-right">{reset}</span>
         )}
       </div>
-      <div className="mt-1">
-        <Meter percent={usedPercent} label={`${label} used`} warn size="bar" />
-      </div>
+      <Meter percent={usedPercent} tone={tone} label={`${label} used`} />
     </div>
   );
 }
@@ -177,18 +112,16 @@ function PlanLimits({ name, limits, lastChecked, now }: PlanLimitsProps) {
   const stale = limits.available && lastChecked !== null && now - lastChecked > HELD_OVER_MS;
 
   return (
-    <section aria-label={`${name} plan limits`} className="py-1">
-      <div className="flex items-baseline gap-2 text-[0.867rem]">
-        <span className="font-medium text-foreground">{name}</span>
-        {plan && <span className="text-muted-foreground">{plan}</span>}
+    <section aria-label={`${name} plan limits`} className="usage-plan">
+      <div className="usage-line">
+        <span className="type-card">{name}</span>
+        {plan && <span className="type-small">{plan}</span>}
         {stale && lastChecked !== null && (
-          <span className="ml-auto font-mono text-[0.8rem] tabular text-operator-text">last reading {formatTimeAgo(lastChecked, now)}</span>
+          <span className="type-small ml-auto">read {timeInWords(lastChecked, now)}</span>
         )}
       </div>
-      {!limits.available && <p className="m-0 py-1 text-[0.8rem] text-muted-foreground">{limits.error ?? 'Unavailable'}</p>}
-      {limits.available && windows.length === 0 && (
-        <p className="m-0 py-1 text-[0.8rem] text-muted-foreground">No limit windows reported.</p>
-      )}
+      {!limits.available && <p className="type-small">{limits.error ?? 'Its limits cannot be read.'}</p>}
+      {limits.available && windows.length === 0 && <p className="type-small">It reported no limits.</p>}
       {windows.map((w) => (
         <LimitRow key={w.label} label={windowLabel(w.label)} usedPercent={w.used_percent} resetsAt={w.resets_at_epoch} now={now} />
       ))}
@@ -215,16 +148,10 @@ function PlanLimitsSection({ plans }: PlanLimitsSectionProps) {
   if (shown.length === 0 && !checking) return null;
 
   return (
-    <div className="shrink-0 border-b border-border px-3 pb-1.5 pt-1">
-      {shown.length === 0 ? (
-        <p className="m-0 py-1 text-[0.8rem] text-muted-foreground">Checking plan limits</p>
-      ) : (
-        <div className="divide-y divide-border">
-          {shown.map((p) => (
-            <PlanLimits key={p.name} name={p.name} limits={p.limits} lastChecked={p.lastChecked} now={now} />
-          ))}
-        </div>
-      )}
+    <div className="usage-plans">
+      {shown.length === 0
+        ? <p className="usage-plan type-small">Reading the limits of your plans</p>
+        : shown.map((p) => <PlanLimits key={p.name} name={p.name} limits={p.limits} lastChecked={p.lastChecked} now={now} />)}
     </div>
   );
 }
@@ -237,12 +164,12 @@ interface ProviderRowProps {
   spendTotal?: number;
 }
 
-/** A detail line: label in Slate, value in mono. */
+/** A detail line: what it is, and the number. */
 function Detail({ label, value, tone }: { label: string; value: string; tone?: 'error' }) {
   return (
     <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className={`m-0 font-mono tabular ${tone === 'error' ? 'text-destructive' : 'text-foreground'}`}>{value}</dd>
+      <dt className="type-small">{label}</dt>
+      <dd className={`type-mono ${tone === 'error' ? 'text-red-text' : 'text-foreground'}`}>{value}</dd>
     </>
   );
 }
@@ -251,6 +178,7 @@ function ProviderRow({ entry, spendTotal }: ProviderRowProps) {
   const [expanded, setExpanded] = useState(false);
   const name = providerName(entry.source);
   const errors = entry.errorCount || 0;
+  const errorWords = errors > 0 ? `${errors} ${errors === 1 ? 'error' : 'errors'}` : '';
   const messages = entry.messageCount || 0;
   const onPlan = entry.billing === 'subscription';
   const perMessage = messages ? entry.cost / messages : 0;
@@ -260,8 +188,8 @@ function ProviderRow({ entry, spendTotal }: ProviderRowProps) {
   // A plan's spend is not billed, so its row leads with tokens and no dollar figure.
   const value = onPlan ? `${fmtTokens(totalTokens)} tokens` : fmtDollars(entry.cost);
   const accessibleName = onPlan
-    ? `${name}, on a plan, ${value}${errors > 0 ? `, ${errors} errors` : ''}`
-    : `${name}, ${value}${errors > 0 ? `, ${errors} errors` : ''}`;
+    ? `${name}, on a plan, ${value}${errorWords && `, ${errorWords}`}`
+    : `${name}, ${value}${errorWords && `, ${errorWords}`}`;
 
   return (
     <div>
@@ -270,28 +198,20 @@ function ProviderRow({ entry, spendTotal }: ProviderRowProps) {
         onClick={() => setExpanded((open) => !open)}
         aria-expanded={expanded}
         aria-label={accessibleName}
-        className="group flex min-h-[var(--row-unit)] w-full cursor-pointer items-center gap-2 rounded-[2px] border-0 bg-transparent px-3 text-left transition-colors duration-[120ms] hover:bg-raised focus-visible:bg-raised focus-visible:outline-none"
+        className="usage-row focus-inside"
       >
-        <ChevronRight
-          size={14}
-          aria-hidden="true"
-          className={`shrink-0 text-muted-foreground transition-transform duration-[120ms] ${expanded ? 'rotate-90' : ''}`}
-        />
-        {errors > 0 && <Pane state="error" size="sm" label={`${errors} errors`} />}
-        <span className="min-w-0 truncate text-[0.867rem] text-foreground">{name}</span>
+        <ChevronRight aria-hidden="true" />
+        {errors > 0 && <Lamp state="error" label={errorWords} />}
+        <span className="min-w-0 truncate">{name}</span>
         {!onPlan && spendTotal !== undefined && (
-          <Meter percent={(entry.cost / spendTotal) * 100} label={`${name} share of spend`} />
+          <Meter percent={(entry.cost / spendTotal) * 100} tone="ran" label={`${name} share of spend`} className="min-w-0 flex-1" />
         )}
-        <span
-          className={`ml-auto shrink-0 font-mono text-[0.867rem] tabular ${onPlan ? 'text-muted-foreground' : 'text-foreground'}`}
-        >
-          {value}
-        </span>
+        <span className={`type-mono ml-auto shrink-0 ${onPlan ? '' : 'text-foreground'}`}>{value}</span>
       </button>
 
       {expanded && (
-        <div className="pb-2 pl-[2.133rem] pr-3">
-          <dl className="m-0 grid grid-cols-[6.4rem_1fr] gap-x-3 gap-y-0.5 text-[0.8rem]">
+        <div className="usage-details">
+          <dl>
             <Detail label="Input" value={`${fmtTokens(entry.inputTokens || 0)} tokens`} />
             <Detail label="Output" value={`${fmtTokens(entry.outputTokens || 0)} tokens`} />
             {(entry.cacheReadTokens || 0) > 0 && (
@@ -325,13 +245,13 @@ function incompleteNote(data: TokenData): string | null {
   if (!data.incomplete) return null;
   const parts: string[] = [];
   if (data.cacheStatus && data.cacheStatus !== 'fresh') {
-    parts.push('OpenClaw is still refreshing its usage cache');
+    parts.push('OpenClaw is still counting');
   }
   const unpriced = data.missingCostEntries || 0;
   if (unpriced > 0) {
-    parts.push(`${unpriced.toLocaleString('en-US')} ${unpriced === 1 ? 'message has' : 'messages have'} no price and count as $0`);
+    parts.push(`${unpriced.toLocaleString('en-US')} ${unpriced === 1 ? 'message has no price and counts' : 'messages have no price and count'} as $0`);
   }
-  return parts.length > 0 ? `Totals may be short: ${parts.join('; ')}.` : null;
+  return parts.length > 0 ? `The totals may be too low: ${joinWords(parts)}.` : null;
 }
 
 interface TokenUsageProps {
@@ -377,7 +297,7 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
   // The panel opens with the last report while a new one is read. An old one says its age where a fresh
   // one names its range; the switch below shows the range either way.
   const readAt = data?.updatedAt;
-  const covers = readAt !== undefined && now - readAt > HELD_OVER_MS ? `read ${formatTimeAgo(readAt, now)}` : rangePhrase(data?.range);
+  const covers = readAt !== undefined && now - readAt > HELD_OVER_MS ? `read ${timeInWords(readAt, now)}` : rangePhrase(data?.range);
   // A failed read with no earlier one to show answers an empty report: its $0.00 would read as nothing spent.
   const showTotal = !totalUnreadable(data);
   // The gateway offers no usage report: the panel says so once, and shows no spend or ranges.
@@ -386,57 +306,47 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
 
   return (
     // Shrinks to the panel's height so only the rows scroll; on a short screen it keeps its full height and the panel scrolls it whole.
-    <div className="flex h-full min-h-0 flex-col [@media(max-height:520px)]:shrink-0">
-      <div className="panel-header pr-3">
-        <span className="panel-label">Usage</span>
+    <div className="usage [@media(max-height:520px)]:shrink-0">
+      <div className="usage-head">
+        <h2 className="type-title">Usage</h2>
         {data && showTotal && !unavailable && (
-          <span className="ml-auto text-[0.867rem]">
-            <span className="font-mono tabular text-foreground">{fmtDollars(totalCost)}</span>
-            <span className="text-muted-foreground"> est. spend, {covers}</span>
-          </span>
+          <p className="type-small">
+            <span className="type-mono text-foreground">{fmtDollars(totalCost)}</span> spent, as OpenClaw estimates it, {covers}
+          </p>
         )}
       </div>
 
       <PlanLimitsSection plans={plans} />
 
       {showRanges && (
-        <div role="group" aria-label="Date range" className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-1">
-          {USAGE_RANGES.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={range === id}
-              onClick={() => onRangeChange?.(id)}
-              className={`h-6 cursor-pointer rounded-[3px] border-0 px-2 text-[0.8rem] transition-colors duration-[120ms] focus-visible:outline-none focus-visible:bg-raised ${
-                range === id ? 'bg-raised text-foreground' : 'bg-transparent text-muted-foreground hover:bg-raised'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="usage-ranges">
+          <Choice
+            label="Date range"
+            value={range}
+            onChange={(next) => onRangeChange?.(next)}
+            options={USAGE_RANGES.map(({ id, label }) => ({ value: id, label }))}
+          />
         </div>
       )}
 
       {data?.error && !unavailable && (
-        <p role="alert" className="m-0 shrink-0 border-b border-border px-3 py-1.5 text-[0.8rem] text-destructive">
-          {data.stale ? 'Showing the last reading. ' : ''}Usage could not be read: {data.error}
+        <p role="alert" className="usage-note type-small text-red-text">
+          The usage could not be read: {data.error.replace(/\.$/, '')}.{data.stale ? ' These are the numbers of the last reading.' : ''}
         </p>
       )}
-      {note && <p className="m-0 shrink-0 border-b border-border px-3 py-1.5 text-[0.8rem] text-operator-text">{note}</p>}
+      {note && <p className="usage-note type-small text-operator-text">{note}</p>}
 
-      <div className="flex-1 overflow-y-auto">
+      <div className="usage-list">
         {unavailable ? (
           <GatewayUnavailable what="usage" className="text-left" />
         ) : !data ? (
           <LoadingStatus label="Loading usage" />
         ) : entries.length === 0 ? (
           !data.error && (
-            <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">
-              {data.range === 'all' ? 'No usage recorded yet.' : 'No usage recorded in this range.'}
-            </div>
+            <p className="usage-note type-small">{data.range === 'all' ? 'Nothing was used yet.' : 'Nothing was used in this time.'}</p>
           )
         ) : (
-          <div className="py-1">
+          <>
             {entries.map((entry) => (
               <ProviderRow
                 key={entry.source}
@@ -445,26 +355,21 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
               />
             ))}
             {planEstimate > 0 && (
-              <p className="m-0 px-3 pb-1 pt-2 text-[0.8rem] text-muted-foreground">
-                Providers on a plan would have cost about{' '}
-                <span className="font-mono tabular text-foreground">{fmtDollars(planEstimate)}</span> at API prices. That is not billed
-                and is not in the total above.
+              <p className="usage-note type-small">
+                What runs on a plan would have cost about <span className="type-mono text-foreground">{fmtDollars(planEstimate)}</span> at
+                API prices. Nobody bills it, and it is not in the total above.
               </p>
             )}
-          </div>
+          </>
         )}
       </div>
 
       {data && entries.length > 0 && (
-        <div className="flex min-h-[var(--row-unit)] shrink-0 items-center gap-x-3 overflow-hidden whitespace-nowrap border-t border-border px-3 font-mono text-[0.8rem] tabular text-muted-foreground">
-          <span><span className="text-foreground">{fmtTokens(totalInput)}</span> in</span>
-          <span><span className="text-foreground">{fmtTokens(totalOutput)}</span> out</span>
-          {totalMessages > 0 && (
-            <span><span className="text-foreground">{totalMessages.toLocaleString('en-US')}</span> messages</span>
-          )}
-          {totalErrors > 0 && (
-            <span><span className="text-destructive">{totalErrors.toLocaleString('en-US')}</span> errors</span>
-          )}
+        <div className="usage-foot type-mono">
+          <span><b>{fmtTokens(totalInput)}</b> in</span>
+          <span><b>{fmtTokens(totalOutput)}</b> out</span>
+          {totalMessages > 0 && <span><b>{totalMessages.toLocaleString('en-US')}</b> messages</span>}
+          {totalErrors > 0 && <span><b className="text-red-text">{totalErrors.toLocaleString('en-US')}</b> {totalErrors === 1 ? 'error' : 'errors'}</span>}
         </div>
       )}
     </div>

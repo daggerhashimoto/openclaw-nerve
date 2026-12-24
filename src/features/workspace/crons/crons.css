@@ -1,0 +1,695 @@
+/*
+ * The Crons panel: a day with one lane per cron, one cron's page, and the form that reads as a
+ * sentence. --u is one pixel of the design at a text size of 15; --cell is half an hour of a lane.
+ */
+
+/* The name of a model, a channel or a chat can be one long word */
+.crons :is(.type-small, .type-text) {
+  overflow-wrap: anywhere;
+}
+
+/*
+ * Small type stands on lines of 19.5 here and the names of the starters on 22.5, half a pixel off the
+ * type classes, or a long day would drift from its measure. Outside the layers, so that it reaches the
+ * classes.
+ */
+.crons .type-small {
+  line-height: calc(19.5 * var(--u));
+}
+.crons .cron-starter .type-card {
+  line-height: calc(22.5 * var(--u));
+}
+.crons .cron-daypart > h4 {
+  line-height: calc(37 * var(--u));
+}
+.crons .cron-week[data-head] {
+  line-height: calc(20 * var(--u));
+}
+
+@layer components {
+  /* What a cron says of itself, in serif 18.4 on 28 */
+  .cron-said {
+    font-family: var(--font-serif);
+    font-size: calc(18.4 * var(--u));
+    line-height: calc(28 * var(--u));
+    letter-spacing: 0;
+    color: var(--color-heading);
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+  }
+  .cron-said + .type-small {
+    margin-top: calc(5 * var(--u));
+  }
+
+  /* === Lane: 48 cells of half an hour, each with its last pixel empty === */
+  .cron-lane {
+    position: relative;
+    width: calc(var(--cell) * 48 - 1px);
+  }
+  .cron-cells,
+  .cron-mark {
+    position: absolute;
+    bottom: var(--lane-foot, 0px);
+    height: calc(16 * var(--u));
+    background: repeating-linear-gradient(90deg, currentColor 0 calc(var(--cell) - 1px), transparent calc(var(--cell) - 1px) var(--cell));
+  }
+  .cron-cells {
+    left: 0;
+    color: var(--color-cell-off);
+  }
+  .cron-mark {
+    color: var(--color-muted-foreground);
+  }
+  .cron-mark:is([data-mark="planned"], [data-mark="skipped"]) {
+    height: calc(5 * var(--u));
+    color: color-mix(in srgb, var(--color-muted-foreground) 75%, var(--panel-ground, var(--color-background)));
+  }
+  .cron-mark:is([data-mark="failed"], [data-mark="recovered"], [data-mark="needs"], [data-mark="live"]) {
+    height: calc(24 * var(--u));
+  }
+  .cron-mark[data-mark="failed"] {
+    color: var(--color-red);
+  }
+  .cron-mark[data-mark="needs"] {
+    color: var(--color-operator);
+  }
+  .cron-mark[data-mark="live"] {
+    color: var(--color-live);
+    animation: step-pulse var(--motion-pulse) ease-in-out infinite;
+  }
+
+  /* === The day === */
+  .cron-row {
+    --cell: calc(6 * var(--u));
+    position: relative;
+    display: grid;
+    grid-template-columns: calc(28 * var(--u)) minmax(0, 1fr) calc(var(--cell) * 48 - 1px) calc(30 * var(--u));
+    align-items: center;
+    column-gap: calc(14 * var(--u));
+    padding-inline: var(--panel-side);
+  }
+  .cron-scale {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    align-items: end;
+    height: calc(40 * var(--u));
+    padding-bottom: calc(7 * var(--u));
+  }
+  .cron-day {
+    grid-column: 1 / 3;
+    display: flex;
+    align-items: center;
+    margin: 0 0 calc(-6 * var(--u)) calc(-10 * var(--u));
+  }
+  .cron-day > .tool {
+    width: auto;
+    min-width: calc(28 * var(--u));
+    padding-inline: calc(6 * var(--u));
+  }
+  .cron-date {
+    min-width: calc(84 * var(--u));
+    height: calc(32 * var(--u));
+    padding: 0 calc(4 * var(--u));
+    text-align: center;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .cron-hours {
+    position: relative;
+    height: calc(20 * var(--u));
+  }
+  .cron-hours > span {
+    position: absolute;
+    bottom: 0;
+    left: calc(var(--cell) * var(--at));
+    transform: translateX(-50%);
+  }
+  /* An hour the time now would touch has no width. How near that is depends on the width of a cell */
+  .cron-hours > span:not([data-now]) {
+    --clear: calc(32 * var(--u));
+    max-width: calc((var(--far, 48) * var(--cell) - var(--clear)) * 999);
+    overflow: hidden;
+  }
+  /* The first and the last hour reach inwards */
+  .cron-hours > span[data-end] {
+    --clear: calc(44 * var(--u));
+  }
+  .cron-hours > [data-end="first"] {
+    transform: none;
+  }
+  .cron-hours > [data-end="last"] {
+    transform: translateX(-100%);
+  }
+  .cron-hours > [data-now] {
+    color: var(--color-heading);
+  }
+  .cron-hours > [data-now]::after {
+    content: '';
+    position: absolute;
+    bottom: calc(-11 * var(--u));
+    left: calc(50% + 0.5px);
+    z-index: 1;
+    width: calc(7 * var(--u));
+    height: calc(7 * var(--u));
+    background-color: var(--color-heading);
+    transform: translateX(-50%) rotate(45deg);
+  }
+
+  .cron-job {
+    padding-block: calc(14 * var(--u));
+    border-top: 1px solid var(--color-border);
+    transition: background-color var(--motion-touch) var(--motion-ease);
+  }
+  .cron-job:last-child {
+    border-bottom: 1px solid var(--color-border);
+  }
+  .cron-job:hover {
+    background-color: var(--color-hover);
+  }
+  .cron-job[data-picked] {
+    background-color: var(--color-picked);
+  }
+  .cron-open {
+    display: block;
+    width: 100%;
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    text-align: start;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  /* The whole row opens the page. Its key, its switch and its button lie above that. */
+  .cron-open::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+  .cron-open:focus-visible {
+    outline: none;
+  }
+  .cron-job:has(.cron-open:focus-visible) {
+    outline: 3px solid var(--color-ring);
+    outline-offset: -3px;
+  }
+  .cron-job > .agent-key,
+  .cron-job > .switch,
+  .cron-trouble .btn {
+    z-index: 1;
+  }
+  .cron-job > .switch,
+  .cron-trouble .btn {
+    position: relative;
+  }
+  /* Not connected, a key still says whose cron it is and how it stands. Pressing it says why nothing runs. */
+  .side-panel[data-cut] .cron-job > .agent-key {
+    opacity: 1;
+  }
+  .cron-job[data-off] .cron-open {
+    color: var(--color-muted-foreground);
+  }
+  .cron-job[data-off] .cron-cells {
+    opacity: 0.6;
+  }
+  /* The lane is as high as its row, so the time now runs through from rule to rule */
+  .cron-job > .cron-lane {
+    --lane-foot: calc(50% - 10 * var(--u));
+    align-self: stretch;
+    margin-block: calc(-14 * var(--u));
+  }
+  .cron-job[data-more] > .cron-lane {
+    --lane-foot: calc(50% - 17 * var(--u));
+    margin-bottom: 0;
+  }
+  .cron-later {
+    position: absolute;
+    right: 0;
+    bottom: calc(50% - 12 * var(--u));
+  }
+  .cron-job[data-more] .cron-later {
+    bottom: calc(50% - 19 * var(--u));
+  }
+  .cron-now {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--cell) * var(--at));
+    width: 1px;
+    background-color: var(--color-heading);
+    opacity: 0.4;
+  }
+  .cron-probe {
+    position: absolute;
+    bottom: calc(50% + 18 * var(--u));
+    z-index: 4;
+    padding: 0 calc(7 * var(--u)) calc(1 * var(--u));
+    border: 1px solid var(--color-plate-line);
+    border-radius: calc(3 * var(--u));
+    background-color: var(--color-popover);
+    box-shadow: 3px 3px 0 0 var(--color-lift-shadow);
+    white-space: nowrap;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+  .cron-job[data-more] .cron-probe {
+    bottom: calc(50% + 11 * var(--u));
+  }
+  .cron-trouble {
+    grid-column: 2 / -1;
+    display: flex;
+    align-items: center;
+    gap: calc(16 * var(--u));
+    min-width: 0;
+    margin-top: calc(8 * var(--u));
+  }
+  .cron-trouble > p {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  /* Without a pointer a key cannot show that it runs the cron, so a tap on it opens the page. */
+  @media (hover: none) {
+    .cron-job > .agent-key {
+      pointer-events: none;
+    }
+  }
+
+  /* === One cron: its runs === */
+  .cron-past {
+    padding-bottom: calc(12 * var(--u));
+  }
+  .cron-chart {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    gap: calc(3 * var(--u));
+    max-width: 100%;
+    height: calc(54 * var(--u));
+    border-bottom: 1px solid var(--color-edge);
+  }
+  .cron-bar {
+    --bar: color-mix(in srgb, var(--color-muted-foreground) 62%, var(--panel-ground, var(--color-background)));
+    position: relative;
+    display: flex;
+    flex: 0 1 calc(10 * var(--u));
+    align-items: flex-end;
+    min-width: 0;
+    height: 100%;
+    cursor: pointer;
+  }
+  .cron-bar > i {
+    display: block;
+    width: 100%;
+    border-radius: 1px 1px 0 0;
+    background: var(--bar);
+    transition: background-color var(--motion-touch) var(--motion-ease);
+  }
+  .cron-bar[data-kind="failed"] > i {
+    background: var(--color-red);
+  }
+  .cron-bar[data-kind="needs"] > i {
+    background: var(--color-operator);
+  }
+  .cron-bar[data-kind="lost"] > i {
+    background: linear-gradient(var(--color-red) 0 calc(6 * var(--u)), var(--bar) calc(6 * var(--u)));
+  }
+  .cron-bar:hover > i,
+  .cron-bar[aria-pressed="true"]:not([data-kind="failed"], [data-kind="needs"]) > i {
+    background: var(--color-heading);
+  }
+  .cron-bar[aria-pressed="true"]::after {
+    content: '';
+    position: absolute;
+    bottom: calc(-4 * var(--u));
+    left: calc(50% - 3.5 * var(--u));
+    z-index: 1;
+    width: calc(7 * var(--u));
+    height: calc(7 * var(--u));
+    background-color: var(--color-heading);
+    transform: rotate(45deg);
+  }
+  /* The time limit, and a dashed line from it to the right end */
+  .cron-limit {
+    position: absolute;
+    right: 0;
+    bottom: calc(44 * var(--u));
+    left: 0;
+    display: flex;
+    align-items: center;
+    column-gap: calc(8 * var(--u));
+    transform: translateY(calc(50% - 0.5px));
+    pointer-events: none;
+  }
+  .cron-limit::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: repeating-linear-gradient(90deg, var(--color-edge) 0 3px, transparent 3px 7px);
+  }
+  .cron-chart-ends {
+    display: flex;
+    justify-content: space-between;
+    max-width: 100%;
+    margin-top: calc(6 * var(--u));
+  }
+  .cron-daypart {
+    padding-block: 0;
+    border-top: 0;
+  }
+  .cron-run {
+    border-top: 1px solid var(--color-border);
+  }
+  .cron-daypart[data-last] .cron-run:last-child {
+    border-bottom: 1px solid var(--color-border);
+  }
+  .cron-run-row {
+    display: grid;
+    grid-template-columns: calc(42 * var(--u)) calc(8 * var(--u)) minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: calc(12 * var(--u));
+    width: 100%;
+    min-height: calc(36 * var(--u));
+    padding-block: calc(8 * var(--u));
+    color: var(--color-foreground);
+    text-align: start;
+    cursor: pointer;
+    transition: background-color var(--motion-touch) var(--motion-ease);
+  }
+  .cron-run-row:hover {
+    background-color: var(--color-hover);
+  }
+  .cron-run-more {
+    padding: calc(4 * var(--u)) 0 calc(18 * var(--u)) calc(74 * var(--u));
+  }
+  .cron-run-more > .steps {
+    margin-inline-start: calc(-12 * var(--u));
+    padding-block: calc(4 * var(--u)) calc(8 * var(--u));
+  }
+  .cron-run-text {
+    margin-top: calc(10 * var(--u));
+    overflow-wrap: anywhere;
+  }
+  /* The transcript's own size is set outside the layers, so only a stronger rule reaches past it */
+  .cron-run-text .markdown-content {
+    font-size: inherit !important;
+    line-height: inherit;
+  }
+  .cron-run-text .markdown-content > :first-child {
+    margin-top: 0;
+  }
+  .cron-run-text .markdown-content > :last-child {
+    margin-bottom: 0;
+  }
+
+  /* === The form === */
+  .cron-name {
+    width: 100%;
+    min-width: 0;
+    height: calc(36 * var(--u));
+    border: 0;
+    background: transparent;
+    font-family: var(--font-serif);
+    font-size: calc(25.6 * var(--u));
+    line-height: calc(32 * var(--u));
+    letter-spacing: 0;
+    color: var(--color-heading);
+    outline: none;
+  }
+  .cron-name::placeholder {
+    color: var(--color-muted-foreground);
+    opacity: 1;
+  }
+  .cron-form-bar {
+    height: auto;
+    min-height: calc(55 * var(--u) + 1px);
+    padding-block: calc(8 * var(--u));
+  }
+  .cron-form-bar > [role="alert"] {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: end;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+  }
+  .cron-give {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(8 * var(--u)) calc(14 * var(--u));
+    margin: calc(16 * var(--u)) 0 calc(12 * var(--u));
+  }
+  .cron-give > [role="radiogroup"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(4 * var(--u));
+  }
+  .choice + .cron-said {
+    margin-top: calc(16 * var(--u));
+  }
+  .cron-bad {
+    margin-top: calc(8 * var(--u));
+    overflow-wrap: anywhere;
+  }
+  .cron-quick {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(6 * var(--u));
+    margin-top: calc(12 * var(--u));
+  }
+  .cron-preview {
+    margin: calc(18 * var(--u)) 0 calc(8 * var(--u));
+    container-type: inline-size;
+  }
+  .cron-preview > * {
+    --cell: min(calc(8 * var(--u)), calc(100cqw / 48));
+  }
+  .cron-preview > .cron-lane {
+    height: calc(20 * var(--u));
+    margin-top: calc(7 * var(--u));
+    border-bottom: 1px solid var(--color-edge);
+  }
+  .cron-preview .cron-mark {
+    color: var(--color-live);
+    height: calc(16 * var(--u));
+  }
+  .cron-preview-ends {
+    display: flex;
+    justify-content: space-between;
+    width: calc(var(--cell) * 48 - 1px);
+    margin-top: calc(4 * var(--u));
+  }
+  .cron-zone {
+    margin-top: calc(10 * var(--u));
+  }
+
+  /* A month to pick a day from: five weeks, Monday first */
+  .cron-month {
+    max-width: calc(322 * var(--u));
+    margin-top: calc(12 * var(--u));
+  }
+  .cron-week {
+    display: grid;
+    grid-template-columns: calc(56 * var(--u)) repeat(7, minmax(0, calc(38 * var(--u))));
+    align-items: center;
+  }
+  .cron-week[data-head] {
+    height: calc(32 * var(--u));
+    text-align: center;
+  }
+  .cron-week-turn {
+    display: flex;
+    margin-inline-start: calc(-8 * var(--u));
+  }
+  .cron-week-turn > .tool {
+    width: auto;
+    min-width: calc(26 * var(--u));
+    padding-inline: calc(6 * var(--u));
+  }
+  .cron-date-cell {
+    height: calc(32 * var(--u));
+    margin-inline: calc(2 * var(--u));
+    border-radius: calc(4 * var(--u));
+    color: var(--color-foreground);
+    cursor: pointer;
+  }
+  .cron-date-cell:hover {
+    background-color: var(--color-hover);
+    color: var(--color-heading);
+  }
+  .cron-date-cell:disabled {
+    color: var(--color-muted-foreground);
+    opacity: 0.45;
+    pointer-events: none;
+  }
+  .cron-date-cell[aria-current="date"] {
+    box-shadow: inset 0 0 0 1px var(--color-edge);
+  }
+  .cron-date-cell[aria-pressed="true"] {
+    background-color: var(--color-live);
+    box-shadow: inset 0 -2px 0 0 var(--color-primary-edge);
+    color: var(--color-primary-foreground);
+  }
+
+  /* An expression, with what each of its parts is */
+  .cron-expression {
+    margin-top: calc(12 * var(--u));
+    border: 1px solid var(--color-input);
+    border-radius: calc(4 * var(--u));
+    background-color: var(--editor-ground);
+    overflow: hidden;
+    container-type: inline-size;
+  }
+  .cron-expression:focus-within {
+    border-color: var(--color-info);
+  }
+  .cron-expression[data-invalid] {
+    border-color: var(--color-red);
+  }
+  .cron-expression > input {
+    display: block;
+    width: 100%;
+    height: calc(46 * var(--u));
+    padding: 0 calc(16 * var(--u));
+    border: 0;
+    border-bottom: 1px solid var(--editor-line);
+    background: transparent;
+    font-family: var(--font-mono);
+    font-size: calc(16 * var(--u));
+    letter-spacing: 0.04em;
+    color: var(--editor-heading);
+    outline: none;
+  }
+  .cron-expression > input::placeholder {
+    color: var(--editor-muted);
+  }
+  .cron-parts {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+  }
+  .cron-parts > span {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: calc(7 * var(--u)) 0 calc(9 * var(--u)) calc(16 * var(--u));
+    font-size: calc(13 * var(--u));
+    line-height: calc(20 * var(--u));
+    color: var(--editor-muted);
+  }
+  .cron-parts > span + span {
+    padding-inline-start: calc(12 * var(--u));
+    border-inline-start: 1px solid var(--editor-line);
+  }
+  .cron-parts b {
+    overflow: hidden;
+    font-family: var(--font-mono);
+    letter-spacing: 0;
+    text-overflow: ellipsis;
+    color: var(--editor-ink);
+  }
+  @container (width < 23.333rem) {
+    .cron-parts > span + span,
+    .cron-parts > span {
+      padding-inline-start: calc(7 * var(--u));
+    }
+  }
+  @container (width < 20rem) {
+    .cron-parts > span + span,
+    .cron-parts > span {
+      padding-inline-start: calc(4 * var(--u));
+      font-size: calc(10.5 * var(--u));
+    }
+  }
+  .cron-parts [data-invalid] b {
+    color: var(--editor-error);
+  }
+
+  /* === No cron yet === */
+  .cron-starters {
+    display: grid;
+    gap: calc(10 * var(--u));
+  }
+  .cron-starter {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: calc(2 * var(--u)) calc(16 * var(--u));
+    padding: calc(10 * var(--u)) calc(14 * var(--u)) calc(13 * var(--u));
+    text-align: start;
+    cursor: pointer;
+  }
+  .cron-starter > :nth-child(3) {
+    grid-column: 1 / -1;
+  }
+
+  /* === A phone with large text: words break or step back, so that nothing sticks out === */
+  @container panel (width < 24rem) {
+    .cron-on-word {
+      display: none;
+    }
+    .panel-bar-end:has(.cron-on-word) {
+      column-gap: calc(4 * var(--u));
+    }
+    .crons .choice-part {
+      flex: 0 1 auto;
+      height: auto;
+      min-height: calc(30 * var(--u));
+      padding: calc(5 * var(--u)) calc(6 * var(--u));
+      white-space: normal;
+    }
+  }
+
+  /* === Touch: what is pressed is 44 high === */
+  @media (pointer: coarse) {
+    .cron-run-row {
+      min-height: calc(44 * var(--u));
+    }
+    .cron-date,
+    .cron-date-cell {
+      height: calc(44 * var(--u));
+    }
+  }
+
+  /* === Widths === */
+  @container panel (width >= 49.333rem) and (width < 62.667rem) {
+    .cron-row {
+      --cell: calc(8 * var(--u));
+    }
+  }
+  @container panel (width < 34.667rem) {
+    /* The lane has a line of its own and fills it, from the name to the right side */
+    .cron-row {
+      --cell: calc((100cqw - 74 * var(--u) + 1px) / 48);
+      grid-template-columns: calc(28 * var(--u)) minmax(0, 1fr) calc(30 * var(--u));
+    }
+    .cron-scale {
+      height: calc(70 * var(--u));
+    }
+    .cron-day {
+      grid-column: 1 / -1;
+      margin-bottom: 0;
+    }
+    .cron-scale > .cron-hours,
+    .cron-job > .cron-lane {
+      grid-row: 2;
+      grid-column: 2 / -1;
+    }
+    .cron-job > .cron-lane,
+    .cron-job[data-more] > .cron-lane {
+      --lane-foot: calc(50% - 10 * var(--u));
+      height: calc(36 * var(--u));
+      margin: calc(6 * var(--u)) 0 calc(-8 * var(--u));
+    }
+    .cron-job[data-more] :is(.cron-later, .cron-probe) {
+      bottom: calc(50% - 12 * var(--u));
+    }
+    .cron-job .cron-probe,
+    .cron-job[data-more] .cron-probe {
+      bottom: calc(50% + 18 * var(--u));
+    }
+    .cron-job[data-more] > .cron-lane {
+      margin-bottom: 0;
+    }
+  }
+}

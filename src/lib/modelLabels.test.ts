@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { modelDisplay, modelOptionLabels, modelRefDisplay, type ModelLabelSource } from './modelLabels';
+import { modelDisplay, modelOptionLabels, modelRefDisplay, type ModelLabelSource, shortModelName } from './modelLabels';
 
 const claudeCode = { id: 'claude-cli', label: 'Claude Code' };
 const codex = { id: 'codex', label: 'Codex' };
@@ -117,5 +117,27 @@ describe('modelOptionLabels', () => {
     const labels = modelOptionLabels(twins);
     expect(labels.get('opencode-go/glm-5')).toBe('OpenCode Go - GLM 5 [opencode-go/glm-5]');
     expect(labels.get('opencode-go-eu/glm-5')).toBe('OpenCode Go - GLM 5 [opencode-go-eu/glm-5]');
+  });
+});
+
+describe('shortModelName', () => {
+  it.each([
+    ['anthropic/claude-sonnet-5-5', 'Sonnet 5.5'],
+    ['claude-opus-4-6', 'Opus 4.6'],
+    ['anthropic/claude-haiku-4-5-20251001', 'Haiku 4.5'],
+    ['openai/gpt-6-luna', 'GPT-6 Luna'],
+    ['openai-codex/gpt-5.2-codex', 'GPT-5.2 Codex'],
+    ['opencode-go/glm-5.3', 'GLM-5.3'],
+    ['opencode-go/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash'],
+    ['google/gemini-3-pro', 'Gemini 3 Pro'],
+    ['claude', 'Claude'],
+  ])('reads %s as %s', (ref, name) => {
+    expect(shortModelName(ref)).toBe(name);
+  });
+
+  it('takes the name the catalog gives', () => {
+    expect(shortModelName('anthropic/claude-sonnet-5-5', { name: 'Claude Sonnet 5.5' })).toBe('Sonnet 5.5');
+    expect(shortModelName('local/x', { name: 'House model' })).toBe('House model');
+    expect(shortModelName('local/x-1', { name: ' ' })).toBe('X 1');
   });
 });

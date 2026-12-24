@@ -20,7 +20,7 @@ Prefer consistency with the surrounding subsystem over introducing a brand-new p
 - Shared layers live in `src/components/`, `src/contexts/`, `src/hooks/`, and `src/lib/`.
 - Large UI surfaces are lazy-loaded: settings, the command palette, sessions, workspace, kanban, charts, the markdown renderer, and file editing.
 - Cross-feature imports do exist. Keep them narrow, stable, and free of circular dependencies.
-- [DESIGN.md](../DESIGN.md) is the source of truth for the UI: tokens, the pane state marker, the 28px row unit, motion, and sentence-case copy.
+- [DESIGN.md](../DESIGN.md) is the source of truth for the UI: tokens, the type table, the parts, motion, and how words are written.
 
 ### React patterns worth preserving
 

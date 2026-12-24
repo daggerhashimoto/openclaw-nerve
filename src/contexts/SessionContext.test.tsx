@@ -1494,6 +1494,41 @@ describe('SessionContext', () => {
       expect(screen.getByTestId('current-session').textContent).toBe('agent:main:main');
     });
 
+    it('keeps the new name of a session when a refresh that started before the rename lands after it', async () => {
+      let label = 'Ops';
+      let holdNextList = false;
+      let release = () => {};
+      rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+        if (method === 'sessions.patch') label = String(params?.label);
+        if (method !== 'sessions.list' || params?.spawnedBy) return { sessions: [] };
+        const answer = { sessions: [{ sessionKey: 'agent:main:main', label: 'Main' }, { sessionKey: 'agent:ops:main', label }] };
+        if (holdNextList) {
+          holdNextList = false;
+          await new Promise<void>((resolve) => { release = resolve; });
+        }
+        return answer;
+      });
+      const { result } = renderHook(() => useSessionContext(), { wrapper: SessionProvider });
+      const nameNow = () => result.current.sessions.find((session) => getSessionKey(session) === 'agent:ops:main')?.label;
+      await waitFor(() => expect(nameNow()).toBe('Ops'));
+
+      holdNextList = true;
+      let refreshed!: Promise<void>;
+      await act(async () => { refreshed = result.current.refreshSessions(); });
+      await act(async () => { await result.current.renameSession('agent:ops:main', 'Operations'); });
+      expect(nameNow()).toBe('Operations');
+      await act(async () => {
+        release();
+        await refreshed;
+      });
+      expect(nameNow()).toBe('Operations');
+
+      // A list that was asked for after it has the last word again
+      label = 'Renamed elsewhere';
+      await act(async () => { await result.current.refreshSessions(); });
+      expect(nameNow()).toBe('Renamed elsewhere');
+    });
+
     it('keeps a deleted session gone when a refresh that started before the delete lands after it', async () => {
       installDeleteGateway([
         { sessionKey: 'agent:main:main', label: 'Main' },
@@ -2723,7 +2758,6 @@ describe('SessionContext', () => {
     });
   });
 
-
   it('clears stale identity labels when a non-main root has no parseable identity name', async () => {
     rpcMock.mockImplementation(async (method: string) => {
       if (method === 'sessions.list') {
@@ -2837,7 +2871,7 @@ describe('SessionContext', () => {
     expect(identityCallsAfterRefresh).toBe(1);
   });
 
-  it('marks background top-level roots unread on start and pings when chat reaches a terminal event', async () => {
+  it('marks a background root unread, and pings, when its reply has arrived and not when its run starts', async () => {
     rpcMock.mockImplementation(async (method: string) => {
       if (method === 'sessions.list') {
         return {
@@ -2871,9 +2905,7 @@ describe('SessionContext', () => {
       });
     });
 
-    await waitFor(() => {
-      expect(screen.getByTestId('reviewer-unread').textContent).toBe('true');
-    });
+    expect(screen.getByTestId('reviewer-unread').textContent).toBe('false');
     expect(playPingMock).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -2888,6 +2920,7 @@ describe('SessionContext', () => {
       await Promise.resolve();
     });
 
+    expect(screen.getByTestId('reviewer-unread').textContent).toBe('true');
     expect(playPingMock).toHaveBeenCalledTimes(1);
   });
 
@@ -2923,10 +2956,6 @@ describe('SessionContext', () => {
       });
     });
 
-    await waitFor(() => {
-      expect(screen.getByTestId('reviewer-unread').textContent).toBe('true');
-    });
-
     await act(async () => {
       subscribedHandler?.({
         type: 'event',
@@ -2936,6 +2965,7 @@ describe('SessionContext', () => {
       await Promise.resolve();
     });
 
+    expect(screen.getByTestId('reviewer-unread').textContent).toBe('true');
     expect(playPingMock).not.toHaveBeenCalled();
   });
 
@@ -3137,7 +3167,7 @@ describe('SessionContext', () => {
   });
 
   it('keeps a Workbench Night reply unread while switching to its room', async () => {
-    mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+    mockUseSettings.mockReturnValue({ soundEnabled: false });
     rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
       sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey: 'agent:reviewer:main' }],
     } : {});
@@ -3154,7 +3184,7 @@ describe('SessionContext', () => {
   });
 
   it.each(['before', 'after'])('keeps a read reply read when its other id is linked %s its notice arrives', async (when) => {
-    mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+    mockUseSettings.mockReturnValue({ soundEnabled: false });
     const sessionKey = 'agent:reviewer:main';
     rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
       sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey }],
@@ -3191,10 +3221,9 @@ describe('SessionContext', () => {
     expect(screen.getByTestId('reviewer-marker')).toHaveAttribute('data-start', '50000');
   });
 
-  describe('Workbench Night reply identity', () => {
+  describe('reply identity', () => {
     const sessionKey = 'agent:reviewer:main';
     let result: { current: ReturnType<typeof useSessionContext> };
-    let rerender: (props?: unknown) => void;
     const marker = () => result.current.replyMarkers?.get(sessionKey);
     const unread = () => Boolean(result.current.unreadSessions[sessionKey]);
     const send = (event: string, payload: Record<string, unknown>) => act(() => {
@@ -3218,13 +3247,12 @@ describe('SessionContext', () => {
       ({ role: 'assistant', rawText: text, html: '', timestamp: new Date(at), terminalRunId: id });
 
     beforeEach(async () => {
-      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+      mockUseSettings.mockReturnValue({ soundEnabled: false });
       rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
         sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey, updatedAt: 39000 }],
       } : {});
       const hook = renderHook(() => useSessionContext(), { wrapper: SessionProvider });
       result = hook.result;
-      rerender = hook.rerender;
       await waitFor(() => expect(result.current.currentSession).toBe('agent:main:main'));
     });
 
@@ -3341,19 +3369,6 @@ describe('SessionContext', () => {
       expect(unread()).toBe(false);
     });
 
-    it('publishes a link that arrives during another theme to the marker it kept', () => {
-      start('internal', 40000);
-      chat('final', 'chat-id');
-      reply('chat-id', 'Report ready', 60000);
-      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench' });
-      rerender();
-      link('internal', 'chat-id');
-      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
-      rerender();
-      expect([...marker()!.runIds!].sort()).toEqual(['chat-id', 'internal']);
-      expect(replyIndex([row('internal', 43000)], marker())).toBe(0);
-    });
-
     it('surfaces a lifecycle-only reply that is found only inside its own run', () => {
       start('a-life', 40000);
       end('a-life', 44000);
@@ -3365,19 +3380,6 @@ describe('SessionContext', () => {
       expect(replyIndex([user('Go', 39000), row(undefined, 43000, 'First'), user('Next', 45000), row(undefined, 48000, 'Second')], marker())).toBe(1);
     });
 
-    it('records a gateway link that arrives during another theme', () => {
-      chat('final', 'chat-id', { message: { role: 'assistant', content: 'Report ready', timestamp: 43000 } });
-      reply('chat-id', 'Report ready', 43000);
-      read();
-      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench' });
-      rerender();
-      link('internal', 'chat-id');
-      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
-      rerender();
-      end('internal', 44000);
-      expect(unread()).toBe(false);
-    });
-
     it('publishes the run start on the marker when a late link proves it', () => {
       start('internal', 40000);
       end('earlier', 44000);
@@ -3387,20 +3389,6 @@ describe('SessionContext', () => {
       link('internal', 'chat-id');
       expect(marker()?.earliestReplyAt).toBe(40000);
       expect(replyIndex([row(undefined, 43000)], marker())).toBe(0);
-    });
-
-    it('keeps reply tracking across a theme change, so a read reply stays read', () => {
-      chat('final', 'chat-id');
-      reply('chat-id', 'Report ready', 43000);
-      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench' });
-      rerender();
-      mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
-      rerender();
-      expect(marker()?.runId).toBe('chat-id');
-      read();
-      chat('final', 'chat-id');
-      reply('chat-id', 'Report ready', 43000);
-      expect(unread()).toBe(false);
     });
 
     // Every order the gateway can produce for one reply following another. The next reply must show as
@@ -3464,7 +3452,7 @@ describe('SessionContext', () => {
   });
 
   it('uses the last known session activity when a delayed start has no gateway timestamp', async () => {
-    mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+    mockUseSettings.mockReturnValue({ soundEnabled: false });
     const sessionKey = 'agent:reviewer:main';
     const updatedAt = Date.now() - 60000;
     rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
@@ -3481,7 +3469,7 @@ describe('SessionContext', () => {
   });
 
   it('ignores late reset frames and clears a plain error notice on entry', async () => {
-    mockUseSettings.mockReturnValue({ soundEnabled: false, theme: 'workbench-night' });
+    mockUseSettings.mockReturnValue({ soundEnabled: false });
     rpcMock.mockImplementation(async (method: string) => method === 'sessions.list' ? {
       sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey: 'agent:reviewer:main' }],
     } : {});
@@ -4791,6 +4779,8 @@ describe('SessionContext', () => {
 
       const { rerender } = render(<SessionProvider><Probe /></SessionProvider>);
       await waitFor(() => expect(screen.getByTestId('line')).toHaveTextContent('agent:hermes:main Gateway Ops'));
+      // The effect that notes a line runs after the line shows
+      await waitFor(() => expect(seen.at(-1)).toBe('agent:hermes:main Gateway Ops'));
       seen.length = 0;
 
       connectionState = 'reconnecting';

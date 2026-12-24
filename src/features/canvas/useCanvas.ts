@@ -16,7 +16,8 @@ export function useCanvas(room: string, sessionId: string | undefined, inChat: b
     path?: string;
     agentId: string;
   } | null>(null);
-  const [ratio, setRatio] = useState(47);
+  // In design pixels. Until its edge is dragged the preview takes its usual share of the room.
+  const [width, setWidth] = useState<number | null>(null);
   const open = useCallback((button: HTMLButtonElement, path?: string) => {
     setSelection({ room, sessionId, button, path, agentId });
   }, [room, sessionId, agentId]);
@@ -36,5 +37,5 @@ export function useCanvas(room: string, sessionId: string | undefined, inChat: b
     setSelection({ ...selection, agentId });
   }
   useBackHandler(!!selection, close);
-  return { open, close, path: selection?.path, agentId: selection?.agentId ?? '', visible: !!selection, ratio, setRatio };
+  return { open, close, path: selection?.path, agentId: selection?.agentId ?? '', visible: !!selection, width, setWidth };
 }

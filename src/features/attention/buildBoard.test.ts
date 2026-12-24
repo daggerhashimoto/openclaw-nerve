@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
-import { sessionCounts, sessionPaneState } from '@/lib/paneState';
+import { sessionPaneState } from '@/lib/paneState';
 import type { Session } from '@/types';
 import { answeringAsks, ASK_WINDOW_MS, askChatKeys, asksRead, buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
-import { headlineFor } from './briefCopy';
 import { DISMISS_STAMP, dismissRequest, laterKeyOf, laterUntil } from './later';
 import { buildWorkingSlots } from './slots/buildWorkingSlots';
 import { buildDay, splitDeskChats, flattenChats } from './today/buildDay';
@@ -153,7 +152,7 @@ describe('buildBoard: lanes and counts', () => {
     expect(board.counts).toEqual({ failing: 1, waiting: 2, working: 1, agents: 3 });
     expect(new Set(board.entries.map((entry) => entry.lane))).toEqual(new Set(['failing', 'waiting', 'working']));
     expect(board.entries.find((entry) => entry.lane === 'working')).toMatchObject({ agentId: 'linus', sessionKey: LINUS_RUN_A.key, parentKey: LINUS.key });
-    expect(headlineFor(board.counts, board.brief.allClear).text).toBe('1 failing · 2 waiting on you · 1 working');
+    expect(board.counts).toMatchObject({ failing: 1, waiting: 2, working: 1 });
   });
 
   it('carries a review\'s result as its evidence, with one measure', () => {
@@ -467,7 +466,8 @@ describe('buildBoard: a question the operator is answering', () => {
     expect(working.chats.get(TUNA.key)?.lane).toBe('working');
     // Once the answer is in, nothing needs the operator.
     expect(done.brief.allClear).toBe(true);
-    expect(headlineFor({ ...done.counts, later: 0 }, done.brief.allClear).text).toBe('Nothing needs you');
+    expect(done.counts).toMatchObject({ failing: 0, waiting: 0, working: 0 });
+    expect(done.brief.allClear).toBe(true);
   });
 
   it('gives way to a new question from the agent, which waits', () => {
@@ -505,12 +505,13 @@ describe('buildBoard: Later', () => {
     expect(board.later).toEqual([expect.objectContaining({ item: expect.objectContaining({ key }), lane: 'waiting' })]);
   });
 
-  it('when parked items are all that is left the board is all clear, and the heading says how many wait later', () => {
+  it('when parked items are all that is left the board is all clear, and knows how many wait later', () => {
     const plain = buildBoard(input({ tasks: [review()] }));
     const key = plain.lanes.waiting[0].key;
     const board = buildBoard(input({ tasks: [review()], later: new Map([[key, { key, wake: 'change', parkedAt: at(14) }]]) }));
     expect(board.brief.allClear).toBe(true);
-    expect(headlineFor({ ...board.counts, later: board.later.length }, board.brief.allClear).text).toBe('Nothing needs you now · 1 later');
+    expect(board.counts).toMatchObject({ failing: 0, waiting: 0, working: 0 });
+    expect(board.later).toHaveLength(1);
     // Not all clear while a source has not answered: no false all clear.
     const loading = buildBoard(input({
       tasks: [review()],
@@ -518,7 +519,7 @@ describe('buildBoard: Later', () => {
       sources: { tasks: LIVE, proposals: { state: 'loading' }, crons: LIVE, sessions: LIVE },
     }));
     expect(loading.brief.allClear).toBe(false);
-    expect(headlineFor({ ...loading.counts, later: 1 }, loading.brief.allClear).text).toBe('1 later');
+    expect(loading.brief.allClear).toBe(false);
   });
 
   it('a failing item parks too, out of Failing and Today\'s failing', () => {
@@ -609,7 +610,7 @@ describe('buildBoard: a failed run is a failure everywhere', () => {
     ]);
     expect(board.lanes.failing[0].key).toBe(`sessions:${FAILED_RUN.key}:session-failed:${at(13, 40)}`);
     expect(board.counts.failing).toBe(1);
-    expect(headlineFor({ ...board.counts, later: 0 }, board.brief.allClear).text).toBe('1 failing · 1 working');
+    expect(board.counts).toMatchObject({ failing: 1, waiting: 0, working: 1 });
     // Each item appears once: one entry, in the failing lane.
     expect(board.entries.filter((entry) => entry.sessionKey === FAILED_RUN.key).map((entry) => entry.lane)).toEqual(['failing']);
     expect(board.chats.get(FAILED_RUN.key)?.lane).toBe('failing');
@@ -651,7 +652,7 @@ describe('buildBoard: a failed run is a failure everywhere', () => {
     const sessions = [main, FAILED_RUN];
     const board = buildBoard(input({ sessions }));
     expect(board.lanes.failing.map((item) => item.detail.sessionKey)).toEqual([LINUS.key, FAILED_RUN.key]);
-    expect(board.counts.failing).toBe(sessionCounts({ sessions }).failed);
+    expect(board.counts.failing).toBe(sessions.filter((session) => sessionPaneState(session, {}) === 'error').length);
     expect(sessions.map((session) => sessionPaneState(session, {}))).toEqual(['error', 'error']);
     expect(board.chats.get(LINUS.key)?.lane).toBe('failing');
     // Nothing of it goes to the day's work: what failed is not done.

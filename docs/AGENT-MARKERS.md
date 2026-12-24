@@ -19,7 +19,7 @@ The agent-facing reference, with the syntax, limits and a copy-paste example for
 | Voice replies | `[tts:...]` | Browser | Chat replies | [TTS markers](#tts-markers) |
 | Kanban markers | `[kanban:create]` / `[kanban:update]` | Server | Results of kanban task runs only | [Kanban markers](#kanban-markers) |
 
-"Anywhere markdown renders" means chat, the kanban task drawer, the bead viewer and markdown documents in the file browser. Chart markers, image galleries and map embeds belong to chat only. All of this is for the web chat (the `webchat` channel). On Telegram, WhatsApp and other channels an agent has to write plain markdown, which the skill says.
+"Anywhere markdown renders" means chat, a task's page on the board, the bead viewer and markdown documents in the file browser. Chart markers, image galleries and map embeds belong to chat only. All of this is for the web chat (the `webchat` channel). On Telegram, WhatsApp and other channels an agent has to write plain markdown, which the skill says.
 
 Not rendered: Mermaid and other diagram languages, raw HTML other than the two disclosure tags, remote image URLs (Nerve's content security policy loads images only from its own origin), and ordinary Google Maps links as maps.
 
@@ -30,7 +30,7 @@ Only the TTS, chart and Kanban renderers are markers that Nerve strips from the 
 Nerve injects nothing into the prompt except the voice hint for `[tts:...]`, so an agent only uses a renderer it has been taught. Two things teach it:
 
 1. **The `nerve-rich-output` skill.** `install.sh`, `npm run setup`, `npm run skills:install` and `npm run update` put it into `<OpenClaw state dir>/skills`, which every agent reads, together with `nerve-kanban`, `nerve-notes` and `nerve-questions`. The last one teaches no renderer but the question dock: its description alone, which is in every prompt, tells an agent in Nerve to put a choice to the user with `ask_user` rather than as a list in prose, and its body has the limits and the `(Recommended)` label the dock shows as a badge. Its description lists the cases (data, comparisons, processes, formulas, places, images, files), so an agent loads it when it presents one.
-2. **An always-on pointer, optional.** `skills/nerve-rich-output/agent-guidance/nerve-rendering.md` is a short file (18 lines, about 500 tokens) that says what renders in Nerve and points to the skill, with the webchat-only rule first. It also tells the agent to put a choice to the user with OpenClaw's `ask_user` tool, which Nerve shows as a form above the composer, instead of listing the options in prose. OpenClaw's Agent Guidance plugin adds it to the prompt of the agents you list. It is off by default; to turn it on, copy the file to a directory outside every agent workspace and add the plugin entry (add `agent-guidance` to `plugins.allow` too if you use that list), then `openclaw plugins reload agent-guidance`:
+2. **An always-on pointer, optional.** `skills/nerve-rich-output/agent-guidance/nerve-rendering.md` is a short file (18 lines, about 500 tokens) that says what renders in Nerve and points to the skill, with the webchat-only rule first. It also tells the agent to put a choice to the user with OpenClaw's `ask_user` tool, which Nerve shows as a form in the message box, instead of listing the options in prose. OpenClaw's Agent Guidance plugin adds it to the prompt of the agents you list. It is off by default; to turn it on, copy the file to a directory outside every agent workspace and add the plugin entry (add `agent-guidance` to `plugins.allow` too if you use that list), then `openclaw plugins reload agent-guidance`:
 
 ```json
 {
@@ -127,7 +127,7 @@ The marker must start with `[chart:{` and contain valid JSON that ends with `}]`
 | `line` | Lightweight Charts | `data.labels` plus `data.values`, or `data.series` | Custom series |
 | `area` | Lightweight Charts | `data.labels` plus `data.values`, or `data.series` | Custom series with a translucent fill |
 | `candle` | Lightweight Charts | `data.labels` plus `data.candles` (`open`, `high`, `low`, `close` per label) | Custom candlestick data |
-| `bar` | Recharts | `data.labels` plus `data.values`, or `data.series` for grouped bars | Category comparisons |
+| `bar` | `BarFigure` (plain DOM) | `data.labels` plus `data.values`, or `data.series` for grouped bars | Category comparisons |
 | `pie` | Recharts | `data.labels` plus `data.values` | Proportions |
 
 `series` is an array of `{"name": "...", "values": [...]}`. Labels pair with values by position. A `pie` chart with `series` instead of `values` uses the first series. A `candle` chart with no `candles` builds approximate candles from `values`.
@@ -206,7 +206,7 @@ The `nerve-rich-output` skill documents the chart markers, with the TradingView 
 ### Implementation
 
 - **Parser and validation**: `src/features/charts/extractCharts.ts`, `extractChartMarkers()` (bracket-balanced extraction) and `isValidChartData()`.
-- **Router**: `src/features/charts/InlineChart.tsx` dispatches to the renderer by type. It is lazy-loaded from `src/features/chat/MessageBubble.tsx`, and it renders `bar` and `pie` itself with Recharts.
+- **Router**: `src/features/charts/InlineChart.tsx` dispatches to the renderer by type. It is lazy-loaded from `src/features/chat/transcript/Charts.tsx`. `BarFigure` draws `bar`, and `pie` uses Recharts.
 - **TradingView**: `src/features/charts/TradingViewWidget.tsx` injects TradingView's official embed script.
 - **Lightweight Charts**: `src/features/charts/LightweightChart.tsx` renders `line`, `area` and `candle`.
 
@@ -282,7 +282,7 @@ Task IDs are slugs made from the title: lowercase, non-alphanumeric runs become 
 3. When the run finishes, the server's run poller reads that message. `POST /api/kanban/tasks/:id/complete` does the same for a `result` sent to it, unless the request carries an `error`.
 4. Each valid marker creates a proposal in the kanban store.
 5. The markers are stripped from the result text stored on the task.
-6. The proposal appears in the Proposals pane of the kanban header.
+6. The proposal appears on the Desk, and under Proposals at the top of the task board.
 7. The operator approves or rejects it.
 
 When the board config `proposalPolicy` is `"auto"` (the default is `"confirm"`), step 7 is skipped and proposals are applied immediately. That means the task named by an update marker's `id` must already exist: if it does not, no proposal is stored, the server logs a warning, and the marker is still stripped from the result. With `"confirm"`, the same update is stored as a pending proposal and fails when the operator approves it.
@@ -344,7 +344,7 @@ Math is plain markdown rendering with KaTeX, not a marker. Nothing is stripped.
 - Inside a paragraph, `\[...\]` is math only if it is padded with whitespace on both sides or contains a backslash or a caret. This keeps `\[1\]` as text.
 - A fenced code block with the language `math` is shown as code, not typeset.
 - KaTeX runs with `trust` off (no `\href` and similar commands), `maxSize` 100 and `maxExpand` 1000, which bound the size of an expression and macro expansion.
-- Math is typeset in finished messages. The live streaming bubble shows the raw text until the reply completes.
+- Math is typeset in finished messages. A reply that is still arriving shows the raw text until it completes.
 
 ### Implementation
 
@@ -376,11 +376,11 @@ This form was checked in a browser. Nerve only tests the URL shape, so wrong coo
 - The link must be the only content of its paragraph. A link inside a sentence is not embedded.
 - The URL must be `https`, on the host `www.google.com`, with the path `/maps/embed` and a non-empty `pb` parameter.
 - Ordinary Maps links (`/maps/place/...`, short links) stay normal clickable links, because Google does not allow them to be framed.
-- The link text stays visible and the map appears below it. Maps are embedded in finished chat messages, not in the live streaming bubble.
+- The link text stays visible and the map appears below it. Maps are embedded in finished chat messages, not in a reply that is still arriving.
 
 ### Implementation
 
-- `src/features/markdown/MarkdownRenderer.tsx`, `getGoogleMapsEmbedUrl()`, enabled by the `embedGoogleMaps` prop that `MessageBubble.tsx` passes.
+- `src/features/markdown/MarkdownRenderer.tsx`, `getGoogleMapsEmbedUrl()`, enabled by the `embedGoogleMaps` prop that `src/features/chat/transcript/Reading.tsx` passes.
 - The content security policy allows framing `https://www.google.com` (`server/middleware/security-headers.ts`).
 
 ---
@@ -492,6 +492,9 @@ Markdown works in here.
 
 Fenced code blocks with a language get copy and save-to-file buttons. JavaScript, TypeScript, Python, Bash, JSON, CSS, HTML, XML, Markdown, YAML, SQL, diff, Rust and Go (and their usual short names) are coloured with `highlight.js` (output sanitised); any other language, including `text`, `console`, `output` and `log`, is shown as plain text and never guessed. The language is read as the leading letters, digits and underscores of the fence's tag, so a tag such as `javascript-output` is read as `javascript` and coloured as JavaScript. `remark-gfm` adds tables (wrapped so wide ones scroll), task lists, strikethrough, footnotes and bare-URL autolinks. Headings get stable ids, so `[text](#heading-id)` scrolls inside the message (and footnote links likewise); in chat the page address does not change, so another reply with the same heading or footnote is never scrolled to. In a document the address gets the `#heading-id`, and the document opens at that heading. A fence with the language `math` is shown as LaTeX source, and one with the language `flow` is a diagram.
 
+A `diff` or `patch` fence is drawn as the changes of each file it names: the path and how many lines came and went in the head, the lines under it. It reads what `git diff` prints and also the short form, `--- a/<path>`, `+++ b/<path>` and the changed lines without `@@` headings. A fence without an added or removed line stays a code block.
+
 ### Implementation
 
+- `src/features/chat/patch.ts` (`parsePatch`) and `DiffBlock` in `src/features/chat/DiffView.tsx` for `diff` fences.
 - `src/features/markdown/MarkdownRenderer.tsx` (`CodeBlock`, `remarkStableHeadingIds`) and `src/features/markdown/CodeBlockActions.tsx`.

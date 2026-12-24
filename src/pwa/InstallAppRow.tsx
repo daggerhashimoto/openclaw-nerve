@@ -1,4 +1,6 @@
-import { Download, Share } from 'lucide-react';
+import { Download } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { SettingRow } from '@/features/settings/parts';
 import { promptInstall, useInstallState, type InstallPromptState } from './install';
 
 interface InstallAppRowProps {
@@ -21,36 +23,18 @@ export function InstallAppRow({ state: stateOverride, onInstall }: InstallAppRow
 
   if (state.mode === 'installed' || state.mode === 'unavailable') return null;
 
-  const isIos = state.mode === 'ios-guidance';
-  const Icon = isIos ? Share : Download;
-
   return (
-    <div className="settings-row">
-      <div className="flex min-w-0 items-center gap-3">
-        <Icon size={16} aria-hidden="true" className="shrink-0 text-muted-foreground" />
-        <div className="min-w-0">
-          <p className="text-[0.867rem] font-medium text-foreground">Install app</p>
-          {isIos ? (
-            <p className="text-[0.8rem] text-muted-foreground">
-              Open Share, then choose “Add to Home Screen”.
-            </p>
-          ) : (
-            <p className="text-[0.8rem] text-muted-foreground">
-              Standalone window and an offline shell for this gateway.
-            </p>
-          )}
-        </div>
-      </div>
+    <SettingRow
+      label="Nerve as an app"
+      hint={state.mode === 'ios-guidance'
+        ? 'Open Share, then choose “Add to Home Screen”.'
+        : 'A window of its own. It opens even when the gateway cannot be reached.'}
+    >
       {state.mode === 'prompt' && (
-        <button
-          type="button"
-          onClick={onInstall ?? (() => { void promptInstall(); })}
-          className="cockpit-toolbar-button w-full justify-center sm:ml-auto sm:w-auto"
-        >
-          <Download size={14} aria-hidden="true" />
-          <span>Install app</span>
-        </button>
+        <Button size="row" onClick={onInstall ?? (() => { void promptInstall(); })}>
+          <Download aria-hidden="true" />Install app
+        </Button>
       )}
-    </div>
+    </SettingRow>
   );
 }

@@ -1,329 +1,217 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import type { KanbanTask } from './types';
-import { useKanban, type KanbanFilters } from './hooks/useKanban';
-import { NightBoard } from './NightBoard';
-import './night-board.css';
-import { useProposals } from './hooks/useProposals';
-import { BOARD_TIMEOUT_MS } from './lib/boardReads';
-import { KanbanHeader } from './KanbanHeader';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RuleNode } from '@/components/ui/Diamond';
+import { Button } from '@/components/ui/button';
+import { Toast } from '@/components/ui/Toast';
+import { WordButton } from '@/components/ui/WordButton';
+import { useSessionContext } from '@/contexts/SessionContext';
+import { getRootAgentId } from '@/features/sessions/sessionKeys';
+import { PanelLead, PANEL_WORDS, usePanelLoad } from '@/features/workspace/panel';
+import '@/features/workspace/panel/panel.css';
+import { useBackHandler } from '@/hooks/useBackHandler';
+import { useToast } from '@/hooks/useToast';
+import type { KanbanCardProps } from './KanbanCard';
 import { KanbanBoard } from './KanbanBoard';
-import { CreateTaskDialog } from './CreateTaskDialog';
-import { TaskDetailDrawer } from './TaskDetailDrawer';
+import { KanbanHeader } from './KanbanHeader';
+import { NewTaskCard } from './NewTaskCard';
+import { NO_FILTERS, type KanbanFilters } from './hooks/useKanban';
+import { useProposals } from './hooks/useProposals';
+import { useTaskBoard } from './hooks/useTaskBoard';
+import { TaskPage } from './page/TaskPage';
+import type { KanbanTask } from './types';
+import './board.css';
 
 interface KanbanPanelProps {
-  night?: boolean;
   initialFilters?: KanbanFilters;
+  /** Opens the chat of a task's run. */
   onOpenRun?: (id: string, session: string, filters: KanbanFilters) => void;
-  /** If set, auto-open the drawer for this task ID on mount. */
+  /** Opens the page of this task. */
   initialTaskId?: string | null;
-  /** Called after the initial task drawer has been opened (to clear the ID). */
+  /** Called once the page is open (to clear the id). */
   onInitialTaskConsumed?: () => void;
-  /** If set, open the proposal inbox with this proposal marked. */
+  /** Opens the proposals with this one marked. */
   initialProposalId?: string | null;
-  /** Called once the proposal has been shown (to clear the ID). */
+  /** Called once the proposal has been shown (to clear the id). */
   onInitialProposalConsumed?: () => void;
-  /** A request to open the create task dialog; each new value opens it once, also when it arrives before mount. */
+  /** A request for a new task; each new value opens the card for one once, also when it came before this was mounted. */
   createTaskRequest?: number | null;
-  /** Called once the create dialog has opened for the request (to clear it). */
+  /** Called once that card is open (to clear the request). */
   onCreateTaskRequestConsumed?: () => void;
 }
 
-/**
- * Main Kanban panel — replaces the placeholder from Wave 1.
- * Full board with header, columns, create dialog, and detail drawer.
- */
+/** The Tasks view: the strip, the lanes, and the page of a task over their right side. */
 export function KanbanPanel({
-  night = false, initialFilters, onOpenRun,
-  initialTaskId,
-  onInitialTaskConsumed,
-  initialProposalId,
-  onInitialProposalConsumed,
-  createTaskRequest,
-  onCreateTaskRequestConsumed,
+  initialFilters, onOpenRun, initialTaskId, onInitialTaskConsumed, initialProposalId, onInitialProposalConsumed, createTaskRequest, onCreateTaskRequestConsumed,
 }: KanbanPanelProps = {}) {
+  const toast = useToast();
+  const board = useTaskBoard({ initialFilters, tell: toast.show });
+  const { rows, ready, loading, error, filters, setFilters, filtered, fetchTasks, agents, newIn, addTask } = board;
   const {
-    tasks,
-    loading,
-    error,
-    filters,
-    setFilters,
-    fetchTasks,
-    createTask,
-    updateTask,
-    deleteTask,
-    reorderTask,
-    tasksByStatus,
-    statusCounts,
-    boardColumns,
-    boardConfig,
-    executeTask,
-    retryResult,
-    approveTask,
-    rejectTask,
-    abortTask,
-  } = useKanban({ initialFilters });
-
-  const {
-    proposals,
-    pendingCount: pendingProposalCount,
-    loading: proposalsLoading,
-    error: proposalError,
-    refetch: retryProposals,
-    approveProposal,
-    rejectProposal,
+    proposals, loading: proposalsLoading, error: proposalError, refetch: retryProposals, approveProposal, rejectProposal,
   } = useProposals();
+  const { currentSession } = useSessionContext();
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [selection, setSelection] = useState<{ id: string; task: KanbanTask | null; error?: string } | null>(null);
-  const selectedTask = selection?.task ?? null;
-  const selectedId = selection?.id;
-  const detailError = selection?.error;
-  const [retryDetail, setRetryDetail] = useState(0);
-  const consumedRef = useRef<string | null>(null);
-  const liveTask = useMemo(() => tasks.find(t => t.id === selectedId), [selectedId, tasks]);
+  const [selection, setSelection] = useState<{ id: string; reveal: boolean } | null>(null);
+  const [creating, setCreating] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
 
-  // A summary never seeds an editable form. Keep the last full copy while a new version loads,
-  // including when a filter hides the selected task. The drawer preserves any dirty fields.
-  // Recreating a task can reuse its slug but resets the version counter.
-  const replaced = !!liveTask && !!selectedTask && liveTask.creationId !== selectedTask.creationId;
-  const changed = !!liveTask && (!selectedTask || replaced || liveTask.version > selectedTask.version);
-  if (liveTask && !liveTask.summary && changed) {
-    setSelection({ id: liveTask.id, task: liveTask });
-  }
-  const needsDetails = !!selectedId && (!selectedTask || changed);
-  const detailId = needsDetails ? selectedId : null;
-  const detailVersion = liveTask?.version;
-  const detailCreationId = liveTask?.creationId;
-  const retryDetails = useCallback(() => {
-    setSelection(current => current && { ...current, error: undefined });
-    setRetryDetail(n => n + 1);
-  }, []);
-
+  /* A task opened from elsewhere, once the board is there to show it on */
   const [requestedId, setRequestedId] = useState<string | null>(null);
   if (!loading && requestedId !== (initialTaskId ?? null)) {
     setRequestedId(initialTaskId ?? null);
-    if (initialTaskId) {
-      const match = tasks.find(t => t.id === initialTaskId);
-      setSelection({ id: initialTaskId, task: match && !match.summary ? match : null });
-    }
+    if (initialTaskId) setSelection({ id: initialTaskId, reveal: true });
   }
+  const consumedTask = useRef<string | null>(null);
   useEffect(() => {
-    if (!requestedId) {
-      consumedRef.current = null;
-      return;
-    }
-    if (requestedId === consumedRef.current) return;
-    consumedRef.current = requestedId;
-    onInitialTaskConsumed?.();
+    if (requestedId && requestedId !== consumedTask.current) onInitialTaskConsumed?.();
+    consumedTask.current = requestedId;
   }, [requestedId, onInitialTaskConsumed]);
 
-  useEffect(() => {
-    if (!detailId) return;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(new Error('Timed out')), BOARD_TIMEOUT_MS);
-    let stale = false;
-    fetch(`/api/kanban/tasks/${encodeURIComponent(detailId)}`, { signal: controller.signal, cache: 'no-store' })
-      .then(async res => {
-        if (!res.ok) throw new Error(res.status === 404 ? 'Task no longer exists' : `HTTP ${res.status}`);
-        const task = await res.json() as KanbanTask;
-        if (task?.id !== detailId || task.summary || task.version < (detailVersion ?? 0)
-          || (detailVersion !== undefined && task.creationId !== detailCreationId)) throw new Error('Task changed');
-        if (stale || controller.signal.aborted) return;
-        setSelection(current => current?.id === detailId
-          && (current.task?.creationId !== task.creationId || (current.task?.version ?? 0) <= task.version)
-          ? { id: detailId, task } : current);
-      })
-      .catch(err => {
-        if (!stale) setSelection(current => current?.id === detailId
-          ? { ...current, error: err instanceof Error ? err.message : 'Could not load task' } : current);
-      })
-      .finally(() => clearTimeout(timeout));
-    return () => {
-      stale = true;
-      clearTimeout(timeout);
-      controller.abort();
-    };
-  }, [detailId, detailVersion, detailCreationId, retryDetail]);
-
-  // The header opens the inbox and marks the proposal; consume once it is in the list, or once
-  // the first load shows it is already resolved. A cleared ID makes the next request fresh.
-  const proposalConsumedRef = useRef<string | null>(null);
+  // The strip opens the proposals and marks this one. The request is done once it is in the list, or
+  // once the first load shows that it was answered already. A cleared id makes the next request fresh.
+  const consumedProposal = useRef<string | null>(null);
   useEffect(() => {
     if (!initialProposalId) {
-      proposalConsumedRef.current = null;
+      consumedProposal.current = null;
       return;
     }
-    if (initialProposalId === proposalConsumedRef.current) return;
-    if ((proposalError || proposalsLoading) && !proposals.some((p) => p.id === initialProposalId)) return;
-    proposalConsumedRef.current = initialProposalId;
+    if (initialProposalId === consumedProposal.current) return;
+    if ((proposalError || proposalsLoading) && !proposals.some((proposal) => proposal.id === initialProposalId)) return;
+    consumedProposal.current = initialProposalId;
     onInitialProposalConsumed?.();
   }, [initialProposalId, proposals, proposalsLoading, proposalError, onInitialProposalConsumed]);
 
-  // Create task from the command palette: the request is held by the app until this panel has
-  // mounted after the view switch, so it is not lost to a listener that did not exist yet.
-  const createConsumedRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (createTaskRequest == null || createTaskRequest === createConsumedRef.current) return;
-    createConsumedRef.current = createTaskRequest;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional one-time open from a request prop
-    setCreateOpen(true);
-    onCreateTaskRequestConsumed?.();
-  }, [createTaskRequest, onCreateTaskRequestConsumed]);
-
-  /* An update proposal names its task by the title the board holds */
-  const taskTitles = useMemo(() => Object.fromEntries(tasks.map((t) => [t.id, t.title])), [tasks]);
-
-  /* ── Card click → open drawer ── */
-  const handleCardClick = useCallback((task: KanbanTask) => {
-    setSelection({ id: task.id, task: task.summary ? null : task });
-  }, []);
-
-  /* ── Close drawer ── */
-  const handleCloseDrawer = useCallback(() => {
+  /* A new task from the command palette. The app holds the request until this view is there. */
+  const startCreating = useCallback(() => {
     setSelection(null);
+    setCreating(true);
   }, []);
-
-  /* ── Create handler ── */
-  const handleCreate = useCallback(async (payload: Parameters<typeof createTask>[0]) => {
-    await createTask(payload);
-  }, [createTask]);
-
-  /* ── Workflow actions: keep what they return, unless the drawer closed, moved on or saw a newer copy meanwhile ── */
-  const keepSelected = useCallback((next: KanbanTask) => {
-    setSelection(current => current?.task?.id === next.id && current.task.creationId === next.creationId
-      && next.version >= current.task.version
-      ? { id: next.id, task: next } : current);
-    return next;
-  }, []);
-  const handleUpdate = useCallback(
-    async (...args: Parameters<typeof updateTask>) => keepSelected(await updateTask(...args)),
-    [updateTask, keepSelected],
-  );
-  const handleRetryResult = useCallback(
-    async (...args: Parameters<typeof retryResult>) => keepSelected(await retryResult(...args)),
-    [retryResult, keepSelected],
-  );
-  const handleExecute = useCallback(
-    async (...args: Parameters<typeof executeTask>) => keepSelected(await executeTask(...args)),
-    [executeTask, keepSelected],
-  );
-  const handleApprove = useCallback(
-    async (...args: Parameters<typeof approveTask>) => keepSelected(await approveTask(...args)),
-    [approveTask, keepSelected],
-  );
-  const handleReject = useCallback(
-    async (...args: Parameters<typeof rejectTask>) => keepSelected(await rejectTask(...args)),
-    [rejectTask, keepSelected],
-  );
-  const handleAbort = useCallback(
-    async (...args: Parameters<typeof abortTask>) => keepSelected(await abortTask(...args)),
-    [abortTask, keepSelected],
-  );
-
-  /* ── Clear the search and priority filters (the header's search box follows) ── */
-  const filtersActive = Boolean(filters.q || filters.priority.length > 0 || filters.assignee || filters.labels.length > 0);
-  const handleClearFilters = useCallback(() => {
-    setFilters({ q: '', priority: [], assignee: '', labels: [] });
-  }, [setFilters]);
-
-  /* ── Delete handler ── */
-  const handleDelete = useCallback(async (id: string) => {
-    await deleteTask(id);
-  }, [deleteTask]);
-
-  /* Open create dialog (also listens for Command Palette custom event) */
-  const openCreateDialog = useCallback(() => {
-    setCreateOpen(true);
-  }, []);
-
+  const [seenCreate, setSeenCreate] = useState<number | null>(null);
+  if (createTaskRequest != null && createTaskRequest !== seenCreate) {
+    setSeenCreate(createTaskRequest);
+    startCreating();
+  }
   useEffect(() => {
-    const handleOpenCreate = () => setCreateOpen(true);
-    window.addEventListener('nerve:open-create-task', handleOpenCreate);
-    return () => window.removeEventListener('nerve:open-create-task', handleOpenCreate);
+    if (seenCreate !== null && createTaskRequest === seenCreate) onCreateTaskRequestConsumed?.();
+  }, [seenCreate, createTaskRequest, onCreateTaskRequestConsumed]);
+  useEffect(() => {
+    window.addEventListener('nerve:open-create-task', startCreating);
+    return () => window.removeEventListener('nerve:open-create-task', startCreating);
+  }, [startCreating]);
+
+  /* The page takes the focus when it was opened by keyboard, and gives it back to its card */
+  const byKeyboard = useRef(false);
+  const open = useCallback<KanbanCardProps['onOpen']>((task, event) => {
+    byKeyboard.current = event.detail === 0;
+    setSelection({ id: task.id, reveal: false });
   }, []);
+  const openLinked = useCallback((task: KanbanTask) => setSelection({ id: task.id, reveal: true }), []);
+  const selectedId = selection?.id;
+  const lastOpen = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const before = lastOpen.current;
+    lastOpen.current = selectedId;
+    if (!root.current || before === selectedId) return;
+    if (selectedId) {
+      if (byKeyboard.current) root.current.querySelector<HTMLElement>('.board-aside [data-panel-back]')?.focus();
+      return;
+    }
+    // Only when the focus went with the page, not when somebody is on to something else
+    if (document.activeElement !== document.body) return;
+    const card = Array.from(root.current.querySelectorAll<HTMLElement>('[data-card]')).find((element) => element.dataset.card === before);
+    card?.querySelector<HTMLElement>('[data-card-open]')?.focus({ preventScroll: true });
+  }, [selectedId]);
+
+  const close = useCallback(() => setSelection(null), []);
+  useBackHandler(selection !== null, close);
+  useEffect(() => {
+    if (!selectedId) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      if (event.target instanceof Element && event.target.closest('[data-owns-escape]')) return;
+      // Marked used, so the app's own Escape, which stops a running reply, stands down
+      event.preventDefault();
+      close();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [selectedId, close]);
+
+  const newTaskButton = useRef<HTMLElement | null>(null);
+  const openNewTask = useCallback(() => {
+    newTaskButton.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    startCreating();
+  }, [startCreating]);
+  const closeNewTask = useCallback(() => {
+    setCreating(false);
+    newTaskButton.current?.focus({ preventScroll: true });
+  }, []);
+  const taskTitles = useMemo(() => Object.fromEntries(rows.map((task) => [task.id, task.title])), [rows]);
+  const load = usePanelLoad({ words: PANEL_WORDS.tasks, known: ready, error: ready ? null : error, retry: () => void fetchTasks() });
+  const nothingMatches = ready && !loading && rows.length === 0 && filtered && !creating;
 
   return (
-    <NightBoard.Provider value={night}>
-    <div data-night-board={night || undefined} className="nerve-room-plate flex-1 flex flex-col min-h-0 overflow-hidden">
-      {/* Header with search, filters, the board in words, and New task */}
+    <div ref={root} className="task-board" data-open={selectedId ? '' : undefined}>
       <KanbanHeader
         filters={filters}
         onFiltersChange={setFilters}
-        statusCounts={statusCounts}
-        onCreateTask={openCreateDialog}
+        onCreateTask={openNewTask}
+        covered={Boolean(selectedId)}
+        creating={creating}
         proposals={proposals}
-        pendingProposalCount={pendingProposalCount}
         proposalError={proposalError}
         proposalsLoading={proposalsLoading}
         onRetryProposals={() => void retryProposals()}
-        onApproveProposal={async (id) => { await approveProposal(id); await fetchTasks(); }}
-        onRejectProposal={async (id) => { await rejectProposal(id); }}
+        // Read again, so the count in the top bar goes along
+        onApproveProposal={async (id) => {
+          await approveProposal(id);
+          await Promise.all([fetchTasks({ silent: true }), retryProposals({ silent: true })]);
+        }}
+        onRejectProposal={async (id) => {
+          await rejectProposal(id);
+          await retryProposals({ silent: true });
+        }}
         taskTitles={taskTitles}
         highlightProposalId={initialProposalId}
       />
-
-      {/* Board body */}
-      {error && tasks.length > 0 && (
-        <div role="alert" className="cockpit-note" data-tone="danger">
+      {error && rows.length > 0 && (
+        <p role="alert" className="board-note type-small">
           Showing the last available tasks. {error}{' '}
-          <button className="underline" onClick={() => void fetchTasks({ silent: true })}>Retry</button>
+          <WordButton onClick={() => void fetchTasks({ silent: true })}>Retry</WordButton>
+        </p>
+      )}
+      {!ready && <div className="board-state"><PanelLead load={load} /></div>}
+      {nothingMatches && (
+        <div className="board-state">
+          <PanelLead title="No task matches" note="Nothing fits the search or the priority you set." action={<Button size="row" onClick={() => setFilters(NO_FILTERS)}>Clear filters</Button>} />
         </div>
       )}
-      {detailId && !selectedTask && (
-        <div role="status" className="cockpit-note flex items-center gap-3">
-          {detailError ? `Could not open task. ${detailError}` : 'Loading task…'}
-          {detailError && <button className="underline" onClick={retryDetails}>Retry</button>}
-          <button className="underline" onClick={handleCloseDrawer}>Cancel</button>
-        </div>
-      )}
-      <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+      {ready && !nothingMatches && (
         <KanbanBoard
-          night={night}
+          board={board}
+          onOpen={open}
           selectedId={selectedId}
-          tasksByStatus={tasksByStatus}
-          onCardClick={handleCardClick}
-          loading={loading}
-          error={tasks.length ? null : error}
-          onRetry={() => fetchTasks()}
-          hasAnyTasks={tasks.length > 0}
-          filtersActive={filtersActive}
-          onClearFilters={handleClearFilters}
-          onCreateTask={openCreateDialog}
-          reorderTask={reorderTask}
-          boardColumns={boardColumns}
-          columns={boardConfig?.columns}
+          reveal={selection?.reveal}
+          onCreateTask={openNewTask}
+          newTask={creating ? {
+            status: newIn,
+            card: <NewTaskCard agents={agents} agentId={getRootAgentId(currentSession)} onAdd={addTask} onClose={closeNewTask} />,
+          } : null}
         />
-      </div>
-
-      {/* Create Task Modal */}
-      <CreateTaskDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onCreate={handleCreate}
-        columns={boardConfig?.columns}
-      />
-
-      {/* Task Detail Drawer */}
-      <TaskDetailDrawer
-        task={selectedTask}
-        night={night}
-        onRelatedTask={night ? handleCardClick : undefined}
-        boardRows={loading || filtersActive || error ? undefined : tasks}
-        onOpenRun={onOpenRun && selectedTask ? key => onOpenRun(selectedTask.id, key, filters) : undefined}
-        loadingReplacement={replaced}
-        refreshError={detailId ? detailError : null}
-        onRetryDetails={retryDetails}
-        columns={boardConfig?.columns}
-        onClose={handleCloseDrawer}
-        onUpdate={handleUpdate}
-        onDelete={handleDelete}
-        onExecute={handleExecute}
-        onRetryResult={handleRetryResult}
-        onApprove={handleApprove}
-        onReject={handleReject}
-        onAbort={handleAbort}
-      />
+      )}
+      {selectedId && (
+        <aside className="board-aside" aria-label={taskTitles[selectedId] ?? 'Task'}>
+          <RuleNode className="left-[-0.5px] top-[-0.5px]" />
+          <RuleNode className="left-[-0.5px] top-[calc(100%+0.5px)]" />
+          <TaskPage
+            id={selectedId}
+            board={board}
+            onClose={close}
+            onOpenTask={openLinked}
+            onOpenChat={onOpenRun && ((session) => onOpenRun(selectedId, session, filters))}
+          />
+        </aside>
+      )}
+      <Toast control={toast} className="board-toast" />
     </div>
-    </NightBoard.Provider>
   );
 }

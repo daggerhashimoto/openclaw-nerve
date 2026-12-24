@@ -80,7 +80,7 @@ Charts, diffs, previews, syntax-highlighted code, structured tool rendering, and
 - **View Google Maps inline** when an agent sends a Maps embed link
 - **Get diagrams, math and collapsible sections** in replies, and clickable workspace file paths
 - **Teach every agent all of it** with the bundled `nerve-rich-output` skill, which the installer puts in OpenClaw's shared skills directory (see [Agent markers](docs/AGENT-MARKERS.md))
-- **Answer an agent's question from a form** above the composer: when an agent needs you to choose, it asks with OpenClaw's `ask_user`, its recommended option marked, and the bundled `nerve-questions` skill teaches every agent to ask that way instead of in prose
+- **Answer an agent's question in the message box:** when an agent needs you to choose, it asks with OpenClaw's `ask_user`, its recommended option marked, and the bundled `nerve-questions` skill teaches every agent to ask that way instead of in prose
 - **Let an agent read and add to your notes**: Nerve notes (the scratchpad) are reachable through the optional `nerve-notes` OpenClaw plugin, and the bundled `nerve-notes` skill teaches every agent to search them, append to a note and archive it instead of deleting it
 - **Track token usage, costs, and context pressure** while long tasks run
 - **Inspect subagent activity** without losing the main thread
@@ -111,7 +111,7 @@ Charts, diffs, previews, syntax-highlighted code, structured tool rendering, and
 </tr>
 <tr>
 <td><img src="docs/screenshots/tasks.webp" alt="The Kanban board with a task running on an agent" /><br /><sub>A Kanban board agents work from, with live runs</sub></td>
-<td><img src="docs/screenshots/review.webp" alt="A task in review with its result and approve and reject buttons" /><br /><sub>Results land in review for you to approve or reject</sub></td>
+<td><img src="docs/screenshots/review.webp" alt="A task in review with its result and approve and reject buttons" /><br /><sub>Results land in review for you to approve or send back</sub></td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/editor.webp" alt="A Python file open in the workspace code editor" /><br /><sub>Each agent's workspace in a full code editor</sub></td>

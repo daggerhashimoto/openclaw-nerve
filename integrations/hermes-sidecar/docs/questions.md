@@ -2,7 +2,7 @@
 
 ## What it adds
 
-When a Hermes run asks the operator something with its `clarify` tool, Nerve shows the question in its question form above the composer, and the answer goes back to the run.
+When a Hermes run asks the operator something with its `clarify` tool, Nerve shows the question in the message box, and the answer goes back to the run.
 
 | Gateway | Hermes |
 |---|---|

@@ -48,7 +48,7 @@ let posts: Array<{ url: string; body: Record<string, unknown> }>;
 const onOpenFile = vi.fn();
 
 function props(overrides: Partial<Parameters<typeof FileTreePanel>[0]> = {}) {
-  return { workspaceAgentId: agentId, onOpenFile, onCollapseChange: vi.fn(), collapsed: false, ...overrides };
+  return { workspaceAgentId: agentId, onOpenFile, onHide: vi.fn(), collapsed: false, ...overrides };
 }
 
 const field = () => screen.getByRole('textbox', { name: 'Search files and folders' });
@@ -183,9 +183,9 @@ describe('file search in the workspace panel', () => {
     const { container } = render(<FileTreePanel {...props()} />);
     fireEvent.click(toggle());
     await searchFor('read', answer([file('read.md')]));
-    const scroller = container.querySelector('.absolute.inset-0')!;
+    const scroller = container.querySelector('.file-results')!;
     scroller.scrollTop = 50;
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh file tree' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh files' }));
     await pause();
     await searches[1].reply(answer([file('read.md'), file('readme.md')]));
     expect(scroller.scrollTop).toBe(50);
@@ -215,8 +215,8 @@ describe('file search in the workspace panel', () => {
     fireEvent.click(result('docs/API.md'));
     expect(onOpenFile).toHaveBeenCalledExactlyOnceWith('docs/API.md', { reveal: true });
     expect(rows()).toHaveLength(3);
-    expect(result('docs/API.md').closest('li')).toHaveClass('bg-raised');
-    expect(result('b.md').closest('li')).not.toHaveClass('bg-raised');
+    expect(result('docs/API.md').closest('li')).toHaveAttribute('data-picked');
+    expect(result('b.md').closest('li')).not.toHaveAttribute('data-picked');
   });
 
   it.each([
@@ -280,7 +280,7 @@ describe('file search in the workspace panel', () => {
       await searches[1].reply(answer([file('apis.md')]));
       expect(onOpenFile).toHaveBeenCalledExactlyOnceWith('apis.md', { reveal: true });
       // Once: the next answer opens nothing by itself.
-      fireEvent.click(screen.getByRole('button', { name: 'Refresh file tree' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh files' }));
       await pause();
       await searches[2].reply(answer([file('apis-2.md')]));
       expect(rows()).toEqual(['apis-2.md']);
@@ -365,7 +365,7 @@ describe('file search in the workspace panel', () => {
 
     it('closes the search from the rest of the panel, and while nothing has the focus', async () => {
       render(<FileTreePanel {...props()} />);
-      const refreshButton = screen.getByRole('button', { name: 'Refresh file tree' });
+      const refreshButton = screen.getByRole('button', { name: 'Refresh files' });
       for (const element of [refreshButton, screen.getByRole('treeitem', { name: /README/ }).querySelector<HTMLElement>('[tabindex]')!]) {
         fireEvent.click(toggle());
         element.focus();
@@ -406,13 +406,13 @@ describe('file search in the workspace panel', () => {
     it.each([false, true])('adds it to the chat (phone layout: %s)', async (isCompactLayout) => {
       const onAddToChat = vi.fn();
       await openMenu({ isCompactLayout, onAddToChat, addToChatEnabled: true });
-      fireEvent.click(screen.getByRole('button', { name: 'Add to chat' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Add to chat' }));
       expect(onAddToChat).toHaveBeenCalledExactlyOnceWith('docs/api.md', 'file', agentId);
     });
 
     it('trashes it and searches again', async () => {
       await openMenu();
-      const trash = screen.getByRole('button', { name: 'Move to trash' });
+      const trash = screen.getByRole('menuitem', { name: 'Move to trash' });
       trash.focus();
       await act(async () => { fireEvent.click(trash); });
       expect(posts).toEqual([{ url: '/api/files/trash', body: { path: 'docs/api.md', agentId } }]);
@@ -422,9 +422,9 @@ describe('file search in the workspace panel', () => {
       expect(searches[1].url.searchParams.get('fresh')).toBeNull();
       await searches[1].reply(answer([file('docs/README.md')]));
       expect(rows()).toEqual(['README.md | docs']);
-      // The menu that had the focus is gone. Escape still closes the search instead of stopping a reply.
-      expect(document.activeElement).toBe(document.body);
-      expect(press(document.body, 'Escape')).toBe(false);
+      // The menu that had the focus handed it back. Escape still closes the search instead of stopping a reply.
+      expect(field()).toHaveFocus();
+      expect(press(field(), 'Escape')).toBe(false);
       expect(screen.queryByRole('search')).toBeNull();
     });
 
@@ -433,7 +433,7 @@ describe('file search in the workspace panel', () => {
         ...tree, entries: [{ name: 'api.md', path: 'docs/api.md', type: 'file' }],
       } as unknown as ReturnType<typeof useFileTree>);
       await openMenu();
-      fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
       const name = screen.getByDisplayValue('api.md');
       expect(list()).toContainElement(name);
       fireEvent.change(name, { target: { value: 'api-2.md' } });
@@ -455,7 +455,7 @@ describe('file search in the workspace panel', () => {
     it('leaves the focus where the user put it to end a rename', async () => {
       const chat = document.body.appendChild(document.createElement('textarea'));
       await openMenu();
-      fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
       await act(async () => { chat.focus(); });
       expect(posts).toHaveLength(1);
       expect(screen.queryByDisplayValue('api.md')).toBeNull();
@@ -466,7 +466,7 @@ describe('file search in the workspace panel', () => {
     it('leaves the keyboard of a phone closed when a rename ends', async () => {
       vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' }));
       await openMenu({ isCompactLayout: true });
-      fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
       press(screen.getByDisplayValue('api.md'), 'Escape');
       expect(screen.queryByDisplayValue('api.md')).toBeNull();
       expect(field()).not.toHaveFocus();
@@ -474,7 +474,7 @@ describe('file search in the workspace panel', () => {
 
     it('closes the rename or the menu on Escape before the search', async () => {
       await openMenu();
-      fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
       press(screen.getByDisplayValue('api.md'), 'Escape');
       expect(screen.queryByDisplayValue('api.md')).toBeNull();
       expect(rows()).toHaveLength(2);
@@ -482,7 +482,7 @@ describe('file search in the workspace panel', () => {
 
       fireEvent.contextMenu(result('docs/api.md'));
       press(result('docs/api.md'), 'Escape');
-      expect(screen.queryByRole('button', { name: 'Rename' })).toBeNull();
+      expect(screen.queryByRole('menuitem', { name: 'Rename' })).toBeNull();
       expect(rows()).toHaveLength(2);
       press(result('docs/api.md'), 'Escape');
       expect(screen.queryByRole('search')).toBeNull();
@@ -508,15 +508,15 @@ describe('file search in the workspace panel', () => {
       const { container } = render(<FileTreePanel {...props()} />);
       fireEvent.click(toggle());
       await searchFor('a', payload);
-      expect(container.querySelector('.absolute.inset-0')).toHaveTextContent(text);
-      expect(container.querySelector('.absolute.inset-0 > div:last-child')?.textContent).toBe(text);
+      expect(container.querySelector('.file-results')).toHaveTextContent(text);
+      expect(container.querySelector('.file-results > div:last-child')?.textContent).toBe(text);
     });
 
     it('says nothing when the list is everything', async () => {
       const { container } = render(<FileTreePanel {...props()} />);
       fireEvent.click(toggle());
       await searchFor('a', answer([file('a.md')]));
-      expect(container.querySelector('.absolute.inset-0')?.textContent).toBe('a.md');
+      expect(container.querySelector('.file-results')?.textContent).toBe('a.md');
     });
   });
 
@@ -542,7 +542,7 @@ describe('file search in the workspace panel', () => {
     const { container } = render(<FileTreePanel {...props()} />);
     fireEvent.click(toggle());
     const status = () => within(screen.getByRole('search')).getByRole('status').textContent;
-    const spins = () => container.querySelector('.animate-spin') !== null;
+    const spins = () => container.querySelector('[role="search"][aria-busy="true"]') !== null;
     type('api');
     await pause(399);
     expect([status(), spins()]).toEqual(['', false]);
@@ -563,7 +563,7 @@ describe('file search in the workspace panel', () => {
     render(<FileTreePanel {...props()} />);
     fireEvent.click(toggle());
     await searchFor('api', answer([file('api.md')]));
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh file tree' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh files' }));
     expect(tree.refresh).toHaveBeenCalledWith(agentId);
     await pause();
     expect(searches[1].url.searchParams.get('fresh')).toBe('true');
@@ -627,14 +627,14 @@ describe('file search in the workspace panel', () => {
     render(<FileTreePanel {...props()} />);
     fireEvent.click(toggle());
     fireEvent.contextMenu(screen.getByText('README.md'));
-    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
     press(screen.getByDisplayValue('README.md'), 'Escape');
     expect(field()).not.toHaveFocus();
   });
 
   describe('the tree scrolls to what it is asked to show', () => {
-    // 28px rows, a third of the 300px above the row.
-    const shown = 50 * 28 - 100;
+    // Rows of 30, a third of the 300px above the row.
+    const shown = 50 * 30 - 100;
 
     async function renderScrolledAway() {
       vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);

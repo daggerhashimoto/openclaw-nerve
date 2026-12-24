@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearComposerDrafts, composerDraftFor, reconcileComposerDelivery, type StagedAttachment } from './composerDrafts';
+import { clearComposerDrafts, composerDraftFor, noteSendKey, reconcileComposerDelivery, type StagedAttachment } from './composerDrafts';
 import type { ChatMsg } from './types';
 
 function file(id: string): StagedAttachment {
@@ -19,13 +19,11 @@ describe('composer recovery', () => {
   it('restores unsent text only in its own room and clears it on sign-out', async () => {
     const draft = composerDraftFor('agent:a:main');
     draft.update({ text: 'unsent\nnotes', stagedAttachments: [file('sensitive filename')] });
-    composerDraftFor('agent:b:main').update({ text: 'secret', answering: 'question', privateAnswer: true });
-    composerDraftFor('agent:c:main').update({ text: 'possibly delivered', sending: true });
-    composerDraftFor('agent:d:main').update({ text: 'unknown', unknown: { text: 'unknown', voice: false, sentIds: new Set(), sendKey: 'x' } });
+    composerDraftFor('agent:b:main').update({ text: 'an answer', answering: 'question' });
     window.dispatchEvent(new Event('pagehide'));
     const saved = sessionStorage.getItem('nerve:chat-drafts');
     expect(saved).toContain('unsent');
-    expect(saved).not.toMatch(/sensitive filename|secret|possibly delivered|unknown/);
+    expect(saved).not.toMatch(/sensitive filename|an answer/);
     vi.resetModules();
     const restored = await import('./composerDrafts');
     expect(restored.composerDraftFor('agent:b:main').read().text).toBe('');
@@ -46,6 +44,51 @@ describe('composer recovery', () => {
     expect(resolved.composerDraftFor('agent:a:main').read().attachmentError).toBeNull();
     resolved.clearComposerDrafts();
     expect(sessionStorage.getItem('nerve:chat-drafts')).toBeNull();
+  });
+
+  it('keeps a message that is on its way over a reload, and says that nobody knows whether it arrived', async () => {
+    const draft = composerDraftFor('agent:a:main');
+    draft.update({ text: '', sending: true, outgoing: { text: 'on its way', hadFiles: false } });
+    noteSendKey('agent:a:main', 'key-1');
+    draft.update({ text: 'typed since' });
+    // Nothing tells the page to save: it is there already
+    vi.resetModules();
+    const after = await import('./composerDrafts');
+    const restored = after.composerDraftFor('agent:a:main');
+    expect(restored.read()).toMatchObject({ text: 'on its way\n\ntyped since', sending: false, unknown: { sendKey: 'key-1', text: 'on its way' } });
+    after.reconcileComposerDelivery('agent:a:main', [row('key-1:user')]);
+    expect(restored.read()).toMatchObject({ text: 'typed since', unknown: undefined });
+    after.clearComposerDrafts();
+  });
+
+  it('brings a message back as an ordinary draft when it had not gone out yet, or was refused', async () => {
+    const waits = composerDraftFor('agent:a:main');
+    waits.update({ text: '', sending: true, outgoing: { text: 'behind a Deny', hadFiles: true } });
+    const refused = composerDraftFor('agent:b:main');
+    refused.update({ text: '', sending: true, outgoing: { text: 'refused', hadFiles: false } });
+    refused.update({ text: 'refused' });
+    refused.update({ sending: false, outgoing: undefined });
+    const taken = composerDraftFor('agent:c:main');
+    taken.update({ text: '', sending: true, outgoing: { text: 'taken', hadFiles: false } });
+    taken.update({ sending: false, outgoing: undefined });
+    window.dispatchEvent(new Event('pagehide'));
+    expect(sessionStorage.getItem('nerve:chat-drafts')).not.toContain('taken');
+    vi.resetModules();
+    const after = await import('./composerDrafts');
+    expect(after.composerDraftFor('agent:a:main').read()).toMatchObject({ text: 'behind a Deny', attachmentError: expect.stringMatching(/reattach/i) });
+    expect(after.composerDraftFor('agent:a:main').read().unknown).toBeUndefined();
+    expect(after.composerDraftFor('agent:b:main').read().text).toBe('refused');
+    expect(after.composerDraftFor('agent:b:main').read().unknown).toBeUndefined();
+    after.clearComposerDrafts();
+  });
+
+  it('learns from the messages that wait for a reply that one has arrived', () => {
+    const draft = composerDraftFor('A');
+    draft.update({ text: 'first', unknown: { sendKey: 'key', text: 'first', sentIds: new Set(), voice: false } });
+    reconcileComposerDelivery('A', [], [undefined, 'other']);
+    expect(draft.read().unknown).toBeDefined();
+    reconcileComposerDelivery('A', [], ['key']);
+    expect(draft.read()).toMatchObject({ text: '', unknown: undefined });
   });
 
   it('forgets cleared text immediately and falls back to memory when tab storage is unavailable', () => {

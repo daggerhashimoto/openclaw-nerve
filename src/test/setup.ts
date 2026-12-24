@@ -1,5 +1,22 @@
 import '@testing-library/jest-dom';
-import { beforeEach } from 'vitest';
+import { beforeEach, vi } from 'vitest';
+
+// What has just come up takes no press for a moment. A test presses at once, so only the tests of that rule have it.
+vi.mock('@/lib/freshPress', async (original) => {
+  const all = await original<typeof import('@/lib/freshPress')>();
+  all.FRESH.ms = 0;
+  return all;
+});
+
+// Nothing is laid out here, so everything there is counts as on screen. What waits for the eyes has its own tests.
+vi.mock('@/lib/onScreen', () => ({
+  isOnScreen: () => true,
+  showsWholeLine: () => true,
+  onceOnScreen: (_: Element, seen: () => void) => {
+    seen();
+    return () => {};
+  },
+}));
 
 // Vitest/jsdom in some environments does not provide a full Storage impl.
 // Ensure localStorage exists and supports clear/getItem/setItem for hooks/tests.

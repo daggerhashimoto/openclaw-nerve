@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-
-const linkButtonClass =
-  'cursor-pointer rounded-sm text-foreground underline underline-offset-2 transition-colors duration-[120ms] hover:text-primary disabled:cursor-default disabled:no-underline disabled:text-muted-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
+import { WordButton } from '@/components/ui/WordButton';
 
 /**
  * Under a message chat.history cut short: it says so, and reads the rest when asked. While the read
@@ -32,26 +30,16 @@ export function ShowMoreButton({ onShowMore }: { onShowMore: () => Promise<void>
   }, [onShowMore]);
 
   return (
-    <div className="mt-1.5 text-[0.8rem] text-muted-foreground" data-testid="show-more">
+    <p className="show-more" data-testid="show-more">
       {state === 'error' ? (
         <span role="alert" title={error ?? undefined}>
-          Could not load the rest of this message.{' '}
-          <button type="button" onClick={read} className={linkButtonClass}>Retry</button>
+          Could not load the rest of this message. <WordButton tone="ink" onClick={read}>Retry</WordButton>
         </span>
       ) : (
-        <span>
-          <span aria-hidden="true">… </span>
-          <button
-            type="button"
-            onClick={read}
-            disabled={state === 'loading'}
-            aria-busy={state === 'loading'}
-            className={linkButtonClass}
-          >
-            {state === 'loading' ? 'Loading the rest' : 'Show more'}
-          </button>
-        </span>
+        <WordButton tone="ink" disabled={state === 'loading'} aria-busy={state === 'loading'} onClick={read}>
+          {state === 'loading' ? 'Loading the rest' : 'Show more'}
+        </WordButton>
       )}
-    </div>
+    </p>
   );
 }

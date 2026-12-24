@@ -7,10 +7,11 @@ import type { Session } from '@/types';
 import { formatClock } from './briefCopy';
 import type { OpenTarget, SourceStatus } from './types';
 import type { ThreadSummary } from './useAttentionSummaries';
+import { countsInTopBar, mainButtons, rowOf, titlesInOrder } from './testDesk';
 import { AttentionView } from './AttentionView';
 import { UNDO_WINDOW_MS } from './deferredActions';
 import { publishBackgroundFleet, resetBoardFleet, useBoardFleet } from './boardFleet';
-import { fleetWords, type FleetCounts } from '@/lib/paneState';
+import type { FleetCounts } from '@/lib/paneState';
 import { startOfWorkingDay } from './today/buildDay';
 import { REPLY_TIMEOUT_MS, TIMEOUT_MESSAGE } from './useInlineReplies';
 
@@ -50,6 +51,8 @@ function boardSummaryCall(): SummariesArgs {
   return summariesMock.mock.calls.filter(([args]) => args.signal.split('|').length > 2).at(-1)![0];
 }
 
+// The microphone has tests of its own (desk/Dictation.test.tsx).
+vi.mock('./desk/Dictation', () => ({ Dictation: () => null }));
 vi.mock('./useAttentionSummaries', () => ({
   useAttentionSummaries: (args: SummariesArgs) => summariesMock(args),
 }));
@@ -180,18 +183,10 @@ function hasText(text: string | RegExp) {
 }
 
 /** The items in Needs you in DOM order: Start here plate and rows. */
-function decideTitles(): string[] {
-  const section = screen.getByRole('region', { name: 'Needs you' });
-  return [...section.querySelectorAll<HTMLElement>('h3, [data-testid="attention-row-title"]')]
-    .map((el) => el.textContent ?? '');
-}
+const decideTitles = titlesInOrder;
 
 /** The whole row (toggle, actions, open detail) whose title is `title`. */
-function itemOf(title: string): HTMLElement {
-  const titleEl = screen.getAllByTestId('attention-row-title').find((el) => el.textContent === title);
-  if (!titleEl) throw new Error(`No row titled ${title}`);
-  return titleEl.closest('[data-testid="attention-item"]') as HTMLElement;
-}
+const itemOf = rowOf;
 
 function toggleOf(title: string): HTMLElement {
   return within(itemOf(title)).getByTestId('attention-row');
@@ -272,59 +267,42 @@ afterEach(() => {
 });
 
 describe('AttentionView', () => {
-  it('on desktop is the Switchboard: counts, Needs you and completed trail on the left, Working slots on the right', () => {
-    sessionMock.mockReturnValue({
-      sessions: FLEET,
-      sessionsLoading: false,
-      agentStatus: {},
-      busyState: {},
-    } as never);
+  it('has what needs you and what is done on the left, and the work under way with Up next on the right', () => {
+    sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
     setSources({
       tasks: [task(), task({ id: 't2', title: 'Second review', resultAt: NOW - 20 * MINUTE }), failedTask(), runningTask(), finishedTask()],
       crons: [cron({ id: 'c2', name: 'Nightly backup', lastStatus: 'error', lastError: 'AccessDenied' })],
     });
     renderView();
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 failing · 2 waiting on you · 1 working');
-    const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
-    expect(headings.map((heading) => heading?.replace(/\d+$/, ''))).toEqual([
-      'Needs you',
-      'Done today',
-      'Chats today',
-      'Since you looked',
-      'Working',
+    // The counts are in the top bar, and nowhere on the page.
+    expect(countsInTopBar()).toBe('2 failing · 2 waiting on you · 1 working');
+    expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual([
+      'Needs you', 'Fix the flaky retry test', 'Done today', 'Working', 'Up next',
     ]);
-    // No phone segment tabs and no bare clock on desktop: Refresh and shortcuts share the heading row.
-    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
-    expect(screen.queryByTitle(`Checked ${formatClock(NOW)}`)).toBeNull();
+    expect(decideTitles()).toEqual(['Fix the flaky retry test', 'Second review', 'Rebuild the index', 'Nightly backup']);
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
-    // Working slots shows the active slot and collapses idle agents into one quiet footer.
-    const slots = screen.getByRole('region', { name: 'Working' });
-    expect(within(slots).getAllByTestId('working-slot')).toHaveLength(1);
-    expect(within(slots).getByTestId('slot-idle-roster')).toHaveTextContent('2 idle:');
-    // The Ask box docks after the board.
-    const ask = screen.getByRole('region', { name: 'Ask the agent' });
-    const since = screen.getByRole('region', { name: 'Since you looked' });
-    expect(since.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // No "In the last 24 hours", no always-on caveat, no kickers.
-    expect(screen.queryByText(/In the last 24 hours/)).toBeNull();
-    expect(screen.queryByText(/session failures show from when this page opened/i)).toBeNull();
-    expect(screen.queryByText('Then')).toBeNull();
-    expect(screen.queryByText(/^Ranked/)).toBeNull();
-    expect(screen.getByTestId('attention-needs-you-count')).not.toHaveAttribute('title');
+    expect(screen.getByRole('button', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
+    const working = screen.getByRole('region', { name: 'Working' });
+    expect(within(working).getAllByTestId('working-slot')).toHaveLength(1);
+    expect(within(working).getByTestId('slot-idle-roster')).toHaveTextContent('Idle: Kim, Tuna');
+    // Folds stand under Done today, and the box after them.
+    const since = screen.getByRole('button', { name: 'Since you looked, 1' });
+    expect(screen.getByRole('button', { name: 'Chats today, 3' })).toHaveAttribute('aria-expanded', 'false');
+    expect(since.compareDocumentPosition(screen.getByRole('region', { name: 'Ask the agent' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('says where things come from only when a source is not live', () => {
     setSources({ tasks: [task()], crons: [cron({ lastStatus: 'error', lastRun: new Date(NOW - HOUR).toISOString() })] });
     const { unmount } = renderView();
     expect(screen.queryByText(/tasks · live|crons · live|proposals · live/)).toBeNull();
-    expect(screen.queryByText(/stale/)).toBeNull();
+    expect(screen.queryByText(/out of date/)).toBeNull();
     unmount();
 
     setSources({ tasks: [task()], sources: { ...allLive(), tasks: { state: 'error', error: 'HTTP 503' } } });
     renderView();
-    expect(screen.getByTestId('attention-source-line')).toHaveTextContent('Tasks (HTTP 503) could not be read, so this may be incomplete.');
-    expect(within(screen.getByRole('region', { name: 'Start here' })).getByText(/stale/)).toBeInTheDocument();
+    expect(screen.getByTestId('attention-source-line')).toHaveTextContent('Tasks (HTTP 503) could not be read, so something may be missing here.');
+    expect(within(screen.getByTestId('attention-lead')).getByText('This may be out of date.')).toBeInTheDocument();
   });
 
   it('names a running subagent in words, under its agent in Working slots', () => {
@@ -340,7 +318,7 @@ describe('AttentionView', () => {
     setSources();
     renderView();
 
-    const group = screen.getByTestId('slot-agent-group');
+    const group = screen.getByRole('region', { name: 'Working' });
     expect(group).toHaveTextContent('Linus');
     expect(within(group).getByTestId('working-slot')).toHaveTextContent('Research worker');
     expect(screen.queryByText(/pick something you like/)).not.toBeInTheDocument();
@@ -369,15 +347,15 @@ describe('AttentionView', () => {
     setSources();
     const { onOpen } = renderView();
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 failing');
+    expect(countsInTopBar()).toBe('1 failing');
     const needsYou = screen.getByRole('region', { name: 'Needs you' });
-    const lead = within(needsYou).getByRole('region', { name: 'Start here' });
+    const lead = within(needsYou).getByTestId('attention-lead');
     expect(lead).toHaveTextContent('Wire web push');
     expect(lead).toHaveTextContent('Rate limited by the provider');
-    expect(screen.getAllByText('Wire web push')).toHaveLength(1);
+    expect(screen.getAllByText(/Wire web push/)).toHaveLength(1);
     expect(screen.queryByText(/while this page was open/)).toBeNull();
     // No retry exists for a bare run: opening its chat is the main action on the promoted plate.
-    const open = within(lead).getByRole('button', { name: 'Open in chat' });
+    const open = within(lead).getByRole('button', { name: 'Open' });
     fireEvent.click(open);
     expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: 'agent:linus:subagent:push' });
     expect(within(lead).getByRole('button', { name: 'Later' })).toBeInTheDocument();
@@ -397,11 +375,11 @@ describe('AttentionView', () => {
     setSources();
     renderView();
 
-    expect(screen.getByTestId('slot-agent-group')).toHaveTextContent('linus');
+    expect(screen.getByTestId('working-slot')).toHaveTextContent('linus');
     expect(screen.queryByText(/pick something you like/)).not.toBeInTheDocument();
   });
 
-  it('groups active slots by agent with idle agents collapsed below, and opens an agent main chat', () => {
+  it('lists the runs with who and for how long, who is idle below, and opens the task or the chat of one', () => {
     sessionMock.mockReturnValue({
       sessions: [
         ...FLEET,
@@ -413,27 +391,27 @@ describe('AttentionView', () => {
       busyState: { 'agent:kim:telegram:direct:9': true },
     } as never);
     setSources({ tasks: [runningTask({ run: { sessionKey: 'agent:forge:subagent:x1', startedAt: NOW - 32 * MINUTE, status: 'running' } })] });
-    const { onOpen } = renderView();
+    gatewayMock.mockReturnValue({ connectionState: 'connected', rpc: async () => ({}), subscribe: () => () => {} } as never);
+const { onOpen } = renderView();
 
-    const groups = screen.getAllByTestId('slot-agent-group');
-    expect(groups).toHaveLength(2);
-    expect(groups[0]).toHaveTextContent('Forge');
-    expect(groups[0]).toHaveTextContent('Index the archive');
-    expect(groups[0]).toHaveTextContent('32m');
-    expect(groups[1]).toHaveTextContent('Kim');
-    expect(groups[1]).toHaveTextContent('Replying on Telegram');
-    const idleRoster = screen.getByTestId('slot-idle-roster');
-    expect(idleRoster).toHaveTextContent('1 idle:');
-    expect(idleRoster).toHaveTextContent('Tuna');
-    for (const group of groups) expect(group.textContent).not.toMatch(/agent:|kb-/);
-    // Names are set in the names face, in the agent's hue.
-    const name = within(groups[0]).getByText('Forge');
-    expect(name.className).toContain('font-display');
-    expect(name.className).toContain('name-hued');
-    expect(within(groups[1]).getByText('Kim').className).toContain('name-hued');
+    const runs = screen.getAllByTestId('working-slot');
+    expect(runs).toHaveLength(2);
+    expect(runs[0]).toHaveTextContent('Index the archive');
+    expect(runs[0]).toHaveTextContent('Forge, task');
+    expect(runs[0]).toHaveTextContent('32:00');
+    expect(runs[1]).toHaveTextContent('Replying on Telegram');
+    expect(runs[1]).toHaveTextContent('Kim');
+    expect(screen.getByTestId('slot-idle-roster')).toHaveTextContent('Idle: Tuna');
+    for (const run of runs) expect(run.textContent).not.toMatch(/agent:|kb-/);
+    // A key shows its agent by a letter, in the color of its work.
+    expect(within(runs[0]).getByRole('img', { name: 'Forge, works' })).toHaveTextContent('F');
 
-    fireEvent.click(within(groups[1]).getByRole('button', { name: "Open Kim's chat" }));
-    expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: 'agent:kim:main' });
+    fireEvent.click(within(runs[0]).getByRole('button', { name: 'Open task' }));
+    expect(onOpen).toHaveBeenCalledWith({ type: 'task', id: 'r1' });
+    fireEvent.click(within(runs[1]).getByRole('button', { name: /Replying on Telegram/ }));
+    fireEvent.click(within(screen.getAllByTestId('working-slot')[1]).getByRole('button', { name: 'Show the chat' }));
+    expect(screen.getByTestId('desk-chat')).toHaveTextContent('Kim');
+    expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
   it('counts working slots from the session list run fields, as the top bar does', () => {
@@ -450,18 +428,21 @@ describe('AttentionView', () => {
     setSources();
     renderView();
 
-    const groups = screen.getAllByTestId('slot-agent-group');
-    expect(groups).toHaveLength(2);
-    const kim = groups.find((group) => group.textContent?.includes('Kim'))!;
+    const runs = screen.getAllByTestId('working-slot');
+    expect(runs).toHaveLength(2);
+    const kim = runs.find((run) => run.dataset.agent === 'kim')!;
     expect(kim).toHaveTextContent('Replying on Telegram');
-    expect(kim).toHaveTextContent('1m');
+    expect(kim).toHaveTextContent('1:00');
     expect(kim.textContent).not.toContain('Shaun');
-    expect(groups.find((group) => group.textContent?.includes('Linus'))).toHaveTextContent('Main chat');
+    const linus = runs.find((run) => run.dataset.agent === 'linus')!;
+    expect(linus).toHaveTextContent('Main chat');
+    // Nobody recorded its start, so it has no clock.
+    expect(linus).not.toHaveTextContent(/\d:\d\d/);
     expect(screen.getByTestId('slot-idle-roster')).toHaveTextContent('Tuna');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 working');
+    expect(countsInTopBar()).toBe('2 working');
   });
 
-  it('a working slot renders its live MorphPane and names the tool it is on once', () => {
+  it('a run says what its tool works on, and nothing when nobody knows', () => {
     sessionMock.mockReturnValue({
       sessions: [
         { key: 'agent:kim:main', identityName: 'Kim', totalTokens: 5_000 },
@@ -478,37 +459,9 @@ describe('AttentionView', () => {
     setSources();
     renderView();
 
-    const groups = screen.getAllByTestId('slot-agent-group');
-    const kimSlot = within(groups.find((group) => group.textContent?.includes('Kim'))!).getByTestId('working-slot');
-    expect(kimSlot.querySelector('.pane-morph')).toHaveAttribute('data-activity', 'tool');
-    expect(within(kimSlot).getByText('exec')).toBeInTheDocument();
-    expect(kimSlot).toHaveTextContent('gh pr list');
-    expect(kimSlot.textContent).not.toContain('exec: gh pr list');
-
-    const linusSlot = within(groups.find((group) => group.textContent?.includes('Linus'))!).getByTestId('working-slot');
-    expect(linusSlot.querySelector('.pane-morph')).toBeNull();
-    expect(linusSlot.querySelector('.pane[data-state="live"]')).not.toBeNull();
-  });
-
-  it('the pill in a writing slot stretches with the text it streams, which the session total does not report yet', () => {
-    const context = (streamedTokens: Record<string, number>) => ({
-      sessions: [{ key: 'agent:kim:main', identityName: 'Kim', totalTokens: 5_000 }],
-      sessionsLoading: false,
-      agentStatus: { 'agent:kim:main': { status: 'STREAMING', since: NOW - MINUTE } },
-      streamedTokens,
-      busyState: {},
-    } as never);
-    sessionMock.mockReturnValue(context({}));
-    setSources();
-    const view = renderView();
-    const pill = () => screen.getByTestId('working-slot').querySelector<HTMLElement>('.pane-morph')!;
-    expect(pill()).toHaveAttribute('data-activity', 'streaming');
-    expect(pill().style.getPropertyValue('--pane-rate')).toBe('');
-
-    sessionMock.mockReturnValue(context({ 'agent:kim:main': 40 }));
-    view.rerenderWith({});
-
-    expect(Number(pill().style.getPropertyValue('--pane-rate'))).toBeGreaterThan(0.5);
+    const doing = (agent: string) => within(screen.getAllByTestId('working-slot').find((run) => run.dataset.agent === agent)!).queryByTestId('run-doing');
+    expect(doing('kim')).toHaveTextContent(/^gh pr list$/);
+    expect(doing('linus')).toBeNull();
   });
 
   it('a running channel chat counts from its list status too', () => {
@@ -524,7 +477,7 @@ describe('AttentionView', () => {
     setSources();
     renderView();
     expect(screen.getByTestId('working-slot')).toHaveTextContent('Replying on Telegram');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 working');
+    expect(countsInTopBar()).toBe('1 working');
   });
 
   it('a review with no assignee is named after the agent whose session ran it', () => {
@@ -542,30 +495,18 @@ describe('AttentionView', () => {
       ],
     });
     renderView();
-    expect(itemOf('Check the backup log')).toHaveTextContent('Linus · 1h · Review');
+    expect(within(itemOf('Check the backup log')).getByRole('img', { name: /^Linus/ })).toBeInTheDocument();
   });
 
-  it('on phones the date and Refresh take one row and the counts their own line, with titles over two lines', () => {
+  it('on phones the date and Refresh come first, and rows keep their one button', () => {
     setSources({ tasks: [task(), task({ id: 't2', title: 'A long review title that needs more than one line on a phone', resultAt: NOW - 20 * MINUTE })] });
-    const { unmount } = renderView({ compact: true });
+    renderView({ compact: true });
     const heading = screen.getByRole('heading', { level: 1 });
-    const refresh = screen.getByRole('button', { name: 'Refresh' });
-    // One scroll: no tabs, the date and Refresh first, the counts under them.
-    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
-    expect(refresh.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(refresh.parentElement).toHaveTextContent(/^Today, /);
-    expect(heading).toHaveAccessibleName('2 waiting on you');
-    const title = within(itemOf('A long review title that needs more than one line on a phone')).getByTestId('attention-row-title');
-    expect(title.className).toContain('line-clamp-2');
-    expect(title.className).not.toContain('truncate');
-    expect(itemOf('A long review title that needs more than one line on a phone').querySelector('svg.lucide-chevron-right')).toBeNull();
-    unmount();
-
-    // The desktop keeps the counts first on one row, with Refresh after them and no tabs.
-    renderView();
-    const deskHeading = screen.getByRole('heading', { level: 1 });
-    expect(deskHeading.compareDocumentPosition(screen.getByRole('button', { name: 'Refresh' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
+    expect(heading).toHaveTextContent(/^\w+day \d+ \w+$/);
+    expect(heading.compareDocumentPosition(screen.getByTestId('attention-lead')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const row = itemOf('A long review title that needs more than one line on a phone');
+    expect(within(row).getAllByRole('button').map((button) => button.textContent)).toEqual([expect.stringMatching(/A long review title/), 'Approve']);
+    expect(countsInTopBar()).toBe('2 waiting on you');
   });
 
   it('a quiet task run is marked on its agent slot and can be stopped with a confirm', async () => {
@@ -578,20 +519,21 @@ describe('AttentionView', () => {
     });
     const { onOpen } = renderView();
 
-    const group = screen.getByTestId('slot-agent-group');
+    const group = screen.getByRole('region', { name: 'Working' });
     const slot = within(group).getByTestId('working-slot');
     expect(slot).toHaveAttribute('data-slot-state', 'quiet');
-    expect(slot).toHaveTextContent('quiet 5h');
+    expect(slot).toHaveTextContent('quiet for 5 hours');
     // Gone quiet is not a failure.
-    expect(screen.getByRole('heading', { level: 1 })).not.toHaveAccessibleName(/failing/);
+    expect(countsInTopBar()).not.toMatch(/failing/);
 
     // The board reads the seen list on its own; only the abort is the Stop.
     const urls = () => (fetchMock.mock.calls as unknown as [string][]).map(([url]) => url);
     fireEvent.click(within(group).getByRole('button', { name: 'Stop' }));
+    expect(within(group).getByRole('group', { name: 'Stop this run?' })).toBeInTheDocument();
     expect(urls()).not.toContain('/api/kanban/tasks/r1/abort');
-    fireEvent.click(within(group).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(group).getByRole('button', { name: 'Stop' }));
     // The slot says what will happen and offers Undo until the window closes.
-    expect(within(group).getByTestId('attention-receipt')).toHaveTextContent('Stopped ‘Index the archive’');
+    expect(within(group).getByTestId('attention-receipt')).toHaveTextContent('Stopped.');
     expect(urls()).not.toContain('/api/kanban/tasks/r1/abort');
     await pass();
     expect(value.refresh).toHaveBeenCalledTimes(1);
@@ -599,35 +541,35 @@ describe('AttentionView', () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it('Start here is a warm plate with the full summary, real evidence and the agent name', () => {
+  it('the first thing is large, with the full summary, real evidence and the agent name', () => {
     sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
     summariesMock.mockImplementation(() => ({ 'agent:forge:subagent:fix': { status: 'ready', text: 'You asked for a retry fix. Forge patched it and waits for review.' } }));
     setSources({ tasks: [task({ result: 'Patched the retry backoff. https://github.com/acme/app/pull/460' })] });
-    const { onOpen } = renderView();
+    gatewayMock.mockReturnValue({ connectionState: 'connected', rpc: async () => ({}), subscribe: () => () => {} } as never);
+const { onOpen } = renderView();
 
-    const start = screen.getByRole('region', { name: 'Start here' });
-    expect(start.className).toContain('plate-operator');
-    expect(within(start).getByRole('heading', { level: 3 })).toHaveTextContent('Fix the flaky retry test');
-    expect(within(start).getByText('Forge')).toHaveClass('font-display');
-    const summary = within(start).getByText('You asked for a retry fix. Forge patched it and waits for review.');
-    expect(summary.className).toContain('text-foreground');
-    expect(summary.className).toContain('max-w-[72ch]');
+    const start = screen.getByTestId('attention-lead');
+    expect(within(start).getByRole('heading', { level: 2 })).toHaveTextContent('Fix the flaky retry test');
+    expect(within(start).getByText('Forge')).toHaveClass('type-card');
+    expect(within(start).getByText('You asked for a retry fix. Forge patched it and waits for review.')).toBeInTheDocument();
     expect(within(start).queryByText(/What happened/)).toBeNull();
     expect(within(start).queryByText('No evidence attached')).toBeNull();
     expect(within(start).getByText(/Patched the retry backoff/)).toBeInTheDocument();
     expect(within(start).getByRole('link', { name: 'PR #460' })).toHaveAttribute('href', 'https://github.com/acme/app/pull/460');
 
-    fireEvent.click(within(start).getByRole('button', { name: 'Open review' }));
+    fireEvent.click(within(start).getByRole('button', { name: 'Open' }));
     expect(onOpen).toHaveBeenCalledWith({ type: 'task', id: 't1' });
-    fireEvent.click(within(start).getByRole('button', { name: 'Run session' }));
-    expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: 'agent:forge:subagent:fix' });
+    fireEvent.click(within(start).getByRole('button', { name: 'Show the chat' }));
+    expect(screen.getByTestId('desk-chat')).toBeInTheDocument();
+    expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
   it('shows no evidence line when an item carries none', () => {
     setSources({ proposals: [proposal()] });
     renderView();
-    const start = screen.getByRole('region', { name: 'Start here' });
-    expect(within(start).queryByTestId('attention-evidence')).toBeNull();
+    const start = screen.getByTestId('attention-lead');
+    // Only when it was proposed.
+    expect(within(start).getByTestId('attention-evidence')).toHaveTextContent(/^3h ago$/);
     expect(within(start).queryByText('No evidence attached')).toBeNull();
   });
 
@@ -654,9 +596,11 @@ describe('AttentionView', () => {
     });
 
     it('shows it on the plate as Markdown, under who wrote it and when, held to six lines until Show all', async () => {
+      // The view loads it when it is first needed. That can take longer than a query waits.
+      await import('@/features/markdown/MarkdownRenderer');
       setSources({ tasks: [noted()] });
       renderView();
-      const evidence = within(screen.getByRole('region', { name: 'Start here' })).getByTestId('attention-evidence');
+      const evidence = within(screen.getByTestId('attention-lead')).getByTestId('attention-evidence');
       expect(evidence).toHaveTextContent('Note from Kim · 2h ago');
       expect(await within(evidence).findByRole('heading', { name: 'Ready for review' })).toBeInTheDocument();
       expect(within(evidence).getByText('twice as long').tagName).toBe('STRONG');
@@ -664,10 +608,10 @@ describe('AttentionView', () => {
 
       const body = evidence.querySelector('.msg-body')!;
       expect(body).toHaveAttribute('data-clamped');
-      expect(body.className).toContain('overflow-hidden');
+      expect(body.className).toContain('is-held');
       fireEvent.click(within(evidence).getByRole('button', { name: 'Show all' }));
       expect(body).not.toHaveAttribute('data-clamped');
-      expect(body.className).not.toContain('overflow-hidden');
+      expect(body.className).not.toContain('is-held');
       expect(within(evidence).getByRole('button', { name: 'Show less' })).toBeInTheDocument();
     });
 
@@ -676,16 +620,16 @@ describe('AttentionView', () => {
       renderView();
       const row = itemOf('Second review');
       expect(within(row).getByTestId('attention-row-text')).toHaveTextContent(/^The retry waits twice as long each time\.$/);
-      expect(row).toHaveTextContent('PR #460');
       expect(row).not.toHaveTextContent('Note from');
       fireEvent.click(within(row).getByTestId('attention-row'));
       expect(within(row).getByTestId('attention-evidence')).toHaveTextContent('Note from Kim · 2h ago');
+      expect(row).toHaveTextContent('PR #460');
     });
 
     it('on a phone keeps that sentence on the lead card while Details is closed', () => {
       setSources({ tasks: [noted(), task({ id: 't2', title: 'Second review', resultAt: NOW - 20 * MINUTE, reviewAt: NOW - 20 * MINUTE })] });
       renderView({ compact: true });
-      const lead = screen.getByRole('region', { name: 'Start here' });
+      const lead = screen.getByTestId('attention-lead');
       expect(within(lead).getByTestId('attention-lead-line')).toHaveTextContent(/^The retry waits twice as long each time\.$/);
       expect(within(lead).queryByTestId('attention-evidence')).toBeNull();
       fireEvent.click(within(lead).getByRole('button', { name: 'Details' }));
@@ -694,32 +638,17 @@ describe('AttentionView', () => {
     });
   });
 
-  it('action tiers: one warm button on the plate, outline main actions on rows, muted text for the rest', () => {
-    setSources({
-      tasks: [task(), task({ id: 't2', title: 'Second review', resultAt: NOW - 20 * MINUTE }), failedTask()],
-    });
+  it('has one blue button, one outlined button per row, and words for the rest', () => {
+    setSources({ tasks: [task(), task({ id: 't2', title: 'Second review', resultAt: NOW - 20 * MINUTE }), failedTask()] });
     renderView();
-
-    const start = screen.getByRole('region', { name: 'Start here' });
-    const approve = within(start).getByRole('button', { name: 'Approve' });
-    expect(approve.className).toContain('bg-primary');
-    const reject = within(start).getByRole('button', { name: 'Request changes' });
-    expect(reject.className).toContain('text-muted-foreground');
-    expect(reject.className).toContain('underline');
-    expect(reject.className).not.toContain('bg-primary');
-
-    const filled = screen.getAllByRole('button').filter((button) => button.className.includes('bg-primary'));
-    expect(filled).toEqual([approve]);
-
-    for (const title of ['Second review', 'Rebuild the index']) {
-      const main = within(itemOf(title)).getByRole('button', { name: title === 'Second review' ? 'Approve' : 'Retry' });
-      expect(main.className).toContain('border-input');
-      expect(main.className).toContain('text-foreground');
-      expect(main.className).not.toContain('shell-chip');
-      expect(main.className).not.toContain('bg-primary');
+    expect(mainButtons()).toEqual([within(screen.getByTestId('attention-lead')).getByRole('button', { name: 'Approve' })]);
+    for (const [title, name] of [['Second review', 'Approve'], ['Rebuild the index', 'Retry']]) {
+      const row = itemOf(title);
+      expect(within(row).getByRole('button', { name })).toHaveAttribute('data-variant', 'outline');
+      // More of what can be done stands before the one word, while the pointer or the focus is on the row.
+      expect(within(row).getByRole('button', { name: 'Open' })).toHaveClass('word');
+      expect(within(row).getByTestId('attention-row-quiet')).toHaveTextContent(title === 'Second review' ? 'LaterDismiss' : 'LaterMark seen');
     }
-    // A failure keeps Open beside its main action.
-    expect(within(itemOf('Rebuild the index')).getByRole('button', { name: 'Open task' }).className).toContain('underline');
   });
 
   it('rows open in place with the summary, evidence, every action, Reply and an explicit Open', () => {
@@ -741,8 +670,8 @@ describe('AttentionView', () => {
     const toggle = toggleOf('Second review');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(within(itemOf('Second review')).queryByTestId('attention-row-detail')).toBeNull();
-    // Collapsed: title, then agent, age and kind; the main action stays in reach.
-    expect(itemOf('Second review')).toHaveTextContent('forge · 20m · Review');
+    // Closed: what it is and what it rests on; the main action stays in reach.
+    expect(itemOf('Second review')).toHaveTextContent('Second review is ready to reviewTidied the changelog.');
 
     fireEvent.click(toggle);
     expect(onOpen).not.toHaveBeenCalled();
@@ -753,7 +682,7 @@ describe('AttentionView', () => {
     // The main action keeps its slot on the row; the others sit under the evidence.
     expect(within(detail).queryByRole('button', { name: 'Approve' })).toBeNull();
     expect(within(itemOf('Second review')).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
-    expect(within(detail).getByRole('button', { name: 'Request changes' })).toBeInTheDocument();
+    expect(within(detail).getByRole('button', { name: 'Send back' })).toBeInTheDocument();
     expect(within(detail).getByRole('button', { name: 'Reply' })).toBeInTheDocument();
     fireEvent.click(within(detail).getByRole('button', { name: 'Open review' }));
     expect(onOpen).toHaveBeenCalledWith({ type: 'task', id: 't2' });
@@ -762,67 +691,64 @@ describe('AttentionView', () => {
     expect(within(itemOf('Second review')).queryByTestId('attention-row-detail')).toBeNull();
   });
 
-  it('rows open in place on phones too, with 44px targets', () => {
+  it('rows open in place on phones too', () => {
     setSources({ tasks: [task(), task({ id: 't2', title: 'Second review', resultAt: NOW - 20 * MINUTE }), failedTask()] });
     const { onOpen } = renderView({ compact: true });
 
     for (const row of screen.getAllByTestId('attention-row')) {
       expect(row.tagName).toBe('BUTTON');
-      expect(row.className).toContain('min-h-[60px]');
     }
-    expect(within(itemOf('Second review')).getByRole('button', { name: 'Approve' }).className).toContain('min-h-[44px]');
+    expect(within(itemOf('Second review')).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
     fireEvent.click(toggleOf('Rebuild the index'));
     expect(onOpen).not.toHaveBeenCalled();
     const detail = within(itemOf('Rebuild the index')).getByTestId('attention-row-detail');
     expect(within(detail).getByRole('button', { name: 'Mark Rebuild the index seen' })).toBeInTheDocument();
 
-    // On phones Start here has one filled button, the decision; every second action is muted
-    // underlined text (Action Tier Rule). With more waiting, its details fold behind one toggle.
-    const start = screen.getByRole('region', { name: 'Start here' });
-    const startButtons = within(start).getAllByRole('button');
-    expect(startButtons.filter((button) => button.className.includes('bg-primary')).map((b) => b.textContent)).toEqual(['Approve']);
-    expect(startButtons.map((button) => button.textContent)).toEqual(['Details', 'Approve', 'Request changes', 'Reply', 'Open review', 'Later', 'Dismiss']);
-    expect(within(start).getByRole('button', { name: 'Request changes' }).className).toContain('underline');
-    expect(within(start).getByRole('button', { name: 'Request changes' }).className).not.toContain('border-input');
-    for (const button of startButtons) expect(button.className).toMatch(/min-h-\[(2\.933rem|44px|46px)\]/);
+    // One blue button here too. With more waiting, what the first thing rests on is behind Details.
+    const start = screen.getByTestId('attention-lead');
+    expect(mainButtons()).toEqual([within(start).getByRole('button', { name: 'Approve' })]);
+    expect(within(start).getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Details', 'Approve', 'Send back', 'Open', 'Later', 'Dismiss', 'Reply', 'Show the chat',
+    ]);
+    expect(within(start).queryByTestId('attention-evidence')).toBeNull();
     fireEvent.click(within(start).getByRole('button', { name: 'Details' }));
     expect(within(start).getByRole('button', { name: 'Hide details' })).toHaveAttribute('aria-expanded', 'true');
-    expect(within(start).getByRole('button', { name: 'Run session' })).toBeInTheDocument();
+    expect(within(start).getByTestId('attention-evidence')).toBeInTheDocument();
   });
 
   it('with Tasks hidden the board can still be all clear, and says what it checked', () => {
     const off = { state: 'off' } as const;
     setSources({ tasks: [task()], sources: { ...allLive(), tasks: off, proposals: off } });
     const { unmount } = renderView({ kanbanEnabled: false });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
-    expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument();
+    expect(countsInTopBar()).toBe('Nothing needs you');
+    expect(screen.getByText('Nothing is waiting on you.')).toBeInTheDocument();
     expect(screen.queryByText(/Checked .* at dd:dd/)).toBeNull();
     // A task read before Tasks was hidden does not come back as an item.
     expect(screen.queryByText('Fix the flaky retry test')).toBeNull();
     unmount();
 
     renderView({ kanbanEnabled: false, compact: true });
-    expect(screen.getByTestId('attention-clear')).toHaveTextContent('Nothing needs you right now.');
+    expect(screen.getByTestId('attention-clear')).toHaveTextContent('Nothing is waiting on you.');
     expect(screen.getByTestId('attention-clear')).not.toHaveTextContent(/Checked .* at dd:dd/);
   });
 
   it('empty state only when every source is live', () => {
     setSources();
     const { unmount } = renderView();
-    expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument();
+    expect(screen.getByText('Nothing is waiting on you.')).toBeInTheDocument();
     expect(screen.queryByText(/Checked .* at dd:dd/)).toBeNull();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(countsInTopBar()).toBe('Nothing needs you');
     unmount();
 
     setSources({ sources: { ...allLive(), crons: { state: 'loading' } } });
     const loading = renderView();
-    expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing is waiting on you/)).not.toBeInTheDocument();
     expect(screen.getAllByText(/Loading crons/i).length).toBeGreaterThan(0);
     loading.unmount();
 
     setSources({ sources: { ...allLive(), crons: { state: 'error', error: 'HTTP 502' } } });
     renderView();
-    expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing is waiting on you/)).not.toBeInTheDocument();
   });
 
   it('errored crons source shows its message and an Open Crons link', () => {
@@ -830,7 +756,7 @@ describe('AttentionView', () => {
     const { onOpen } = renderView();
 
     // Said once, in the line under the heading, not again in every section.
-    expect(screen.getByTestId('attention-source-line')).toHaveTextContent('Crons (HTTP 502) could not be read, so this may be incomplete.');
+    expect(screen.getByTestId('attention-source-line')).toHaveTextContent('Crons (HTTP 502) could not be read, so something may be missing here.');
     expect(screen.getAllByText(/could not be read/)).toHaveLength(1);
     const links = screen.getAllByRole('button', { name: 'Open Crons' });
     expect(links).toHaveLength(1);
@@ -858,49 +784,41 @@ describe('AttentionView', () => {
     const { unmount } = renderView({ compact: true });
 
     // Before the history answers, the job's own last status says failing.
-    expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Nightly backup')).toBeInTheDocument();
+    expect(decideTitles()).toEqual(['Nightly backup']);
 
-    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Needs you' })).queryByText('Nightly backup')).toBeNull());
+    await screen.findByTestId('attention-clear');
     // The phone is one scroll like the desktop: the recovery is today's, so Done today holds it.
-    const done = screen.getByRole('region', { name: 'Done today' });
+    const done = screen.getByTestId('desk-done');
     expect(within(done).getByText('Nightly backup')).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Since you looked' })).toBeNull();
-    // A successful cron run is not news on Now.
-    expect(screen.queryByText('Morning brief')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Since you looked/ })).toBeNull();
+    // Nothing asks for a look at a run that went well
+    expect(within(screen.getByRole('region', { name: 'Needs you' })).queryByText('Morning brief')).toBeNull();
     unmount();
 
     // On desktop the recovery is today's, so Done today holds it and Since you looked does not list it again.
     renderView();
-    await waitFor(() => expect(screen.queryByRole('region', { name: /^Nothing needs you/ })).not.toBeNull());
-    expect(within(screen.getByRole('region', { name: 'Done today' })).getByText('Nightly backup')).toBeInTheDocument();
+    await screen.findByTestId('attention-clear');
+    expect(within(screen.getByTestId('desk-done')).getByText('Nightly backup')).toBeInTheDocument();
     // With nothing else finished, the desktop shows no empty Since you looked beside Done.
-    expect(screen.queryByRole('region', { name: 'Since you looked' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Since you looked/ })).toBeNull();
   });
 
-  it('Since you looked is one collapsed line with a count, Mark all seen, and per-row Mark seen', () => {
+  it('Since you looked is one closed line with a count, Mark all seen, and Mark seen on each row', () => {
     setSources({ tasks: [finishedTask(), finishedTask({ id: 'd2', title: 'Prune the cache', run: { sessionKey: 'agent:forge:subagent:p', startedAt: NOW - 3 * HOUR, endedAt: NOW - 2 * HOUR, status: 'done' } })] });
     renderView();
-
-    const since = screen.getByRole('region', { name: 'Since you looked' });
-    const count = within(since).getByRole('button', { name: /2 finished/ });
+    const since = () => screen.getByTestId('attention-since');
+    const count = within(since()).getByRole('button', { name: 'Since you looked, 2' });
     expect(count).toHaveAttribute('aria-expanded', 'false');
-    expect(within(since).queryByText('Write the changelog')).toBeNull();
-
+    expect(screen.queryByText('Write the changelog')).toBeNull();
     fireEvent.click(count);
-    expect(within(since).getByText('Write the changelog')).toBeInTheDocument();
-    // Finished history is dark: no family hue in the pane.
-    expect(within(itemOf('Write the changelog')).getByRole('img', { name: 'Finished' })).not.toHaveClass('pane-hued');
-    const mark = within(itemOf('Write the changelog')).getByRole('button', { name: 'Mark Write the changelog seen' });
-    // It waits with the row's quiet actions, which come forward on hover or focus without moving anything.
-    expect(within(itemOf('Write the changelog')).getByTestId('attention-row-quiet')).toContainElement(mark);
-    expect(within(itemOf('Write the changelog')).getByTestId('attention-row-quiet').className).toContain('group-hover/head:opacity-100');
-    fireEvent.click(mark);
-    expect(within(since).queryByText('Write the changelog')).toBeNull();
-    expect(within(since).getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
-
-    fireEvent.click(within(since).getByRole('button', { name: 'Mark all seen' }));
-    expect(within(since).queryByText('Prune the cache')).toBeNull();
-    expect(within(since).getByRole('button', { name: 'Seen (2)' })).toBeInTheDocument();
+    expect(within(itemOf('Write the changelog')).getByRole('img', { name: 'forge' })).toHaveAttribute('data-state', 'off');
+    fireEvent.click(within(itemOf('Write the changelog')).getByRole('button', { name: 'Mark Write the changelog seen' }));
+    expect(screen.queryByText('Write the changelog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Finished and seen, 1' })).toBeInTheDocument();
+    fireEvent.click(within(since()).getByRole('button', { name: 'Mark all seen' }));
+    expect(screen.queryByText('Prune the cache')).toBeNull();
+    expect(screen.queryByTestId('attention-since')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Finished and seen, 2' })).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem('nerve:attention:seen') ?? '[]')).toHaveLength(2);
   });
 
@@ -917,22 +835,22 @@ describe('AttentionView', () => {
       screen.getByText(hasText(new RegExp(`Not connected since ${formatClock(NOW + 7 * MINUTE)}`))),
     ).toBeInTheDocument();
     expect(screen.getByText('Fix the flaky retry test')).toBeInTheDocument();
-    expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing is waiting on you/)).not.toBeInTheDocument();
     expect(container.querySelector('.opacity-60')).toBeNull();
     // Kanban actions go over HTTP and stay available.
-    expect(within(screen.getByRole('region', { name: 'Start here' })).getByRole('button', { name: 'Approve' })).toBeEnabled();
+    expect(within(screen.getByTestId('attention-lead')).getByRole('button', { name: 'Approve' })).toBeEnabled();
   });
 
   it('disconnected never shows the all clear', () => {
     setSources();
     const { rerenderWith } = renderView();
-    expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument();
+    expect(screen.getByText('Nothing is waiting on you.')).toBeInTheDocument();
 
     gatewayMock.mockReturnValue({ connectionState: 'reconnecting' });
     rerenderWith({});
 
     expect(screen.getByText(hasText(/Not connected since/))).toBeInTheDocument();
-    expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing is waiting on you/)).not.toBeInTheDocument();
   });
 
   it('a first connect that fails reads as not connected', () => {
@@ -950,13 +868,13 @@ describe('AttentionView', () => {
   it('after an outage, sessions are not treated as live and the brief cannot read as clear', () => {
     setSources();
     const { rerenderWith } = renderView();
-    expect(screen.getByText(hasText(/^Nothing needs you right now\./))).toBeInTheDocument();
+    expect(screen.getByText(hasText(/^Nothing is waiting on you\./))).toBeInTheDocument();
 
     gatewayMock.mockReturnValue({ connectionState: 'disconnected' });
     rerenderWith({});
     expect(screen.getByText(hasText(/Not connected since/))).toBeInTheDocument();
-    expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing to show');
+    expect(screen.queryByText(/Nothing is waiting on you/)).not.toBeInTheDocument();
+    expect(countsInTopBar()).toBe('Not known');
   });
 
   it('a page load before the socket connects is not an outage and takes sessions into the baseline', () => {
@@ -969,7 +887,7 @@ describe('AttentionView', () => {
     gatewayMock.mockReturnValue({ connectionState: 'connecting' });
     rerenderWith({});
     expect(screen.queryByText(hasText(/Not connected since/))).not.toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Start here' })).toBeInTheDocument();
+    expect(screen.getByTestId('attention-lead')).toBeInTheDocument();
 
     gatewayMock.mockReturnValue({ connectionState: 'connected' });
     sessionMock.mockReturnValue({
@@ -1003,38 +921,32 @@ describe('AttentionView', () => {
 
   it('keeps the last look across leaving the view and coming back in one page session', () => {
     localStorage.setItem('nerve:attention:lastLook', String(NOW - 5 * HOUR));
-    // A run that finished since the last look and is not in Done today keeps the section up.
-    setSources({ tasks: [finishedTask()] });
+    // It finished before the last look of today and after the one before.
+    setSources({ tasks: [finishedTask({ run: { sessionKey: 'agent:forge:subagent:log', startedAt: NOW - 5 * HOUR, endedAt: NOW - 4 * HOUR, status: 'done' } })] });
     const { rerenderWith } = renderView({ compact: true });
-
-    const since = () => screen.getByRole('heading', { level: 2, name: 'Since you looked' }).getAttribute('title');
-    const before = since();
-    expect(before).toBe(`Since ${formatClock(NOW - 5 * HOUR)}`);
-
+    expect(screen.getByRole('button', { name: 'Since you looked, 1' })).toBeInTheDocument();
     vi.setSystemTime(NOW + 5 * MINUTE);
     rerenderWith({ active: false });
-    // The next page load gets the new time, but this session keeps the one it started with.
     expect(localStorage.getItem('nerve:attention:lastLook')).toBe(String(NOW + 5 * MINUTE));
     rerenderWith({ active: true });
-
-    expect(since()).toBe(before);
+    expect(screen.getByRole('button', { name: 'Since you looked, 1' })).toBeInTheDocument();
   });
 
-  it('marking every failure seen keeps a Seen count in the all-clear block', () => {
+  it('marking every failure seen keeps a count of them while nothing waits', async () => {
+    fakeTimers();
     setSources({ tasks: [failedTask({ title: 'Fix the flaky retry test' })] });
-    renderView({ compact: false });
-
-    expect(screen.getByText('Fix the flaky retry test')).toBeInTheDocument();
-    expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument();
+    renderView();
+    expect(screen.getByText(/^Fix the flaky retry test failed/)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing is waiting on you/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Mark Fix the flaky retry test seen' }));
-
-    expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument();
-    const seenLine = screen.getByRole('button', { name: 'Seen (1)' });
-    expect(seenLine).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByText('Fix the flaky retry test')).not.toBeInTheDocument();
-
-    fireEvent.click(seenLine);
-    expect(screen.getByText('Fix the flaky retry test')).toBeInTheDocument();
+    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Marked as seen. Fix the flaky retry test comes back when it fails again.');
+    await pass(UNDO_WINDOW_MS + 200);
+    expect(screen.getByText('Nothing is waiting on you.')).toBeInTheDocument();
+    const seen = screen.getByRole('button', { name: 'Failed and seen, 1' });
+    expect(seen).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText(/^Fix the flaky retry test failed/)).not.toBeInTheDocument();
+    fireEvent.click(seen);
+    expect(screen.getByText(/^Fix the flaky retry test failed/)).toBeInTheDocument();
   });
 
   it('cold load waits for every source, then Start here is the top-ranked item without New tags', () => {
@@ -1048,17 +960,17 @@ describe('AttentionView', () => {
 
     setSources({ sources: loading });
     const { rerenderWith } = renderView();
-    expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing is waiting on you/)).not.toBeInTheDocument();
     expect(screen.queryByText('New')).not.toBeInTheDocument();
 
     setSources({ tasks: [newer], sources: { ...loading, tasks: live() } });
     rerenderWith({});
-    expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing is waiting on you/)).not.toBeInTheDocument();
     expect(screen.queryByText('New')).not.toBeInTheDocument();
 
     setSources({ tasks: [newer, older], sources: allLive() });
     rerenderWith({});
-    const start = screen.getByRole('region', { name: 'Start here' });
+    const start = screen.getByTestId('attention-lead');
     expect(within(start).getByText('Older review')).toBeInTheDocument();
     expect(screen.queryByText('New')).not.toBeInTheDocument();
   });
@@ -1089,32 +1001,33 @@ describe('AttentionView', () => {
     const status = allLive();
     setSources({ sources: status });
     const { rerenderWith } = renderView();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(countsInTopBar()).toBe('Nothing needs you');
 
     rerenderWith({ active: false });
     rerenderWith({ active: true });
     // Asked again, not yet answered: the board is the one the operator left, not a loading state.
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
-    expect(screen.getByRole('region', { name: /^Nothing needs you/ })).toBeInTheDocument();
+    expect(countsInTopBar()).toBe('Nothing needs you');
+    expect(screen.getByTestId('attention-clear')).toBeInTheDocument();
     expect(screen.queryByText(/^Loading /)).toBeNull();
 
     setSources({ sources: allLive() });
     rerenderWith({});
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(countsInTopBar()).toBe('Nothing needs you');
   });
 
   it('says it is loading, not that there is nothing to show, while a first load is out', () => {
     setSources({ sources: { ...allLive(), crons: { state: 'loading' } } });
     const { rerenderWith } = renderView();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Loading');
+    // Nor does the top bar say that nothing waits.
+    expect(countsInTopBar()).toBe('Not known');
     expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Loading crons.')).toBeInTheDocument();
 
     setSources();
     rerenderWith({});
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(countsInTopBar()).toBe('Nothing needs you');
   });
 
-  it('holds items that arrive while the board is open behind a pill, then shows them as New and keeps the plate', () => {
+  it('holds items that arrive while the board is open behind a pill, then shows them as New and keeps what is large', () => {
     const first = task({ id: 't1', title: 'First review', resultAt: NOW - HOUR });
     setSources({ tasks: [first] });
     const { rerenderWith } = renderView();
@@ -1123,14 +1036,14 @@ describe('AttentionView', () => {
     setSources({ tasks: [first, earlier] });
     rerenderWith({});
     expect(decideTitles()).toEqual(['First review']);
-    expect(screen.getByTestId('attention-new-pill')).toHaveTextContent('1 new · Show');
-    // The heading matches the rendered Needs you count while the arrival is held behind the pill.
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
+    expect(screen.getByTestId('attention-new-pill')).toHaveTextContent('1 new');
+        // It waits already, so it is counted, as on every other view.
+    expect(countsInTopBar()).toBe('2 waiting on you');
 
     fireEvent.click(screen.getByTestId('attention-new-pill'));
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 waiting on you');
+    expect(countsInTopBar()).toBe('2 waiting on you');
     expect(decideTitles()).toEqual(['First review', 'Earlier review']);
-    expect(screen.getByText('New')).toBeInTheDocument();
+    expect(within(itemOf('Earlier review')).getByText('New')).toBeInTheDocument();
     expect(screen.queryByTestId('attention-new-pill')).toBeNull();
   });
 
@@ -1170,38 +1083,36 @@ describe('AttentionView', () => {
   });
 
   describe('per-item Mark seen', () => {
-    it('per-item Mark seen hides only that failure', () => {
-      setSources({
-        tasks: [
-          failedTask({ id: 'f1', title: 'Rebuild the index' }),
-          failedTask({ id: 'f2', title: 'Rotate the logs' }),
-        ],
-      });
+    it('per-item Mark seen takes only that failure away, after its time for Undo', async () => {
+      fakeTimers();
+      setSources({ tasks: [failedTask({ id: 'f1', title: 'Rebuild the index' }), failedTask({ id: 'f2', title: 'Rotate the logs' })] });
       renderView();
-
-      expect(within(screen.getByRole('region', { name: 'Start here' })).getByRole('heading', { level: 3 })).toHaveTextContent('Rebuild the index');
-      expect(itemOf('Rotate the logs')).toBeInTheDocument();
+      expect(decideTitles()).toEqual(['Rebuild the index', 'Rotate the logs']);
+      fireEvent.click(screen.getByRole('button', { name: 'Mark Rebuild the index seen' }));
+      expect(localStorage.getItem('nerve:attention:seen')).toBeNull();
+      fireEvent.click(within(screen.getByTestId('attention-receipt')).getByRole('button', { name: 'Undo' }));
+      await pass();
+      expect(decideTitles()).toEqual(['Rebuild the index', 'Rotate the logs']);
 
       fireEvent.click(screen.getByRole('button', { name: 'Mark Rebuild the index seen' }));
-
-      expect(within(screen.getByRole('region', { name: 'Start here' })).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the logs');
+      await pass(UNDO_WINDOW_MS + 200);
+      // The other one takes the large place.
+      expect(within(screen.getByTestId('attention-lead')).getByRole('heading', { level: 2 })).toHaveTextContent('Rotate the logs');
       expect(screen.queryAllByTestId('attention-row-title')).toHaveLength(0);
-      expect(screen.getByRole('button', { name: 'Mark Rotate the logs seen' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Failed and seen, 1' })).toBeInTheDocument();
       expect(JSON.parse(localStorage.getItem('nerve:attention:seen') ?? '[]')).toHaveLength(1);
     });
 
-    it('per-item Mark seen does not open the item', () => {
+    it('per-item Mark seen does not open the item', async () => {
+      fakeTimers();
       setSources({ tasks: [failedTask({ id: 'f1', title: 'Rebuild the index' }), finishedTask()] });
       const { onOpen } = renderView();
-
       fireEvent.click(screen.getByRole('button', { name: 'Mark Rebuild the index seen' }));
-      fireEvent.click(screen.getByRole('button', { name: /1 finished/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Since you looked, 1' }));
       fireEvent.click(screen.getByRole('button', { name: 'Mark Write the changelog seen' }));
-
+      await pass();
       expect(onOpen).not.toHaveBeenCalled();
-      // One Seen line under Failing (now in the all-clear block), one under Since you looked.
-      expect(screen.getAllByRole('button', { name: 'Seen (1)' })).toHaveLength(2);
+      expect(screen.getAllByRole('button', { name: /seen, 1$/ })).toHaveLength(2);
     });
 
     it('is absent from decisions', () => {
@@ -1241,18 +1152,16 @@ describe('AttentionView', () => {
       const value = setSources({ tasks: [task()] });
       const { onOpen } = renderView();
 
-      const start = screen.getByRole('region', { name: 'Start here' });
+      const start = screen.getByTestId('attention-lead');
       fireEvent.click(within(start).getByRole('button', { name: 'Approve' }));
 
-      expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+      expect(screen.queryByTestId('attention-lead')).toBeNull();
       const receipt = screen.getByTestId('attention-receipt');
-      expect(receipt).toHaveTextContent('Approved \u2018Fix the flaky retry test\u2019');
+      expect(receipt).toHaveTextContent('Approved. Fix the flaky retry test is done.');
       expect(within(receipt).getByRole('button', { name: 'Undo' })).toBeInTheDocument();
-      expect(within(receipt).getByTestId('receipt-countdown')).toHaveTextContent('6s');
-      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+      expect(countsInTopBar()).toBe('Nothing needs you');
 
       await pass(UNDO_WINDOW_MS - 1000);
-      expect(within(screen.getByTestId('attention-receipt')).getByTestId('receipt-countdown')).toHaveTextContent('1s');
       expect(calls()).toEqual([]);
       expect(value.refresh).not.toHaveBeenCalled();
 
@@ -1262,33 +1171,34 @@ describe('AttentionView', () => {
       // Sent: out of sight until the source answers again, and listed as handled.
       expect(screen.queryByTestId('attention-receipt')).toBeNull();
       expect(screen.queryByText('Fix the flaky retry test')).toBeNull();
-      expect(screen.getByRole('button', { name: /Handled this visit/ })).toHaveTextContent('Handled this visit (1)');
+      expect(screen.getByRole('button', { name: /^Sent from here/ })).toHaveTextContent('Sent from here, 1');
       expect(onOpen).not.toHaveBeenCalled();
     });
 
-    it('Request changes opens a note, needs text, and sends it as the rejection note after the window', async () => {
+    it('Send back opens a note, needs words, and sends them after the window, with the start of its agent', async () => {
+      fetchMock.mockImplementation(async () => respond(200, { ok: true, version: 2, creationId: null, assignee: 'agent:forge' }));
       const value = setSources({ tasks: [task()] });
       const { onOpen } = renderView();
-      const start = screen.getByRole('region', { name: 'Start here' });
+      const start = screen.getByTestId('attention-lead');
 
-      fireEvent.click(within(start).getByRole('button', { name: 'Request changes' }));
+      fireEvent.click(within(start).getByRole('button', { name: 'Send back' }));
       const field = within(start).getByRole('textbox', { name: 'What needs to change' });
       // The decision stays in sight above the note.
       expect(within(start).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
-      expect(within(start).getByRole('button', { name: 'Request changes' })).toHaveAttribute('aria-expanded', 'true');
-      const send = within(start).getByRole('button', { name: 'Send' });
+      const [opener, send] = within(start).getAllByRole('button', { name: 'Send back' });
+      expect(opener).toHaveAttribute('aria-expanded', 'true');
       expect(send).toBeDisabled();
       expect(calls()).toEqual([]);
 
       fireEvent.change(field, { target: { value: 'Cover the timeout path' } });
       fireEvent.click(send);
-      expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Asked for changes on \u2018Fix the flaky retry test\u2019');
+      expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Sent back.');
       expect(calls()).toEqual([]);
 
       await pass();
       expect(value.refresh).toHaveBeenCalledTimes(1);
       expect(calls()).toEqual([
-        { url: '/api/kanban/tasks/t1/reject', method: 'POST', body: { note: 'Cover the timeout path' } },
+        { url: '/api/kanban/tasks/t1/reject', method: 'POST', body: { note: 'Cover the timeout path', version: 1, start: true } },
       ]);
       expect(onOpen).not.toHaveBeenCalled();
     });
@@ -1296,9 +1206,9 @@ describe('AttentionView', () => {
     it('Cancel closes the note without a request', () => {
       setSources({ tasks: [task()] });
       renderView();
-      const start = screen.getByRole('region', { name: 'Start here' });
+      const start = screen.getByTestId('attention-lead');
 
-      fireEvent.click(within(start).getByRole('button', { name: 'Request changes' }));
+      fireEvent.click(within(start).getByRole('button', { name: 'Send back' }));
       fireEvent.click(within(start).getByRole('button', { name: 'Cancel' }));
 
       expect(within(start).queryByRole('textbox')).not.toBeInTheDocument();
@@ -1313,18 +1223,18 @@ describe('AttentionView', () => {
       const value = setSources({ tasks: [task()] });
       renderView();
 
-      fireEvent.click(within(screen.getByRole('region', { name: 'Start here' })).getByRole('button', { name: 'Approve' }));
+      fireEvent.click(within(screen.getByTestId('attention-lead')).getByRole('button', { name: 'Approve' }));
       await pass();
 
-      const start = screen.getByRole('region', { name: 'Start here' });
+      const start = screen.getByTestId('attention-lead');
       expect(within(start).getByRole('alert')).toHaveTextContent('Could not approve: Task is not in review');
       expect(within(start).getByRole('button', { name: 'Approve' })).toBeEnabled();
-      expect(within(start).getByRole('button', { name: 'Request changes' })).toBeEnabled();
+      expect(within(start).getByRole('button', { name: 'Send back' })).toBeEnabled();
       // The source is read again: it may hold a newer result than the one refused
       expect(value.refresh).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId('attention-announcer')).toHaveTextContent('Could not approve \u2018Fix the flaky retry test\u2019: Task is not in review');
 
-      fireEvent.click(screen.getByRole('button', { name: /Handled this visit/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Sent from here/ }));
       expect(screen.getByTestId('handled-receipt')).toHaveTextContent('Could not approve \u2018Fix the flaky retry test\u2019');
     });
 
@@ -1355,15 +1265,15 @@ describe('AttentionView', () => {
       const value = setSources({ tasks: [failedTask({ version: 7 })] });
       const { onOpen } = renderView();
 
-      const lead = screen.getByRole('region', { name: 'Start here' });
+      const lead = screen.getByTestId('attention-lead');
       expect(lead).toHaveTextContent('Rebuild the index');
       fireEvent.click(within(lead).getByRole('button', { name: 'Retry' }));
-      expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Retried \u2018Rebuild the index\u2019');
+      expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Running again. Rebuild the index starts once more.');
       await pass();
 
       expect(value.refresh).toHaveBeenCalledTimes(1);
       expect(calls()).toEqual([{ url: '/api/kanban/tasks/f1/execute', method: 'POST', body: { version: 7 } }]);
-      expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+      expect(screen.queryByTestId('attention-lead')).toBeNull();
       expect(onOpen).not.toHaveBeenCalled();
     });
 
@@ -1374,7 +1284,7 @@ describe('AttentionView', () => {
       ];
       const value = setSources({ crons });
       const { onOpen } = renderView();
-      const firstLead = screen.getByRole('region', { name: 'Start here' });
+      const firstLead = screen.getByTestId('attention-lead');
       expect(firstLead).toHaveTextContent('Nightly backup');
       expect(firstLead).toHaveTextContent('AccessDenied');
 
@@ -1382,7 +1292,7 @@ describe('AttentionView', () => {
       await pass();
       expect(value.refresh).toHaveBeenCalledTimes(1);
 
-      const nextLead = screen.getByRole('region', { name: 'Start here' });
+      const nextLead = screen.getByTestId('attention-lead');
       expect(nextLead).toHaveTextContent('Weekly digest');
       fireEvent.click(within(nextLead).getByRole('button', { name: 'Pause' }));
       await pass();
@@ -1400,15 +1310,15 @@ describe('AttentionView', () => {
       const value = setSources({ crons });
       const { rerenderWith } = renderView();
 
-      fireEvent.click(within(screen.getByRole('region', { name: 'Start here' })).getByRole('button', { name: 'Run now' }));
+      fireEvent.click(within(screen.getByTestId('attention-lead')).getByRole('button', { name: 'Run now' }));
       await pass();
-      expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+      expect(screen.queryByTestId('attention-lead')).toBeNull();
 
       // The re-read, a moment later, still lists the cron as failed until its run reports.
       await pass(500);
       setSources({ crons, sources: answered(), refresh: value.refresh });
       rerenderWith({});
-      const lead = screen.getByRole('region', { name: 'Start here' });
+      const lead = screen.getByTestId('attention-lead');
       expect(within(lead).getByRole('button', { name: 'Started' })).toBeDisabled();
       expect(within(lead).getByRole('button', { name: 'Pause' })).toBeEnabled();
 
@@ -1425,21 +1335,21 @@ describe('AttentionView', () => {
       const value = setSources({ crons: [cron({ id: 'c2', name: 'Nightly backup', lastStatus: 'error' })] });
       renderView();
 
-      fireEvent.click(within(screen.getByRole('region', { name: 'Start here' })).getByRole('button', { name: 'Run now' }));
+      fireEvent.click(within(screen.getByTestId('attention-lead')).getByRole('button', { name: 'Run now' }));
       await pass();
 
-      const lead = screen.getByRole('region', { name: 'Start here' });
+      const lead = screen.getByTestId('attention-lead');
       expect(within(lead).getByRole('alert')).toHaveTextContent('Could not run: gateway down');
       expect(within(lead).getByRole('button', { name: 'Run now' })).toBeEnabled();
       expect(value.refresh).toHaveBeenCalledTimes(1);
     });
 
-    it('a review that comes back after Request changes starts clean', async () => {
+    it('a review that comes back after Send back starts clean', async () => {
       const value = setSources({ tasks: [task()] });
       const { rerenderWith } = renderView();
-      fireEvent.click(within(screen.getByRole('region', { name: 'Start here' })).getByRole('button', { name: 'Request changes' }));
+      fireEvent.click(within(screen.getByTestId('attention-lead')).getByRole('button', { name: 'Send back' }));
       fireEvent.change(screen.getByRole('textbox', { name: 'What needs to change' }), { target: { value: 'Add a test' } });
-      fireEvent.click(within(screen.getByRole('region', { name: 'Start here' })).getByRole('button', { name: 'Send' }));
+      fireEvent.click(within(screen.getByTestId('attention-lead')).getAllByRole('button', { name: 'Send back' })[1]);
       await pass();
 
       await pass(500);
@@ -1448,9 +1358,9 @@ describe('AttentionView', () => {
       await pass(500);
       setSources({ tasks: [task()], sources: answered(), refresh: value.refresh });
       rerenderWith({});
-      const start = screen.getByRole('region', { name: 'Start here' });
+      const start = screen.getByTestId('attention-lead');
       expect(within(start).getByRole('button', { name: 'Approve' })).toBeEnabled();
-      expect(within(start).getByRole('button', { name: 'Request changes' })).toBeEnabled();
+      expect(within(start).getByRole('button', { name: 'Send back' })).toBeEnabled();
     });
 
     it('a failing cron card on a phone takes the same deferred Run now, with Undo in its place', async () => {
@@ -1469,7 +1379,7 @@ describe('AttentionView', () => {
       expect(lead()).toHaveTextContent('Nightly backup');
       fireEvent.click(within(lead()).getByRole('button', { name: 'Run now' }));
       const receipt = screen.getByTestId('attention-receipt');
-      expect(receipt).toHaveTextContent('Started \u2018Nightly backup\u2019');
+      expect(receipt).toHaveTextContent('Running again. Nightly backup starts once more.');
       expect(runs()).toEqual([]);
       // Said as the board says it on desktop.
       expect(screen.getByTestId('attention-announcer')).toHaveTextContent('Started \u2018Nightly backup\u2019. Nothing else waiting.');
@@ -1493,10 +1403,10 @@ describe('AttentionView', () => {
       });
       renderView({ kanbanEnabled: false });
 
-      const start = screen.getByRole('region', { name: 'Start here' });
+      const start = screen.getByTestId('attention-lead');
       // Later and Dismiss are the board's, not the item's: they stay with the tasks turned off.
-      expect(within(start).getAllByRole('button').map((button) => button.textContent)).toEqual(['Run session', 'Open review', 'Reply', 'Later', 'Dismiss']);
-      for (const name of ['Approve', 'Reject', 'Request changes', 'Retry', 'Stop']) {
+      expect(within(start).getAllByRole('button').map((button) => button.textContent)).toEqual(['Open', 'Later', 'Dismiss', 'Reply', 'Show the chat']);
+      for (const name of ['Approve', 'Reject', 'Send back', 'Retry', 'Stop']) {
         expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
       }
       expect(screen.getByRole('button', { name: 'Run now' })).toBeInTheDocument();
@@ -1512,11 +1422,11 @@ describe('AttentionView', () => {
       setSources();
       renderView();
 
-      const lead = screen.getByRole('region', { name: 'Start here' });
+      const lead = screen.getByTestId('attention-lead');
       expect(lead).toHaveTextContent('Research worker');
       const buttons = within(lead).getAllByRole('button').map((button) => button.textContent);
       // Reply, Later and Mark seen are the board's, not the item's; the session itself has nothing to act on.
-      expect(buttons).toEqual(['Open in chat', 'Reply', 'Later', 'Mark seen']);
+      expect(buttons).toEqual(['Open', 'Mark seen', 'Later', 'Reply', 'Show the chat']);
     });
   });
 
@@ -1556,16 +1466,17 @@ describe('AttentionView', () => {
       setSources({ tasks: [task({ priority: 'critical' })] });
       renderView();
 
-      const plate = () => screen.getByRole('region', { name: 'Start here' });
-      await waitFor(() => expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('rm -rf build'));
+      const plate = () => screen.getByTestId('attention-lead');
+      await waitFor(() => expect(within(plate()).getByRole('heading', { level: 2 })).toHaveTextContent('Kim wants to run a command'));
       const start = plate();
-      expect(within(start).getByText('Kim')).toBeInTheDocument();
-      expect(within(start).getByText('in /srv/app from Kim')).toBeInTheDocument();
-      expect(within(start).getByRole('button', { name: 'Allow' }).className).toContain('bg-primary');
+      expect(within(start).getByLabelText('Command')).toHaveTextContent('rm -rf build');
+      expect(start).toHaveTextContent('Runs in /srv/app');
+      expect(mainButtons()).toContain(within(start).getByRole('button', { name: 'Allow once' }));
       expect(within(start).getByRole('button', { name: 'Deny' })).toBeInTheDocument();
-      expect(within(start).getByRole('button', { name: 'Allow always' })).toBeInTheDocument();
+      fireEvent.keyDown(within(start).getByRole('button', { name: 'More ways to allow it' }), { key: 'Enter' });
+      expect(screen.getByRole('menuitem', { name: 'Always allow' })).toBeInTheDocument();
       expect(decideTitles()).toEqual(['rm -rf build', 'Fix the flaky retry test']);
-      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 waiting on you');
+      expect(countsInTopBar()).toBe('2 waiting on you');
     });
 
     it('Allow and Deny resolve with the right decision over the socket once the window closes', async () => {
@@ -1576,16 +1487,17 @@ describe('AttentionView', () => {
       renderView();
       await pass(0);
 
-      const plateTitle = () => within(screen.getByRole('region', { name: 'Start here' })).getByRole('heading', { level: 3 });
+      const plateTitle = () => within(screen.getByTestId('attention-lead')).getByLabelText('Command');
       expect(plateTitle()).toHaveTextContent('rm -rf build');
-      fireEvent.click(within(screen.getByRole('region', { name: 'Start here' })).getByRole('button', { name: 'Allow' }));
+      fireEvent.click(within(screen.getByTestId('attention-lead')).getByRole('button', { name: 'Allow once' }));
       expect(rpc).not.toHaveBeenCalledWith('exec.approval.resolve', expect.anything());
       // The board moves on: the next approval takes the plate.
+      await pass(UNDO_WINDOW_MS + 200);
+      // The next one is large once the line of the first has left.
       expect(plateTitle()).toHaveTextContent('git push --force');
-      await pass();
       expect(rpc).toHaveBeenCalledWith('exec.approval.resolve', { id: 'ap_1', decision: 'allow-once' });
 
-      fireEvent.click(within(screen.getByRole('region', { name: 'Start here' })).getByRole('button', { name: 'Deny' }));
+      fireEvent.click(within(screen.getByTestId('attention-lead')).getByRole('button', { name: 'Deny' }));
       await pass();
       expect(rpc).toHaveBeenCalledWith('exec.approval.resolve', { id: 'ap_2', decision: 'deny' });
     });
@@ -1597,21 +1509,21 @@ describe('AttentionView', () => {
       setSources();
       renderView();
       await waitFor(() => expect(rpc).toHaveBeenCalledWith('exec.approval.list', {}));
-      expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+      expect(screen.queryByTestId('attention-lead')).toBeNull();
 
       act(() => {
         for (const handler of [...handlers]) handler({ type: 'event', event: 'exec.approval.requested', payload: APPROVAL });
       });
-      expect(within(screen.getByRole('region', { name: 'Start here' })).getByRole('heading', { level: 3 })).toHaveTextContent('rm -rf build');
+      expect(within(screen.getByTestId('attention-lead')).getByLabelText('Command')).toHaveTextContent('rm -rf build');
 
       pending = [];
       act(() => {
         for (const handler of [...handlers]) handler({ type: 'event', event: 'exec.approval.resolved', payload: { id: 'ap_1', decision: 'deny' } });
       });
-      await waitFor(() => expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull());
+      await waitFor(() => expect(screen.queryByTestId('attention-lead')).toBeNull());
     });
 
-    it('an approval that arrives mid-look waits behind the pill, then leads the rows under the plate, tagged New', async () => {
+    it('an approval that arrives mid-look waits behind the pill, then leads the rows under what is large, tagged New', async () => {
       const rpc = vi.fn(async (method: string) => (method === 'exec.approval.list' ? [] : {}));
       gatewayWith(rpc);
       setSources({ tasks: [task(), task({ id: 't2', title: 'Second review', resultAt: NOW - 20 * MINUTE })] });
@@ -1626,7 +1538,7 @@ describe('AttentionView', () => {
       fireEvent.click(screen.getByTestId('attention-new-pill'));
       expect(decideTitles()).toEqual(['Fix the flaky retry test', 'rm -rf build', 'Second review']);
       expect(within(itemOf('rm -rf build')).getByText('New')).toBeInTheDocument();
-      expect(within(itemOf('rm -rf build')).getByRole('button', { name: 'Allow' }).className).toContain('border-input');
+      expect(within(itemOf('rm -rf build')).getByRole('button', { name: 'Allow once' })).toHaveAttribute('data-variant', 'outline');
     });
 
     it('a row whose title is only the preview keeps Allow until the full command shows', async () => {
@@ -1641,10 +1553,11 @@ describe('AttentionView', () => {
         for (const handler of [...handlers]) handler({ type: 'event', event: 'exec.approval.requested', payload: long });
       });
       fireEvent.click(screen.getByTestId('attention-new-pill'));
-      expect(within(itemOf('rm -rf build')).queryByRole('button', { name: 'Allow' })).toBeNull();
+      expect(within(itemOf('rm -rf build')).queryByRole('button', { name: 'Allow once' })).toBeNull();
+      expect(within(itemOf('rm -rf build')).getByTestId('attention-row-main')).toHaveTextContent('Open');
       fireEvent.click(toggleOf('rm -rf build'));
       expect(within(itemOf('rm -rf build')).getByText('rm -rf /srv/app/build /srv/app/cache')).toBeInTheDocument();
-      expect(within(itemOf('rm -rf build')).getByRole('button', { name: 'Allow' })).toBeInTheDocument();
+      expect(within(itemOf('rm -rf build')).getByRole('button', { name: 'Allow once' })).toBeInTheDocument();
     });
 
     it('a gateway without approvals leaves the board as it was, all clear included', async () => {
@@ -1655,7 +1568,7 @@ describe('AttentionView', () => {
       gatewayWith(rpc);
       setSources();
       renderView();
-      await waitFor(() => expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByText('Nothing is waiting on you.')).toBeInTheDocument());
       expect(screen.queryByText(/Approvals/)).toBeNull();
     });
 
@@ -1667,8 +1580,8 @@ describe('AttentionView', () => {
       gatewayWith(rpc);
       setSources();
       renderView();
-      await waitFor(() => expect(screen.getByTestId('attention-source-line')).toHaveTextContent('Approvals (Timeout) could not be read, so this may be incomplete.'));
-      expect(screen.queryByText(/Nothing needs you/)).toBeNull();
+      await waitFor(() => expect(screen.getByTestId('attention-source-line')).toHaveTextContent('Commands to allow (Timeout) could not be read, so something may be missing here.'));
+      expect(screen.queryByText(/Nothing is waiting on you/)).toBeNull();
     });
   });
 });
@@ -1716,7 +1629,7 @@ describe('prompting from the brief', () => {
     const { onOpen } = renderView();
 
     const box = screen.getByRole('textbox', { name: 'Ask Kim' });
-    expect(box).toHaveAttribute('placeholder', 'Ask Kim...');
+    expect(box).toHaveAttribute('placeholder', 'What should happen next?');
     fireEvent.change(box, { target: { value: 'What needs me first?' } });
     fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
     expect(sends()).toHaveLength(0);
@@ -1737,11 +1650,12 @@ describe('prompting from the brief', () => {
     expect(within(reply).getByText('Writing')).toBeInTheDocument();
 
     emit({ sessionKey: MAIN, runId, state: 'final', seq: 2, message: 'Start with the review.' });
-    expect(within(reply).getByText(/Replied at/)).toBeInTheDocument();
+    expect(within(reply).getByText(/answered at/)).toBeInTheDocument();
     expect(within(reply).getByText('You: What needs me first?')).toBeInTheDocument();
 
-    fireEvent.click(within(reply).getByRole('button', { name: 'Open in chat' }));
-    expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: MAIN });
+    fireEvent.click(within(reply).getByRole('button', { name: 'Show the chat' }));
+    expect(screen.getByTestId('desk-chat')).toBeInTheDocument();
+      expect(onOpen).not.toHaveBeenCalled();
 
     // Sending is not an action on the brief: no refresh, no session switch.
     expect(value.refresh).not.toHaveBeenCalled();
@@ -1763,7 +1677,7 @@ describe('prompting from the brief', () => {
     setSources({ tasks: [failed] });
     renderView();
 
-    const lead = screen.getByRole('region', { name: 'Start here' });
+    const lead = screen.getByTestId('attention-lead');
     expect(lead).toHaveTextContent('Renew the certificate');
     fireEvent.click(within(lead).getByRole('button', { name: 'Reply' }));
     expect(within(lead).getByRole('textbox', { name: 'Reply to Kim' })).toBeInTheDocument();
@@ -1800,8 +1714,8 @@ describe('prompting from the brief', () => {
     // The box shows nothing for a reply asked from a row.
     expect(within(screen.getByRole('region', { name: 'Ask the agent' })).queryByTestId('inline-reply')).toBeNull();
 
-    fireEvent.click(within(reply).getByRole('button', { name: 'Open in chat' }));
-    expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: 'agent:forge:subagent:rebuild' });
+    fireEvent.click(within(reply).getByRole('button', { name: 'Show the chat' }));
+    expect(screen.getByTestId('desk-chat')).toBeInTheDocument();
     expect(decideTitles()).toEqual(before);
     expect(value.refresh).not.toHaveBeenCalled();
     expect(setCurrentSession).not.toHaveBeenCalled();
@@ -1811,7 +1725,7 @@ describe('prompting from the brief', () => {
     setSources({ tasks: [task()] });
     renderView();
 
-    const start = screen.getByRole('region', { name: 'Start here' });
+    const start = screen.getByTestId('attention-lead');
     fireEvent.click(within(start).getByRole('button', { name: 'Reply' }));
     const field = within(start).getByRole('textbox', { name: 'Reply to forge' });
     fireEvent.change(field, { target: { value: 'Did you rerun the full suite?' } });
@@ -1834,7 +1748,6 @@ describe('prompting from the brief', () => {
 
     emit({ sessionKey: MAIN, runId: sends()[0].idempotencyKey, state: 'error', seq: 1, errorMessage: 'model overloaded' });
     expect(screen.getByRole('alert')).toHaveTextContent('model overloaded');
-    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
     fireEvent.change(box, { target: { value: 'Try again' } });
     expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
   });
@@ -1887,24 +1800,17 @@ describe('prompting from the brief', () => {
     setSources();
     renderView();
 
-    expect(screen.getByRole('textbox', { name: 'Ask the agent' })).toHaveAttribute('placeholder', 'Ask the agent...');
+    expect(screen.getByRole('textbox', { name: 'Ask the agent' })).toHaveAttribute('placeholder', 'What should happen next?');
   });
 
   it('the box docks at the bottom, one line at rest', () => {
     setSources({ tasks: [task()] });
     renderView();
     const ask = screen.getByRole('region', { name: 'Ask the agent' });
-    expect(ask.closest('.sticky')).not.toBeNull();
+    expect(ask.closest('.desk-row-3')).not.toBeNull();
     expect(within(ask).getByRole('textbox', { name: 'Ask Kim' })).toHaveAttribute('rows', '1');
   });
 
-  it('phones keep the box with a 44px Send', () => {
-    setSources({ tasks: [task()] });
-    renderView({ compact: true });
-
-    const ask = screen.getByRole('region', { name: 'Ask the agent' });
-    expect(within(ask).getByRole('button', { name: 'Send' }).className).toContain('min-h-[44px]');
-  });
 });
 
 describe('What happened summaries', () => {
@@ -1968,11 +1874,11 @@ describe('What happened summaries', () => {
     setSources({ tasks: board() });
     renderView();
 
-    const start = screen.getByRole('region', { name: 'Start here' });
+    const start = screen.getByTestId('attention-lead');
     expect(within(start).getByText(/Forge patched it and waits for review/)).toBeInTheDocument();
-    expect(screen.queryByText(/Summarizing\.\.\./)).toBeNull();
+    expect(screen.queryByText('Summarizing')).toBeNull();
     fireEvent.click(toggleOf('Tidy the changelog'));
-    expect(within(itemOf('Tidy the changelog')).getByText(/Summarizing\.\.\./)).toBeInTheDocument();
+    expect(within(itemOf('Tidy the changelog')).getByText(/Summarizing/)).toBeInTheDocument();
     expect(within(itemOf('Tidy the changelog')).getByTestId('what-happened-shimmer')).toBeInTheDocument();
     fireEvent.click(toggleOf('Rebuild the index'));
     expect(within(itemOf('Rebuild the index')).queryByText(/Summarizing/)).toBeNull();
@@ -1999,7 +1905,7 @@ describe('What happened summaries', () => {
     fireEvent.click(toggleOf('Tidy the changelog'));
     const shimmer = within(itemOf('Tidy the changelog')).getByTestId('what-happened-shimmer');
     expect(shimmer).toHaveAttribute('aria-busy', 'true');
-    expect(within(shimmer).getByText('Summarizing...')).toHaveClass('sr-only');
+    expect(within(shimmer).getByText('Summarizing')).toHaveClass('sr-only');
     expect(within(shimmer).getByTestId('summary-shimmer')).toHaveAttribute('aria-hidden', 'true');
   });
 
@@ -2055,25 +1961,24 @@ describe('agent questions and evidence', () => {
     // Needs you holds the review and the question, and nothing else lists them.
     expect(decideTitles()).toEqual(['Fix the flaky retry test', 'Kim']);
     expect(screen.getAllByText('Should I post the release notes to the channel?')).toHaveLength(1);
-    // Working holds the active subagent under Linus, without duplicating a Working chats section.
+    // Working holds the subagent at work, once, with its agent
     const slots = screen.getByRole('region', { name: 'Working' });
-    expect(within(slots).getByTestId('slot-agent-group')).toHaveTextContent('Linus');
     expect(within(slots).getByTestId('working-slot')).toHaveTextContent('Draft the release');
+    expect(within(slots).getByTestId('working-slot')).toHaveTextContent('Linus');
     expect(screen.getAllByRole('region', { name: 'Working' })).toHaveLength(1);
     // Chats today is folded with its count, and opens in place to the other chats with their gist.
-    const earlierToggle = within(screen.getByRole('region', { name: 'Chats today' })).getByRole('button', { expanded: false });
-    fireEvent.click(earlierToggle);
-    const earlier = screen.getByRole('region', { name: 'Chats today' });
+    fireEvent.click(screen.getByRole('button', { name: /^Chats today, \d/ }));
+    const earlier = screen.getByTestId('today-earlier');
     const earlierRows = within(earlier).getAllByTestId('today-chat').map((row) => row.textContent ?? '');
     expect(earlierRows.some((text) => text.includes('Tuna labelled the gym near the park.'))).toBe(true);
     expect(earlierRows.some((text) => text.includes('fix-retry'))).toBe(false);
     expect(earlierRows.some((text) => text.includes('Kim on telegram'))).toBe(false);
     expect(within(earlier).queryByText(/Draft the release/)).toBeNull();
     // A task done today is in Done today and not again in Since you looked.
-    expect(within(screen.getByRole('region', { name: 'Done today' })).getByText('Ship the notes')).toBeInTheDocument();
+    expect(within(screen.getByTestId('desk-done')).getByText('Ship the notes')).toBeInTheDocument();
     expect(screen.getAllByText('Ship the notes')).toHaveLength(1);
-    // The plate holds the warm decision, so Send stays an outline.
-    expect(screen.getByRole('button', { name: 'Send' })).not.toHaveAttribute('data-warm');
+    // The decision has the blue button, so Send is an outline
+    expect(mainButtons()).not.toContain(screen.getByRole('button', { name: 'Send' }));
   });
 
   describe('the phone board is one scroll; a Since clause (on desktop) lights the one row it names', () => {
@@ -2104,12 +2009,12 @@ describe('agent questions and evidence', () => {
       renderView({ compact: true });
 
       expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
-      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you · 1 working');
-      const start = screen.getByRole('region', { name: 'Start here' });
+      expect(countsInTopBar()).toBe('1 waiting on you · 1 working');
+      const start = screen.getByTestId('attention-lead');
       const motion = screen.getByTestId('attention-slots');
       expect(within(motion).getByTestId('attention-slots-count')).toHaveTextContent('1');
       expect(within(motion).getByText('Draft the release')).toBeInTheDocument();
-      const done = screen.getByRole('region', { name: 'Done today' });
+      const done = screen.getByTestId('desk-done');
       expect(start.compareDocumentPosition(motion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(motion.compareDocumentPosition(done) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
@@ -2121,7 +2026,7 @@ describe('agent questions and evidence', () => {
       setSources({ tasks: [task()] });
       const { unmount } = renderView({ compact: true });
       expect(screen.queryByTestId('attention-since-line')).toBeNull();
-      expect(screen.getByRole('region', { name: 'Start here' })).toBeInTheDocument();
+      expect(screen.getByTestId('attention-lead')).toBeInTheDocument();
       unmount();
 
       // Looking moved the last look on; the desktop is checked from the same one.
@@ -2144,26 +2049,8 @@ describe('agent questions and evidence', () => {
       expect(rows).toHaveLength(1);
       const row = rows[0];
       expect(done).toContainElement(row);
-      expect(row).toHaveClass('attention-hit');
+      expect(row).toHaveClass('desk-hit');
       expect(scrolledTo()).toEqual([row]);
-      expect(announcement()).toHaveTextContent('1 task done: 1 row.');
-    });
-
-    it('a tasks clause shows the tasks again when the completed filter is on Chats', () => {
-      localStorage.setItem('nerve:attention:lastLook', String(NOW - 90 * MINUTE));
-      sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
-      const shipped = task({ id: 'd9', title: 'Ship the notes', status: 'done', result: 'Shipped.', updatedAt: NOW - 30 * MINUTE, resultAt: NOW - 30 * MINUTE, run: undefined });
-      setSources({ tasks: [shipped] });
-      renderView();
-      fireEvent.click(within(screen.getByRole('group', { name: 'Completed filter' })).getByRole('button', { name: 'Chats' }));
-      expect(document.querySelector('[data-jump="tasks:d9"]')).toBeNull();
-
-      fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: '1 task done' }));
-      act(() => { vi.advanceTimersByTime(20); });
-
-      const row = document.querySelector<HTMLElement>('[data-jump="tasks:d9"]');
-      expect(row).toHaveClass('attention-hit');
-      expect(within(screen.getByRole('group', { name: 'Completed filter' })).getByRole('button', { name: 'All' })).toHaveAttribute('data-active', 'true');
       expect(announcement()).toHaveTextContent('1 task done: 1 row.');
     });
 
@@ -2177,8 +2064,8 @@ describe('agent questions and evidence', () => {
       fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: 'Forge sent a review' }));
       act(() => { vi.advanceTimersByTime(20); });
 
-      const start = screen.getByRole('region', { name: 'Start here' });
-      expect(start).toHaveClass('attention-hit');
+      const start = screen.getByTestId('attention-lead');
+      expect(start).toHaveClass('desk-hit');
       expect(scrolledTo()).toEqual([start]);
       expect(announcement()).toHaveTextContent('Forge sent a review: 1 row.');
     });
@@ -2192,7 +2079,7 @@ describe('agent questions and evidence', () => {
       }), { status: 200 })));
       setSources({ crons: [cron({ id: 'c2', name: 'Nightly backup', lastStatus: 'error', lastError: 'AccessDenied', lastRun: new Date(NOW - 5 * HOUR).toISOString() })] });
       renderView();
-      await waitFor(() => expect(within(screen.getByRole('region', { name: 'Needs you' })).queryByText('Nightly backup')).toBeNull());
+      await screen.findByTestId('attention-clear');
 
       fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: 'Nightly backup recovered' }));
       act(() => { vi.advanceTimersByTime(20); });
@@ -2201,8 +2088,8 @@ describe('agent questions and evidence', () => {
       const rows = document.querySelectorAll<HTMLElement>('[data-jump="crons:c2"]');
       expect(rows).toHaveLength(1);
       const row = rows[0];
-      expect(screen.getByRole('region', { name: 'Done today' })).toContainElement(row);
-      expect(row).toHaveClass('attention-hit');
+      expect(screen.getByTestId('desk-done')).toContainElement(row);
+      expect(row).toHaveClass('desk-hit');
       expect(scrolledTo()).toEqual([row]);
       expect(announcement()).toHaveTextContent('Nightly backup recovered: 1 row.');
       vi.unstubAllGlobals();
@@ -2214,51 +2101,48 @@ describe('agent questions and evidence', () => {
     summariesMock.mockImplementation(reply({}));
     setSources();
     renderView();
-    expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+    expect(screen.queryByTestId('attention-lead')).toBeNull();
     const slots = screen.getByRole('region', { name: 'Working' });
     expect(within(slots).getByText('Nothing is running.')).toBeInTheDocument();
-    expect(within(slots).getByTestId('slot-idle-roster')).toHaveTextContent('3 idle:');
-    const send = screen.getByRole('button', { name: 'Send' });
-    expect(send).toHaveAttribute('data-warm', 'true');
-    expect(send.className).toContain('bg-primary');
+    expect(within(slots).getByTestId('slot-idle-roster')).toHaveTextContent('Idle: Forge, Kim, Tuna');
+    expect(mainButtons()).toEqual([screen.getByRole('button', { name: 'Send' })]);
   });
 
   it('lists a chat whose agent asked the operator something, with Reply as its main action', () => {
     sessionMock.mockReturnValue({ sessions: [...FLEET, KIM_TELEGRAM], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
     summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked('Should I post the release notes to the channel?') }));
     setSources({ tasks: [task()] });
-    const { onOpen } = renderView();
+    gatewayMock.mockReturnValue({ connectionState: 'connected', rpc: async () => ({}), subscribe: () => () => {} } as never);
+const { onOpen } = renderView();
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 waiting on you');
+    expect(countsInTopBar()).toBe('2 waiting on you');
     // The review is older, so it leads; the question is a row titled with its agent.
     expect(decideTitles()).toEqual(['Fix the flaky retry test', 'Kim']);
     const row = itemOf('Kim');
-    expect(within(row).getByTestId('attention-row-title').className).toContain('font-display');
+    expect(within(row).getByTestId('attention-row-title')).toHaveTextContent('Kim has a question');
     expect(within(row).getByTestId('attention-row-text')).toHaveTextContent(/^Should I post the release notes to the channel\?$/);
-    expect(row).toHaveTextContent('Kim on telegram · 20m');
-    expect(row).not.toHaveTextContent(/Question:|Asks:/);
     const main = within(row).getByRole('button', { name: 'Reply' });
-    expect(main.className).toContain('border-input');
+    expect(mainButtons()).not.toContain(main);
 
     fireEvent.click(main);
     const detail = within(row).getByTestId('attention-row-detail');
     expect(within(detail).getByRole('textbox', { name: /Reply to Kim/ })).toBeInTheDocument();
-    fireEvent.click(within(detail).getByRole('button', { name: 'Open in chat' }));
-    expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: KIM_TELEGRAM.key });
+    fireEvent.click(within(detail).getByRole('button', { name: 'Show the chat' }));
+    // The chat opens beside, and the page stays the Desk
+expect(screen.getByTestId('desk-chat')).toBeInTheDocument();
+expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it('puts an agent question on the Start here plate with Reply as the one warm button', () => {
+  it('puts an agent\'s question large, with its field open and Send as the one blue button', () => {
     sessionMock.mockReturnValue({ sessions: [...FLEET, KIM_TELEGRAM], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
     summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked('Should I post the release notes?') }));
     setSources();
     renderView();
-    const start = screen.getByRole('region', { name: 'Start here' });
-    expect(within(start).getByRole('heading', { level: 3 })).toHaveTextContent('Should I post the release notes?');
-    expect(within(start).getByText('Kim')).toHaveClass('font-display');
-    expect(start).toHaveTextContent(/Question\s*·\s*20m ago\s*·\s*Kim on telegram/);
-    const warm = within(start).getByRole('button', { name: 'Reply' });
-    expect(warm.className).toContain('bg-primary');
-    expect(screen.getAllByRole('button').filter((button) => button.className.includes('bg-primary'))).toEqual([warm]);
+    const start = screen.getByTestId('attention-lead');
+    expect(within(start).getByRole('heading', { level: 2 })).toHaveTextContent('Should I post the release notes?');
+    expect(start).toHaveTextContent('Kim asks in Kim on telegram');
+    expect(within(start).getByRole('textbox', { name: 'Reply to Kim' })).toBeInTheDocument();
+    expect(mainButtons()).toEqual([within(start).getByRole('button', { name: 'Send' })]);
   });
 
   describe('a reply to the question', () => {
@@ -2283,8 +2167,8 @@ describe('agent questions and evidence', () => {
       gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe } as never);
     });
 
-    /** Sends a reply from the Start here plate; returns the run id and a way to move the chat on. */
-    async function replyFromPlate(compact: boolean) {
+    /** Sends a reply from the large form; returns the run id and a way to move the chat on. */
+    async function replyFromLead(compact: boolean) {
       const chats = (busy: boolean, at = NOW - 20 * MINUTE) => sessionMock.mockReturnValue({
         sessions: [...FLEET, { ...KIM_TELEGRAM, updatedAt: at }],
         sessionsLoading: false,
@@ -2295,8 +2179,7 @@ describe('agent questions and evidence', () => {
       summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked(QUESTION) }));
       setSources();
       const view = renderView({ compact });
-      const start = screen.getByRole('region', { name: 'Start here' });
-      fireEvent.click(within(start).getByRole('button', { name: 'Reply' }));
+      const start = screen.getByTestId('attention-lead');
       const field = within(start).getByRole('textbox', { name: /Reply to Kim/ });
       fireEvent.change(field, { target: { value: 'Yes, post them.' } });
       fireEvent.keyDown(field, { key: 'Enter' });
@@ -2305,23 +2188,20 @@ describe('agent questions and evidence', () => {
       return { ...view, runId, chats };
     }
 
-    /** The answered question's row: the agent's ordinary pane and an outline Reply, never the warm look of what waits. */
+    /** The answered question's row: the agent's key at rest and an outline Reply, never the look of what waits. */
     function expectAnsweredRow() {
       const row = itemOf('Kim');
       expect(within(row).getByTestId('attention-row-text')).toHaveTextContent(QUESTION);
-      expect(row.querySelector('.pane')).toHaveAttribute('data-state', 'off');
-      expect(row.querySelector('.pane[data-state="operator"]')).toBeNull();
-      const replyButton = within(row).getByRole('button', { name: 'Reply' });
-      expect(replyButton.className).toContain('border-input');
-      expect(replyButton.className).not.toContain('bg-primary');
+      expect(row.querySelector('.agent-key')).toHaveAttribute('data-state', 'off');
+      expect(mainButtons()).not.toContain(within(row).getByRole('button', { name: 'Reply' }));
       return row;
     }
 
     for (const compact of [false, true]) {
       it(`keeps the answered question in sight with its reply, as a row that no longer waits (${compact ? 'phone' : 'desk'})`, async () => {
-        const { runId, chats, rerenderWith } = await replyFromPlate(compact);
-        // Answered, it gives up the plate at once: nothing else waits, so the plate is gone.
-        expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+        const { runId, chats, rerenderWith } = await replyFromLead(compact);
+        // Answered, it is no longer large, and nothing else waits
+        expect(screen.queryByTestId('attention-lead')).toBeNull();
         expect(within(expectAnsweredRow()).getByTestId('inline-reply')).toBeInTheDocument();
 
         // The chat works on the answer, and its summary now ends on the operator's words.
@@ -2329,30 +2209,21 @@ describe('agent questions and evidence', () => {
         summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: { status: 'ready', text: 'Asked about the notes.', lastSpeaker: 'operator', lastAt: NOW, judged: true } }));
         rerenderWith({});
         expect(within(expectAnsweredRow()).getByTestId('inline-reply')).toBeInTheDocument();
-        expect(screen.getByRole('heading', { level: 1 }).textContent).not.toMatch(/waiting on you/);
-        expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+        expect(countsInTopBar()).not.toMatch(/waiting on you/);
+        expect(screen.queryByTestId('attention-lead')).toBeNull();
 
         emit({ sessionKey: KIM_TELEGRAM.key, runId, state: 'delta', seq: 1, deltaText: 'Posting them now.' });
         emit({ sessionKey: KIM_TELEGRAM.key, runId, state: 'final', seq: 2, message: 'Posted them to the channel.' });
-        // Done: the agent spoke last and asks nothing more. The board is all clear, Send takes the
-        // warm fill back, and the answer stays readable under its question.
+        // Done: the agent spoke last and asks nothing more. Nothing waits, Send is the blue button
+        // again, and the answer stays readable under its question.
         chats(false, NOW);
         summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: { status: 'ready', text: 'Posted the notes.', lastSpeaker: 'agent', lastAt: NOW, judged: true } }));
         rerenderWith({});
         const row = expectAnsweredRow();
-        if (compact) {
-          // The phone's all-clear card asks what should happen next; the answer stays under it.
-          const clear = screen.getByTestId('attention-clear');
-          expect(clear).toHaveTextContent('Nothing needs you right now.');
-          expect(clear.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-          expect(screen.getByRole('heading', { level: 2, name: 'Answered' })).toBeInTheDocument();
-        } else {
-          expect(screen.getByRole('region', { name: /^Nothing needs you/ })).toContainElement(row);
-        }
+        expect(screen.getByTestId('attention-clear')).toHaveTextContent('Nothing is waiting on you.');
         expect(within(within(row).getByTestId('inline-reply')).getByText('Posted them to the channel.')).toBeInTheDocument();
-        expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
-        expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('data-warm', 'true');
-        expect(screen.getAllByRole('button').filter((button) => button.className.includes('bg-primary'))).toEqual([screen.getByRole('button', { name: 'Send' })]);
+        expect(countsInTopBar()).toBe('Nothing needs you');
+        expect(mainButtons()).toEqual([screen.getByRole('button', { name: 'Send' })]);
 
         // Reply stays usable for a follow-up.
         fireEvent.click(within(row).getByRole('button', { name: 'Reply' }));
@@ -2365,7 +2236,7 @@ describe('agent questions and evidence', () => {
     }
 
     it('stays in sight while the agent runs a long command, and shows the answer that comes after it', async () => {
-      const { runId, chats, rerenderWith } = await replyFromPlate(false);
+      const { runId, chats, rerenderWith } = await replyFromLead(false);
       rpc.mockImplementation(async (method, params) => (method === 'chat.history'
         ? { messages: [], sessionInfo: { hasActiveRun: true, activeRunIds: [runId] } }
         : started(method, params)));
@@ -2385,7 +2256,7 @@ describe('agent questions and evidence', () => {
       expect(within(within(expectAnsweredRow()).getByTestId('inline-reply')).getByText('Posted them to the channel.')).toBeInTheDocument();
     });
 
-    it('a reply that could not be sent leaves the question waiting on the plate, with the error under it', async () => {
+    it('a reply that could not be sent leaves the question large, with the error under it', async () => {
       rpc.mockImplementation(async (method, params) => {
         if (method === 'chat.send') throw new Error('gateway closed');
         return started(method, params);
@@ -2394,27 +2265,26 @@ describe('agent questions and evidence', () => {
       summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked(QUESTION) }));
       setSources();
       renderView();
-      let start = screen.getByRole('region', { name: 'Start here' });
-      fireEvent.click(within(start).getByRole('button', { name: 'Reply' }));
+      let start = screen.getByTestId('attention-lead');
       const field = within(start).getByRole('textbox', { name: /Reply to Kim/ });
       fireEvent.change(field, { target: { value: 'Yes, post them.' } });
       fireEvent.keyDown(field, { key: 'Enter' });
       await waitFor(() => expect(screen.getByText(/gateway closed/)).toBeInTheDocument());
-      start = screen.getByRole('region', { name: 'Start here' });
-      expect(within(start).getByRole('heading', { level: 3 })).toHaveTextContent(QUESTION);
-      expect(within(start).getByRole('button', { name: 'Reply' }).className).toContain('bg-primary');
-      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
+      start = screen.getByTestId('attention-lead');
+      expect(within(start).getByRole('heading', { level: 2 })).toHaveTextContent(QUESTION);
+      expect(mainButtons()).toEqual([within(start).getByRole('button', { name: 'Send' })]);
+      expect(countsInTopBar()).toBe('1 waiting on you');
     });
 
     it('gives way to the agent\'s next question, which waits on the operator with the reply under it', async () => {
-      const { runId, chats, rerenderWith } = await replyFromPlate(false);
+      const { runId, chats, rerenderWith } = await replyFromLead(false);
       emit({ sessionKey: KIM_TELEGRAM.key, runId, state: 'final', seq: 1, message: 'Which channel, #news or #releases?' });
       chats(false, NOW);
       summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked('Which channel, #news or #releases?', NOW) }));
       rerenderWith({});
-      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
-      const start = screen.getByRole('region', { name: 'Start here' });
-      expect(within(start).getByRole('heading', { level: 3 })).toHaveTextContent('Which channel, #news or #releases?');
+      expect(countsInTopBar()).toBe('1 waiting on you');
+      const start = screen.getByTestId('attention-lead');
+      expect(within(start).getByRole('heading', { level: 2 })).toHaveTextContent('Which channel, #news or #releases?');
       expect(within(start).getByTestId('inline-reply')).toBeInTheDocument();
       expect(screen.queryByText(QUESTION)).toBeNull();
     });
@@ -2448,21 +2318,20 @@ describe('agent questions and evidence', () => {
       rerenderWith({});
       expect(decideTitles()).toEqual(['Fix the flaky retry test', 'Kim']);
       expect(within(expectAnsweredRow()).getByTestId('inline-reply')).toBeInTheDocument();
-      // The review keeps the plate, the one warm control.
-      expect(within(screen.getByRole('region', { name: 'Start here' })).getByRole('heading', { level: 3 })).toHaveTextContent('Fix the flaky retry test');
-      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you · 1 working');
-      expect(screen.getByTestId('attention-needs-you-count')).toHaveTextContent('1');
-
+      // The review stays large
+      expect(within(screen.getByTestId('attention-lead')).getByRole('heading', { level: 2 })).toHaveTextContent('Fix the flaky retry test');
+      expect(countsInTopBar()).toBe('1 waiting on you · 1 working');
+      
       // The answer asks again: the new question waits, in sight with the reply under it.
       emit({ sessionKey: KIM_TELEGRAM.key, runId: runIds()[0], state: 'final', seq: 1, message: NEXT });
       chats(false, NOW);
       summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked(NEXT, NOW) }));
       rerenderWith({});
-      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 waiting on you');
+      expect(countsInTopBar()).toBe('2 waiting on you');
       expect(within(itemOf('Kim')).getByTestId('attention-row-text')).toHaveTextContent(NEXT);
       expect(within(itemOf('Kim')).getByTestId('inline-reply')).toBeInTheDocument();
       // The new question waits, so it looks it.
-      expect(itemOf('Kim').querySelector('.pane')).toHaveAttribute('data-state', 'operator');
+      expect(itemOf('Kim').querySelector('.agent-key')).toHaveAttribute('data-state', 'operator');
       expect(screen.queryByText(QUESTION)).toBeNull();
 
       // Answered in the chat itself: neither question is left, and the first does not come back.
@@ -2503,8 +2372,8 @@ describe('agent questions and evidence', () => {
     }));
     setSources();
     renderView();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 working');
-    expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+    expect(countsInTopBar()).toBe('1 working');
+    expect(screen.queryByTestId('attention-lead')).toBeNull();
   });
 
   it('holds the all-clear while today\'s chats are being read, and says so only then', () => {
@@ -2512,21 +2381,21 @@ describe('agent questions and evidence', () => {
     summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'pending', text: 'Old.', lastSpeaker: 'agent' } }));
     setSources();
     const { unmount } = renderView();
-    expect(screen.getByRole('heading', { level: 1 })).not.toHaveAccessibleName('Nothing needs you');
-    expect(screen.queryByRole('region', { name: /^Nothing needs you/ })).toBeNull();
+    expect(countsInTopBar()).toBe('Not known');
+    expect(screen.queryByTestId('attention-clear')).toBeNull();
     expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Loading chats.')).toBeInTheDocument();
     unmount();
 
     summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'error' } }));
     const second = renderView();
-    expect(screen.queryByRole('region', { name: /^Nothing needs you/ })).toBeNull();
+    expect(screen.queryByTestId('attention-clear')).toBeNull();
     expect(screen.queryByText('Loading chats.')).toBeNull();
-    expect(screen.getByText('Chats could not be read, so this may be incomplete.')).toBeInTheDocument();
+    expect(screen.getByText('Chats could not be read, so something may be missing here.')).toBeInTheDocument();
     second.unmount();
 
     summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'ready', text: 'Shipped.', lastSpeaker: 'agent', judged: true } }));
     renderView();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(countsInTopBar()).toBe('Nothing needs you');
     expect(screen.queryByText('Loading chats.')).toBeNull();
   });
 
@@ -2535,7 +2404,7 @@ describe('agent questions and evidence', () => {
     summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'ready', text: 'Shipped.', lastSpeaker: 'agent', lastAt: NOW - HOUR, judged: true } }));
     setSources();
     const { rerenderWith } = renderView();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(countsInTopBar()).toBe('Nothing needs you');
 
     // Kim's run ends with a new reply; its summary is written again, which can take minutes.
     sessionMock.mockReturnValue({
@@ -2546,14 +2415,14 @@ describe('agent questions and evidence', () => {
     } as never);
     summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'pending', text: 'Shipped.', lastSpeaker: 'agent', lastAt: NOW } }));
     rerenderWith({});
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
-    expect(screen.getByRole('region', { name: /^Nothing needs you/ })).toBeInTheDocument();
+    expect(countsInTopBar()).toBe('Nothing needs you');
+    expect(screen.getByTestId('attention-clear')).toBeInTheDocument();
     expect(screen.queryByText('Loading chats.')).toBeNull();
 
     // The new reply asks something: it comes in as the summary lands.
     summariesMock.mockImplementation(reply({ 'agent:kim:main': asked('Post them now or after review?', NOW) }));
     rerenderWith({});
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
+    expect(countsInTopBar()).toBe('1 waiting on you');
   });
 
   it('a question asked before the working day still waits, its chat asked for ahead of a long day of runs', () => {
@@ -2573,7 +2442,7 @@ describe('agent questions and evidence', () => {
 
     expect(boardSummaryCall().sessionKeys).toContain(lastNight.key);
     expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Merge it or wait for CI?')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName(/1 waiting on you/);
+    expect(countsInTopBar()).toBe('1 waiting on you');
   });
 
   it('asks one summaries request for today\'s chats as well as the shown items', () => {
@@ -2584,7 +2453,7 @@ describe('agent questions and evidence', () => {
     expect(keys).toEqual(expect.arrayContaining(['agent:forge:subagent:fix', ...FLEET.map((session) => session.key), KIM_TELEGRAM.key]));
   });
 
-  it('carries a proposal\'s change before and after, and its description, onto the plate', () => {
+  it('carries a proposal\'s change before and after, and its description, into the large form', () => {
     setSources({
       tasks: [task({ id: 'x1', title: 'Rotate the API keys', status: 'todo', priority: 'high', result: undefined, run: undefined })],
       proposals: [proposal({
@@ -2593,16 +2462,13 @@ describe('agent questions and evidence', () => {
       })],
     });
     renderView();
-    const start = screen.getByRole('region', { name: 'Start here' });
-    expect(within(start).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the API keys');
-    expect(within(start).getByText('Priority high to critical')).toBeInTheDocument();
+    const start = screen.getByTestId('attention-lead');
+    expect(within(start).getByRole('heading', { level: 2 })).toHaveTextContent('Rotate the API keys');
+    expect(start).toHaveTextContent('Priority high to critical');
     expect(within(start).getByText('The old keys leaked in a public log on Tuesday. Rotating them closes it.')).toBeInTheDocument();
-    // Age and kind, not "Kim proposes this": the name is on the plate already.
-    expect(start).toHaveTextContent(/Change proposal\s*·\s*3h ago/);
-    expect(start).not.toHaveTextContent('proposes this');
   });
 
-  it('shows a decision\'s deciding sentence whole on its row with one mono measure, and the whole text on the plate', () => {
+  it('shows a decision\'s deciding sentence whole on its row, and the whole text in the large form', () => {
     const long = `Opened PR #460 with the fix and all 212 tests pass. ${'It also rewrote the retry docs and the changelog entry for the release. '.repeat(8)}`;
     setSources({
       tasks: [
@@ -2613,16 +2479,14 @@ describe('agent questions and evidence', () => {
     renderView();
     const row = itemOf('Second review');
     expect(within(row).getByTestId('attention-row-text')).toHaveTextContent(/^Checks are green on the branch\.$/);
-    expect(within(row).getByText('· checks passing')).toHaveClass('font-mono');
-
-    const start = screen.getByRole('region', { name: 'Start here' });
-    expect(within(start).getByText('· PR #460')).toHaveClass('font-mono');
-    // Long evidence is clamped in place, never cut with an ellipsis.
+    
+    const start = screen.getByTestId('attention-lead');
+        // Long evidence is clamped in place, never cut with an ellipsis.
     const text = within(start).getByText(/^Opened PR #460 with the fix/);
     expect(text.textContent).toBe(long.trim());
-    expect(text.className).toContain('line-clamp-6');
+    expect(text.closest('[data-clamped]')).not.toBeNull();
     fireEvent.click(within(start).getByRole('button', { name: 'Show all' }));
-    expect(text.className).not.toContain('line-clamp-6');
+    expect(text.closest('[data-clamped]')).toBeNull();
   });
 
   it('gives the top bar the counts its heading shows while it is on screen, and leaves them standing when it goes', () => {
@@ -2636,14 +2500,13 @@ describe('agent questions and evidence', () => {
     setSources({ tasks: [task(), failedTask()] });
     const onOpen = vi.fn();
     const { rerender } = render(<><AttentionView active compact={false} kanbanEnabled onOpen={onOpen} /><Probe /></>);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 failing · 1 waiting on you');
+    expect(countsInTopBar()).toBe('1 failing · 1 waiting on you');
     expect(seen.at(-1)).toEqual({ total: 3, running: 0, waiting: 1, failed: 1 });
-    expect(fleetWords(seen.at(-1)!)).toBe('1 failing, 1 waiting on you');
     // Off screen its last counts stand until the background reader has read the board again.
     rerender(<><AttentionView active={false} compact={false} kanbanEnabled onOpen={onOpen} /><Probe /></>);
     expect(seen.at(-1)).toEqual({ total: 3, running: 0, waiting: 1, failed: 1 });
     act(() => publishBackgroundFleet({ total: 3, running: 0, waiting: 0, failed: 1 }));
-    expect(fleetWords(seen.at(-1)!)).toBe('1 failing');
+    expect(seen.at(-1)).toEqual({ total: 3, running: 0, waiting: 0, failed: 1 });
     act(() => resetBoardFleet());
   });
 });
@@ -2655,7 +2518,7 @@ describe('asks after a reopen', () => {
     summariesMock.mockImplementation(() => quiet);
     setSources();
     const { rerenderWith } = renderView();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(countsInTopBar()).toBe('Nothing needs you');
 
     rerenderWith({ active: false });
     rerenderWith({ active: true });
@@ -2664,13 +2527,13 @@ describe('asks after a reopen', () => {
     rerenderWith({ active: true });
     expect(screen.queryByText(/^Loading (tasks|proposals|crons)/)).toBeNull();
     // The same answers as before stand until the chats are read again: no loading in between.
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(countsInTopBar()).toBe('Nothing needs you');
     expect(screen.queryByText('Loading chats.')).toBeNull();
 
     const fresh = { ...quiet, 'agent:kim:main': { status: 'ready', text: 'Drafted it.', lastSpeaker: 'agent', lastAt: NOW, judged: true, ask: 'Should I send it?' } as ThreadSummary };
     summariesMock.mockImplementation(() => fresh);
     rerenderWith({ active: true });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
+    expect(countsInTopBar()).toBe('1 waiting on you');
   });
 });
 

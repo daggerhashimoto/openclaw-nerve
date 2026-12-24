@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { batchUndoWindowMs, createDeferredActions, UNDO_WINDOW_MS, useDeferredActions, type ActionSender } from './deferredActions';
+import { answerWindowMs, batchUndoWindowMs, createDeferredActions, LAST_MOMENT_MS, UNDO_WINDOW_MS, useDeferredActions, type ActionSender } from './deferredActions';
+import type { OnTheWay } from './onTheWay';
 import { postAction } from './useAttentionActions';
 import type { AttentionItem } from './types';
 
@@ -31,6 +32,29 @@ afterEach(() => {
 });
 
 describe('deferred actions', () => {
+  it('an answer waits as long as Undo has, and not at all when its question is about to run out', async () => {
+    const now = Date.now();
+    expect(answerWindowMs(undefined, now)).toBe(UNDO_WINDOW_MS);
+    expect(answerWindowMs(now + 5 * 60_000, now)).toBe(UNDO_WINDOW_MS);
+    expect(answerWindowMs(now + LAST_MOMENT_MS - 1, now)).toBe(0);
+
+    const send = vi.fn<ActionSender>(async () => {});
+    const store = createDeferredActions({ send });
+    store.commit(item('q1'), 'answer-question', undefined, { waitMs: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.pendingOf('q1')).toBeUndefined();
+    expect(store.undo('q1')).toBeNull();
+  });
+
+  it('keeps for the list what the gateway said about it, else the words of the receipt', async () => {
+    const store = createDeferredActions({ send: async ({ key }) => (key === 't1' ? { text: 'Started again as run 2' } : undefined) });
+    store.commit(item('t1'), 'retry');
+    store.commit(item('t2'), 'later', undefined, { receipt: 'Later until 18:00' });
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    expect(store.handled().map(({ text }) => text).sort()).toEqual(['Later until 18:00', 'Started again as run 2']);
+  });
+
   it('sends when the window closes, not before', async () => {
     const send = vi.fn<ActionSender>(async () => {});
     const onSent = vi.fn();
@@ -124,6 +148,128 @@ describe('deferred actions', () => {
     unmount();
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ key: 't3' }), 'approve', undefined, { keepalive: true });
     expect(send).toHaveBeenCalledTimes(3);
+  });
+
+  it('sends what waits as soon as the board leaves the screen', () => {
+    const send = vi.fn<ActionSender>(async () => {});
+    const { result, rerender } = renderHook(({ active }) => useDeferredActions(send, active), { initialProps: { active: true } });
+    act(() => { result.current.commit(item('t1'), 'approve'); });
+    rerender({ active: true });
+    expect(send).not.toHaveBeenCalled();
+    rerender({ active: false });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the answer as it stood at the press, and keeps it out of what is drawn', async () => {
+    const send = vi.fn<ActionSender>(async () => {});
+    const store = createDeferredActions({ send });
+    const answer = { db: { selected: [], freeText: 'a private answer' } };
+    const entry = store.commit(item('q1'), 'answer-question', undefined, { answer });
+    expect(JSON.stringify(entry)).not.toContain('private');
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ key: 'q1' }), 'answer-question', undefined, expect.objectContaining({ answer }));
+  });
+
+  it('sends what is asked for now in the order it was made, and waits for all of it', async () => {
+    const ends: (() => void)[] = [];
+    const send = vi.fn<ActionSender>(() => new Promise((resolve) => { ends.push(resolve); }));
+    const store = createDeferredActions({ send });
+    store.commit(item('a'), 'allow-once');
+    store.commit(item('b'), 'approve');
+    store.commit(item('c'), 'approve');
+    let end: string | null | undefined;
+    void store.sendNow(['c', 'a']).then((why) => { end = why; });
+    expect(send.mock.calls.map(([{ key }]) => key)).toEqual(['a', 'c']);
+    ends[0]();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(end).toBeUndefined();
+    ends[1]();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(end).toBeNull();
+    expect(store.pendingOf('b')?.status).toBe('waiting');
+    expect(await store.sendNow(['nothing'])).toBeNull();
+  });
+
+  it('says why one of them did not go through', async () => {
+    const store = createDeferredActions({ send: async () => { throw new Error('refused'); } });
+    store.commit(item('a'), 'allow-once');
+    expect(await store.sendNow(['a'])).toBe('Could not allow: refused');
+  });
+
+  it('keeps what cannot go out, and sends it only when told to', async () => {
+    const send = vi.fn<ActionSender>(async () => {});
+    const store = createDeferredActions({ send });
+    const onUnsent = vi.fn();
+    const onFailed = vi.fn();
+    store.setEvents({ onUnsent, onFailed });
+    let up = false;
+    store.setGate((action) => action === 'approve' || up);
+    store.commit(item('a'), 'allow-once');
+    store.commit(item('t'), 'approve');
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    expect(send.mock.calls.map(([{ key }]) => key)).toEqual(['t']);
+    expect(store.pendingOf('a')?.status).toBe('unsent');
+    expect(onUnsent).toHaveBeenCalledTimes(1);
+    expect(onFailed).not.toHaveBeenCalled();
+    expect(store.handled()).toHaveLength(1);
+
+    store.resend('a');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await store.sendNow(['a'])).toBe('Could not allow: not connected');
+
+    // Back on the line, nothing goes out by itself
+    up = true;
+    store.flush();
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS * 5);
+    expect(send).toHaveBeenCalledTimes(1);
+    store.resend('a');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(store.pendingOf('a')).toBeUndefined();
+  });
+
+  it('lets an unsent one be taken back, decided anew, or given up', async () => {
+    const send = vi.fn<ActionSender>(async () => {});
+    const store = createDeferredActions({ send });
+    store.setGate(() => false);
+    for (const key of ['a', 'b', 'c']) store.commit(item(key), 'allow-once');
+    store.flush();
+    expect(store.undo('a')?.key).toBe('a');
+    expect(store.pendingOf('a')).toBeUndefined();
+
+    store.setGate(() => true);
+    expect(store.commit(item('b'), 'deny')?.status).toBe('waiting');
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    expect(send.mock.calls.map(([, action]) => action)).toEqual(['deny']);
+
+    store.giveUp('c', 'it had ended');
+    expect(store.failures()).toMatchObject([{ key: 'c', action: 'allow-once', error: 'Could not allow: it had ended' }]);
+    expect(store.handled()[0]).toMatchObject({ key: 'c', outcome: 'failed' });
+  });
+
+  it('tells the rest of the app what is on its way, and no longer when it failed or was not sent', async () => {
+    const publish = vi.fn();
+    const last = () => publish.mock.lastCall?.[0] as OnTheWay;
+    const send = vi.fn<ActionSender>(async (one) => {
+      if (one.key === 't1') return { task: { version: 8, status: 'done' } };
+      if (one.key === 'cmd') throw new Error('refused');
+    });
+    const store = createDeferredActions({ send, publish });
+    store.commit(item('t1'), 'approve');
+    store.commit({ ...item('cmd'), kind: 'approval' }, 'allow-once');
+    store.commit({ ...item('q'), kind: 'ask' }, 'answer-question');
+    store.commit(item('p'), 'approve-proposal');
+    store.commit(item('t2'), 'later', undefined, {});
+    expect([...last().questions, ...last().commands, ...last().proposals]).toEqual(['q', 'cmd', 'p']);
+    expect([...last().tasks]).toEqual([['t1', { to: 'done', how: 'moves' }]]);
+
+    store.undo('p');
+    expect(last().proposals.size).toBe(0);
+    store.setGate((action) => action !== 'answer-question');
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    // The question was not sent and the command was refused: both ask again. The task stays put until the rows have caught up
+    expect(last().questions.size + last().commands.size).toBe(0);
+    expect(last().tasks.get('t1')).toEqual({ to: 'done', how: 'moves', version: 8 });
   });
 
   it('postAction passes keepalive to fetch only when asked', async () => {

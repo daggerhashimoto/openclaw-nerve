@@ -1,5 +1,5 @@
-import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from 'react';
-import { formatClock } from '../utils';
+import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
+import { formatDuration, formatRunningClock } from '@/lib/timeWords';
 
 const Clock = createContext<{ now: number; elapsedMs: number } | null>(null);
 
@@ -35,16 +35,29 @@ export function RunClock({ start, visible, children }: {
   );
 }
 
-export function RunTime({ fallback = 0, startedAt, after = 0 }: {
-  fallback?: number;
+/** Ticks for a clock that stands outside a running chat, such as another chat's on a card. */
+function useOwnTicks(on: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'hidden') setNow(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [on]);
+  return now;
+}
+
+export function RunTime({ startedAt, after = 0 }: {
+  /** Counts from here instead of the start of the run. */
   startedAt?: number;
   /** Say nothing before this many milliseconds. */
   after?: number;
 }) {
   const clock = useContext(Clock);
-  const elapsedMs = clock && startedAt !== undefined ? clock.now - startedAt : clock?.elapsedMs;
-  const shownMs = elapsedMs ?? fallback;
-  return shownMs < after ? null : <>{formatClock(shownMs)}</>;
+  const own = useOwnTicks(clock === null && startedAt !== undefined);
+  const elapsedMs = startedAt !== undefined ? (clock?.now ?? own) - startedAt : clock?.elapsedMs ?? 0;
+  return elapsedMs < after ? null : <>{formatRunningClock(elapsedMs)}</>;
 }
 
 export function RunSilence({ lastEvent }: { lastEvent: number }) {
@@ -53,8 +66,6 @@ export function RunSilence({ lastEvent }: { lastEvent: number }) {
   const seconds = Math.floor((clock.now - lastEvent) / 1000);
   if (seconds <= 30) return null;
   return (
-    <div className="text-[0.8rem] text-muted-foreground">
-      Still working, last update <span className="font-mono tabular">{seconds}s</span> ago
-    </div>
+    <p className="run-silence type-small">Still working, last update {formatDuration(seconds * 1000)} ago</p>
   );
 }

@@ -8,9 +8,10 @@
 
 import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
-import { AlertTriangle, AudioLines, Download } from 'lucide-react';
+import { AudioLines, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { isAudioFile } from './utils/fileTypes';
+import { FileProblem } from './FileProblem';
 import type { OpenFile } from './types';
 
 interface MediaViewerProps {
@@ -29,11 +30,7 @@ export function MediaViewer({ file, agentId, active }: MediaViewerProps) {
 
   if (file.error) {
     return (
-      <div className="flex flex-col items-center justify-center h-full gap-2 text-muted-foreground">
-        <AlertTriangle size={16} className="text-destructive" />
-        <div className="text-[0.867rem]">Failed to load {kind}</div>
-        <div className="text-[0.8rem]">{file.error}</div>
-      </div>
+      <FileProblem title={`Failed to load ${kind}`} reason={file.error} />
     );
   }
 
@@ -119,19 +116,16 @@ function MediaPlayer({ name, src, audio, active }: MediaPlayerProps) {
 
   if (failure) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 bg-background px-6 text-center text-muted-foreground">
-        <AlertTriangle size={16} className="text-destructive" aria-hidden="true" />
-        <div className="max-w-full truncate text-[0.867rem] text-foreground">Can't play {name}</div>
-        <div className="max-w-sm text-[0.8rem]">{failure.message}</div>
+      <FileProblem title={`Can't play ${name}`} reason={failure.message}>
         {failure.downloadable && (
-          <Button asChild size="sm" variant="outline" className="mt-1">
+          <Button asChild size="row" className="mt-[0.5333rem]">
             <a href={src} download={name}>
-              <Download size={14} />
+              <Download aria-hidden="true" />
               Download
             </a>
           </Button>
         )}
-      </div>
+      </FileProblem>
     );
   }
 
@@ -140,7 +134,7 @@ function MediaPlayer({ name, src, audio, active }: MediaPlayerProps) {
       <div className="flex h-full flex-col items-center justify-center gap-4 bg-background px-6">
         <div className="flex max-w-full flex-col items-center gap-2 text-center">
           <AudioLines size={20} className="text-muted-foreground" aria-hidden="true" />
-          <div className="max-w-full truncate text-[0.867rem] font-medium text-foreground">{name}</div>
+          <div className="max-w-full truncate text-heading">{name}</div>
         </div>
         <audio
           ref={setMedia}

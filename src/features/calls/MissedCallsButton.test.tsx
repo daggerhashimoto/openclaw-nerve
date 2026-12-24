@@ -1,8 +1,7 @@
 /** Tests for the missed calls badge and panel. */
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MissedCallsButton } from './MissedCallsButton';
-import { formatCallTime } from './format';
 import type { CallRequest } from './types';
 
 const NOW = Date.UTC(2026, 10, 28, 12);
@@ -22,7 +21,7 @@ function missed(id: string, overrides: Partial<CallRequest> = {}): CallRequest {
   };
 }
 
-const describeAgent = (request: CallRequest) => ({ name: request.agentId === 'linus' ? 'Linus' : 'Tess', hue: '#abcdef' });
+const describeAgent = (request: CallRequest) => ({ name: request.agentId === 'linus' ? 'Linus' : 'Tess', letters: 'X' });
 
 function renderButton(list: CallRequest[], unseen: number) {
   const props = {
@@ -52,7 +51,7 @@ describe('MissedCallsButton', () => {
     const panel = screen.getByTestId('missed-calls-panel');
     expect(panel).toHaveTextContent('Linus');
     expect(panel).toHaveTextContent('Reason for call_one1234567');
-    expect(panel).toHaveTextContent('5 min ago');
+    expect(panel).toHaveTextContent('5 minutes ago');
     expect(panel).toHaveTextContent('critical');
   });
 
@@ -100,12 +99,16 @@ describe('MissedCallsButton', () => {
   });
 });
 
-describe('formatCallTime', () => {
-  it('reads like a phone log', () => {
-    expect(formatCallTime(NOW - 10_000, NOW)).toBe('just now');
-    expect(formatCallTime(NOW - 12 * 60_000, NOW)).toBe('12 min ago');
-    expect(formatCallTime(NOW - 3 * 3_600_000, NOW)).toBe('3 h ago');
-    expect(formatCallTime(NOW - 3 * 86_400_000, NOW)).not.toMatch(/ago/);
+describe('MissedCallsButton, list and keys', () => {
+  it('closes on Escape, uses the key up and gives the focus back to its button', () => {
+    render(<MissedCallsButton missed={[missed('call_one1234567')]} unseenMissed={0} describeAgent={describeAgent} onOpen={vi.fn()} onCallBack={vi.fn()} onDismiss={vi.fn()} now={() => NOW} />);
+    const button = screen.getByTestId('missed-calls-button');
+    fireEvent.click(button);
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    act(() => { document.body.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(true);
+    expect(screen.queryByTestId('missed-calls-panel')).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
   });
 
   it('stays closed when a new missed call arrives after the list was emptied', () => {

@@ -59,7 +59,7 @@ it('places the box over the keyboard on a touch screen and keeps the text below 
   expect(box.className).toContain('max-h-[calc(var(--note-room');
   expect(box.className).toContain('var(--note-bottom-inset,env(safe-area-inset-bottom,0px))');
   const field = screen.getByRole('textbox', { name: 'Note' });
-  expect(field.className).toContain('min-h-[clamp(0px,calc(var(--note-room,100dvh)-11rem),4.8rem)]');
+  expect(field.className).toContain('min-h-[clamp(0px,calc(var(--note-room,100dvh)-11rem),5.2rem)]');
   expect(field.className).not.toContain('min-h-[4.8rem]');
 });
 

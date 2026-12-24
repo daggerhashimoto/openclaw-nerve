@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   THEME_DEFAULT_MIGRATION,
   THEME_DEFAULT_MIGRATION_KEY,
@@ -34,7 +34,6 @@ function resetRoot() {
   delete root.dataset.theme;
   delete root.dataset.world;
   document.getElementById('hljs-theme')?.remove();
-  document.querySelectorAll('link[href*="IBM+Plex"]').forEach((link) => link.remove());
   document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.remove());
 }
 
@@ -115,7 +114,7 @@ describe('loadStoredTheme', () => {
 });
 
 describe('themes', () => {
-  it('ships the night light world (Night, Daylight) and the Workbench world (Workbench Night, Workbench Paper)', () => {
+  it('ships four palettes: Night, Daylight, Workbench Night and Workbench Paper', () => {
     expect(themeNames).toEqual(['nerve-dark', 'nerve-light', 'workbench-night', 'workbench-paper']);
     expect(themes['nerve-dark']).toMatchObject({ label: 'Night', scheme: 'dark', world: 'night-light' });
     expect(themes['nerve-light']).toMatchObject({ label: 'Daylight', scheme: 'light', world: 'night-light' });
@@ -130,7 +129,7 @@ describe('themes', () => {
     }
   });
 
-  it('keeps the meanings in the Workbench world: cobalt works, cantaloupe is the operator', () => {
+  it('keeps the meanings in the Workbench palettes: blue works, orange waits for the operator', () => {
     expect(themes['workbench-night'].colors['--color-live']).toBe('#3462F2');
     expect(themes['workbench-paper'].colors['--color-live']).toBe('#1348DC');
     expect(themes['workbench-night'].colors['--color-operator']).toBe(themes['nerve-dark'].colors['--color-operator']);
@@ -180,25 +179,11 @@ describe('applyTheme', () => {
 
   it("colors the browser and installed-app bar with the theme's ground, keeping one tag", () => {
     applyTheme('workbench-night');
-    expect(themeColor()).toBe(themes['workbench-night'].colors['--color-background']);
+    expect(themeColor()).toBe(themes['workbench-night'].colors['--color-bar']);
 
     applyTheme('workbench-paper');
-    expect(themeColor()).toBe(themes['workbench-paper'].colors['--color-background']);
+    expect(themeColor()).toBe(themes['workbench-paper'].colors['--color-bar']);
     expect(document.querySelectorAll('meta[name="theme-color"]')).toHaveLength(1);
-  });
-
-  it("loads Workbench's Google faces only for a Workbench theme, and once", async () => {
-    // The font loader remembers what it loaded for the module's lifetime; start from a fresh one
-    vi.resetModules();
-    const fresh = await import('./themes');
-    const plexLinks = () => document.querySelectorAll('link[href*="IBM+Plex"]').length;
-    fresh.applyTheme('nerve-dark');
-    fresh.applyTheme('nerve-light');
-    expect(plexLinks()).toBe(0);
-
-    fresh.applyTheme('workbench-night');
-    fresh.applyTheme('workbench-paper');
-    expect(plexLinks()).toBe(1);
   });
 
   it('never marks the root with a style attribute', () => {
@@ -250,13 +235,11 @@ describe('theme contrast, shadows, hljs, and performance mode', () => {
     expect(contrastRatio(daylight['--color-input'], daylight['--color-background'])).toBeGreaterThanOrEqual(3);
   });
 
-  it('removes conflicting hljs overrides, softens light shadows, disables grain in performance mode, and enforces 44px touch code actions', () => {
+  it('removes conflicting hljs overrides, disables grain in performance mode, and enforces 44px touch code actions', () => {
     const css = fs.readFileSync(path.join(process.cwd(), 'src/index.css'), 'utf8');
 
     expect(css).not.toMatch(/\.hljs-keyword\s*,/);
-    expect(css).toMatch(/html\[data-theme="light"\][^}]*--menu-shadow:/);
-    expect(css).toMatch(/html\[data-theme="light"\][^}]*--dialog-shadow:/);
-    expect(css).toMatch(/html\[data-world="workbench"\]\[data-performance="on"\]\s+\.nerve-shell::after\s*\{\s*display:\s*none;/);
+    expect(css).toMatch(/html\[data-performance="on"\]\s+\.nerve-shell\s*\{\s*background-image:\s*none;/);
     expect(css).toMatch(/@media\s*\(hover:\s*none\)[\s\S]*?\.code-block-actions\s+\.code-action-btn\s*\{\s*min-height:\s*44px;\s*min-width:\s*44px;/);
   });
 
@@ -272,5 +255,22 @@ describe('theme contrast, shadows, hljs, and performance mode', () => {
     expect(baseRules.length).toBeGreaterThan(0);
     expect(touchRule).toBeGreaterThanOrEqual(0);
     for (const base of baseRules) expect(touchRule).toBeGreaterThan(base);
+  });
+});
+
+describe('one place for colors and one weight', () => {
+  const root = path.join(process.cwd(), 'src');
+  const files = (fs.readdirSync(root, { recursive: true }) as string[])
+    .filter((file) => /\.(css|tsx?)$/.test(file) && !/\.test\.|^test\//.test(file))
+    .map((file) => ({ file, code: fs.readFileSync(path.join(root, file), 'utf8').replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '') }));
+  const those = (found: RegExp) => files.filter(({ code }) => found.test(code)).map(({ file }) => file);
+
+  it('keeps every color value in themes.ts, besides the mark and the sample of a chart', () => {
+    expect(those(/#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b|\b(?:rgb|hsl)a?\(/i).sort())
+      .toEqual(['components/NerveLogo.tsx', 'features/markdown/barsSample.ts', 'lib/themes.ts']);
+  });
+
+  it('asks nowhere for a heavier weight', () => {
+    expect(those(/\bfont-(?:medium|semibold|bold|extrabold|black)\b|font-weight:\s*[5-9]00/)).toEqual([]);
   });
 });

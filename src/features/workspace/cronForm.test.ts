@@ -1,9 +1,8 @@
-/** Tests for what the cron dialog shows of a job and what a save sends. */
+/** Tests for what the cron form knows of a job and what a save sends. */
 import { describe, expect, it } from 'vitest';
 import { cronChanges, cronFormOf, rebaseCronForm, type CronForm } from './cronForm';
 import { normalizeCronJob } from './hooks/useCrons';
-
-type Raw = Record<string, unknown>;
+import { agentTurn, JOBS, rawJob, type Raw } from './cronJobs.testdata';
 
 /**
  * What OpenClaw 2026.12.17 makes of a change (`applyJobPatch`, `mergeCronPayload` and
@@ -46,27 +45,7 @@ function gatewayMerge(job: Raw, patch: Raw): Raw {
   return next;
 }
 
-const SEND_LINE = '\n\nSend the result using the message tool (channel=telegram, target=@sam). Keep the message concise. After sending, respond with only: NO_REPLY';
-
-const agentTurn = (more: Raw = {}): Raw => ({ kind: 'agentTurn', message: 'Look at the inbox.', ...more });
-const JOBS: Record<string, Raw> = {
-  'a private run': { sessionTarget: 'isolated', schedule: { kind: 'every', everyMs: 3_600_000, anchorMs: 1_700_000_000_000 }, payload: agentTurn({ thinking: 'high', timeoutSeconds: 900, toolsAllow: ['exec'], fallbacks: ['a/b'], lightContext: true }), delivery: { mode: 'none' } },
-  'a run in its own conversation': { sessionTarget: 'session:diary', schedule: { kind: 'cron', expr: '0 9 * * *', tz: 'Europe/Istanbul', staggerMs: 0 }, payload: agentTurn({ model: 'anthropic/claude-opus-5-5@anthropic:default' }), delivery: { mode: 'announce', channel: 'telegram', to: '@sam', accountId: 'bot-2', threadId: 7, bestEffort: true } },
-  'a run in the context of a chat': { sessionTarget: 'current', sessionKey: 'agent:linus:main', agentId: 'linus', schedule: { kind: 'at', at: '2027-01-02T03:04:05.678Z' }, payload: agentTurn(), delivery: { mode: 'announce', target: 'owner' }, deleteAfterRun: true },
-  'a job that announces wherever the last message came from': { sessionTarget: 'isolated', schedule: { kind: 'every', everyMs: 600_000 }, payload: agentTurn(), delivery: { mode: 'announce', channel: 'last' } },
-  'a job with a webhook': { sessionTarget: 'isolated', schedule: { kind: 'every', everyMs: 600_000 }, payload: agentTurn(), delivery: { mode: 'webhook', to: 'https://example.com/hook' } },
-  'a job with a name for people': { displayName: 'Daily digest', sessionTarget: 'isolated', schedule: { kind: 'every', everyMs: 600_000 }, payload: agentTurn(), delivery: { mode: 'none' } },
-  'a paused job': { enabled: false, sessionTarget: 'isolated', schedule: { kind: 'every', everyMs: 600_000 }, payload: agentTurn(), delivery: { mode: 'none' } },
-  'a job Nerve once made to send its own result': { sessionTarget: 'isolated', schedule: { kind: 'every', everyMs: 600_000 }, payload: agentTurn({ message: `Look at the inbox.${SEND_LINE}` }), delivery: { mode: 'none' } },
-  'an event': { sessionTarget: 'main', schedule: { kind: 'cron', expr: '0 9 * * 1' }, payload: { kind: 'systemEvent', text: 'Standup.' } },
-  'a command': { sessionTarget: 'isolated', schedule: { kind: 'cron', expr: '*/5 * * * *' }, payload: { kind: 'command', argv: ['node', 'check.mjs'], cwd: '/srv', env: { A: '1' } }, delivery: { mode: 'announce', channel: 'telegram', to: '@sam' } },
-  'a script': { sessionTarget: 'isolated', schedule: { kind: 'every', everyMs: 600_000 }, payload: { kind: 'script', script: 'return 1', toolBudget: 5 }, delivery: { mode: 'none' } },
-  'a job that waits for a command to end': { sessionTarget: 'isolated', schedule: { kind: 'on-exit', command: ['make'] }, payload: agentTurn(), delivery: { mode: 'none' }, trigger: { script: 'return { fire: true }' } },
-  'a job that follows a stream': { sessionTarget: 'isolated', schedule: { kind: 'stream', command: ['tail', '-F', 'x'] }, payload: agentTurn(), delivery: { mode: 'none' } },
-};
-const rawJob = (kind: string): Raw => ({ id: 'job-1', name: 'Digest', enabled: true, configRevision: 'r1', ...structuredClone(JOBS[kind]) });
-
-/** The job after the operator made `edit` in the dialog and saved. */
+/** The job after the operator made `edit` in the form and saved. */
 function save(raw: Raw, edit: Partial<CronForm>): { sent: Raw; after: Raw } {
   const job = normalizeCronJob(raw);
   const built = cronChanges(job, { ...cronFormOf(job), ...edit });
@@ -152,6 +131,23 @@ describe('saving an edit', () => {
     expect(save(raw, { expr: '0 * * * *' }).after.schedule).toEqual({ kind: 'cron', expr: '0 * * * *', tz: 'Europe/Istanbul', staggerMs: 0 });
   });
 
+  it('gives a job to another agent, and leaves an untouched one where it is', () => {
+    const raw = rawJob('a run in the context of a chat');
+    expect(save(raw, { agent: 'kim' }).sent).toEqual({ sessionKey: 'agent:kim:main' });
+    expect(cronFormOf(normalizeCronJob(raw)).agent).toBe('linus');
+    // A job that names nobody runs as the gateway's default, and the form says who that is without pinning it
+    expect(save({ ...rawJob('a private run'), effectiveAgentId: 'main' }, { agent: 'main' }).sent).toEqual({});
+  });
+
+  it('changes the effort and the time limit alone, and clears them with null', () => {
+    const raw = rawJob('a private run');
+    expect(save(raw, { thinking: 'low' }).sent).toEqual({ payload: { kind: 'agentTurn', thinking: 'low' } });
+    expect(save(raw, { timeout: '1800' }).sent).toEqual({ payload: { kind: 'agentTurn', timeoutSeconds: 1800 } });
+    const { thinking, timeoutSeconds, ...rest } = raw.payload as Raw;
+    expect([thinking, timeoutSeconds]).toEqual(['high', 900]);
+    expect(save(raw, { thinking: '', timeout: '' }).after).toEqual({ ...raw, payload: rest });
+  });
+
   it('keeps the old name when the field was cleared', () => {
     expect(save(rawJob('a private run'), { name: '  ' }).sent).toEqual({});
   });
@@ -205,6 +201,21 @@ describe('saving an edit', () => {
       expect(save(raw, { deliveryMode: 'none' }).sent).toEqual({ delivery: { mode: 'none' }, payload: { kind: 'agentTurn', message: 'Look at the inbox.' } });
     });
 
+    it.each<[string, string, string, string]>([
+      ['a recipient with parentheses', 'Send the result using the message tool (channel=irc, target=#ops(team)). Keep the message concise. After sending, respond with only: NO_REPLY', 'irc', '#ops(team)'],
+      ['the first wording', 'After completing the task, send the result using the message tool (channel=whatsapp, target=+905551234567)', 'whatsapp', '+905551234567'],
+      ['a shorter wording', 'Send the result using the message tool (channel=slack, target=#daily). Keep the message short.', 'slack', '#daily'],
+    ])('knows the send line in %s, and keeps it word for word', (_, line, channel, to) => {
+      const raw = { ...rawJob('a private run'), payload: agentTurn({ message: `Look at the inbox.\n\n${line}` }) };
+      expect(cronFormOf(normalizeCronJob(raw))).toMatchObject({ message: 'Look at the inbox.', deliveryMode: 'announce', channel, to });
+      expect(save(raw, { message: 'Look twice.' }).sent).toEqual({ payload: { kind: 'agentTurn', message: `Look twice.\n\n${line}` } });
+    });
+
+    it('leaves a send line it cannot read in the prompt', () => {
+      const message = 'Look at the inbox.\n\nSend the result using the message tool to the team chat.';
+      expect(cronFormOf(normalizeCronJob({ ...rawJob('a private run'), payload: agentTurn({ message }) }))).toMatchObject({ message, deliveryMode: 'none' });
+    });
+
     it('takes a send line with other words after it for part of the prompt, so nothing hides or goes', () => {
       const message = 'Look at the inbox.\n\nSend the result using the message tool (channel=telegram, target=@sam). Then update the log file.';
       const raw = { ...rawJob('a private run'), payload: agentTurn({ message }) };
@@ -242,6 +253,9 @@ describe('a new job', () => {
     expect(create({ message: 'Look.' })).toEqual({ changes: {
       schedule: { kind: 'every', everyMs: 3_600_000 }, sessionTarget: 'isolated', payload: { kind: 'agentTurn', message: 'Look.' }, delivery: { mode: 'none' },
     } });
+    expect(create({ message: 'Look.', agent: 'kim', thinking: 'high', timeout: '300' })).toMatchObject({ changes: {
+      sessionKey: 'agent:kim:main', payload: { kind: 'agentTurn', message: 'Look.', thinking: 'high', timeoutSeconds: 300 },
+    } });
     expect(create({ message: 'Standup.', payloadKind: 'systemEvent', scheduleKind: 'cron' })).toEqual({ changes: {
       schedule: { kind: 'cron', expr: '0 9 * * *' }, sessionTarget: 'main', payload: { kind: 'systemEvent', text: 'Standup.' },
     } });
@@ -272,6 +286,7 @@ describe('a job that was changed while it was open', () => {
 
   it.each<[string, Raw, Partial<CronForm>, string]>([
     ['the model of a job that is an event now', { payload: { kind: 'systemEvent', text: 'Standup.' }, sessionTarget: 'main' }, { model: 'openai/gpt-6-luna' }, 'model'],
+    ['the time limit of a job that is an event now', { payload: { kind: 'systemEvent', text: 'Standup.' }, sessionTarget: 'main' }, { timeout: '60' }, 'time limit'],
     ['the delivery of a job that is an event now', { payload: { kind: 'systemEvent', text: 'Standup.' }, sessionTarget: 'main' }, { to: '@kim' }, 'delivery'],
     ['the prompt of a job that runs a command now', { payload: { kind: 'command', argv: ['make'] } }, { message: 'Mine.' }, 'prompt'],
     ['the time of a job that waits for a command now', { schedule: { kind: 'on-exit', command: 'make' } }, { expr: '0 7 * * *' }, 'schedule'],

@@ -13,7 +13,7 @@ A deploy publishes a new `sw.js` whose precache manifest carries
 content-hashed revisions of that build's static files. The browser installs
 the new worker into the *waiting* state. The worker does **not** call
 `skipWaiting()` during install and does **not** claim clients
-(`clientsClaim: false`). Nerve shows an "Update available — Reload" notice;
+(`clientsClaim: false`). Nerve shows "A new version of Nerve is available.", with Reload and Later (an hour);
 only when the operator chooses Reload does the page post `SKIP_WAITING` to
 the waiting worker. The worker then activates, Workbox deletes the precache
 entries belonging to the previous build, and the page reloads exactly once
@@ -93,6 +93,12 @@ new build, only while the browser reports being online and at most once in
 30 seconds, so a chunk that keeps failing shows the error page instead of
 reloading in a loop.
 
+**What such a reload never costs.** No window reloads by itself while text
+that somebody typed stands in a field (`src/pwa/typedText.ts`): the view that
+failed says so and offers Retry. Nor does it reload when code failed that was
+only fetched ahead of its use (`src/pwa/quietImport.ts`, `fetchAhead`): it is
+fetched again when its view opens.
+
 ## What the worker caches
 
 - **Precache (install time):** the build output — `index.html`,
@@ -144,6 +150,11 @@ precached `offline.html` (looked up with Workbox's revision-aware
 any conversation. Try again reloads the same address, preserving the path,
 query and fragment.
 
+The page loads neither the app nor its stylesheet, so it looks like the sign-in
+page in the stored theme on its own: `theme-boot.js` marks the theme, and the
+page repeats the few color values it needs from `src/lib/themes.ts`.
+`src/pwa/manifest.test.ts` fails when the two differ.
+
 `/api/*` requests are not answered from cache while offline; the app sees a
 network error and its existing disconnected state, rather than fabricated
 data.
@@ -181,7 +192,7 @@ visible; the slash menu and dialog maxima use `dvh` so they still fit.
 registered. Back pops the guard, closes the top handler, and puts the guard back while
 more surfaces remain. At the root no guard exists, so back leaves the PWA normally.
 
-`useBackHandler` is used by Settings, the task drawer, the compact file drawer, top-bar
+`useBackHandler` is used by Settings, the page of a task, the compact file drawer, top-bar
 panels, the command palette, the search bar, the proposal inbox, the slash-command
 menu and the confirmation dialogs. Radix
 `DialogContent` registers itself while its dialog is open, so every dialog built on it
@@ -213,14 +224,14 @@ The app accepts one navigation link after the auth gate mounts it:
 | Desk | `/?view=desk` (or `attention`) | `/desk` (or `/attention`) |
 | Chat | `/?view=chat` | `/chat` |
 | Tasks | `/?view=tasks` | `/tasks` |
-| Models | `/?view=models` | `/models` |
+| Models, in Settings | `/?view=models` | `/models` |
 | Session | `/?session=<sessionKey>` | `/session/<sessionKey>` |
 | Task | `/?task=<taskId>` | `/task/<taskId>` |
 | Proposal | `/?proposal=<proposalId>` | (query only) |
 
 The link is read once and removed with `replaceState`; unrelated query parameters (the
 call deep link's `call`/`action`) are preserved. A session link waits for the session
-list, then switches; a task/proposal link opens the board drawer. The manifest
+list, then switches; a task/proposal link opens the task's page on the board. The manifest
 `start_url` remains `/`, so a normal launch is never forced into a shared target. A
 share target is **not** included (it needs a `share_target` manifest entry, a
 service-worker `POST /share-target` handler and a composer handoff; it is a separate

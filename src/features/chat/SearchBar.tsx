@@ -7,6 +7,10 @@
 
 import { useRef, useEffect } from 'react';
 import { Search, X, ChevronUp, ChevronDown } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { ToolButton } from '@/components/ui/ToolButton';
+import { WordButton } from '@/components/ui/WordButton';
+import { cn } from '@/lib/utils';
 
 interface SearchBarProps {
   query: string;
@@ -67,80 +71,44 @@ export function SearchBar({
   const noResults = query.trim() && matchCount === 0 && !olderUnsearched && !searchingOlder;
 
   return (
-    <div className="flex min-h-[var(--row-unit)] shrink-0 items-center gap-2 border-b border-border bg-card pl-3 pr-0.5">
-      <Search size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-
-      <input
+    <div role="search" data-column-head className="chat-search">
+      <Input
         ref={inputRef}
-        type="text"
+        size={32}
+        icon={Search}
+        className="min-w-0 flex-1"
         value={query}
-        onChange={e => onQueryChange(e.target.value)}
+        onChange={(event) => onQueryChange(event.target.value)}
         onKeyDown={handleKeyDown}
         placeholder="Search messages"
         aria-label="Search messages"
         spellCheck={false}
-        className="h-[1.467rem] min-w-0 flex-1 rounded-[3px] border border-input bg-background px-2 text-[0.867rem] text-foreground outline-none transition-colors duration-[120ms] placeholder:text-muted-foreground focus-visible:border-ring max-sm:h-9 max-sm:text-base"
+        end={query.trim() ? (
+          <span role="status" className={cn('chat-search-count', noResults && 'text-red-text')}>
+            {hasResults ? (
+              <>{currentMatchIndex + 1} / {matchCount}{olderUnsearched && <span className="chat-search-where"> in loaded messages</span>}</>
+            ) : searchingOlder ? (
+              <>Searching<span className="chat-search-where"> older messages</span></>
+            ) : olderUnsearched ? (
+              <>0<span className="chat-search-where"> in loaded messages</span></>
+            ) : (
+              <>0 results</>
+            )}
+          </span>
+        ) : undefined}
       />
-
-      {/* Results counter */}
-      {query.trim() && (
-        <span className={`shrink-0 font-mono text-[0.8rem] tabular ${noResults ? 'text-destructive' : 'text-muted-foreground'}`}>
-          {hasResults ? (
-            <>{currentMatchIndex + 1} / {matchCount}{olderUnsearched && <span className="max-sm:hidden"> in loaded messages</span>}</>
-          ) : searchingOlder ? (
-            <>Searching<span className="max-sm:hidden"> older messages</span></>
-          ) : olderUnsearched ? (
-            <>0<span className="max-sm:hidden"> in loaded messages</span></>
-          ) : (
-            <>0 results</>
-          )}
-        </span>
-      )}
-
       {query.trim() && !hasResults && olderUnsearched && !searchingOlder && onSearchOlder && (
-        <button
-          type="button"
-          onClick={onSearchOlder}
-          className="shrink-0 cursor-pointer rounded-sm font-mono text-[0.8rem] text-foreground underline underline-offset-2 transition-colors duration-[120ms] hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-        >
-          Search older
-        </button>
+        <WordButton tone="ink" className="type-small shrink-0" onClick={onSearchOlder}>Search older</WordButton>
       )}
-
-      {/* Navigation buttons */}
-      {hasResults && (
-        <>
-          <button
-            type="button"
-            onClick={onPrev}
-            className="shell-icon-button shrink-0"
-            title="Previous match (Shift+Enter)"
-            aria-label="Previous match"
-          >
-            <ChevronUp size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={onNext}
-            className="shell-icon-button shrink-0"
-            title="Next match (Enter)"
-            aria-label="Next match"
-          >
-            <ChevronDown size={14} />
-          </button>
-        </>
-      )}
-
-      {/* Close button */}
-      <button
-        type="button"
-        onClick={onClose}
-        className="shell-icon-button shrink-0"
-        title="Close (Escape)"
-        aria-label="Close search"
-      >
-        <X size={14} />
-      </button>
+      <div className="chat-tools">
+        {hasResults && (
+          <>
+            <ToolButton icon={ChevronUp} label="Previous match" title="Previous match (Shift+Enter)" onClick={onPrev} />
+            <ToolButton icon={ChevronDown} label="Next match" title="Next match (Enter)" onClick={onNext} />
+          </>
+        )}
+        <ToolButton icon={X} label="Close search" title="Close (Escape)" onClick={onClose} />
+      </div>
     </div>
   );
 }

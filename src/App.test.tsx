@@ -1,11 +1,13 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode, forwardRef, useImperativeHandle, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { resetSidePanelState, useSidePanelState } from '@/features/workspace/sidePanelState';
 import App from './App';
 import { demoTiming } from './features/canvas/catalog';
 import { PreviewAction } from './features/canvas/PreviewAction';
 import { useKeyboardShortcuts, type ShortcutConfig } from '@/hooks/useKeyboardShortcuts';
-import { AGENT_HUES, resetAgentHues, shadeFor } from '@/lib/agentColors';
+import { EMPTY_QUESTIONS_STATE, applyRequested, applyResolved, parseQuestionRecord } from '@/features/questions/questionModel';
+import { lifestyleRecord } from '@/features/questions/testFixtures';
 import { publishGatewayMethods } from '@/lib/gatewayMethods';
 import { BackNavigationProvider } from '@/pwa/BackNavigationProvider';
 import { BackNavigationContext } from '@/pwa/backNavigationContext';
@@ -31,6 +33,7 @@ const connection = vi.hoisted(() => ({
   retryNow: vi.fn(),
   restartOptions: undefined as { onRestarted?: () => void } | undefined,
 }));
+const goOnFromDisk = vi.hoisted(() => vi.fn());
 const chatRun = vi.hoisted(() => ({ isGenerating: false, handleAbort: vi.fn() }));
 vi.mock('@/hooks/useOnlineStatus', () => ({
   useOnlineStatus: () => onlineStatus.value,
@@ -58,7 +61,6 @@ const {
 } = vi.hoisted(() => {
   const settingsContext = {
     kanbanVisible: true,
-    modelsVisible: false,
     commandPaletteButtonVisible: true,
     performanceMode: false,
     showSystemResources: false,
@@ -91,8 +93,8 @@ const {
   };
 
   const saveFileByAgent = {
-    alpha: vi.fn<[string, { overwrite?: boolean }?], Promise<SaveResult>>(),
-    bravo: vi.fn<[string, { overwrite?: boolean }?], Promise<SaveResult>>(),
+    alpha: vi.fn<[string, { reportFailure?: boolean }?], Promise<SaveResult>>(),
+    bravo: vi.fn<[string, { reportFailure?: boolean }?], Promise<SaveResult>>(),
   };
   const saveAllDirtyFilesByAgent = {
     alpha: vi.fn<[], Promise<SaveAllResult>>(),
@@ -130,6 +132,7 @@ const {
     reloadFile: vi.fn(),
     resyncOpenFiles,
     handleFileChanged: vi.fn(),
+    goOnFromDisk,
     remapOpenPaths: vi.fn(),
     closeOpenPathsByPrefix: vi.fn(),
     hasDirtyFiles: dirtyStateByAgent[agentId] ?? false,
@@ -191,6 +194,8 @@ vi.mock('@/contexts/ChatContext', () => ({
     handleReset: vi.fn(),
     loadMore: vi.fn(),
     hasMore: false,
+    rowsAbove: [],
+    olderHistory: { state: 'idle', canRead: false },
     showResetConfirm: false,
     confirmReset: vi.fn(),
     cancelReset: vi.fn(),
@@ -218,14 +223,12 @@ vi.mock('@/contexts/SettingsContext', () => ({
     handleWakeWordState: vi.fn(),
     liveTranscriptionPreview: false,
     toggleLiveTranscriptionPreview: vi.fn(),
-    panelRatio: 60,
-    setPanelRatio: vi.fn(),
+    fontSize: 15,
     toggleTelemetry: vi.fn(),
     theme: localStorage.getItem('oc-theme'),
     setTheme: vi.fn(),
     setFont: vi.fn(),
     kanbanVisible: settingsContext.kanbanVisible,
-    modelsVisible: settingsContext.modelsVisible,
     commandPaletteButtonVisible: settingsContext.commandPaletteButtonVisible,
     performanceMode: settingsContext.performanceMode,
     showSystemResources: settingsContext.showSystemResources,
@@ -256,7 +259,6 @@ vi.mock('@/hooks/useDashboardData', () => ({
       memories: [],
       memoriesLoading: false,
       tokenData: null,
-      refreshMemories: vi.fn(),
     };
   },
 }));
@@ -330,12 +332,12 @@ const MockFileTreePanel = ({ onAddToChat, addToChatEnabled, resyncRequest, fileC
   </>
 );
 
-const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOpenWorkspacePath, onOverwriteFile, chatPanel, openBeads, onOpenBeadId, visible }: {
+const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOpenWorkspacePath, onGoOnFromDisk, chatPanel, openBeads, onOpenBeadId, visible }: {
   workspaceAgentId: string;
   onOpenWorkspacePath: (path: string) => Promise<void>;
   onSaveFile: (path: string) => void;
   onCloseTab: (id: string) => void;
-  onOverwriteFile?: (path: string) => void;
+  onGoOnFromDisk?: (path: string, disk: { content: string; mtime: number }) => void;
   chatPanel?: ReactNode;
   openBeads?: Array<{ id: string; beadId: string }>;
   onOpenBeadId?: (target: { beadId: string }) => void;
@@ -347,7 +349,7 @@ const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOpe
     <button type="button" onClick={() => void onOpenWorkspacePath('notes.md')}>Follow file link</button>
     <button type="button" onClick={() => onSaveFile('shared.md')}>Save shared.md</button>
     <button type="button" onClick={() => onCloseTab('shared.md')}>Close shared.md</button>
-    <button type="button" onClick={() => onOverwriteFile?.('shared.md')}>Keep mine shared.md</button>
+    <button type="button" onClick={() => onGoOnFromDisk?.('shared.md', { content: 'theirs', mtime: 7 })}>Keep mine shared.md</button>
     <button type="button" onClick={() => onOpenBeadId?.({ beadId: 'nerve-fms2' })}>Open bead viewer</button>
     <div data-testid="open-beads">{(openBeads ?? []).map((bead) => bead.beadId).join(',')}</div>
   </div>
@@ -382,18 +384,26 @@ vi.mock('@/components/TopBar', () => ({
     mobilePanelButtonsVisible,
     sessionsPanel,
     workspacePanel,
-    showModelsView,
     unsavedModels,
+    back,
+    only,
+    onShowOnly,
+    asPages,
+    onPanelChange,
   }: {
+    asPages?: boolean;
+    onPanelChange?: (panel: 'usage' | null) => void;
+    back?: { label: string; onClick: () => void } | null;
+    only?: 'failed' | 'working' | null;
+    onShowOnly?: (kind: 'failed' | 'working') => void;
     showKanbanView?: boolean;
     viewMode?: string;
     onSettings?: () => void;
     extraActions?: ReactNode;
-    onViewModeChange?: (mode: 'attention' | 'chat' | 'kanban' | 'models') => void;
+    onViewModeChange?: (mode: 'attention' | 'chat' | 'kanban') => void;
     mobilePanelButtonsVisible?: boolean;
     sessionsPanel?: ReactNode | ((closePanel: () => void) => ReactNode);
     workspacePanel?: ReactNode | ((closePanel: () => void) => ReactNode);
-    showModelsView?: boolean;
     unsavedModels?: number;
   }) => {
     // The compact Sessions dropdown, open from the start; its closePanel shuts it as the real bar's does
@@ -407,8 +417,12 @@ vi.mock('@/components/TopBar', () => ({
         <button type="button" onClick={() => onSettings?.()}>Open settings</button>
         {extraActions}
         <button type="button" onClick={() => onViewModeChange?.('chat')}>Chat chip</button>
+        {back && <button type="button" onClick={back.onClick}>{back.label}</button>}
+        <button type="button" data-testid="show-failed" aria-pressed={only === 'failed'} onClick={() => onShowOnly?.('failed')}>Failed count</button>
         <button type="button" onClick={() => onViewModeChange?.('attention')}>Attention chip</button>
-        {showModelsView && <button type="button" onClick={() => onViewModeChange?.('models')}>Models chip, {unsavedModels} not saved</button>}
+        <span data-testid="unsaved-models">{unsavedModels}</span>
+        <button type="button" onClick={() => onPanelChange?.('usage')}>{asPages ? 'Open a page' : 'Open a window'}</button>
+        <button type="button" onClick={() => onPanelChange?.(null)}>Close what is open</button>
         {mobilePanelButtonsVisible && workspaceOpen && typeof workspacePanel === 'function' && (
           <div data-testid="topbar-workspace-panel">{workspacePanel(() => setWorkspaceOpen(false))}</div>
         )}
@@ -476,6 +490,11 @@ vi.mock('@/components/ConfirmDialog', () => ({
   ) : null),
 }));
 
+const { questionsMock } = vi.hoisted(() => ({ questionsMock: { current: null as unknown } }));
+vi.mock('@/features/questions/QuestionsContext', async (load) => ({
+  ...await load<typeof import('@/features/questions/QuestionsContext')>(),
+  useAskedQuestions: () => questionsMock.current,
+}));
 vi.mock('@/features/chat/ChatPanel', () => ({
   ChatPanel: forwardRef((props: {
     pathLinkPrefixes?: string[];
@@ -485,8 +504,12 @@ vi.mock('@/features/chat/ChatPanel', () => ({
     isMobileTopBarHidden?: boolean;
     onToggleMobileTopBar?: () => void;
     agentName?: string;
-    sessionName?: string;
-    agentHue?: string;
+    title?: string;
+    kind?: string;
+    agentLetters?: string;
+    waits?: { asks: boolean };
+    needs?: { questions: readonly { id: string }[] };
+    messages?: readonly { questionSummary?: { id: string } }[];
   }, ref) => {
     useImperativeHandle(ref, () => (chatPanelRefReady.current ? {
       focusInput: vi.fn(),
@@ -499,8 +522,12 @@ vi.mock('@/features/chat/ChatPanel', () => ({
           data-testid="chat-room-names"
           data-prefixes={props.pathLinkPrefixes?.join(',')}
           data-agent-name={props.agentName ?? ''}
-          data-session-name={props.sessionName ?? ''}
-          data-agent-hue={props.agentHue ?? ''}
+          data-title={props.title ?? ''}
+          data-kind={props.kind ?? ''}
+          data-letters={props.agentLetters ?? ''}
+          data-asks={String(props.waits?.asks)}
+          data-questions={props.needs?.questions.map((question) => question.id).join(',')}
+          data-answered={props.messages?.flatMap((message) => message.questionSummary?.id ?? []).join(',')}
         />
         <PreviewAction href={previewLink.href} />
         {props.showCommandPaletteButton
@@ -536,10 +563,11 @@ vi.mock('@/features/sessions/SpawnAgentDialog', () => ({
 }));
 
 vi.mock('@/features/settings/SettingsDrawer', () => ({
-  SettingsDrawer: ({ open, onClose, focus }: { open: boolean; onClose: () => void; focus?: { id: number; section: string } | null }) => (open ? (
+  SettingsDrawer: ({ open, onClose, focus, models }: { open: boolean; onClose: () => void; focus?: { id: number; section: string } | null; models?: ReactNode }) => (open ? (
     <div role="dialog" aria-modal="true" aria-label="Settings">
       <span data-testid="settings-focus">{focus ? `${focus.section}:${focus.id}` : 'none'}</span>
       <button type="button" onClick={onClose}>Close settings</button>
+      {focus?.section === 'models' && models}
     </div>
   ) : null),
 }));
@@ -553,13 +581,14 @@ vi.mock('@/features/command-palette/CommandPalette', () => ({
 }));
 
 vi.mock('@/features/models/ModelsView', () => ({
-  // What is typed here stands for changes nobody saved yet: it is gone when the view is.
-  ModelsView: ({ active, request, onUnsaved }: { active: boolean; request: object | null; onUnsaved: (count: number) => void }) => (
-    <div data-testid="models-view" data-active={active} data-request={JSON.stringify(request)}>
-      <input aria-label="A change" onChange={(event) => onUnsaved(event.target.value.length)} />
+  // What is typed here stands for changes nobody saved yet: it is kept where the app says.
+  ModelsView: ({ keep, request, onUnsaved }: { keep: { current: unknown }; request: object | null; onUnsaved: (count: number) => void }) => (
+    <div data-testid="models-view" data-request={JSON.stringify(request)}>
+      <input aria-label="A change" defaultValue={String(keep.current ?? '')} onChange={(event) => { keep.current = event.target.value; onUnsaved(event.target.value.length); }} />
     </div>
   ),
 }));
+
 
 vi.mock('@/features/sessions/SessionList', () => ({
   SessionList: ({ onSelect, onSpawn, onRemoveAgent, onOpenModels }: {
@@ -622,8 +651,11 @@ vi.mock('@/features/sessions/SessionList', () => ({
 }));
 
 vi.mock('@/features/workspace/WorkspacePanel', () => ({
-  WorkspacePanel: ({ onOpenCronModels }: { onOpenCronModels?: (cronId: string) => void }) => (
-    onOpenCronModels ? <button type="button" onClick={() => onOpenCronModels('c1')}>Model of a cron</button> : null
+  WorkspacePanel: ({ agents, onOpenCronModels }: { agents: ReactNode; onOpenCronModels?: (cronId: string) => void }) => (
+    <>
+      {agents}
+      {onOpenCronModels && <button type="button" onClick={() => onOpenCronModels('c1')}>Model of a cron</button>}
+    </>
   ),
 }));
 
@@ -945,7 +977,7 @@ describe('App file workspace scoping', () => {
   });
 
   // The conflict notice itself lives on the tab (TabbedContentArea and useOpenFiles tests); here only the wiring.
-  it('saves over the disk version only when the operator picks Keep mine', async () => {
+  it('goes on from the disk version when the operator picks Keep mine, and saves only when asked', async () => {
     saveFileByAgent.alpha.mockResolvedValue({ ok: false, conflict: true });
     saveFileByAgent.bravo.mockResolvedValue({ ok: true });
 
@@ -956,8 +988,8 @@ describe('App file workspace scoping', () => {
     expect(saveFileByAgent.alpha).toHaveBeenLastCalledWith('shared.md', { reportFailure: true });
 
     fireEvent.click(screen.getByRole('button', { name: 'Keep mine shared.md' }));
-    await waitFor(() => expect(saveFileByAgent.alpha).toHaveBeenCalledTimes(2));
-    expect(saveFileByAgent.alpha).toHaveBeenLastCalledWith('shared.md', { overwrite: true, reportFailure: true });
+    expect(goOnFromDisk).toHaveBeenCalledWith('shared.md', { content: 'theirs', mtime: 7 });
+    expect(saveFileByAgent.alpha).toHaveBeenCalledTimes(1);
     expect(saveFileByAgent.bravo).not.toHaveBeenCalled();
   });
 });
@@ -976,8 +1008,7 @@ describe('App closing a file tab with unsaved edits', () => {
     dirtyStateByAgent.bravo = false;
   });
 
-  it('reveals a picked session over an open Night editor without closing its draft', async () => {
-    localStorage.setItem('oc-theme', 'workbench-night');
+  it('reveals a picked session over an open editor without closing its draft', async () => {
     render(<App />);
     act(() => paletteSessionSelect.current?.('agent:alpha:subagent:abc'));
     await waitFor(() => expect(setActiveFileTab).toHaveBeenCalledWith('chat'));
@@ -985,8 +1016,7 @@ describe('App closing a file tab with unsaved edits', () => {
     expect(closeFileSpy).not.toHaveBeenCalled();
   });
 
-  it('ignores a late Night link after the user selects a folder', async () => {
-    localStorage.setItem('oc-theme', 'workbench-night');
+  it('ignores a late link after the user selects a folder', async () => {
     let finish!: (response: Response) => void;
     const response = new Promise<Response>(resolve => { finish = resolve; });
     render(<App />);
@@ -999,8 +1029,7 @@ describe('App closing a file tab with unsaved edits', () => {
     expect(openFileSpy).not.toHaveBeenCalled();
   });
 
-  it('keeps the most recent link when an earlier Night file lookup arrives late', async () => {
-    localStorage.setItem('oc-theme', 'workbench-night');
+  it('keeps the most recent link when an earlier file lookup arrives late', async () => {
     let finish!: (response: Response) => void;
     const response = new Promise<Response>(resolve => { finish = resolve; });
     render(<App />);
@@ -1064,7 +1093,7 @@ describe('App closing a file tab with unsaved edits', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Close shared.md' }));
 
-    expect(await screen.findByRole('alertdialog', { name: 'Unsaved changes' })).toHaveTextContent('shared.md has unsaved changes');
+    expect(await screen.findByRole('alertdialog', { name: 'This file is not saved' })).toHaveTextContent('shared.md has unsaved changes');
     expect(closeFileSpy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -1094,7 +1123,7 @@ describe('App closing a file tab with unsaved edits', () => {
 
     expect(saveFileByAgent.alpha).toHaveBeenCalledWith('shared.md');
     expect(closeFileSpy).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Saving...' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
 
     await act(async () => { finishSave({ ok: true }); });
 
@@ -1276,11 +1305,10 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Select Alpha Subagent' }));
 
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:subagent:abc');
-    expect(screen.queryByText('Unsaved workspace edits')).not.toBeInTheDocument();
+    expect(screen.queryByText('Some files are not saved')).not.toBeInTheDocument();
   });
 
   it('waits for the destination workspace before selecting Chat after Save and switch', async () => {
-    localStorage.setItem('oc-theme', 'workbench-night');
     const view = render(<App />);
     setActiveFileTab.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Select Bravo' }));
@@ -1298,7 +1326,7 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Select Bravo' }));
 
     expect(sessionContext.setCurrentSession).not.toHaveBeenCalled();
-    expect(await screen.findByText('Unsaved workspace edits')).toBeInTheDocument();
+    expect(await screen.findByText('Some files are not saved')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Save and switch' }));
 
@@ -1331,7 +1359,7 @@ describe('App workspace switch guard', () => {
     act(() => rowSelect('agent:bravo:main'));
 
     expect(sessionContext.setCurrentSession).not.toHaveBeenCalled();
-    expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
+    expect(screen.getByText('Some files are not saved')).toBeInTheDocument();
   });
 
   it('does not ask over edits that were saved after a row was last drawn', () => {
@@ -1343,7 +1371,7 @@ describe('App workspace switch guard', () => {
     act(() => rowSelect('agent:bravo:main'));
 
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main');
-    expect(screen.queryByText('Unsaved workspace edits')).not.toBeInTheDocument();
+    expect(screen.queryByText('Some files are not saved')).not.toBeInTheDocument();
   });
 
   it('lets the user cancel a guarded switch without mutating anything', () => {
@@ -1392,7 +1420,7 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove alpha' }));
 
     expect(sessionContext.removeAgent).not.toHaveBeenCalled();
-    expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
+    expect(screen.getByText('Some files are not saved')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Save and switch' }));
 
@@ -1428,7 +1456,7 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove alpha' }));
 
     expect(sessionContext.removeAgent).not.toHaveBeenCalled();
-    expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
+    expect(screen.getByText('Some files are not saved')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Discard and switch' }));
 
@@ -1474,7 +1502,7 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove bravo' }));
 
     await waitFor(() => expect(sessionContext.removeAgent).toHaveBeenCalledWith('bravo', { deleteFiles: false }));
-    expect(screen.queryByText('Unsaved workspace edits')).not.toBeInTheDocument();
+    expect(screen.queryByText('Some files are not saved')).not.toBeInTheDocument();
   });
 
   it('guards root-agent creation until the user confirms the switch', async () => {
@@ -1483,7 +1511,7 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Spawn Root Charlie' }));
 
     expect(sessionContext.spawnSession).not.toHaveBeenCalled();
-    expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
+    expect(screen.getByText('Some files are not saved')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Discard and switch' }));
 
@@ -1505,7 +1533,7 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Spawn Bravo Subagent' }));
 
     expect(sessionContext.spawnSession).not.toHaveBeenCalled();
-    expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
+    expect(screen.getByText('Some files are not saved')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Save and switch' }));
 
@@ -1539,12 +1567,17 @@ function mockViewport(compact: boolean) {
   });
 }
 
+/** One finger at a place, as a touch event lists it. */
+function fingers(identifier: number, clientX: number, clientY: number) {
+  return [{ identifier, clientX, clientY }];
+}
+
 /** A deliberate horizontal touch drag that starts inside the 24px edge strip and crosses the open threshold. */
-async function swipeFromLeftEdge(target: Element, pointerId: number) {
+async function swipeFromLeftEdge(target: Element, finger: number) {
   await act(async () => {
-    fireEvent.pointerDown(target, { pointerType: 'touch', pointerId, clientX: 8, clientY: 120 });
-    fireEvent.pointerMove(target, { pointerType: 'touch', pointerId, clientX: 92, clientY: 126 });
-    fireEvent.pointerUp(target, { pointerType: 'touch', pointerId, clientX: 92, clientY: 126 });
+    fireEvent.touchStart(target, { changedTouches: fingers(finger, 8, 120), touches: fingers(finger, 8, 120) });
+    fireEvent.touchMove(target, { changedTouches: fingers(finger, 92, 126), touches: fingers(finger, 92, 126) });
+    fireEvent.touchEnd(target, { changedTouches: fingers(finger, 92, 126), touches: [] });
   });
 }
 
@@ -1632,7 +1665,6 @@ describe('App kanban visibility gating', () => {
   });
 
   it('still shows it on a phone, where opening the file closes the panel first', async () => {
-    localStorage.setItem('oc-theme', 'workbench-night');
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       value: vi.fn().mockImplementation((query: string) => ({
@@ -1645,9 +1677,9 @@ describe('App kanban visibility gating', () => {
     render(<App />);
     const swipeOpen = () => act(async () => {
       const shell = screen.getByTestId('app-shell');
-      fireEvent.pointerDown(shell, { pointerType: 'touch', pointerId: 11, clientX: 8, clientY: 120 });
-      fireEvent.pointerMove(shell, { pointerType: 'touch', pointerId: 11, clientX: 92, clientY: 126 });
-      fireEvent.pointerUp(shell, { pointerType: 'touch', pointerId: 11, clientX: 92, clientY: 126 });
+      fireEvent.touchStart(shell, { changedTouches: fingers(11, 8, 120), touches: fingers(11, 8, 120) });
+      fireEvent.touchMove(shell, { changedTouches: fingers(11, 92, 126), touches: fingers(11, 92, 126) });
+      fireEvent.touchEnd(shell, { changedTouches: fingers(11, 92, 126), touches: [] });
     });
     await swipeOpen();
     fireEvent.click(await screen.findByRole('button', { name: 'Open from the search' }));
@@ -1678,18 +1710,8 @@ describe('App kanban visibility gating', () => {
 
     const swipeZone = screen.getByTestId('app-shell');
     await act(async () => {
-      fireEvent.pointerDown(swipeZone, {
-        pointerType: 'touch',
-        pointerId: 11,
-        clientX: 8,
-        clientY: 120,
-      });
-      fireEvent.pointerMove(swipeZone, {
-        pointerType: 'touch',
-        pointerId: 11,
-        clientX: 92,
-        clientY: 126,
-      });
+      fireEvent.touchStart(swipeZone, { changedTouches: fingers(11, 8, 120), touches: fingers(11, 8, 120) });
+      fireEvent.touchMove(swipeZone, { changedTouches: fingers(11, 92, 126), touches: fingers(11, 92, 126) });
     });
 
     expect(await screen.findByTestId('file-tree-panel')).toBeInTheDocument();
@@ -1715,24 +1737,9 @@ describe('App kanban visibility gating', () => {
 
     const swipeZone = screen.getByTestId('app-shell');
     await act(async () => {
-      fireEvent.pointerDown(swipeZone, {
-        pointerType: 'touch',
-        pointerId: 12,
-        clientX: 10,
-        clientY: 100,
-      });
-      fireEvent.pointerMove(swipeZone, {
-        pointerType: 'touch',
-        pointerId: 12,
-        clientX: 24,
-        clientY: 154,
-      });
-      fireEvent.pointerUp(swipeZone, {
-        pointerType: 'touch',
-        pointerId: 12,
-        clientX: 24,
-        clientY: 154,
-      });
+      fireEvent.touchStart(swipeZone, { changedTouches: fingers(12, 10, 100), touches: fingers(12, 10, 100) });
+      fireEvent.touchMove(swipeZone, { changedTouches: fingers(12, 24, 154), touches: fingers(12, 24, 154) });
+      fireEvent.touchEnd(swipeZone, { changedTouches: fingers(12, 24, 154), touches: [] });
     });
 
     expectFileBrowserDrawerClosed();
@@ -1741,43 +1748,20 @@ describe('App kanban visibility gating', () => {
   it('keeps a plain tap in the left-edge strip working: the control under the finger gets its click and the drawer stays closed', async () => {
     mockViewport(true);
 
-    // jsdom has no pointer capture. Record who asks for it, and apply the Pointer Events rule that the
-    // click ending a tap is dispatched to the capturing element when there is one.
-    const captures: Element[] = [];
-    const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
-    const hadCapture = 'setPointerCapture' in proto;
-    const hadRelease = 'releasePointerCapture' in proto;
-    Object.defineProperty(proto, 'setPointerCapture', {
-      configurable: true,
-      writable: true,
-      value(this: Element) { captures.push(this); },
+    render(<App />);
+    await act(async () => {});
+
+    const control = await screen.findByTestId('chatbox-command-trigger');
+    expect(screen.queryByTestId('command-palette-state')).toBeNull();
+
+    await act(async () => {
+      fireEvent.touchStart(control, { changedTouches: fingers(21, 8, 200), touches: fingers(21, 8, 200) });
+      fireEvent.touchEnd(control, { changedTouches: fingers(21, 8, 200), touches: [] });
     });
-    Object.defineProperty(proto, 'releasePointerCapture', {
-      configurable: true,
-      writable: true,
-      value() {},
-    });
+    fireEvent.click(control);
 
-    try {
-      render(<App />);
-      await act(async () => {});
-
-      const control = await screen.findByTestId('chatbox-command-trigger');
-      expect(screen.queryByTestId('command-palette-state')).toBeNull();
-
-      await act(async () => {
-        fireEvent.pointerDown(control, { pointerType: 'touch', pointerId: 21, clientX: 8, clientY: 200 });
-        fireEvent.pointerUp(control, { pointerType: 'touch', pointerId: 21, clientX: 8, clientY: 200 });
-      });
-      fireEvent.click(captures.at(-1) ?? control);
-
-      expect(captures).toEqual([]);
-      expect(await screen.findByTestId('command-palette-state')).toHaveTextContent('open');
-      expectFileBrowserDrawerClosed();
-    } finally {
-      if (!hadCapture) delete proto.setPointerCapture;
-      if (!hadRelease) delete proto.releasePointerCapture;
-    }
+    expect(await screen.findByTestId('command-palette-state')).toHaveTextContent('open');
+    expectFileBrowserDrawerClosed();
   });
 
   it('does not open a file browser from an edge swipe on a non-compact layout', async () => {
@@ -1876,8 +1860,42 @@ describe('App kanban visibility gating', () => {
   });
 });
 
-describe('App names the agent, not the session, in the open room', () => {
-  const TELEGRAM_DM = 'agent:main:telegram:direct:469914749';
+describe('App keeps an open question while the line is down', () => {
+  const harnessCurrentSession = sessionContext.currentSession;
+  afterEach(() => {
+    questionsMock.current = null;
+    sessionContext.currentSession = harnessCurrentSession;
+  });
+
+  it('shows it in its chat, and keeps the row of one that was answered', async () => {
+    const asked = parseQuestionRecord(lifestyleRecord())!;
+    const answered = parseQuestionRecord(lifestyleRecord({ id: 'q-0' }))!;
+    const live = applyRequested(applyResolved(
+      applyRequested(EMPTY_QUESTIONS_STATE, answered),
+      { id: answered.id, status: 'answered', answers: { use_moment: ['Evenings'] } },
+      Date.now(),
+    ), asked);
+    localStorage.clear();
+    seedChatLanding();
+    sessionContext.currentSession = asked.sessionKey ?? '';
+    questionsMock.current = { prompts: live.prompts, known: live.prompts, canResolve: true };
+    const { rerender } = render(<App />);
+    const chat = await screen.findByTestId('chat-room-names');
+    expect(chat).toHaveAttribute('data-asks', 'true');
+    expect(chat).toHaveAttribute('data-questions', asked.id);
+    expect(chat).toHaveAttribute('data-answered', answered.id);
+
+    // The line drops: the store lets go of both, and what was known stays
+    questionsMock.current = { prompts: {}, known: live.prompts, canResolve: true };
+    rerender(<App />);
+    expect(chat).toHaveAttribute('data-asks', 'true');
+    expect(chat).toHaveAttribute('data-questions', asked.id);
+    expect(chat).toHaveAttribute('data-answered', answered.id);
+  });
+});
+
+describe('App names the open chat', () => {
+  const TELEGRAM_DM = 'agent:main:telegram:direct:100200300';
   const DISCORD_CHANNEL = 'agent:ops:discord:channel:1488657713385701408';
   const harnessSessions = sessionContext.sessions;
   const harnessAgentName = sessionContext.agentName;
@@ -1886,14 +1904,13 @@ describe('App names the agent, not the session, in the open room', () => {
   beforeEach(() => {
     localStorage.clear();
     seedChatLanding();
-    resetAgentHues();
     settingsContext.kanbanVisible = true;
     settingsContext.commandPaletteButtonVisible = true;
     mockViewport(false);
     sessionContext.agentName = 'Jen';
     sessionContext.sessions = [
       { key: 'agent:main:main' },
-      { key: TELEGRAM_DM, label: 'Shaun (@shaunfi) id:469914749', displayName: 'Shaun (@shaunfi) id:469914749' },
+      { key: TELEGRAM_DM, label: 'Ada (@ada) id:100200300', displayName: 'Ada (@ada) id:100200300' },
       { key: 'agent:main:subagent:abc', label: 'Release notes' },
       { key: 'agent:ops:main', identityName: 'Varys' },
       { key: DISCORD_CHANNEL, displayName: '#releases' },
@@ -1904,65 +1921,24 @@ describe('App names the agent, not the session, in the open room', () => {
     sessionContext.sessions = harnessSessions;
     sessionContext.agentName = harnessAgentName;
     sessionContext.currentSession = harnessCurrentSession;
-    resetAgentHues();
   });
 
   async function roomNames() {
     const el = await screen.findByTestId('chat-room-names');
-    return {
-      agentName: el.getAttribute('data-agent-name'),
-      sessionName: el.getAttribute('data-session-name'),
-      agentHue: el.getAttribute('data-agent-hue'),
-    };
+    return Object.fromEntries(['agent-name', 'title', 'kind', 'letters'].map((name) => [name, el.getAttribute(`data-${name}`)]));
   }
 
-  it('keeps the main room named and hued as its agent', async () => {
-    sessionContext.currentSession = 'agent:main:main';
+  it.each([
+    ['the main chat by its agent', 'agent:main:main', { 'agent-name': 'Jen', title: 'Jen', kind: 'Main chat', letters: 'J' }],
+    ['a direct chat by the one it is with', TELEGRAM_DM, { 'agent-name': 'Jen', title: 'Ada (@ada) id:100200300', kind: 'Jen', letters: 'J' }],
+    ['a channel by its own name, and the agent it belongs to', DISCORD_CHANNEL, { 'agent-name': 'Varys', title: '#releases', kind: 'Varys', letters: 'V' }],
+    ['the chat of a subagent by its task', 'agent:main:subagent:abc', { 'agent-name': 'Jen', title: 'Release notes', kind: 'Jen, subagent', letters: 'J' }],
+  ])('names %s', async (_, sessionKey, names) => {
+    sessionContext.currentSession = sessionKey;
 
     render(<App />);
 
-    expect(await roomNames()).toEqual({ agentName: 'Jen (main)', sessionName: '', agentHue: AGENT_HUES[0].hex });
-  });
-
-  it('gives a Telegram direct session to the main agent, in the family hue, with the peer as the session name', async () => {
-    sessionContext.currentSession = TELEGRAM_DM;
-
-    render(<App />);
-
-    expect(await roomNames()).toEqual({
-      agentName: 'Jen (main)',
-      sessionName: 'Shaun (@shaunfi) id:469914749',
-      agentHue: AGENT_HUES[0].hex,
-    });
-  });
-
-  it('gives a Discord channel session to its agent family, in that family\'s hue', async () => {
-    sessionContext.currentSession = 'agent:ops:main';
-    const { unmount } = render(<App />);
-    const opsRoot = await roomNames();
-    unmount();
-
-    sessionContext.currentSession = DISCORD_CHANNEL;
-    render(<App />);
-
-    expect(await roomNames()).toEqual({
-      agentName: 'Varys (ops)',
-      sessionName: '#releases',
-      agentHue: opsRoot.agentHue,
-    });
-    expect(opsRoot.agentHue).toMatch(/^#[0-9A-F]{6}$/i);
-  });
-
-  it('keeps a subagent room named by the subagent, in the lighter family shade', async () => {
-    sessionContext.currentSession = 'agent:main:subagent:abc';
-
-    render(<App />);
-
-    expect(await roomNames()).toEqual({
-      agentName: 'Release notes',
-      sessionName: '',
-      agentHue: shadeFor(AGENT_HUES[0].hex, 1),
-    });
+    expect(await roomNames()).toEqual(names);
   });
 });
 
@@ -2312,9 +2288,8 @@ describe('App compact Sessions panel', () => {
   it('closes the dropdown when a session is picked, and shows that session', async () => {
     mockViewport(true);
     render(<App />);
-    expect(screen.getByTestId('topbar-sessions-panel')).toBeInTheDocument();
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Select Bravo' }));
+    // Both buttons of the compact bar lead to the panel, and this stand-in for the bar has both open
+    fireEvent.click(await within(screen.getByTestId('topbar-sessions-panel')).findByRole('button', { name: 'Select Bravo' }));
 
     expect(screen.queryByTestId('topbar-sessions-panel')).not.toBeInTheDocument();
     await waitFor(() => expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main'));
@@ -2329,46 +2304,86 @@ describe('App compact Sessions panel', () => {
   });
 });
 
-describe('App Models view', () => {
+describe('App pages from the top bar', () => {
   beforeEach(() => {
     localStorage.clear();
     seedChatLanding();
-    settingsContext.modelsVisible = true;
-    onTestFinished(() => { settingsContext.modelsVisible = false; });
+  });
+  const main = () => document.getElementById('main-content');
+  const on = (...queries: string[]) => {
+    mockViewport(false);
+    vi.mocked(window.matchMedia).mockImplementation((query) => ({
+      matches: queries.includes(query), media: query, onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+    }) as unknown as MediaQueryList);
+  };
+
+  it('puts what is under a page out of reach on a phone, and back when it closes', async () => {
+    on('(max-width: 900px)', '(max-width: 639px), (max-width: 950px) and (max-height: 500px)');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open a page' }));
+    expect(main()).toHaveAttribute('inert');
+    fireEvent.click(screen.getByRole('button', { name: 'Close what is open' }));
+    expect(main()).not.toHaveAttribute('inert');
+  });
+
+  it('leaves the view in reach where a window opens over it', async () => {
+    on('(max-width: 900px)');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open a window' }));
+    expect(main()).not.toHaveAttribute('inert');
+  });
+});
+
+describe('App Models in Settings', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
   });
   const request = () => JSON.parse(screen.getByTestId('models-view').dataset.request ?? 'null');
 
   it.each([
     ['the Sessions dropdown', 'topbar-sessions-panel', 'Models of Bravo', { agentId: 'bravo' }],
     ['the Workspace dropdown', 'topbar-workspace-panel', 'Model of a cron', { cronId: 'c1' }],
-  ])('opens from %s and closes that, so it is not left over the view', async (_from, panel, button, target) => {
+  ])('opens from %s and closes that, so it is not left under Settings', async (_from, panel, button, target) => {
     mockViewport(true);
     render(<App />);
     fireEvent.click(await within(screen.getByTestId(panel)).findByRole('button', { name: button }));
-    expect(await screen.findByTestId('models-view')).toHaveAttribute('data-active', 'true');
+    expect(within(await screen.findByRole('dialog', { name: 'Settings' })).getByTestId('settings-focus')).toHaveTextContent('models:1');
+    expect(await screen.findByTestId('models-view')).toBeInTheDocument();
     expect(request()).toMatchObject(target);
     expect(screen.queryByTestId(panel)).not.toBeInTheDocument();
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
   });
 
-  it('keeps changes nobody saved yet while another view is open and while Settings hides it', async () => {
+  it('opens from a link, over the view that was open', async () => {
     mockViewport(false);
-    const { rerender } = render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Models chip, 0 not saved' }));
+    window.history.replaceState(null, '', '/?view=models');
+    render(<App />);
+    expect(await screen.findByTestId('models-view')).toBeInTheDocument();
+    expect(request()).toBeNull();
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
+    expect(window.location.search).toBe('');
+  });
+
+  it('keeps changes nobody saved yet when Settings closes, and asks before the page is left', async () => {
+    mockViewport(false);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Models of Bravo' }));
     fireEvent.change(await screen.findByLabelText('A change'), { target: { value: 'x' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Chat chip' }));
-    expect(screen.getByTestId('models-view')).toHaveAttribute('data-active', 'false');
-    fireEvent.click(screen.getByRole('button', { name: 'Models chip, 1 not saved' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }));
+    expect(screen.queryByTestId('models-view')).not.toBeInTheDocument();
+    expect(screen.getByTestId('unsaved-models')).toHaveTextContent('1');
+    const leaving = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(true);
 
-    settingsContext.modelsVisible = false;
-    rerender(<App />);
-    await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
-    expect(screen.queryByRole('button', { name: /^Models chip/ })).not.toBeInTheDocument();
-    expect(screen.getByTestId('models-view')).toHaveAttribute('data-active', 'false');
-
-    settingsContext.modelsVisible = true;
-    rerender(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Models chip, 1 not saved' }));
-    expect(screen.getByLabelText('A change')).toHaveValue('x');
+    fireEvent.click(screen.getByRole('button', { name: 'Models of Bravo' }));
+    expect(await screen.findByLabelText('A change')).toHaveValue('x');
+    fireEvent.change(screen.getByLabelText('A change'), { target: { value: '' } });
+    const free = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(free);
+    expect(free.defaultPrevented).toBe(false);
   });
 });
 
@@ -2443,8 +2458,7 @@ describe('App Desk landing', () => {
     expect(screen.queryByTestId('background-counts')).not.toBeInTheDocument();
   });
 
-  it.each(['workbench-night', 'ayu-dark'])('opens a session from the brief on the Chat tab, and back returns to the Desk (%s)', async (theme) => {
-    localStorage.setItem('oc-theme', theme);
+  it('opens a session from the brief on the Chat tab, and back returns to the Desk', async () => {
     setActiveFileTab.mockClear();
     const { pressBack } = renderWithBack();
 
@@ -2456,12 +2470,49 @@ describe('App Desk landing', () => {
     expect(setActiveFileTab).toHaveBeenCalledWith('chat');
     // The brief stays mounted, only hidden
     expect(screen.getByTestId('attention-view')).toHaveAttribute('data-active', 'false');
-    // The view chips above the chat are the way back; there is no separate bar to say so
-    expect(screen.queryByText(/back to desk/i)).not.toBeInTheDocument();
 
     pressBack();
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
+  });
+
+  it('offers Back to Desk beside the chat opened from there, until another one is open', async () => {
+    const chatBefore = sessionContext.currentSession;
+    const view = render(<App />);
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Open attention session' }));
+      await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
+      sessionContext.currentSession = 'agent:alpha:main';
+      view.rerender(<App />);
+      expect(screen.getByRole('button', { name: 'Back to Desk' })).toBeInTheDocument();
+
+      sessionContext.currentSession = 'agent:alpha:subagent:abc';
+      view.rerender(<App />);
+      expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
+
+      // Picked by hand later, it was not opened from the Desk
+      sessionContext.currentSession = 'agent:alpha:main';
+      view.rerender(<App />);
+      expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
+    } finally {
+      sessionContext.currentSession = chatBefore;
+    }
+  });
+
+  it('goes back to the Desk from the chat that was opened there', async () => {
+    const chatBefore = sessionContext.currentSession;
+    const view = render(<App />);
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Open attention session' }));
+      await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
+      sessionContext.currentSession = 'agent:alpha:main';
+      view.rerender(<App />);
+      fireEvent.click(screen.getByRole('button', { name: 'Back to Desk' }));
+      expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
+      expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
+    } finally {
+      sessionContext.currentSession = chatBefore;
+    }
   });
 
   it('shows the view chips when a session opens from the brief on a phone with a hidden top bar', async () => {
@@ -2517,11 +2568,11 @@ describe('App Desk landing', () => {
     const view = render(<App />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Open attention other agent' }));
-    expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
+    expect(screen.getByText('Some files are not saved')).toBeInTheDocument();
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByText('Unsaved workspace edits')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('Some files are not saved')).not.toBeInTheDocument());
 
     expect(sessionContext.setCurrentSession).not.toHaveBeenCalled();
     expect(setActiveFileTab).not.toHaveBeenCalled();
@@ -2601,7 +2652,6 @@ describe('App entry links', () => {
   });
 
   it('reveals a linked task run over an editor even with the Tasks chip hidden', async () => {
-    localStorage.setItem('oc-theme', 'workbench-night');
     window.history.replaceState(null, '', '/task/kb-123');
     render(<App />);
     const run = await screen.findByRole('button', { name: 'Open run chat' });
@@ -2613,7 +2663,6 @@ describe('App entry links', () => {
   });
 
   it("offers the way back to the task above its run's chat", async () => {
-    localStorage.setItem('oc-theme', 'workbench-night');
     settingsContext.kanbanVisible = true;
     window.history.replaceState(null, '', '/task/kb-123');
     const view = render(<App />);
@@ -2973,20 +3022,14 @@ describe('App connectivity banners', () => {
     });
   });
 
-  it('places the offline notice below the top bar and collapses offset when mobile top bar is hidden', async () => {
+  it('floats the offline notice over the chat, so nothing in the frame moves', async () => {
     onlineStatus.value = false;
     render(<App />);
 
-    const banner = screen.getByText(/Offline\. The gateway is unreachable/).closest('[role="status"]');
-    expect(banner).not.toBeNull();
-    expect(banner?.className).toContain('var(--topbar-height,2.933rem)');
-    expect(banner?.className).toContain('var(--topbar-height,5.933rem)');
-
-    const hideBtn = await screen.findByRole('button', { name: 'Hide header controls' });
-    fireEvent.click(hideBtn);
-
-    const hiddenBanner = screen.getByText(/Offline\. The gateway is unreachable/).closest('[role="status"]');
-    expect(hiddenBanner?.className).toContain('top-[calc(env(safe-area-inset-top,0px)+0.5rem)]');
+    const place = () => screen.getByText(/Offline\. The gateway is unreachable/).closest('.frame-message-place');
+    // Before the first connect the columns are still dark, so it says it over the boot mark
+    expect(place()).toHaveAttribute('data-place', 'window');
+    await waitFor(() => expect(place()).toHaveAttribute('data-place', 'column'));
   });
 });
 
@@ -3278,7 +3321,7 @@ describe('App 1.7.0 shell hardening', () => {
     expect(lastShortcuts().some((shortcut) => shortcut.key === 'b' && shortcut.meta)).toBe(false);
   });
 
-  it('cancels stale openWorkspacePath resolves outside workbench-night theme', async () => {
+  it('cancels stale openWorkspacePath resolves', async () => {
     let resolveFirst!: (value: Response) => void;
     let resolveSecond!: (value: Response) => void;
     let callIndex = 0;
@@ -3341,5 +3384,126 @@ describe('App 1.7.0 shell hardening', () => {
       expect(updatedIds).toContain('new-session');
       expect(updatedIds).toContain('reset');
     });
+  });
+});
+
+describe('App frame', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    resetSidePanelState();
+    seedChatLanding();
+    mockViewport(false);
+  });
+  afterEach(() => {
+    localStorage.clear();
+    resetSidePanelState();
+  });
+
+  /** A window `width` wide, for every media query about its width. */
+  function windowOf(width: number) {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: (query: string) => ({
+        matches: width <= Number(/max-width: ([\d.]+)px/.exec(query)?.[1] ?? -1),
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }),
+    });
+  }
+  const filesColumn = () => document.querySelector('.files-column');
+  const sidePanelNow = () => renderHook(() => useSidePanelState()).result.current;
+
+  it('puts Files away beside an open panel, and Ctrl+B brings them back', async () => {
+    windowOf(1440);
+    render(<App />);
+    await act(async () => {});
+    expect(filesColumn()).not.toHaveAttribute('data-away');
+    expect(screen.getByRole('main')).toHaveAttribute('data-files-beside');
+
+    const { openTab } = sidePanelNow();
+    act(() => openTab('crons'));
+    expect(filesColumn()).toHaveAttribute('data-away');
+    expect(screen.getByRole('main')).not.toHaveAttribute('data-files-beside');
+
+    const shortcuts = vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] as ShortcutConfig[];
+    act(() => shortcuts.find((shortcut) => shortcut.key === 'b' && shortcut.meta)?.handler());
+    expect(filesColumn()).not.toHaveAttribute('data-away');
+    // The choice for a wide window is untouched
+    expect(localStorage.getItem('nerve-file-tree-collapsed')).toBeNull();
+  });
+
+  it('leaves the hidden chat alone while the panel has the whole window', async () => {
+    windowOf(1920);
+    chatRun.isGenerating = true;
+    chatRun.handleAbort.mockClear();
+    const keys = () => vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] as ShortcutConfig[];
+    const { openTab, setWhole } = sidePanelNow();
+    try {
+      render(<App />);
+      await act(async () => {});
+      expect(keys().some(({ key }) => key === 'f')).toBe(true);
+      act(() => {
+        openTab('memory');
+        setWhole(true);
+      });
+      expect(keys().some(({ key }) => key === 'f' || key === 'b')).toBe(false);
+      act(() => keys().find(({ key }) => key === 'Escape')?.handler());
+      expect(chatRun.handleAbort).not.toHaveBeenCalled();
+    } finally {
+      chatRun.isGenerating = false;
+    }
+  });
+
+  it('closes Files with Escape where they lie over the chat, before a reply is stopped', async () => {
+    windowOf(1000);
+    chatRun.isGenerating = true;
+    chatRun.handleAbort.mockClear();
+    const press = (key: string) => {
+      const shortcuts = vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] as ShortcutConfig[];
+      act(() => shortcuts.find((shortcut) => shortcut.key === key)?.handler());
+    };
+    try {
+      render(<App />);
+      await act(async () => {});
+      press('b');
+      expect(filesColumn()).toHaveAttribute('data-over');
+      expect(filesColumn()).not.toHaveAttribute('data-away');
+      press('Escape');
+      expect(filesColumn()).toHaveAttribute('data-away');
+      expect(chatRun.handleAbort).not.toHaveBeenCalled();
+    } finally {
+      chatRun.isGenerating = false;
+    }
+  });
+
+  it('takes the chat and Files out of sight while the panel has the whole window', async () => {
+    windowOf(1920);
+    render(<App />);
+    await act(async () => {});
+    const { openTab, setWhole } = sidePanelNow();
+    act(() => {
+      openTab('memory');
+      setWhole(true);
+    });
+    expect(filesColumn()).toHaveAttribute('hidden');
+  });
+
+  it('shows only the failed chats from a count, everything on the second press, and keeps them when it leads back from another view', async () => {
+    render(<App />);
+    await act(async () => {});
+    const count = screen.getByTestId('show-failed');
+
+    fireEvent.click(count);
+    expect(count).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(count);
+    expect(count).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(count);
+    fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+    expect(count).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(count);
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
+    expect(count).toHaveAttribute('aria-pressed', 'true');
   });
 });

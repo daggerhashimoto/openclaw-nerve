@@ -6,7 +6,7 @@ import type { Session } from '@/types';
 import { getSessionKey } from '@/types';
 import { getRootAgentId, getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
 
-export type ViewMode = 'attention' | 'chat' | 'kanban' | 'models';
+export type ViewMode = 'attention' | 'chat' | 'kanban';
 
 export interface CommandActions {
   onNewSession: () => void;
@@ -25,8 +25,8 @@ export interface CommandActions {
   onSetViewMode?: (mode: ViewMode) => void;
   /** Opens the Attention view on its Today digest. */
   onOpenToday?: () => void;
-  /** Whether the Models view is there to go to. */
-  canShowModels?: boolean;
+  /** Opens Models in Settings. Without it the palette does not offer it. */
+  onOpenModels?: () => void;
   /** Opens Tasks with its create task dialog open. Without it the palette offers no Create task. */
   onCreateTask?: () => void;
   canShowKanban?: boolean;
@@ -37,6 +37,7 @@ const FONT_LABELS: Record<FontName, string> = {
   'instrument-sans': 'Instrument Sans',
   'space-grotesk': 'Space Grotesk',
   'jetbrains-mono': 'JetBrains Mono',
+  'atkinson-next': 'Atkinson Hyperlegible',
 };
 
 /** Build the full list of command-palette commands from action callbacks. */
@@ -68,32 +69,32 @@ export function createCommands(actions: CommandActions): Command[] {
     },
     ...(actions.onAbort ? [{
       id: 'abort',
-      label: 'Stop generation',
+      label: 'Stop the reply',
       shortcut: 'Esc',
       action: actions.onAbort,
       category: 'actions' as const,
-      keywords: ['cancel', 'stop', 'abort'],
+      keywords: ['cancel', 'stop generation', 'abort'],
     }] : []),
     {
       id: 'new-session',
-      label: 'Create session',
+      label: 'New agent',
       action: actions.onNewSession,
       category: 'actions',
-      keywords: ['new', 'session', 'agent', 'subagent', 'spawn', 'create', 'launch'],
+      keywords: ['new', 'create session', 'agent', 'subagent', 'spawn', 'create', 'launch'],
     },
     {
       id: 'reset',
-      label: 'Reset session',
+      label: 'Reset this chat',
       action: actions.onResetSession,
       category: 'actions',
-      keywords: ['clear', 'new', 'fresh'],
+      keywords: ['clear', 'new', 'fresh', 'reset session'],
     },
     {
       id: 'refresh-sessions',
-      label: 'Refresh sessions',
+      label: 'Refresh agents and chats',
       action: actions.onRefreshSessions,
       category: 'actions',
-      keywords: ['refresh', 'reload', 'sessions'],
+      keywords: ['refresh sessions', 'reload', 'sessions'],
     },
     {
       id: 'refresh-memory',
@@ -111,10 +112,10 @@ export function createCommands(actions: CommandActions): Command[] {
     },
     {
       id: 'sound',
-      label: 'Toggle sounds and spoken replies',
+      label: 'Sounds and spoken replies, on or off',
       action: actions.onToggleSound,
       category: 'settings',
-      keywords: ['audio', 'mute', 'sfx', 'sound effects', 'tts'],
+      keywords: ['audio', 'mute', 'sfx', 'sound effects', 'tts', 'toggle sounds and spoken replies'],
     },
     {
       id: 'settings',
@@ -126,38 +127,38 @@ export function createCommands(actions: CommandActions): Command[] {
     // TTS commands
     {
       id: 'tts-openai',
-      label: 'TTS: Switch to OpenAI',
+      label: 'Read replies aloud with OpenAI',
       action: () => actions.onTtsProviderChange('openai' as TTSProvider),
       category: 'voice',
-      keywords: ['tts', 'voice', 'speech', 'openai'],
+      keywords: ['tts', 'voice', 'speech', 'openai', 'switch'],
     },
     {
       id: 'tts-replicate',
-      label: 'TTS: Switch to Replicate',
+      label: 'Read replies aloud with Replicate',
       action: () => actions.onTtsProviderChange('replicate' as TTSProvider),
       category: 'voice',
       keywords: ['tts', 'voice', 'speech', 'replicate', 'qwen'],
     },
     {
       id: 'tts-edge',
-      label: 'TTS: Switch to Edge (free)',
+      label: 'Read replies aloud with Edge (free)',
       action: () => actions.onTtsProviderChange('edge' as TTSProvider),
       category: 'voice',
       keywords: ['tts', 'voice', 'speech', 'edge', 'free'],
     },
     {
       id: 'tts-xiaomi',
-      label: 'TTS: Switch to Xiaomi Mimo',
+      label: 'Read replies aloud with Xiaomi MiMo',
       action: () => actions.onTtsProviderChange('xiaomi' as TTSProvider),
       category: 'voice',
       keywords: ['tts', 'voice', 'speech', 'xiaomi', 'mimo'],
     },
     {
       id: 'toggle-wake-word',
-      label: 'Toggle wake word',
+      label: 'Wake word, on or off',
       action: actions.onToggleWakeWord,
       category: 'voice',
-      keywords: ['wake', 'voice', 'microphone', 'hey'],
+      keywords: ['toggle wake word', 'voice', 'microphone', 'hey'],
     },
     // View commands: Desk and Chat stay when kanban is hidden; navigation sorts just before the kanban group
     ...(actions.onSetViewMode ? [
@@ -178,34 +179,34 @@ export function createCommands(actions: CommandActions): Command[] {
       }] : []),
       {
         id: 'open-chat',
-        label: 'Open chat view',
+        label: 'Go to Chat',
         action: () => actions.onSetViewMode!('chat'),
         category: 'navigation' as const,
-        keywords: ['chat', 'conversation', 'view'],
+        keywords: ['open chat view', 'conversation'],
       },
     ] : []),
-    ...(actions.onSetViewMode && actions.canShowModels ? [{
+    ...(actions.onOpenModels ? [{
       id: 'open-models',
-      label: 'Open models view',
-      action: () => actions.onSetViewMode!('models'),
-      category: 'navigation' as const,
-      keywords: ['models', 'effort', 'thinking', 'default model', 'subagents', 'crons', 'view'],
+      label: 'Open Models in Settings',
+      action: actions.onOpenModels,
+      category: 'settings' as const,
+      keywords: ['open models view', 'effort', 'thinking', 'default model', 'subagents', 'crons'],
     }] : []),
     // Kanban commands
     ...(actions.onSetViewMode && actions.canShowKanban !== false ? [
       {
         id: 'open-kanban',
-        label: 'Open tasks view',
+        label: 'Go to Tasks',
         action: () => actions.onSetViewMode!('kanban'),
         category: 'kanban' as const,
-        keywords: ['kanban', 'board', 'tasks', 'view'],
+        keywords: ['open tasks view', 'kanban', 'board'],
       },
       ...(actions.onCreateTask ? [{
         id: 'create-kanban-task',
-        label: 'Create task',
+        label: 'New task',
         action: actions.onCreateTask,
         category: 'kanban' as const,
-        keywords: ['kanban', 'task', 'create', 'new', 'add'],
+        keywords: ['kanban', 'create task', 'new', 'add'],
       }] : []),
     ] : []),
     ...themeCommands,
@@ -262,7 +263,7 @@ export function createSessionCommands(
   });
 }
 
-/** One command per agent to change what it runs on: its settings in the Models view. */
+/** One command per agent to change what it runs on: its places under Models in Settings. */
 export function createModelCommands(agents: ReadonlyArray<{ id: string; name: string }>, onOpenModels: (agentId: string) => void): Command[] {
   return agents.map(({ id, name }) => ({
     id: `models-${id}`,

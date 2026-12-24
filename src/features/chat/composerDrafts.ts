@@ -21,16 +21,24 @@ interface UnknownDelivery {
   edited?: boolean;
 }
 
+/** A message that has left the field and has no answer yet. */
+interface Outgoing {
+  text: string;
+  hadFiles: boolean;
+  /** What the gateway records it under. Without one it has not gone out. */
+  sendKey?: string;
+}
+
 interface Snapshot {
   text: string;
   stagedAttachments: StagedAttachment[];
   attachmentError: string | null;
   answering?: string;
-  privateAnswer?: boolean;
   recordings?: ReadonlyMap<string, { text: string; secret: boolean }>;
   sending: boolean;
   staging: number;
   unknown?: UnknownDelivery;
+  outgoing?: Outgoing;
 }
 
 function emptyDraft(): Snapshot {
@@ -55,8 +63,11 @@ class ComposerDraft {
     this.room = room;
     const saved = savedDrafts().get(room);
     if (saved) {
-      this.value.text = saved.text;
+      const { sent } = saved;
+      this.value.text = [sent?.text, saved.text].filter(Boolean).join('\n\n');
       this.missingFiles = saved.hadFiles;
+      // The page went away while this was on its way. History says whether it arrived, by its key
+      if (sent?.sendKey) this.value.unknown = { sendKey: sent.sendKey, text: sent.text, sentIds: new Set(), voice: false };
       if (this.missingFiles) this.value.attachmentError = REATTACH;
     }
   }
@@ -100,6 +111,10 @@ class ComposerDraft {
     else recordings.set(id, answer);
     this.update({ recordings: recordings.size ? recordings : undefined });
   };
+  /** The message on its way goes out under this key now. */
+  nameOutgoing = (sendKey: string) => {
+    if (this.value.outgoing) this.update({ outgoing: { ...this.value.outgoing, sendKey } });
+  };
   setStaging = (change: (count: number) => number) => this.update({ staging: change(this.value.staging) });
 
   removeSent = (ids: ReadonlySet<string>) => {
@@ -123,7 +138,7 @@ class ComposerDraft {
 const MAX_ROOMS = 12;
 const DRAFT_KEY = 'nerve:chat-drafts';
 const MAX_TEXT = 64 * 1024;
-interface SavedText { text: string; hadFiles: boolean }
+interface SavedText { text: string; hadFiles: boolean; sent?: { text: string; sendKey?: string } }
 let saved: Map<string, SavedText> | undefined;
 let pendingWrite: ReturnType<typeof setTimeout> | undefined;
 
@@ -137,7 +152,11 @@ function savedDrafts() {
         if (!Array.isArray(row)) continue;
         const [room, draft] = row;
         if (typeof room === 'string' && room && typeof draft?.text === 'string' && draft.text.length <= MAX_TEXT) {
-          saved.set(room, { text: draft.text, hadFiles: draft.hadFiles === true });
+          const { sent } = draft;
+          saved.set(room, {
+            text: draft.text, hadFiles: draft.hadFiles === true,
+            ...(typeof sent?.text === 'string' ? { sent: { text: sent.text, ...(typeof sent.sendKey === 'string' ? { sendKey: sent.sendKey } : {}) } } : {}),
+          });
         }
       }
     }
@@ -162,17 +181,38 @@ function flushDrafts() {
   }
 }
 
+/** The words of the field without those of the message that came back into it. They may have been changed since. */
+function withoutReturned(text: string, returned: string): string {
+  if (text === returned) return '';
+  if (returned && text.startsWith(`${returned}\n\n`)) return text.slice(returned.length + 2);
+  if (returned && text.endsWith(`\n\n${returned}`)) return text.slice(0, -returned.length - 2);
+  return text;
+}
+
 function rememberDraft(room: string, draft: Snapshot, missingFiles: boolean) {
   if (!room) return;
   const drafts = savedDrafts();
-  // Question answers never become ordinary chat text on reload. Uncertain sends
-  // must not look like fresh messages. File objects and URLs stay in memory.
-  if (!draft.text.trim() || draft.text.length > MAX_TEXT || draft.privateAnswer || draft.answering || draft.unknown || draft.sending) {
+  // Question answers never become ordinary chat text on reload. A message whose delivery is not known is kept
+  // with its key, so that it cannot come back looking like a fresh one. File objects and URLs stay in memory.
+  const { unknown, outgoing } = draft;
+  const own = draft.answering ? '' : draft.text;
+  // Words that came back stand in the field, together with what was typed since
+  const sent = unknown && !unknown.checked ? { text: unknown.text, sendKey: unknown.sendKey } : outgoing;
+  const text = unknown && !unknown.checked ? withoutReturned(own, unknown.text) : own;
+  if ((!text.trim() && !sent?.text) || text.length + (sent?.text.length ?? 0) > MAX_TEXT) {
     if (drafts.delete(room)) flushDrafts();
     return;
   }
   drafts.delete(room);
-  drafts.set(room, { text: draft.text, hadFiles: missingFiles || draft.stagedAttachments.length > 0 });
+  drafts.set(room, {
+    text, hadFiles: missingFiles || draft.stagedAttachments.length > 0 || Boolean(outgoing?.hadFiles),
+    ...(sent?.text ? { sent: { text: sent.text, ...(sent.sendKey ? { sendKey: sent.sendKey } : {}) } } : {}),
+  });
+  // Where the page goes away next, nothing else may tell of it in time
+  if (sent) {
+    flushDrafts();
+    return;
+  }
   if (drafts.size > MAX_ROOMS) drafts.delete(drafts.keys().next().value as string);
   clearTimeout(pendingWrite);
   pendingWrite = setTimeout(flushDrafts, 250);
@@ -199,28 +239,29 @@ export function composerDraftFor(room: string) {
   return draft;
 }
 
-/** A read on reconnect can confirm a lost acknowledgement. Never match another send by text. */
-export function reconcileComposerDelivery(room: string, rows: readonly ChatMsg[]) {
+/** The message of this chat that is on its way goes out under this key, so that a reload can ask history for it. */
+export function noteSendKey(room: string, sendKey: string) {
+  rooms.get(room)?.nameOutgoing(sendKey);
+}
+
+/**
+ * A read on reconnect can confirm a lost acknowledgement, and so can the list of messages that wait for a
+ * reply to end (`waiting`, by their keys). Never match another send by text.
+ */
+export function reconcileComposerDelivery(room: string, rows: readonly ChatMsg[], waiting: readonly (string | undefined)[] = []) {
   const draft = rooms.get(room);
   const snapshot = draft?.read();
   const unknown = snapshot?.unknown;
   if (!draft || !snapshot || !unknown?.sendKey) return;
-  if (!rows.some((row) => row.role === 'user' &&
+  if (!waiting.includes(unknown.sendKey) && !rows.some((row) => row.role === 'user' &&
     (row.idempotencyKey === unknown.sendKey || row.idempotencyKey === `${unknown.sendKey}:user`))) return;
 
   // Remove only the recovered portion. Later edits and files stay in the box.
-  const { text, voice } = unknown;
-  let remaining = snapshot.text;
-  if (!unknown.edited) {
-    if (remaining === text) remaining = '';
-    else if (text && !voice && remaining.startsWith(text + '\n\n')) remaining = remaining.slice(text.length + 2);
-    else if (text && voice && remaining.endsWith('\n\n' + text)) remaining = remaining.slice(0, -text.length - 2);
-  }
+  const remaining = unknown.edited ? snapshot.text : withoutReturned(snapshot.text, unknown.text);
   draft.removeSent(unknown.sentIds);
   draft.update({
     unknown: undefined, text: remaining,
     answering: remaining ? snapshot.answering : undefined,
-    privateAnswer: Boolean(remaining && snapshot.privateAnswer),
   });
 }
 

@@ -541,3 +541,34 @@ describe('a live final and the reply history recorded for a Claude CLI run', () 
     expect(result.map((m) => m.rawText)).toEqual(['where is the control link', finalText, 'and again', finalText]);
   });
 });
+
+describe('what the transcript needs to know of a row', () => {
+  const words = (rows: ChatMsg[]) => rows.filter((row) => row.role === 'assistant' && row.rawText.trim());
+
+  it('says where a message came from that nobody asked for', () => {
+    const [cron] = words(processChatMessages([cronDelivery('The brief.', 0)]));
+    expect(cron).toMatchObject({ delivered: true, delivery: { from: 'cron' } });
+    const helper = processChatMessages([{
+      ...subagentCompletion('r', 0), content: blocks([{ type: 'text', text: 'The report is there.' }]),
+      subagentCompletions: [{ runId: 'r', sessionKey: 'agent:one:subagent:1', label: 'Build the report' }],
+    }]).find((row) => row.delivery);
+    expect(helper?.delivery).toEqual({ from: 'subagent', sessionKey: 'agent:one:subagent:1', name: 'Build the report' });
+  });
+
+  it('keeps with each call of a group its own id, time and result', () => {
+    const call = (id: string, path: string, at: number): ChatMessage => ({
+      role: 'assistant', timestamp: T + at, __openclaw: { id: entryId() },
+      content: blocks([{ type: 'toolCall', id, name: 'read', arguments: { path } }]),
+    });
+    const result = (id: string, text: string, at: number): ChatMessage => ({
+      role: 'toolResult', toolCallId: id, toolName: 'read', timestamp: T + at, __openclaw: { id: entryId() },
+      content: blocks([{ type: 'text', text }]),
+    } as ChatMessage);
+    const rows = processChatMessages([
+      prompt('p', 'Go', 0), call('call-a', 'a.ts', 1_000), result('call-a', 'words of a', 2_000), call('call-b', 'b.ts', 3_000), result('call-b', 'words of b', 4_000),
+    ]);
+    const calls = rows.filter((row) => row.role === 'tool').flatMap((row) => row.toolGroup ?? [{ callId: row.callId, at: row.timestamp.getTime(), result: row.toolResult }]);
+    expect(calls.map(({ callId, result: text }) => [callId, text])).toEqual([['call-a', 'words of a'], ['call-b', 'words of b']]);
+    expect(rows.some((row) => row.role === 'toolResult')).toBe(false);
+  });
+});

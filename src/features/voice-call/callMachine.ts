@@ -261,28 +261,28 @@ export function voiceCallErrorMessage(code: VoiceCallErrorCode, detail?: string)
   const suffix = detail && detail.trim() ? detail.trim() : '';
   switch (code) {
     case 'mic_denied':
-      return 'Microphone access was denied. Allow microphone access for this site, then try the call again.';
+      return 'The browser did not allow the microphone. Allow it for this site, then call again.';
     case 'mic_unavailable':
-      return 'No microphone is available. Connect a microphone and try again.';
+      return 'No microphone was found. Connect one and call again.';
     case 'insecure_context':
-      return 'Voice calls need a secure page. Open Nerve over HTTPS (or localhost) and try again.';
+      return 'A call needs a secure page. Open Nerve over HTTPS or on localhost, then call again.';
     case 'unsupported':
-      return 'This browser cannot open a WebRTC voice call. Try current Chrome, Edge, or Safari.';
+      return 'This browser cannot make voice calls. Try a current Chrome, Edge or Safari.';
     case 'provider_not_ready':
-      return suffix || "OpenAI realtime Talk isn't ready on the Gateway. Enable Talk realtime with the OpenAI provider.";
+      return suffix || 'Live voice is not ready on the gateway. Turn on realtime Talk with the OpenAI provider.';
     case 'gateway_limit':
-      return `${suffix || 'The Gateway refused another voice call.'} The Gateway allows up to 8 concurrent calls and ends calls after 30 minutes.`;
+      return `${suffix || 'The gateway refused another call.'} It allows 8 calls at a time and ends each after 30 minutes.`;
     case 'gateway_unavailable':
-      return suffix ? `Could not reach the OpenClaw Gateway: ${suffix}` : 'Could not reach the OpenClaw Gateway.';
+      return suffix ? `The gateway did not answer: ${suffix}` : 'The gateway did not answer.';
     case 'gateway_error':
-      return suffix || 'The OpenClaw Gateway could not complete the voice call.';
+      return suffix || 'The gateway could not set up the call.';
     case 'connection_failed':
       return suffix ? `The voice connection failed: ${suffix}` : 'The voice connection failed.';
     case 'offer_expired':
-      return 'The call setup expired before it connected. Start the call again.';
+      return 'Setting up the call took too long. Call again.';
     case 'invalid_request':
-      return suffix || 'The voice call request was invalid.';
+      return suffix || 'The gateway did not accept the call.';
     default:
-      return suffix || 'The voice call failed.';
+      return suffix || 'The call failed.';
   }
 }

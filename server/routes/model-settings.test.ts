@@ -1,4 +1,4 @@
-/** Tests for the Models view's routes: what they take, and how they say no. */
+/** Tests for the routes of Models: what they take, and how they say no. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 

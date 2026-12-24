@@ -36,7 +36,7 @@ describe('InlineChart', () => {
     };
     const { container } = render(<InlineChart chart={chart} />);
     expect(container.textContent).toContain('Test Bar');
-    expect(container.querySelector('[data-testid="bar-chart"]')).toBeTruthy();
+    expect(container.querySelector('.chart-columns')).toBeTruthy();
   });
 
   it('renders pie chart', () => {

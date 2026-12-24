@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState, type ReactNode } from 'react';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { BackNavigationContext } from '@/pwa/backNavigationContext';
@@ -235,5 +235,27 @@ describe('Dialog back handling', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     // Without onOpenChange a back press could not close it, so back is left alone.
     expect(navigator.handlerCount()).toBe(0);
+  });
+
+  it('gives the focus back to what opened it, also without a trigger', async () => {
+    function Host() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>Open it</button>
+          <Dialog open={open} onOpenChange={setOpen}><Body /></Dialog>
+        </>
+      );
+    }
+    render(<Host />);
+    const button = screen.getByRole('button', { name: 'Open it' });
+    button.focus();
+    fireEvent.click(button);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(button).toHaveFocus());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

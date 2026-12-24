@@ -1,23 +1,31 @@
-import { useEffect, useLayoutEffect, useCallback, useRef, useState } from 'react';
-import { X, LogOut } from 'lucide-react';
+import { useEffect, useLayoutEffect, useCallback, useRef, useState, type ReactNode } from 'react';
+import { X, LogOut, Maximize2, Minimize2 } from 'lucide-react';
 import { ConnectionSettings } from './ConnectionSettings';
 import { AudioSettings } from './AudioSettings';
-import './night-settings.css';
 import { AppearanceSettings } from './AppearanceSettings';
+import { SettingsPart } from './parts';
 import { InstallAppRow } from '@/pwa/InstallAppRow';
 import { NotificationsSettings } from '@/push/NotificationsRow';
 import { HostTab } from '@/features/system/HostTab';
+import { Button } from '@/components/ui/button';
+import { TabStrip } from '@/components/ui/TabStrip';
+import { Toast } from '@/components/ui/Toast';
+import { ToolButton } from '@/components/ui/ToolButton';
 import { useBackHandler } from '@/hooks/useBackHandler';
+import { useToast } from '@/hooks/useToast';
 import { MODAL_DIALOG_SELECTOR } from '@/lib/modalDialog';
 import type { TTSProvider } from '@/features/tts/useTTS';
 import type { STTInputMode, STTProvider } from '@/contexts/SettingsContext';
 
 interface SettingsDrawerProps {
-  night?: boolean;
   open: boolean;
   onClose: () => void;
-  /** Open on a given tab (Host from status bar, Connection from palette). Each new id moves the tab once. */
-  focus?: { id: number; section: 'host' | 'advanced' } | null;
+  /** Open on a given tab (Host from status bar, Connection from palette, Models from an agent). Each new id moves the tab once. */
+  focus?: { id: number; section: 'host' | 'advanced' | 'models' } | null;
+  /** The page of the Models tab. Without it, on a gateway that cannot, the tab is not there. */
+  models?: ReactNode;
+  /** Changes to models that nobody saved yet. */
+  unsavedModels?: number;
   // Connection settings
   gatewayUrl: string;
   gatewayToken: string;
@@ -53,7 +61,7 @@ interface SettingsDrawerProps {
   gatewayRestarting?: boolean;
 }
 
-type SettingsCategory = 'advanced' | 'audio' | 'appearance' | 'app' | 'host';
+type SettingsCategory = 'advanced' | 'models' | 'audio' | 'appearance' | 'app' | 'host';
 type LegacySettingsCategory = SettingsCategory | 'audio-input' | 'voice-output';
 
 const SETTINGS_CATEGORY_KEY = 'nerve:settings-category';
@@ -63,29 +71,35 @@ function normalizeSavedCategory(value: string | null): SettingsCategory | null {
   const raw = value as LegacySettingsCategory | null;
   if (!raw) return null;
   if (raw === 'audio-input' || raw === 'voice-output') return 'audio';
-  if (raw === 'advanced' || raw === 'audio' || raw === 'appearance' || raw === 'app' || raw === 'host') return raw;
+  if (raw === 'advanced' || raw === 'models' || raw === 'audio' || raw === 'appearance' || raw === 'app' || raw === 'host') return raw;
   return null;
 }
 
 const SETTINGS_CATEGORIES = [
-  { key: 'advanced', label: 'Connection' },
-  { key: 'audio', label: 'Audio' },
-  { key: 'appearance', label: 'Appearance' },
-  { key: 'app', label: 'App' },
-  { key: 'host', label: 'Host' },
-] as const satisfies ReadonlyArray<{ key: SettingsCategory; label: string }>;
+  { id: 'advanced', name: 'Connection' },
+  { id: 'models', name: 'Models' },
+  { id: 'audio', name: 'Audio' },
+  { id: 'appearance', name: 'Appearance' },
+  { id: 'app', name: 'App' },
+  { id: 'host', name: 'Host' },
+] as const satisfies ReadonlyArray<{ id: SettingsCategory; name: string }>;
+
+/** What Nerve's own server answers stays open without a gateway, and so does the way to connect to one. */
+const WITHOUT_GATEWAY: ReadonlySet<SettingsCategory> = new Set(['advanced', 'app', 'host']);
+
+const tabId = (id: SettingsCategory) => `settings-tab-${id}`;
+const PANEL_ID = 'settings-tabpanel';
 
 /**
- * Slide-in drawer containing connection, audio, appearance and app settings, and the Host readout.
- * A floating Panel plate on the right with the edge light along its inner edge; the
- * header is a nameplate row, the categories are the same underline tabs as the
- * workspace column, and the content is a list of rows separated by hairlines.
+ * Settings: a page at the right edge, over the app. A head, the tabs with a diamond under the open
+ * one, the open tab's parts, and a foot with Sign out and the version.
  */
 export function SettingsDrawer({
   open,
-  night = false,
   onClose,
   focus = null,
+  models,
+  unsavedModels = 0,
   gatewayUrl,
   gatewayToken,
   onUrlChange,
@@ -131,9 +145,7 @@ export function SettingsDrawer({
   // Android hardware back closes the drawer instead of leaving the installed app.
   useBackHandler(open, handleClose);
   const isConnected = connectionState === 'connected' || connectionState === 'reconnecting';
-  // The App tab always carries the notifications row (it explains why push is
-  // unavailable when it is), so it is never empty. App and Host need no gateway: Nerve's own server answers them.
-  const categories = SETTINGS_CATEGORIES;
+  const toast = useToast();
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>(() => {
     try {
       return normalizeSavedCategory(localStorage.getItem(SETTINGS_CATEGORY_KEY)) || 'advanced';
@@ -141,12 +153,16 @@ export function SettingsDrawer({
       return 'advanced';
     }
   });
-  const activeCategoryAvailable = categories.some((category) => category.key === activeCategory);
-  const currentCategory: SettingsCategory = !activeCategoryAvailable
-    ? 'advanced'
-    : isConnected || activeCategory === 'app' || activeCategory === 'host'
-      ? activeCategory
-      : 'advanced';
+  const isThere = (id: SettingsCategory) => id !== 'models' || Boolean(models);
+  const currentCategory: SettingsCategory = isThere(activeCategory) && (isConnected || WITHOUT_GATEWAY.has(activeCategory)) ? activeCategory : 'advanced';
+  const tabs = SETTINGS_CATEGORIES.filter((tab) => isThere(tab.id)).map((tab) => ({
+    ...tab,
+    disabled: !isConnected && !WITHOUT_GATEWAY.has(tab.id),
+    waits: tab.id === 'models' && unsavedModels > 0 && currentCategory !== 'models' ? 'not saved' : undefined,
+  }));
+  /** Models is a table: it can have the whole window. */
+  const [wantsWhole, setWantsWhole] = useState(false);
+  const whole = wantsWhole && currentCategory === 'models';
 
   // External focus requests (status bar Host readout, command palette Connection settings) move the
   // tab once per request id, so picking another tab afterwards still works.
@@ -220,12 +236,13 @@ export function SettingsDrawer({
     if (!open) return;
 
     previousFocusRef.current = document.activeElement as HTMLElement | null;
-    document.addEventListener('keydown', handleKeyDown);
+    // On the window, after everything inside had its turn with the key: Models closes its setter first
+    window.addEventListener('keydown', handleKeyDown);
     document.addEventListener('keydown', handleTabKey);
     // Focus the close button when drawer opens
     closeButtonRef.current?.focus();
     return () => {
-      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('keydown', handleTabKey);
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
@@ -239,131 +256,106 @@ export function SettingsDrawer({
 
   return (
     <>
-      {/* Backdrop: the room dims, nothing blurs */}
-      <div
-        className="fixed inset-0 z-40 animate-fade-in bg-background/60"
-        onClick={onClose}
-      />
+      <div className="motion-fade-in fixed inset-0 z-40 bg-background/80" onClick={onClose} />
 
-      {/* Drawer */}
       <div
         ref={drawerRef}
-        data-night-settings={night || undefined}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
-        className="nerve-drawer pt-safe pr-safe pb-safe fixed right-0 top-0 z-50 flex h-full w-full flex-col overflow-hidden animate-slide-in-right sm:w-[410px] sm:max-w-[94vw]"
+        tabIndex={-1}
+        className="settings-page pt-safe pr-safe pb-safe"
+        data-whole={whole || undefined}
       >
-        {/* Header: a nameplate row */}
-        <div className="flex min-h-[2.933rem] shrink-0 items-center justify-between gap-3 border-b border-border pl-4 pr-2">
-          <h2 id="settings-title" className="nerve-nameplate text-foreground">Settings</h2>
-          <button
-            ref={closeButtonRef}
-            onClick={onClose}
-            className="shell-icon-button"
-            title="Close (Esc)"
-            aria-label="Close settings"
+        <div className="settings-head">
+          <h2 id="settings-title" className="type-title">Settings</h2>
+          <div className="settings-tools">
+            {currentCategory === 'models' && (
+              <ToolButton
+                className="settings-whole"
+                icon={whole ? Minimize2 : Maximize2}
+                label={whole ? 'Back to the side' : 'Use the whole window'}
+                onClick={() => setWantsWhole(!whole)}
+              />
+            )}
+            <ToolButton ref={closeButtonRef} icon={X} label="Close settings" title="Close (Esc)" onClick={onClose} />
+          </div>
+        </div>
+        <div className="settings-tabs">
+          <TabStrip label="Settings categories" tabs={tabs} active={currentCategory} onChange={setActiveCategory} idOf={tabId} panelOf={() => PANEL_ID} />
+        </div>
+
+        <div className="settings-body">
+          <div
+            key={currentCategory}
+            id={PANEL_ID}
+            role="tabpanel"
+            aria-labelledby={tabId(currentCategory)}
+            data-settings-section={currentCategory}
+            className={currentCategory === 'models' ? 'settings-fill' : 'settings-scroll'}
           >
-            <X size={16} aria-hidden="true" />
-          </button>
+            {currentCategory === 'models' && models}
+
+            {currentCategory === 'audio' && (
+              <AudioSettings
+                section="all"
+                soundEnabled={soundEnabled}
+                onToggleSound={onToggleSound}
+                uiSoundVolume={uiSoundVolume}
+                onUiSoundVolumeChange={onUiSoundVolumeChange}
+                ttsProvider={ttsProvider}
+                ttsModel={ttsModel}
+                onTtsProviderChange={onTtsProviderChange}
+                onTtsModelChange={onTtsModelChange}
+                sttProvider={sttProvider}
+                sttInputMode={sttInputMode}
+                sttModel={sttModel}
+                onSttProviderChange={onSttProviderChange}
+                onSttInputModeChange={onSttInputModeChange}
+                onSttModelChange={onSttModelChange}
+                wakeWordEnabled={wakeWordEnabled}
+                onToggleWakeWord={onToggleWakeWord}
+                liveTranscriptionPreview={liveTranscriptionPreview}
+                onToggleLiveTranscriptionPreview={onToggleLiveTranscriptionPreview}
+                agentName={agentName}
+              />
+            )}
+
+            {currentCategory === 'appearance' && <AppearanceSettings tell={toast.show} />}
+
+            {currentCategory === 'app' && (
+              <SettingsPart name="On this device">
+                <NotificationsSettings />
+                <InstallAppRow />
+              </SettingsPart>
+            )}
+
+            {currentCategory === 'host' && <HostTab />}
+
+            {currentCategory === 'advanced' && (
+              <ConnectionSettings
+                url={gatewayUrl}
+                token={gatewayToken}
+                onUrlChange={onUrlChange}
+                onTokenChange={onTokenChange}
+                onReconnect={onReconnect}
+                connectionState={connectionState}
+                onGatewayRestart={onGatewayRestart}
+                gatewayRestarting={gatewayRestarting}
+              />
+            )}
+          </div>
+          <Toast control={toast} />
         </div>
 
-        {/* Categories: the same underline tabs as the workspace column */}
-        <div
-          className="flex shrink-0 items-stretch overflow-x-auto border-b border-border px-2"
-          role="tablist"
-          aria-label="Settings categories"
-        >
-          {categories.map((category) => {
-            const isActive = currentCategory === category.key;
-            const disabled = !isConnected && category.key !== 'advanced' && category.key !== 'app' && category.key !== 'host';
-            return (
-              <button
-                key={category.key}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                disabled={disabled}
-                onClick={() => setActiveCategory(category.key)}
-                data-active={isActive}
-                className={`-mb-px flex min-h-[44px] shrink-0 items-center whitespace-nowrap border-b-2 px-3 text-[0.867rem] transition-colors duration-[120ms] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:min-h-[var(--row-unit)] ${
-                  isActive
-                    ? 'border-foreground text-foreground'
-                    : 'border-transparent text-muted-foreground hover:text-foreground'
-                } ${disabled ? 'cursor-not-allowed opacity-45 hover:text-muted-foreground' : ''}`}
-              >
-                {category.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Content */}
-        <div data-settings-section={currentCategory} className="flex-1 overflow-y-auto px-4 py-3">
-          {currentCategory === 'audio' && (
-            <AudioSettings
-              section="all"
-              soundEnabled={soundEnabled}
-              onToggleSound={onToggleSound}
-              uiSoundVolume={uiSoundVolume}
-              onUiSoundVolumeChange={onUiSoundVolumeChange}
-              ttsProvider={ttsProvider}
-              ttsModel={ttsModel}
-              onTtsProviderChange={onTtsProviderChange}
-              onTtsModelChange={onTtsModelChange}
-              sttProvider={sttProvider}
-              sttInputMode={sttInputMode}
-              sttModel={sttModel}
-              onSttProviderChange={onSttProviderChange}
-              onSttInputModeChange={onSttInputModeChange}
-              onSttModelChange={onSttModelChange}
-              wakeWordEnabled={wakeWordEnabled}
-              onToggleWakeWord={onToggleWakeWord}
-              liveTranscriptionPreview={liveTranscriptionPreview}
-              onToggleLiveTranscriptionPreview={onToggleLiveTranscriptionPreview}
-              agentName={agentName}
-            />
-          )}
-
-          {currentCategory === 'appearance' && <AppearanceSettings />}
-
-          {currentCategory === 'app' && (
-            <>
-              <NotificationsSettings />
-              <InstallAppRow />
-            </>
-          )}
-
-          {currentCategory === 'host' && <HostTab />}
-
-          {currentCategory === 'advanced' && (
-            <ConnectionSettings
-              url={gatewayUrl}
-              token={gatewayToken}
-              onUrlChange={onUrlChange}
-              onTokenChange={onTokenChange}
-              onReconnect={onReconnect}
-              connectionState={connectionState}
-              onGatewayRestart={onGatewayRestart}
-              gatewayRestarting={gatewayRestarting}
-            />
-          )}
-        </div>
-
-        {/* Footer: one quiet row, sign out at the left, the version at the right */}
-        <div className="flex min-h-[var(--row-unit)] shrink-0 items-center justify-between gap-3 border-t border-border py-1 pl-2 pr-4">
+        <div className="settings-foot">
           {onLogout ? (
-            <button
-              onClick={onLogout}
-              className="shell-chip"
-            >
-              <LogOut size={14} aria-hidden="true" />
+            <Button size="row" variant="quiet" onClick={onLogout}>
+              <LogOut aria-hidden="true" />
               Sign out
-            </button>
+            </Button>
           ) : <span />}
-          <span className="text-[0.8rem] text-muted-foreground">
-            OpenClaw Nerve <span className="font-mono tabular">v{__APP_VERSION__}</span>
-          </span>
+          <span className="type-small">Nerve <span className="type-mono">v{__APP_VERSION__}</span></span>
         </div>
       </div>
     </>

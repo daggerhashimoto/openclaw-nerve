@@ -1,6 +1,5 @@
 import { memo } from 'react';
-import { Pane } from '@/components/ui/Pane';
-import { nameHueStyle } from '@/lib/agentColors';
+import { AgentKey } from '@/components/ui/AgentKey';
 import { cn } from '@/lib/utils';
 import { useBoard } from './board';
 import { PlaceValues } from './places';
@@ -16,7 +15,7 @@ const COLUMNS = [
 function Cell({ setting, label, row, column }: { setting: Setting; label: string; row: number; column: number }) {
   const button = usePlaceButton(setting);
   return (
-    <button {...button} className="models-cell" data-label={label} data-row={row} data-column={column}>
+    <button {...button} className="models-cell focus-inside" data-label={label} data-row={row} data-column={column}>
       <PlaceValues setting={setting} />
     </button>
   );
@@ -24,7 +23,7 @@ function Cell({ setting, label, row, column }: { setting: Setting; label: string
 
 /** Everyone's defaults and each agent's three settings. Values follow from above and from the left. */
 export const AgentsTable = memo(function AgentsTable({ shows }: { shows: (setting: Setting) => boolean }) {
-  const { board, nameOf, hueOf, isLive, pick } = useBoard();
+  const { board, nameOf, lettersOf, isLive, pick } = useBoard();
   const agentIds = [...new Set([...board.settings.values()].filter(({ kind }) => kind === 'main').map(({ agentId }) => agentId))];
   const rows = agentIds.filter((id) => COLUMNS.some(({ kind }) => {
     const setting = board.settings.get(settingKey(kind, id));
@@ -41,9 +40,9 @@ export const AgentsTable = memo(function AgentsTable({ shows }: { shows: (settin
   return (
     <section className="models-table" aria-label="Agents">
       <div className="models-head">
-        <h2>Agents</h2>
+        <h3 className="type-card">Agents</h3>
         {COLUMNS.map(({ kind, label }) => (
-          <button key={kind} type="button" className="models-column" title={`Select ${label.toLowerCase()} for every agent`} onClick={() => pickColumn(kind, label)}>
+          <button key={kind} type="button" className="models-column focus-inside" title={`Select ${label.toLowerCase()} for every agent`} onClick={() => pickColumn(kind, label)}>
             {label}
           </button>
         ))}
@@ -57,18 +56,18 @@ export const AgentsTable = memo(function AgentsTable({ shows }: { shows: (settin
           <div className="models-row" key={id ?? ''}>
             {id === null ? (
               <div className="models-who">
-                <span className="pane invisible" aria-hidden="true" />
-                <strong>Everyone</strong>
+                <span className="w-[1.8667rem] shrink-0" aria-hidden="true" />
+                <span className="type-card truncate">Everyone</span>
               </div>
             ) : (
               <button
                 type="button"
-                className="models-who"
+                className="models-who focus-inside"
                 title={`Select everything ${nameOf(id)} runs on`}
                 onClick={() => pick(COLUMNS.map(({ kind }) => settingKey(kind, id)), { who: nameOf(id), what: 'All its settings', agentId: id })}
               >
-                <Pane state={live ? 'live' : 'off'} hue={hueOf(id)} label={live ? 'Running' : 'Idle'} />
-                <span className="name-hued truncate font-display font-semibold" style={nameHueStyle(hueOf(id))}>{nameOf(id)}</span>
+                <AgentKey name={nameOf(id)} letters={lettersOf(id)} state={live ? 'live' : 'off'} decorative />
+                <span className="type-card truncate">{nameOf(id)}</span>
               </button>
             )}
             {COLUMNS.map(({ kind, label }, column) => {
@@ -83,7 +82,7 @@ export const AgentsTable = memo(function AgentsTable({ shows }: { shows: (settin
           </div>
         );
       })}
-      <p className="models-foot">Dim values follow the default above or beside them.</p>
+      <p className="models-foot type-small">Grey values follow the default above them or at their left.</p>
     </section>
   );
 });

@@ -13,10 +13,12 @@ import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLi
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { search, searchKeymap } from '@codemirror/search';
 import { bracketMatching, foldGutter } from '@codemirror/language';
-import { AlertTriangle, RotateCw } from 'lucide-react';
-import { Pane } from '@/components/ui/Pane';
+import { Lamp } from '@/components/ui/Lamp';
+import { editorText, plainLineEnds } from '@/features/workspace/editor/lineEnds';
+import { textChanges } from '@/features/workspace/editor/textChanges';
 import { nerveTheme, nerveHighlighting } from './editorTheme';
 import { getLanguageExtension, resolveLanguageExtensionKey, shouldWrap } from './utils/languageMap';
+import { TextFileProblem } from './FileProblem';
 import type { OpenFile } from './types';
 
 interface FileEditorProps {
@@ -41,6 +43,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
     if (file.loading || file.error || !containerRef.current) return;
 
     const extensions: Extension[] = [
+      plainLineEnds,
       languageCompartment.current.of([]),
       lineNumbers(),
       highlightActiveLine(),
@@ -77,7 +80,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
     }
 
     const view = new EditorView({
-      state: EditorState.create({ doc: latest.current.file.content, extensions }),
+      state: EditorState.create({ doc: editorText(latest.current.file.content), extensions }),
       parent: containerRef.current,
     });
     viewRef.current = view;
@@ -113,6 +116,16 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
     });
   }, [file.locked]);
 
+  // Both changes put together, or edits that came back with Undo. What was typed last can be ahead of `content`,
+  // so the text alone does not say that it is another one.
+  const taken = useRef(file.contentSet);
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || taken.current === file.contentSet) return;
+    taken.current = file.contentSet;
+    view.dispatch({ changes: textChanges(view.state.doc.toString(), editorText(latest.current.file.content)) });
+  }, [file.contentSet]);
+
   // Sync content from external changes (e.g., file reload from disk)
   useEffect(() => {
     const view = viewRef.current;
@@ -120,12 +133,12 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
 
     const currentDoc = view.state.doc.toString();
     // Only replace if content differs AND it's a reload (savedContent changed)
-    if (file.savedContent !== currentDoc && file.savedContent === file.content) {
+    if (editorText(file.savedContent) !== currentDoc && file.savedContent === file.content) {
       view.dispatch({
         changes: {
           from: 0,
           to: currentDoc.length,
-          insert: file.content,
+          insert: editorText(file.content),
         },
       });
     }
@@ -138,30 +151,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
 
   // Error state
   if (file.error) {
-    // A 413 is the size limit: reading the file again can only fail the same way, so there is no Retry.
-    const tooLarge = file.errorStatus === 413;
-    return (
-      <div className="flex flex-col items-center justify-center h-full gap-2 text-muted-foreground">
-        <AlertTriangle size={16} className="text-destructive" />
-        <div className="text-[0.867rem]">
-          {tooLarge ? (
-            <><span className="font-mono text-foreground">{file.name}</span> is too large to open</>
-          ) : (
-            <>Failed to load <span className="font-mono text-foreground">{file.name}</span></>
-          )}
-        </div>
-        <div className="text-[0.8rem]">{file.error}</div>
-        {!tooLarge && (
-          <button
-            onClick={() => onRetry(file.path)}
-            className="mt-1 inline-flex min-h-[var(--row-unit)] items-center gap-1.5 rounded-[3px] px-2 text-[0.867rem] text-foreground transition-colors duration-[120ms] hover:bg-raised"
-          >
-            <RotateCw size={14} />
-            Retry
-          </button>
-        )}
-      </div>
-    );
+    return <TextFileProblem file={file} onRetry={onRetry} />;
   }
 
   return (
@@ -172,11 +162,11 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
       {/* Lock overlay: centered over the dimmed editor while the agent writes */}
       {file.locked && (
         <div className="absolute inset-0 flex items-center justify-center z-10 pointer-events-none" role="status" aria-live="polite">
-          <div className="flex items-center gap-3 rounded-[3px] border border-border bg-popover px-4 py-2.5 nerve-menu-shadow pointer-events-auto">
-            <Pane state="live" />
-            <div className="flex flex-col gap-0.5">
-              <span className="text-[0.867rem] font-medium text-live-text">Agent is editing this file</span>
-              <span className="text-[0.8rem] text-muted-foreground">Editor locked until changes complete</span>
+          <div className="surface-float pointer-events-auto flex items-center gap-[0.8rem] px-[1.0667rem] py-[0.6667rem]">
+            <Lamp state="live" />
+            <div className="flex flex-col">
+              <span className="text-live-text">Agent is editing this file</span>
+              <span className="type-small">Editor locked until changes complete</span>
             </div>
           </div>
         </div>

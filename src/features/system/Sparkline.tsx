@@ -4,7 +4,7 @@ import { sparklinePath, type SparkPoint } from './sparklinePath';
 
 export interface SparkSeries {
   points: SparkPoint[];
-  /** Stroke colour as a class, e.g. `text-foreground`. */
+  /** Stroke colour as a class, such as `text-info`. */
   className: string;
 }
 

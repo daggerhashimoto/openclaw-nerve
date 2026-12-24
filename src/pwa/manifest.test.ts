@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { themeNames, themes } from '../lib/themes';
 
 const projectRoot = resolve(__dirname, '../..');
 const publicDir = resolve(projectRoot, 'public');
@@ -103,5 +104,23 @@ describe('offline fallback', () => {
     expect(html).toContain('Try again');
     expect(html).not.toContain('id="root"');
     expect(html).not.toContain('chat history');
+  });
+
+  it('takes the stored theme before it paints', () => {
+    expect(html.indexOf('/theme-boot.js')).toBeGreaterThan(-1);
+    expect(html.indexOf('/theme-boot.js')).toBeLessThan(html.indexOf('<style>'));
+  });
+
+  it.each(themeNames)('repeats the values of %s as the theme has them', (name) => {
+    const { scheme, world, colors } = themes[name];
+    const start = html.indexOf(`:root[data-theme='${scheme}'][data-world='${world}'] {`);
+    expect(start).toBeGreaterThan(-1);
+    const block = html.slice(start, html.indexOf('}', start));
+    expect(block).toContain(`color-scheme: ${scheme};`);
+    const values = [...block.matchAll(/--([\w-]+): ([^;]+);/g)];
+    expect(values.map(([, key]) => key)).toContain('background');
+    for (const [, key, value] of values) {
+      expect(value).toBe(colors[`--color-${key}` as keyof typeof colors]);
+    }
   });
 });

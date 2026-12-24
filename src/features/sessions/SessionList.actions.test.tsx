@@ -1,7 +1,15 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { Session } from '@/types';
 import { SessionList } from './SessionList';
+
+// What Radix asks of a browser and jsdom does not have
+beforeAll(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  Element.prototype.scrollIntoView = () => {};
+  Element.prototype.hasPointerCapture = () => false;
+});
 
 const OPS_ROOT: Session = { sessionKey: 'agent:ops:main', label: 'Ops' };
 
@@ -15,7 +23,6 @@ function renderSessionList(
       currentSession=""
       busyState={{}}
       onSelect={() => {}}
-      onRefresh={() => {}}
       onDelete={vi.fn(async () => {})}
       onRename={vi.fn(async () => {})}
       {...props}
@@ -33,8 +40,8 @@ function rowFor(label: string): HTMLElement {
 function rowActions(label: string) {
   const row = within(rowFor(label));
   return {
-    rename: row.queryByTitle('Rename session') !== null,
-    delete: row.queryByTitle('Delete session') !== null,
+    rename: row.queryByTitle('Rename') !== null,
+    delete: row.queryByTitle('Delete') !== null,
   };
 }
 
@@ -67,8 +74,8 @@ describe('SessionList row actions by session kind', () => {
       { onDelete: undefined, onRename: undefined },
     );
 
-    expect(screen.queryByTitle('Rename session')).toBeNull();
-    expect(screen.queryByTitle('Delete session')).toBeNull();
+    expect(screen.queryByTitle('Rename')).toBeNull();
+    expect(screen.queryByTitle('Delete')).toBeNull();
   });
 
   it('drops a row action when its handler goes away on a later render', () => {
@@ -82,25 +89,28 @@ describe('SessionList row actions by session kind', () => {
         currentSession=""
         busyState={{}}
         onSelect={() => {}}
-        onRefresh={() => {}}
-        onRename={vi.fn(async () => {})}
+          onRename={vi.fn(async () => {})}
       />,
     );
 
     expect(rowActions('Telegram DM')).toEqual({ rename: true, delete: false });
   });
 
-  it('opens the same menu in compact mode: Rename and Delete on a direct row, Rename only on the main row', () => {
+  it('has the same actions in a menu in the compact layout: Rename and Delete on a direct row, Rename only on the main row', async () => {
+    const user = userEvent.setup();
     renderSessionList(
       [OPS_ROOT, { sessionKey: 'agent:ops:telegram:direct:123', displayName: 'Telegram DM' }],
       { compact: true },
     );
-
-    fireEvent.click(within(rowFor('Telegram DM')).getByRole('button', { name: 'Session actions' }));
-    expect(rowActions('Telegram DM')).toEqual({ rename: true, delete: true });
-
-    fireEvent.click(within(rowFor('Ops')).getByRole('button', { name: 'Session actions' }));
-    expect(rowActions('Ops')).toEqual({ rename: true, delete: false });
+    const offered = async (label: string) => {
+      await user.click(within(rowFor(label)).getByRole('button', { name: 'Actions' }));
+      const names = screen.getAllByRole('menuitem').map((item) => item.textContent);
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('menu')).toBeNull();
+      return names;
+    };
+    expect(await offered('Telegram DM')).toEqual(['Pin', 'Rename', 'Delete']);
+    expect(await offered('Ops')).toEqual(['Pin', 'Rename']);
   });
 });
 
@@ -112,7 +122,7 @@ describe('SessionList rename and delete on channel sessions', () => {
       { onRename },
     );
 
-    fireEvent.click(within(rowFor('Telegram DM')).getByTitle('Rename session'));
+    fireEvent.click(within(rowFor('Telegram DM')).getByTitle('Rename'));
     const field = screen.getByDisplayValue('Telegram DM');
     fireEvent.change(field, { target: { value: 'Alice on Telegram' } });
     fireEvent.keyDown(field, { key: 'Enter' });
@@ -128,7 +138,7 @@ describe('SessionList rename and delete on channel sessions', () => {
       { onDelete },
     );
 
-    fireEvent.click(within(rowFor('Discord ops')).getByTitle('Delete session'));
+    fireEvent.click(within(rowFor('Discord ops')).getByTitle('Delete'));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Delete session')).toBeInTheDocument();
     expect(within(dialog).getByText('agent:ops:discord:channel:456')).toBeInTheDocument();
@@ -149,7 +159,7 @@ describe('SessionList rename and delete on channel sessions', () => {
       { sessionKey: 'agent:ops:subagent:dm-helper', label: 'DM helper', parentSessionKey: 'agent:ops:telegram:direct:123' },
     ]);
 
-    fireEvent.click(within(rowFor('Telegram DM')).getByTitle('Delete session'));
+    fireEvent.click(within(rowFor('Telegram DM')).getByTitle('Delete'));
 
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Delete session tree')).toBeInTheDocument();
@@ -166,7 +176,7 @@ describe('SessionList rename and delete on channel sessions', () => {
       onAbort: undefined,
     });
 
-    expect(within(rowFor('Ops')).queryByTitle('Abort session')).toBeNull();
+    expect(within(rowFor('Ops')).queryByTitle('Stop')).toBeNull();
 
     rerender(
       <SessionList
@@ -174,11 +184,10 @@ describe('SessionList rename and delete on channel sessions', () => {
         currentSession="agent:ops:main"
         busyState={{ 'agent:ops:main': true }}
         onSelect={() => {}}
-        onRefresh={() => {}}
-        onAbort={firstAbort}
+          onAbort={firstAbort}
       />,
     );
-    expect(within(rowFor('Ops')).getByTitle('Abort session')).toBeInTheDocument();
+    expect(within(rowFor('Ops')).getByTitle('Stop')).toBeInTheDocument();
 
     rerender(
       <SessionList
@@ -186,12 +195,11 @@ describe('SessionList rename and delete on channel sessions', () => {
         currentSession="agent:ops:main"
         busyState={{ 'agent:ops:main': true }}
         onSelect={() => {}}
-        onRefresh={() => {}}
-        onAbort={secondAbort}
+          onAbort={secondAbort}
       />,
     );
 
-    fireEvent.click(within(rowFor('Ops')).getByTitle('Abort session'));
+    fireEvent.click(within(rowFor('Ops')).getByTitle('Stop'));
     expect(firstAbort).not.toHaveBeenCalled();
     expect(secondAbort).toHaveBeenCalledWith('agent:ops:main');
   });
@@ -212,12 +220,11 @@ describe('SessionList rename and delete on channel sessions', () => {
         currentSession=""
         busyState={{}}
         onSelect={() => {}}
-        onRefresh={() => {}}
-        onDelete={freshDelete}
+          onDelete={freshDelete}
       />,
     );
 
-    fireEvent.click(within(rowFor('Telegram DM')).getByTitle('Delete session'));
+    fireEvent.click(within(rowFor('Telegram DM')).getByTitle('Delete'));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Delete session tree')).toBeInTheDocument();
     expect(within(dialog).getByText('This will permanently delete this session and 1 nested child session.')).toBeInTheDocument();
@@ -240,29 +247,11 @@ describe('SessionList rename and delete on channel sessions', () => {
     expect(collapseBtn.tagName).toBe('BUTTON');
     expect(collapseBtn.parentElement?.closest('button')).toBeNull();
 
-    fireEvent.click(within(rowFor('Telegram DM')).getByTitle('Rename session'));
+    fireEvent.click(within(rowFor('Telegram DM')).getByTitle('Rename'));
     const field = screen.getByDisplayValue('Telegram DM');
     expect(field.closest('button')).toBeNull();
     fireEvent.keyDown(field, { key: ' ' });
     expect(onSelect).not.toHaveBeenCalled();
-  });
-
-  it('closes the compact actions menu on Escape and prevents default propagation', () => {
-    renderSessionList(
-      [OPS_ROOT, { sessionKey: 'agent:ops:telegram:direct:123', displayName: 'Telegram DM' }],
-      { compact: true },
-    );
-
-    fireEvent.click(within(rowFor('Telegram DM')).getByRole('button', { name: 'Session actions' }));
-    expect(rowActions('Telegram DM')).toEqual({ rename: true, delete: true });
-
-    const escapeEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-    act(() => {
-      document.dispatchEvent(escapeEvent);
-    });
-
-    expect(escapeEvent.defaultPrevented).toBe(true);
-    expect(rowActions('Telegram DM')).toEqual({ rename: false, delete: false });
   });
 });
 
@@ -271,7 +260,7 @@ describe('SessionList model and effort', () => {
     const onOpenModels = vi.fn();
     const sessions = [OPS_ROOT, { sessionKey: 'agent:ops:subagent:worker', label: 'Worker' }];
     const list = (open?: (agentId: string) => void) => (
-      <SessionList sessions={sessions} currentSession="agent:ops:main" busyState={{}} onSelect={() => {}} onRefresh={() => {}} onOpenModels={open} />
+      <SessionList sessions={sessions} currentSession="agent:ops:main" busyState={{}} onSelect={() => {}} onOpenModels={open} />
     );
     const { rerender } = render(list(onOpenModels));
     expect(within(rowFor('Worker')).queryByRole('button', { name: 'Model and effort' })).not.toBeInTheDocument();

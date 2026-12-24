@@ -98,9 +98,9 @@ PORT=3090 npm start
 
 ### Login page says "Unable to connect to server"
 
-**Symptom:** The login page shows "Unable to connect to server".
+**Symptom:** The login page shows "Nerve does not answer. Try again in a moment."
 
-**Cause:** The browser could not reach Nerve, or a proxy in front of Nerve answered with a 5xx error. A 4xx reply that is not JSON shows "Login failed" instead.
+**Cause:** The browser could not reach Nerve, or a proxy in front of Nerve answered with a 5xx error. A 4xx reply that is not JSON shows "You could not be signed in." instead.
 
 **Fix:** Check that Nerve is running and reachable at the address in the browser, then check the proxy's error log.
 
@@ -169,7 +169,7 @@ unset NERVE_AUTH
 - Check the gateway is running: `openclaw gateway status`
 - The server uses `GATEWAY_TOKEN`, falling back to `OPENCLAW_GATEWAY_TOKEN`.
 - For trusted clients (loopback, or signed in with auth on) on the official gateway URL, `/api/connect-defaults` returns `serverSideAuth: true`; the dialog hides the token field and Nerve injects the token itself.
-- For a custom gateway URL or an untrusted client, enter the token in the dialog's "Gateway token" field.
+- For a custom gateway URL or an untrusted client, enter the token in the window's **Token** field.
 
 ### "Signal lost. Reconnecting." notice
 
@@ -320,9 +320,9 @@ Then reload the page.
 
 ### Crons tab shows an error
 
-**Symptom:** The Crons tab shows a red error note instead of the job list, or a job's run fails.
+**Symptom:** The Crons tab says “The crons did not load” with a reason, or a run does not start.
 
-**Cause:** Cron jobs are managed through the gateway's `cron.*` RPC methods over the server's own gateway connection. The note shows that connection's error:
+**Cause:** Cron jobs are managed through the gateway's `cron.*` RPC methods over the server's own gateway connection. The line under the headline is that connection's error, a timeout in plain words:
 
 | Error | Meaning and fix |
 |-------|-----------------|
@@ -354,8 +354,8 @@ The server log has the details under `[crons]` and `[gateway-rpc]`.
 
 **Check in order:**
 
-1. **Sound on?** Settings, Audio, **Sounds and spoken replies** must be on. It is off by default and controls the chimes too. (**UI sound volume** affects only the interface chimes, not TTS.)
-2. **Provider:** Settings, Audio, **TTS provider**.
+1. **Sound on?** Settings, Audio, **Sounds and spoken replies** must be on. It is off by default and controls the chimes too. (**Volume of sounds** affects only the chimes, not spoken replies.)
+2. **Provider:** Settings, Audio, **Read by**.
 3. **API key present?**
    - OpenAI: `OPENAI_API_KEY`
    - Replicate: `REPLICATE_API_TOKEN`
@@ -419,7 +419,7 @@ The server log has the details under `[crons]` and `[gateway-rpc]`.
 
 **Causes and fixes:**
 
-- **Local STT:** `Speech model not found at <path>. Re-run the installer or set STT_PROVIDER=openai with an OPENAI_API_KEY.` The model file is missing. Pick the model in Settings, Audio, **STT model** to download it, or re-run the installer. Check with `ls ~/.nerve/models/` (the default `base` model is `ggml-base.bin`).
+- **Local STT:** `Speech model not found at <path>. Re-run the installer or set STT_PROVIDER=openai with an OPENAI_API_KEY.` The model file is missing. Pick the model in Settings, Audio, **Speech to text** to download it, or re-run the installer. Check with `ls ~/.nerve/models/` (the default `base` model is `ggml-base.bin`).
 - **Local STT:** `ffmpeg not found. ...` Install `ffmpeg` (`apt install ffmpeg` or `brew install ffmpeg`).
 - **OpenAI STT:** set `STT_PROVIDER=openai` and `OPENAI_API_KEY` in `.env`.
 
@@ -440,7 +440,7 @@ The server log has the details under `[crons]` and `[gateway-rpc]`.
 
 **Fix:**
 
-1. Set the language in Settings, Audio, **Language**. There is no auto-detect mode.
+1. Set the language in Settings, Audio, **You speak**. There is no auto-detect mode.
 2. For local STT, use `base` or `small` instead of `tiny`.
 3. Use a multilingual model (`tiny`, `base`, `small`).
 4. The language is saved as `NERVE_LANGUAGE` in `.env` (legacy `LANGUAGE` is still read but deprecated).
@@ -471,7 +471,7 @@ The server log has the details under `[crons]` and `[gateway-rpc]`.
 **Fix:**
 
 - Grant microphone permission.
-- Toggle it off and on in Settings, Audio, **Wake word**, or with "Toggle Wake Word" in the command palette (Cmd+K).
+- Toggle it off and on in Settings, Audio, **Wake word**, or with "Wake word, on or off" in the command palette (Cmd+K).
 - Check the browser console for speech recognition errors.
 
 ---
@@ -486,14 +486,14 @@ The server log has the details under `[crons]` and `[gateway-rpc]`.
 
 **Diagnosis:**
 
-1. Check that the `POST` or `DELETE` to `/api/memories` returned `{ "ok": true, ... }`.
+1. Check that the `POST` to `/api/memories`, or the `PUT` to `/api/memories/text`, returned `{ "ok": true, ... }`.
 2. Check the server log for `[memories]` and `[file-watcher]` lines.
 3. Watch the event stream: `curl -N http://127.0.0.1:3080/api/events` (add your session cookie with auth on).
 
 **Fix:**
 
 - If the watcher does not fire, the memory path may be wrong (see below).
-- Refresh by hand with the Memory tab's refresh button or "Refresh Memory" in the command palette (Cmd+K).
+- Open the Memory tab again, or run "Refresh memory" in the command palette (Cmd+K). The tab also reads by itself once a minute while it is in view.
 
 ### Memory file path is wrong
 
@@ -533,11 +533,11 @@ A file that fails for another reason is named in the message too, as `"<name>" w
 
 ## Sessions
 
-### Sessions missing from the sidebar
+### Chats missing from the Agents list
 
-**Symptom:** The session list is empty, clearly incomplete, or older top-level chats are missing.
+**Symptom:** The Agents tab is empty, clearly incomplete, or older top-level chats are missing.
 
-**Expected since 1.5.0:** older top-level chats stay in the sidebar; they no longer drop out after a period of inactivity.
+**Expected since 1.5.0:** older top-level chats stay in the list; they no longer drop out after a period of inactivity.
 
 **Likely causes:**
 
@@ -585,7 +585,7 @@ Runs that never finish end with `Run timed out (polling limit reached)`. A run t
 
 **Fix:**
 
-- Use the stop button or Escape while a reply is generating to abort. On macOS, Ctrl+C also aborts; on Windows and Linux, Ctrl+C only copies.
+- Use Stop or Escape while a reply is generating to abort. On macOS, Ctrl+C also aborts; on Windows and Linux, Ctrl+C only copies.
 - Refresh sessions to resync from the gateway.
 
 ---

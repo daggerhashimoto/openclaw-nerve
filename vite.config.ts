@@ -60,6 +60,8 @@ export default defineConfig({
       showMaximumFileSizeToCacheInBytesWarning: true,
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest,woff2}'],
+        // The page that shows the design's parts (/parts) is for people who build Nerve
+        globIgnores: ['**/node_modules/**/*', '**/PartsPage-*'],
         // A single large file must not fail the build; it is skipped with a warning.
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
       },
@@ -103,11 +105,13 @@ export default defineConfig({
             return 'react-vendor';
           }
 
-          // Markdown rendering (heavy with highlight.js)
+          // Colors for code: diffs and files need them without the Markdown renderer
+          if (normalized.includes('/node_modules/highlight.js/')) return 'highlight';
+
+          // Markdown rendering
           if (
             normalized.includes('/node_modules/react-markdown/') ||
-            normalized.includes('/node_modules/remark-gfm/') ||
-            normalized.includes('/node_modules/highlight.js/')
+            normalized.includes('/node_modules/remark-gfm/')
           ) {
             return 'markdown';
           }

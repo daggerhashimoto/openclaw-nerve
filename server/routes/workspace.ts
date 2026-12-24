@@ -14,11 +14,11 @@
 import { Hono, type Context } from 'hono';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { writeTextAtomically, writeTextAtomicallyAllowCreate } from '../lib/files.js';
+import { FILE_CHANGED_ERROR, findSaveConflict, saveTextVersioned, writeTextAtomically, type SaveConflict } from '../lib/files.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { InvalidAgentIdError, resolveAgentWorkspace } from '../lib/agent-workspace.js';
 import { invalidateWorkspaceDetectCache, isWorkspaceLocal } from '../lib/workspace-detect.js';
-import { gatewayFilesList, gatewayFilesGet, gatewayFilesSet } from '../lib/gateway-rpc.js';
+import { gatewayFilesList, gatewayFilesGet, gatewayFilesSet, type GatewayFileWithContent } from '../lib/gateway-rpc.js';
 import { gatewayLacks, gatewayUnsupportedAction, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
 import { createChatPathLinksTemplate } from '../lib/chat-path-links-config.js';
 
@@ -48,11 +48,34 @@ function handleAgentWorkspaceError(c: Context, err: unknown) {
   return c.json({ ok: false, error: message }, 500);
 }
 
-/** A file's text and its version, which `PUT /api/files/write` takes back as `expectedMtime`. */
+/** A file's text and its version, which `PUT` here and `PUT /api/files/write` take back as `expectedMtime`. */
 async function readVersion(filePath: string): Promise<{ content: string; mtime: number }> {
   // The time first: text that lands between the two reads then has an older version, and a save asks again.
   const { mtimeMs } = await fs.stat(filePath);
   return { content: await fs.readFile(filePath, 'utf8'), mtime: Math.floor(mtimeMs) };
+}
+
+/** 409 for a save over another version. A file made since the caller found none is answered like a changed one. */
+function refuseSave(c: Context, { error, currentMtime }: SaveConflict) {
+  return c.json({ ok: false, error: currentMtime === undefined ? error : FILE_CHANGED_ERROR, currentMtime }, 409);
+}
+
+/**
+ * The version of a text the gateway has just written. A gateway that keeps the workspace in a sandbox
+ * acknowledges the write without its time, so the file is read again, and its time counts only while
+ * the text is still the one saved. null when that cannot be told: sent back as `expectedMtime` it
+ * stands for "no file", so the next save asks instead of writing over somebody else's text.
+ */
+async function savedGatewayVersion(
+  agentId: string, filename: string, content: string, written: GatewayFileWithContent | undefined,
+): Promise<number | null | undefined> {
+  if (typeof written?.updatedAtMs === 'number') return written.updatedAtMs;
+  try {
+    const file = await gatewayFilesGet(agentId, filename);
+    return file?.content === (written?.content ?? content) ? file.updatedAtMs : null;
+  } catch {
+    return null;
+  }
 }
 
 app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
@@ -146,7 +169,7 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
 });
 
 app.put('/api/workspace/:key', rateLimitGeneral, async (c) => {
-  let body: { content?: string; agentId?: string };
+  let body: { content?: string; agentId?: string; expectedMtime?: number | null };
   try {
     body = await c.req.json();
   } catch {
@@ -171,15 +194,21 @@ app.put('/api/workspace/:key', rateLimitGeneral, async (c) => {
     return c.json({ ok: false, error: 'Content too large (max 100KB)' }, 400);
   }
 
+  // The version the caller read. 0 and null both say there was no file. Without one nothing is compared.
+  const { expectedMtime } = body;
+  const expected = typeof expectedMtime === 'number' || expectedMtime === null ? expectedMtime || null : undefined;
+
   const filePath = path.join(workspace.workspaceRoot, filename);
 
   // Try local first
   if (await isWorkspaceLocal(workspace.workspaceRoot)) {
     try {
-      await fs.mkdir(path.dirname(filePath), { recursive: true });
-      await writeTextAtomicallyAllowCreate(filePath, body.content);
+      const saved = await saveTextVersioned(filePath, body.content, expected);
+      if (!saved.ok) {
+        return saved.status === 409 ? refuseSave(c, saved) : c.json({ ok: false, error: saved.error }, saved.status);
+      }
       invalidateWorkspaceDetectCache(workspace.workspaceRoot);
-      return c.json({ ok: true });
+      return c.json({ ok: true, mtime: saved.mtime });
     } catch (err) {
       console.error('[workspace] PUT local error:', (err as Error).message);
       return c.json({ ok: false, error: 'Failed to write file' }, 500);
@@ -188,9 +217,27 @@ app.put('/api/workspace/:key', rateLimitGeneral, async (c) => {
 
   // Gateway fallback
   try {
-    await gatewayFilesSet(workspace.agentId, filename, body.content);
-    return c.json({ ok: true, remoteWorkspace: true });
+    let expectedHash: string | undefined;
+    if (expected !== undefined) {
+      const current = await gatewayFilesGet(workspace.agentId, filename);
+      const conflict = findSaveConflict(expected, current ? current.updatedAtMs : null);
+      if (conflict) return refuseSave(c, conflict);
+      expectedHash = current?.hash;
+    }
+    const written = expectedHash
+      ? await gatewayFilesSet(workspace.agentId, filename, body.content, expectedHash)
+      : await gatewayFilesSet(workspace.agentId, filename, body.content);
+    const mtime = await savedGatewayVersion(workspace.agentId, filename, body.content, written);
+    // Hermes writes a memory file down in its own form
+    const rewritten = written?.content !== undefined && written.content !== body.content;
+    return c.json({ ok: true, remoteWorkspace: true, mtime, ...(rewritten ? { content: written.content } : {}) });
   } catch (err) {
+    // Somebody wrote between the check and the save, and the gateway kept their text
+    if (err instanceof Error && 'fileConflict' in err && err.fileConflict === true) {
+      const current = await gatewayFilesGet(workspace.agentId, filename).catch(() => undefined);
+      const conflict = current === undefined ? null : findSaveConflict(expected ?? null, current ? current.updatedAtMs : null);
+      return refuseSave(c, conflict ?? { error: FILE_CHANGED_ERROR });
+    }
     const missing = unsupportedRequirement(err);
     if (missing) return gatewayUnsupportedAction(c, missing, { remoteWorkspace: true });
     console.error('[workspace] PUT gateway error:', (err as Error).message);

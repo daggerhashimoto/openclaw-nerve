@@ -18,6 +18,7 @@ import { createContext, useContext, useCallback, useRef, useEffect, useLayoutEff
 import { useIntervention, type Intervention } from '@/features/chat/useIntervention';
 import { useGateway } from './GatewayContext';
 import { useGatewayLacks } from '@/lib/gatewayMethods';
+import { isDeletedChat } from '@/features/sessions/sessionDeletion';
 import { replyExcerpt } from '@/features/sessions/replyMarkers';
 import { useSessionContext } from './SessionContext';
 import { useSettings } from './SettingsContext';
@@ -67,9 +68,10 @@ import {
   QUIET_RUN_READ_ROWS,
 } from '@/features/chat/operations';
 import { systemNotice } from '@/features/chat/types';
-import { reconcileComposerDelivery } from '@/features/chat/composerDrafts';
+import { noteSendKey, reconcileComposerDelivery } from '@/features/chat/composerDrafts';
 import { chatErrorText } from '@/features/chat/operations/chatError';
 import { SESSIONS_STALE_MESSAGE } from '@/features/sessions/staleSessions';
+import { isLostAnswer } from '@/lib/lostAnswer';
 import { isSessionLive } from '@/lib/paneState';
 import type { ImageAttachment, ChatMsg, OutgoingUploadPayload, SendResult } from '@/features/chat/types';
 import type { RecoveryReason, RetryResult, RunReport, RunState, SentPrompt } from '@/features/chat/operations';
@@ -98,6 +100,10 @@ export interface ActivityLogEntry {
   startedAt: number;
   completedAt?: number;
   phase: 'running' | 'completed';
+  /** Its arguments, for its step: the file it changed, the command it ran. */
+  input?: Record<string, unknown>;
+  /** The result said that the call failed. */
+  failed?: true;
   /** The call whose script made this one. */
   parentId?: string;
   /** Frames were lost while it ran, so it may have ended since; a snapshot that lists it settles that. */
@@ -106,6 +112,8 @@ export interface ActivityLogEntry {
 
 export interface ChatStreamState {
   html: string;
+  /** The same words as Markdown, as the finished reply will have them. */
+  text?: string;
   runId?: string;
   isRecovering?: boolean;
   recoveryReason?: RecoveryReason | null;
@@ -125,6 +133,7 @@ interface ChatContextValue {
   lastHeartbeatAt: number | null;
   activityLog: ActivityLogEntry[];
   currentToolDescription: string | null;
+  /** Sends to the chat this value was made for, also when another one is on screen by the time it is called. */
   handleSend: (text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => Promise<SendResult | void>;
   handleAbort: () => Promise<void>;
   intervention?: Intervention;
@@ -185,8 +194,6 @@ function showsRunGoing(classified: NonNullable<ReturnType<typeof classifyStreamE
   return true;
 }
 
-/** What the socket rejects a request with when it went out and its answer was lost (see useWebSocket). */
-const UNCONFIRMED_SEND_ERRORS = new Set(['WebSocket disconnected', 'Disconnected', 'Timeout']);
 const MAX_RESET_RUNS = 128;
 const NO_SESSIONS: Session[] = [];
 /** Rooms whose last message is kept with its files, for a turn that fails. */
@@ -286,6 +293,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     if (well && (sent.key === runId || sent.failed)) sentRef.current.delete(room);
     else if (!well && sent.key === runId) sentRef.current.set(room, { ...sent, failed: true });
   }, []);
+  // Stop was pressed in this tab for the run on screen.
+  const stopPressedRef = useRef(false);
   const voiceSendSeqRef = useRef(0);
   const voiceRunRef = useRef<{ runId: string } | null>(null);
   const lastGatewaySeqRef = useRef<number | null>(null);
@@ -386,9 +395,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     stageRead,
   } = msgHook;
   // History loads on room entry and reconnect. A recorded send resolves only its own draft.
+  const waitingInputs = intervention?.rows;
   useEffect(() => {
-    reconcileComposerDelivery(currentSession, getAllMessages());
-  }, [currentSession, msgHook.messages, getAllMessages]);
+    reconcileComposerDelivery(currentSession, getAllMessages(), waitingInputs?.map(({ runId }) => runId));
+  }, [currentSession, msgHook.messages, getAllMessages, waitingInputs]);
   const {
     triggerRecovery,
     clearDisconnectState,
@@ -611,6 +621,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // is kept under the snapshot's id, which its end frames may not name.
   useEffect(() => {
     if (isGenerating) return;
+    stopPressedRef.current = false;
     heardRunRef.current = false;
     readProgressRef.current = '';
     setLastFrameAt(0);
@@ -1193,7 +1204,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (type === 'agent_tool_result') {
           const completedId = ap.data?.toolCallId;
           if (completedId) {
-            completeActivityEntry(completedId, describeToolResult(ap.data));
+            completeActivityEntry(completedId, { ...describeToolResult(ap.data), ...(ap.data?.isError === true ? { failed: true } : {}) });
             completedToolsRef.current.set(completedId, Date.now());
           }
           scheduleHistoryRefresh();
@@ -1423,6 +1434,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
 
         if (isActiveRun) {
+          // History keeps no word of who stopped a run, so the transcript is told here.
+          const stopped = stopPressedRef.current ? 'you' as const : 'elsewhere' as const;
+          const notice = systemNotice(stopped === 'you' ? 'You stopped it' : 'Stopped');
+          applyMessageWindow([...getAllMessages(), { ...notice, stopped, keepThroughRecovery: true }]);
+          stopPressedRef.current = false;
           runClocks.clearForFrame(classified.sessionKey, currentSk);
           setIsGenerating(false);
           setRunStartedAt(null);
@@ -1543,39 +1559,47 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   ]);
 
   // ─── Send message ─────────────────────────────────────────────────────────
+  // `sendSession`: the chat the message was written in. Something may have to be waited for between the
+  // press and this call, and the operator may have opened another chat meanwhile: the message still goes
+  // where it was written for, and the chat on screen hears nothing of it.
   // `quiet`: a refused send leaves no "Not sent" copy in the transcript, because its message is not in
   // the composer and the caller offers it again.
-  const sendPrompt = useCallback(async (text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload, quiet = false): Promise<SendResult> => {
+  const sendPrompt = useCallback(async (sendSession: string, text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload, quiet = false): Promise<SendResult> => {
     // Before the session list has answered no chat is open, and the gateway refuses a send without
     // one: the message stays with the operator and nothing goes into the transcript.
-    if (!currentSessionRef.current) return { ok: false, error: 'No chat is open yet. Send it again in a moment.' };
+    if (!sendSession) return { ok: false, error: 'No chat is open yet. Send it again in a moment.' };
     // While Nerve is reconnecting the socket cannot take the message: it stays in the composer, and
     // the transcript gets no "Not sent" copy that would stay there after it is sent again.
     if (connectionStateRef.current === 'reconnecting') return { ok: false, error: 'Not connected' };
-    const sendSeq = ++voiceSendSeqRef.current;
-    const isVoice = text.startsWith('[voice] ');
-    // A newer send owns the pending voice flag; the previous run can no longer clear it.
-    voiceRunRef.current = null;
-    ttsHook.trackVoiceMessage(text);
+    const onScreen = sendSession === currentSessionRef.current;
+    if (!onScreen && isDeletedChat(sendSession)) return { ok: false, error: 'The chat was deleted before this went out.' };
+    const isVoice = onScreen && text.startsWith('[voice] ');
+    const sendSeq = onScreen ? ++voiceSendSeqRef.current : null;
+    if (onScreen) {
+      // A newer send owns the pending voice flag; the previous run can no longer clear it.
+      voiceRunRef.current = null;
+      ttsHook.trackVoiceMessage(text);
+    }
 
-    const { msg: userMsg, tempId } = buildUserMessage({ text, images, uploadPayload });
     // A message sent while a run is on screen goes into that run or after it (OpenClaw
     // steers it in, or queues it), and the ack cannot say which. The reply streaming
     // stays, and that run ends with its own frames; a run that follows starts with its own.
-    const sendSession = currentSessionRef.current;
-    const runOnScreen = isGeneratingRef.current || activeRunIdRef.current !== null;
+    const runOnScreen = onScreen && (isGeneratingRef.current || activeRunIdRef.current !== null);
+    const { msg: userMsg, tempId } = buildUserMessage({ text, images, uploadPayload, midRun: runOnScreen });
 
-    incrementGeneration();
-    runEpochRef.current += 1;
+    if (onScreen) {
+      incrementGeneration();
+      runEpochRef.current += 1;
 
-    // Optimistic insert (functional updater to avoid read-then-write race)
-    msgHook.setAllMessages(prev => [...prev, userMsg]);
-    msgHook.setMessages((prev: ChatMsg[]) => [...prev, userMsg]);
-    setIsGenerating(true);
+      // Optimistic insert (functional updater to avoid read-then-write race)
+      msgHook.setAllMessages(prev => [...prev, userMsg]);
+      msgHook.setMessages((prev: ChatMsg[]) => [...prev, userMsg]);
+      setIsGenerating(true);
+    }
     sentRef.current.delete(sendSession);
     sentRef.current.set(sendSession, { key: tempId, text, images, uploadPayload });
     if (sentRef.current.size > MAX_SENT_KEPT) sentRef.current.delete(sentRef.current.keys().next().value as string);
-    if (!runOnScreen) {
+    if (onScreen && !runOnScreen) {
       setLastFrameAt(Date.now());
       setRetry(null);
       const startedAt = runClocks.noteSend(sendSession);
@@ -1587,6 +1611,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     // The bubble's tempId is the send key: the gateway records the prompt under it, so a
     // history read can tell its recorded copy apart from another prompt with the same text.
     const idempotencyKey = tempId;
+    noteSendKey(sendSession, idempotencyKey);
     try {
       const ack = await sendChatMessage({
         rpc,
@@ -1597,8 +1622,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         idempotencyKey,
       });
 
-      if (runOnScreen) track(ack.runId ?? idempotencyKey);
-      if (sendSession === currentSessionRef.current) {
+      // Whether a run is going on in a chat that is not on screen is not known here: it may wait for one
+      if (runOnScreen || !onScreen) track(ack.runId ?? idempotencyKey);
+      // It went out from behind another chat, and the operator has come back: its history has the message
+      if (!onScreen && sendSession === currentSessionRef.current) scheduleHistoryRefresh();
+      if (onScreen && sendSession === currentSessionRef.current) {
         // A read the gateway took before it accepted this send cannot speak for its run.
         runEpochRef.current += 1;
         if (ack.runId) {
@@ -1637,7 +1665,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
 
       // Confirm the message (functional updater to avoid race after await)
-      if (sendSession === currentSessionRef.current) {
+      if (onScreen && sendSession === currentSessionRef.current) {
         const confirmMsg = (m: ChatMsg) => m.tempId === tempId ? { ...m, pending: false } : m;
         msgHook.setAllMessages(prev => prev.map(confirmMsg));
         msgHook.setMessages((prev: ChatMsg[]) => prev.map(confirmMsg));
@@ -1646,7 +1674,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : String(e);
 
-      if (runOnScreen && UNCONFIRMED_SEND_ERRORS.has(errMsg)) track(idempotencyKey);
+      // The message went out and its answer was lost: the gateway may have taken it.
+      const unconfirmed = isLostAnswer(e);
+      if ((runOnScreen || !onScreen) && unconfirmed) track(idempotencyKey);
       // The Gateway may have taken the prompt while the answer was lost with the connection.
       // Read the session's history for the row the send key records before calling it a
       // failure: the reply can already be on its way, and sending it again would run it twice.
@@ -1712,8 +1742,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         voiceRunRef.current = null;
       }
 
-      // The message went out and its answer was lost: the gateway may have taken it.
-      const unconfirmed = UNCONFIRMED_SEND_ERRORS.has(errMsg);
       if (quiet && !unconfirmed && sendSession === currentSessionRef.current) {
         const others = (m: ChatMsg) => m.tempId !== tempId;
         msgHook.setAllMessages(prev => prev.filter(others));
@@ -1730,7 +1758,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
       }
       // A run that was on screen before this send is still going
-      if (!runOnScreen) {
+      if (onScreen && !runOnScreen) {
         runClocks.clear(sendSession);
         if (sendSession === currentSessionRef.current) {
           setIsGenerating(false);
@@ -1742,15 +1770,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }
   }, [rpc, track, msgHook, ttsHook, clearVoiceMessage, incrementGeneration, setStream, setProcessingStage, setLastFrameAt, setRetry, startThinking, runClocks, readTail, stageRead, restoreRun, recordHistoryHeartbeat, getGeneration, scheduleHistoryRefresh, triggerRecovery, isRecoveryInFlight, isRecoveryPending]);
 
+  // Each chat has a send of its own. Whoever holds one while something is waited for still has the right chat.
   const handleSend = useCallback((text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => (
-    sendPrompt(text, images, uploadPayload)
-  ), [sendPrompt]);
+    sendPrompt(currentSession, text, images, uploadPayload)
+  ), [sendPrompt, currentSession]);
 
   // ─── Abort / Reset ────────────────────────────────────────────────────────
   const canStop = intervention?.canStop === true;
   const handleAbort = useCallback(async () => {
     // A run that ends in an error after a Stop did not fail the operator: nothing is offered for it.
-    if (canStop) sentRef.current.delete(currentSessionRef.current);
+    if (canStop) {
+      sentRef.current.delete(currentSessionRef.current);
+      stopPressedRef.current = true;
+    }
     await stopRun();
   }, [canStop, stopRun]);
 
@@ -1774,7 +1806,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const rest = Boolean(sent.text.trim() || sent.images?.length || uploadPayload);
     if (missing.length && !(withoutMissing && rest)) return { ok: false, missing, rest };
     if (!current()) return { ok: false, error: 'The chat has moved on.' };
-    const result = await sendPrompt(sent.text, sent.images, uploadPayload, true);
+    const result = await sendPrompt(room, sent.text, sent.images, uploadPayload, true);
     if (result.ok || result.unconfirmed) return { ok: true };
     // Not taken: the message waits as before, with its files and the reason.
     sentRef.current.set(room, { ...sent, refused: result.error });

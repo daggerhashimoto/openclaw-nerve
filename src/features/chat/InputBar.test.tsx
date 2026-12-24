@@ -2,9 +2,11 @@ import { createRef } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { InputBar, type InputBarHandle, resetInputBarComposerSnapshotForTests } from './InputBar';
+import type { FieldQuestion } from './box/field';
 import type { useInputHistory } from '@/hooks/useInputHistory';
 import type { OutgoingUploadPayload, SendResult } from './types';
 import { setVoiceCallActive } from '@/features/voice-call/voiceCallActive';
+import { composerDraftFor } from './composerDrafts';
 import { compressImage } from './image-compress';
 import { BackNavigationContext } from '@/pwa/backNavigationContext';
 import { createBackNavigator, type BackNavigationWindow } from '@/pwa/backNavigation';
@@ -154,6 +156,11 @@ function createTestBackNavigator() {
     pressBack: () => act(() => { win.history.back(); }),
     exited: () => exited,
   };
+}
+
+/** The open question as the message box hands it to the field; its text lives with the question. */
+function asked(id: string, more: Partial<FieldQuestion> = {}): FieldQuestion {
+  return { id, text: '', secret: false, busy: false, locked: false, ready: false, label: 'Submit answer', write: vi.fn(), next: vi.fn(), take: vi.fn(() => true), ...more };
 }
 
 describe('InputBar', () => {
@@ -331,7 +338,7 @@ describe('InputBar', () => {
     }) as typeof cancelAnimationFrame;
 
     const ref = createRef<InputBarHandle>();
-    render(<InputBar ref={ref} onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar ref={ref} onSend={vi.fn()} />);
 
     const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     let scrollHeightValue = 42;
@@ -359,17 +366,25 @@ describe('InputBar', () => {
     });
   });
 
-  it('shows the command palette shortcut in the composer helper copy', () => {
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
-
+  it('opens the command palette from the bar, and says its key while the field is empty', () => {
+    const onOpenCommandPalette = vi.fn();
+    const { rerender } = render(<InputBar onSend={vi.fn()} onOpenCommandPalette={onOpenCommandPalette} />);
+    const commands = screen.getByRole('button', { name: 'Commands' });
     expect(screen.getByText('⌘K')).toBeInTheDocument();
-    expect(screen.getByText(/command palette/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Ctrl\+F search/i)).not.toBeInTheDocument();
+    fireEvent.click(commands);
+    expect(onOpenCommandPalette).toHaveBeenCalledOnce();
+    fireEvent.input(screen.getByLabelText('Message input'), { target: { value: 'a draft' } });
+    expect(screen.queryByText('⌘K')).not.toBeInTheDocument();
+    expect(screen.getByText('⇧ Enter')).toBeInTheDocument();
+    // On a phone it stands in the menu with the other things, and Send is its arrow
+    rerender(<InputBar onSend={vi.fn()} onOpenCommandPalette={onOpenCommandPalette} column="slim" />);
+    expect(screen.getByRole('button', { name: 'Send message' })).toHaveTextContent('');
+    expect(screen.queryByRole('button', { name: 'Commands' })).not.toBeInTheDocument();
   });
 
   it.each(['Tab', 'Enter'])('keeps the multiline draft after a slash command completed with %s', async (key) => {
     const onSend = vi.fn();
-    render(<InputBar onSend={onSend} isGenerating={false} />);
+    render(<InputBar onSend={onSend} />);
     const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     const question = 'How should we test this?\nKeep both lines.';
     fireEvent.input(input, { target: { value: `/bt ${question}`, selectionStart: 3, selectionEnd: 3 } });
@@ -390,7 +405,7 @@ describe('InputBar', () => {
     ['/mo', '/model '],
     ['/moodel\n  example', '/model\n  example'],
   ])('replaces the whole command token but not its arguments when picking /model in %j', async (draft, expected) => {
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
     const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: draft, selectionStart: 3, selectionEnd: 3 } });
 
@@ -402,7 +417,7 @@ describe('InputBar', () => {
 
   it('closes the slash menu when a refused message comes back before the slash draft', async () => {
     const onSend = vi.fn().mockResolvedValue({ ok: false, error: 'Not connected' });
-    render(<InputBar onSend={onSend} isGenerating={false} />);
+    render(<InputBar onSend={onSend} />);
     const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: 'Please keep this' } });
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -414,7 +429,7 @@ describe('InputBar', () => {
   });
 
   it('keeps the selected slash command visible while navigating with arrow keys', async () => {
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
 
     const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: '/' } });
@@ -475,7 +490,7 @@ describe('InputBar', () => {
     const onSend = vi.fn();
     render(
       <BackNavigationContext.Provider value={navigator}>
-        <InputBar onSend={onSend} isGenerating={false} />
+        <InputBar onSend={onSend} />
       </BackNavigationContext.Provider>,
     );
 
@@ -503,7 +518,7 @@ describe('InputBar', () => {
     const { navigator } = createTestBackNavigator();
     render(
       <BackNavigationContext.Provider value={navigator}>
-        <InputBar onSend={vi.fn()} isGenerating={false} backEnabled={false} />
+        <InputBar onSend={vi.fn()} backEnabled={false} />
       </BackNavigationContext.Provider>,
     );
 
@@ -516,7 +531,7 @@ describe('InputBar', () => {
 
   it('uses one attach button and one picker for photos and files on touch layouts', async () => {
     setCoarsePointer(true);
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
 
     // One hidden input on every layout: no camera-only, capture picker.
     const fileInputs = document.querySelectorAll('input[type="file"]');
@@ -536,7 +551,7 @@ describe('InputBar', () => {
 
   it('stages a photo picked through the single attach picker on touch layouts', async () => {
     setCoarsePointer(true);
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     const clickSpy = vi.spyOn(fileInput, 'click');
@@ -560,7 +575,7 @@ describe('InputBar', () => {
       releaseUpload = resolve;
     });
     const onSend = vi.fn<(text: string, attachments?: unknown, uploadPayload?: OutgoingUploadPayload) => Promise<SendResult>>(async () => ({ ok: true }));
-    render(<InputBar onSend={onSend} isGenerating={false} />);
+    render(<InputBar onSend={onSend} />);
 
     const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.input(textarea, { target: { value: 'send with photo' } });
@@ -571,7 +586,7 @@ describe('InputBar', () => {
 
     // The upload is held open: Enter and the disabled Send must both be no-ops.
     const pendingSend = await screen.findByRole('button', { name: 'Preparing attachments...' });
-    expect(pendingSend).toBeDisabled();
+    expect(pendingSend).toHaveAttribute('aria-busy', 'true');
     fireEvent.keyDown(textarea, { key: 'Enter' });
     fireEvent.click(pendingSend);
     expect(onSend).not.toHaveBeenCalled();
@@ -600,7 +615,7 @@ describe('InputBar', () => {
     const onSend = vi.fn((text: string): Promise<SendResult> | SendResult => (text === 'read this'
       ? new Promise<SendResult>((resolve) => { finishSend = resolve; })
       : { ok: true }));
-    render(<InputBar onSend={onSend} isGenerating={false} />);
+    render(<InputBar onSend={onSend} />);
 
     const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.input(textarea, { target: { value: 'read this' } });
@@ -655,7 +670,7 @@ describe('InputBar', () => {
     uploadConfigResponse.inlineEnabled = false;
     uploadConfigResponse.fileReferenceEnabled = true;
 
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
 
     // Wait for the reference-only config to land (the default config allows inline).
     const fileInputs = document.querySelectorAll('input[type="file"]');
@@ -675,7 +690,7 @@ describe('InputBar', () => {
     Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
     try {
       const onSend = vi.fn();
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
 
       const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
       fireEvent.input(textarea, { target: { value: 'this must not vanish' } });
@@ -691,25 +706,26 @@ describe('InputBar', () => {
 
   it('recovers dictation only in the original room, without answering another room’s question', () => {
     const onSend = vi.fn();
-    const route = vi.fn(() => true);
-    const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} />);
+    const question = asked('q2');
+    const { rerender } = render(<InputBar onSend={onSend} />);
     const input = screen.getByLabelText('Message input');
     fireEvent.input(input, { target: { value: 'original text' } });
     const finish = voiceMock.onTranscription!;
     voiceMock.room = 'agent:other:main';
-    rerender(<InputBar onSend={onSend} isGenerating={false} question={{ id: 'q2', secret: false, busy: false, route }} />);
+    rerender(<InputBar onSend={onSend} question={question} />);
     fireEvent.input(input, { target: { value: 'other text' } });
     act(() => { finish('original speech'); });
     expect(input).toHaveValue('other text');
-    expect(route).not.toHaveBeenCalled();
+    expect(question.write).toHaveBeenLastCalledWith('other text');
+    expect(question.take).not.toHaveBeenCalled();
     voiceMock.room = 'agent:main:main';
-    rerender(<InputBar onSend={onSend} isGenerating={false} />);
+    rerender(<InputBar onSend={onSend} />);
     expect(input).toHaveValue('original text\n\noriginal speech');
     expect(screen.getByText(/Voice draft saved here/)).toBeInTheDocument();
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it.each(['Escape', 'ArrowDown'])('keeps recovered speech after leaving history with %s', key => {
+  it.each(['Escape', 'ArrowDown'])('keeps recovered speech after leaving history with %s', async (key) => {
     let navigating = false;
     mockUseInputHistory.mockReturnValue({
       addToHistory: vi.fn(),
@@ -718,56 +734,73 @@ describe('InputBar', () => {
       navigateUp: () => { navigating = true; return 'recalled'; },
       navigateDown: () => '',
     } as ReturnType<typeof useInputHistory>);
-    const question = { id: 'one', secret: false, busy: true, route: vi.fn() };
-    render(<InputBar onSend={vi.fn()} isGenerating={false} question={question} />);
+    const onSend = vi.fn(async () => ({ ok: false as const, error: 'Not connected' }));
+    render(<InputBar onSend={onSend} />);
     const input = screen.getByLabelText('Message input');
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input).toHaveValue('recalled');
-    act(() => voiceMock.onTranscription!('saved speech'));
+    await act(async () => { voiceMock.onTranscription!('saved speech'); });
     fireEvent.keyDown(input, { key });
     expect(input).toHaveValue('recalled\n\nsaved speech');
-    expect(question.route).not.toHaveBeenCalled();
   });
 
   it('keeps speech for the original prompt separate from the next typed answer', () => {
-    const question = { id: 'a', secret: false, busy: false, route: vi.fn(() => true) };
-    const other = { ...question, id: 'b', route: vi.fn(() => true) };
-    const show = (q: typeof question) => <InputBar onSend={vi.fn()} isGenerating={false} question={q} />;
+    const question = asked('a');
+    const other = asked('b', { text: 'for B', ready: true });
+    const show = (q: FieldQuestion) => <InputBar onSend={vi.fn()} question={q} />;
     const { rerender } = render(show(question));
     const finish = voiceMock.onTranscription!;
+    rerender(show(asked('b')));
+    act(() => { finish('first'); });
+    // Nothing was written for B, but words for A are no answer to it: they wait in a line of their own once more come
+    expect(screen.getByLabelText('Message input')).toHaveValue('first');
+    expect(screen.getByText(/The question changed/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Write an answer instead' }));
     rerender(show(other));
+    expect(screen.getByLabelText('Message input')).toHaveValue('for B');
+    fireEvent.keyDown(screen.getByLabelText('Message input'), { key: 'Enter' });
+    expect(other.next).toHaveBeenCalledWith('for B');
+    expect(question.take).not.toHaveBeenCalled();
+  });
+
+  it('offers a recording to its own prompt only, when other words were in the way', () => {
+    const question = asked('a');
+    const { rerender } = render(<InputBar onSend={vi.fn()} question={question} />);
+    const finish = voiceMock.onTranscription!;
+    rerender(<InputBar onSend={vi.fn()} />);
     const input = screen.getByLabelText('Message input');
-    fireEvent.input(input, { target: { value: 'for B' } });
+    fireEvent.input(input, { target: { value: 'a message' } });
     act(() => { finish('first'); finish('second'); });
-    expect(input).toHaveValue('for B');
-    expect(screen.queryByText('Submit recovered answer')).toBeNull();
-    fireEvent.keyDown(input, { key: 'Enter' });
-    expect(other.route).toHaveBeenCalledWith('for B');
-    rerender(show(question));
+    expect(input).toHaveValue('a message');
+    expect(screen.getByText('Recording for another question')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Submit recovered answer' })).toBeNull();
+    fireEvent.input(input, { target: { value: '' } });
+    rerender(<InputBar onSend={vi.fn()} question={question} />);
     expect(screen.getByLabelText('Recovered voice answer')).toHaveValue('first second');
-    fireEvent.click(screen.getByText('Submit recovered answer'));
-    expect(question.route).toHaveBeenCalledWith('first second');
+    fireEvent.click(screen.getByRole('button', { name: 'Submit recovered answer' }));
+    expect(question.take).toHaveBeenCalledWith('first second');
     expect(screen.queryByLabelText('Recovered voice answer')).toBeNull();
   });
 
-  it('keeps a late private transcript out of the regular composer', () => {
+  it('keeps a late private transcript out of the regular composer, and masked', () => {
     const onSend = vi.fn();
-    const question = { id: 'private', secret: true, busy: false, route: vi.fn(() => true) };
-    const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} question={question} />);
+    const question = asked('private', { secret: true });
+    const { rerender } = render(<InputBar onSend={onSend} question={question} />);
     const finish = voiceMock.onTranscription!;
-    rerender(<InputBar onSend={onSend} isGenerating={false} />);
-    act(() => finish('secret'));
+    rerender(<InputBar onSend={onSend} />);
+    act(() => finish('private-example'));
     expect(screen.getByLabelText('Message input')).toHaveValue('');
     expect(screen.getByLabelText('Recovered private answer')).toHaveAttribute('type', 'password');
-    expect(screen.queryByText('Submit private answer')).toBeNull();
-    rerender(<InputBar onSend={onSend} isGenerating={false} question={question} />);
-    fireEvent.click(screen.getByText('Submit private answer'));
-    expect(question.route).toHaveBeenCalledWith('secret');
+    expect(document.body.innerHTML).not.toContain('private-example');
+    expect(screen.queryByRole('button', { name: 'Submit private answer' })).toBeNull();
+    rerender(<InputBar onSend={onSend} question={question} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Submit private answer' }));
+    expect(question.take).toHaveBeenCalledWith('private-example');
     expect(onSend).not.toHaveBeenCalled();
   });
 
   it('restores two private recordings only with their own prompts', () => {
-    const q = (id: string) => <InputBar onSend={vi.fn()} isGenerating={false} question={{ id, secret: true, busy: false, route: vi.fn() }} />;
+    const q = (id: string) => <InputBar onSend={vi.fn()} question={asked(id, { secret: true })} />;
     const { rerender } = render(q('a'));
     const first = voiceMock.onTranscription!;
     rerender(q('b'));
@@ -778,64 +811,30 @@ describe('InputBar', () => {
     expect(screen.getByLabelText('Recovered private answer')).toHaveValue('one');
     rerender(q('b'));
     expect(screen.getByLabelText('Recovered private answer')).toHaveValue('two');
-    expect(screen.getByLabelText('Message input')).toHaveValue('');
+    expect(screen.getByLabelText('Private answer')).toHaveValue('');
   });
 
-  it('does not offer to send a private draft as a new chat after the question closes', () => {
+  it('sends nothing to the chat for a question that is busy, and none of its words after it is over', () => {
     const onSend = vi.fn();
-    const question = { id: 'private', secret: true, busy: true, route: vi.fn(() => true) };
-    const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} question={question} />);
+    const busy = asked('q1', { text: 'my second answer', busy: true, ready: true });
+    const { rerender } = render(<InputBar onSend={onSend} question={busy} />);
     const input = screen.getByLabelText('Message input');
-    fireEvent.input(input, { target: { value: 'private-example' } });
-    rerender(<InputBar onSend={onSend} isGenerating={false} />);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(busy.next).not.toHaveBeenCalled();
+    act(() => { composerDraftFor(voiceMock.room).update({ text: 'my second answer', answering: 'q1' }); });
+    rerender(<InputBar onSend={onSend} />);
+    expect(input).toHaveValue('my second answer');
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(onSend).not.toHaveBeenCalled();
-    expect(screen.queryByText('Use as a new message')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Clear private answer' }));
-    expect(input).toHaveValue('');
-  });
-
-  it('does not move a private draft to another private question', () => {
-    const route = vi.fn(() => true);
-    const bar = (id: string) => <InputBar onSend={vi.fn()} isGenerating={false} question={{ id, secret: true, busy: false, route }} />;
-    const { rerender } = render(bar('first'));
-    const input = screen.getByLabelText('Message input');
-    fireEvent.input(input, { target: { value: 'private-example' } });
-    rerender(bar('second'));
+    fireEvent.click(screen.getByRole('button', { name: 'Use as a new message' }));
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(route).not.toHaveBeenCalled();
-    expect(screen.queryByText('Use for this question')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Clear private answer' }));
-    expect(input).toHaveValue('');
-  });
-
-  it('does not turn a busy, changed or closed question into a chat send', () => {
-    const onSend = vi.fn();
-    const route = vi.fn(() => false);
-    const question = { id: 'q1', secret: false, busy: true, route };
-    const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} question={question} />);
-    const input = screen.getByLabelText('Message input');
-    fireEvent.input(input, { target: { value: 'my second answer' } });
-    fireEvent.keyDown(input, { key: 'Enter' });
-    expect(route).not.toHaveBeenCalled();
-    rerender(<InputBar onSend={onSend} isGenerating={false} question={{ ...question, busy: false }} />);
-    fireEvent.keyDown(input, { key: 'Enter' });
-    expect(route).toHaveBeenCalledTimes(1);
-    expect(input).toHaveValue('my second answer');
-    rerender(<InputBar onSend={onSend} isGenerating={false} question={{ ...question, id: 'q2', busy: false }} />);
-    fireEvent.keyDown(input, { key: 'Enter' });
-    expect(route).toHaveBeenCalledTimes(1);
-    rerender(<InputBar onSend={onSend} isGenerating={false} />);
-    fireEvent.keyDown(input, { key: 'Enter' });
-    expect(onSend).not.toHaveBeenCalled();
-    expect(input).toHaveValue('my second answer');
-    expect(screen.getByRole('button', { name: 'Use as a new message' })).toBeInTheDocument();
+    expect(onSend).toHaveBeenCalledWith('my second answer', undefined, undefined);
   });
 
   it('stages workspace file add-to-chat requests as server_path file references for the active workspace agent', async () => {
     const onSend = vi.fn();
     const ref = createRef<InputBarHandle>();
-    render(<InputBar ref={ref} onSend={onSend} isGenerating={false} />);
+    render(<InputBar ref={ref} onSend={onSend} />);
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     await waitFor(() => {
@@ -901,7 +900,7 @@ describe('InputBar', () => {
 
   it('adds workspace directories to chat as path context', async () => {
     const ref = createRef<InputBarHandle>();
-    render(<InputBar ref={ref} onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar ref={ref} onSend={vi.fn()} />);
 
     await ref.current?.addWorkspacePath('src/features/chat', 'directory');
 
@@ -910,7 +909,7 @@ describe('InputBar', () => {
   });
 
   it('stages browser uploads as uploads without exposing a file-reference chooser', async () => {
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     expect(fileInput).toBeTruthy();
@@ -938,7 +937,7 @@ describe('InputBar', () => {
   });
 
   it('rejects oversized non-image browser uploads and says to choose a smaller file', async () => {
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     await waitFor(() => {
@@ -959,7 +958,7 @@ describe('InputBar', () => {
   });
 
   it('posts each picked photo in its own request so the group is not bound by one request body limit', async () => {
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     await waitFor(() => {
@@ -1001,7 +1000,7 @@ describe('InputBar', () => {
       return defaultFetch(input, init);
     }) as typeof fetch;
 
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     await waitFor(() => {
@@ -1026,7 +1025,7 @@ describe('InputBar', () => {
 
   it('stages browser uploads into file-reference descriptors before send', async () => {
     const onSend = vi.fn();
-    render(<InputBar onSend={onSend} isGenerating={false} />);
+    render(<InputBar onSend={onSend} />);
 
     const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.input(textarea, { target: { value: 'hello' } });
@@ -1087,7 +1086,7 @@ describe('InputBar', () => {
   it('keeps large browser-uploaded images on the staged file-reference path', async () => {
     const onSend = vi.fn();
 
-    render(<InputBar onSend={onSend} isGenerating={false} />);
+    render(<InputBar onSend={onSend} />);
 
     const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.input(textarea, { target: { value: 'handle safely' } });
@@ -1139,7 +1138,7 @@ describe('InputBar', () => {
       minDimension: 512,
     }));
 
-    render(<InputBar onSend={onSend} isGenerating={false} />);
+    render(<InputBar onSend={onSend} />);
 
     const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.input(textarea, { target: { value: 'ship staged upload' } });
@@ -1170,7 +1169,7 @@ describe('InputBar', () => {
 
   it('keeps browser uploads on the staged file-reference transport path', async () => {
     const onSend = vi.fn();
-    render(<InputBar onSend={onSend} isGenerating={false} />);
+    render(<InputBar onSend={onSend} />);
 
     const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.input(textarea, { target: { value: 'ship this file' } });
@@ -1226,7 +1225,7 @@ describe('InputBar', () => {
   it('hides manual forwarding controls and forwards workspace path attachments by default', async () => {
     const onSend = vi.fn();
     const ref = createRef<InputBarHandle>();
-    render(<InputBar ref={ref} onSend={onSend} isGenerating={false} />);
+    render(<InputBar ref={ref} onSend={onSend} />);
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     await waitFor(() => {
@@ -1250,7 +1249,7 @@ describe('InputBar', () => {
 
   it('forwards inline uploads by default without a forwarding toggle', async () => {
     const onSend = vi.fn();
-    render(<InputBar onSend={onSend} isGenerating={false} />);
+    render(<InputBar onSend={onSend} />);
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     await waitFor(() => {
@@ -1279,7 +1278,7 @@ describe('InputBar', () => {
     uploadConfigResponse.inlineEnabled = false;
     uploadConfigResponse.fileReferenceEnabled = false;
 
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
 
     const attachButton = await screen.findByLabelText('Uploads disabled by configuration');
     expect(attachButton).toBeDisabled();
@@ -1289,7 +1288,7 @@ describe('InputBar', () => {
     uploadConfigResponse.inlineEnabled = false;
     uploadConfigResponse.fileReferenceEnabled = true;
 
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     await waitFor(() => {
@@ -1313,7 +1312,7 @@ describe('InputBar', () => {
     uploadConfigResponse.fileReferenceEnabled = false;
     uploadConfigResponse.inlineAttachmentMaxMb = 1;
 
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     await waitFor(() => {
@@ -1333,7 +1332,7 @@ describe('InputBar', () => {
 
   it('restores in-progress text and staged uploads after remount', async () => {
     const onSend = vi.fn();
-    const firstRender = render(<InputBar onSend={onSend} isGenerating={false} />);
+    const firstRender = render(<InputBar onSend={onSend} />);
 
     const textarea = firstRender.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.input(textarea, { target: { value: 'keep this draft alive' } });
@@ -1353,7 +1352,7 @@ describe('InputBar', () => {
 
     firstRender.unmount();
 
-    render(<InputBar onSend={onSend} isGenerating={false} />);
+    render(<InputBar onSend={onSend} />);
 
     expect(screen.getByDisplayValue('keep this draft alive')).toBeInTheDocument();
     expect(screen.getByText('persist-me.png')).toBeInTheDocument();
@@ -1365,7 +1364,7 @@ describe('InputBar', () => {
 
     function renderComposer(onSend = vi.fn()) {
       // A fresh element on every rerender, so InputBar re-runs and reads the new mock state.
-      const composer = () => <InputBar onSend={onSend} isGenerating={false} />;
+      const composer = () => <InputBar onSend={onSend} />;
       const view = render(composer());
       const textarea = view.getByLabelText('Message input') as HTMLTextAreaElement;
       const setVoice = (patch: VoicePatch) => {
@@ -1469,7 +1468,7 @@ describe('InputBar', () => {
 
       // The persisted composer snapshot still holds the draft and the attachment.
       unmount();
-      render(<InputBar onSend={onSend} isGenerating={false} />);
+      render(<InputBar onSend={onSend} />);
       expect(screen.getByLabelText('Message input')).toHaveValue('half-written thought');
       expect(screen.getByText('keep-me.png')).toBeInTheDocument();
 
@@ -1541,7 +1540,7 @@ describe('InputBar', () => {
       expect(screen.queryByText('actually forget it')).not.toBeInTheDocument();
 
       unmount();
-      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      render(<InputBar onSend={vi.fn()} />);
       expect(screen.getByLabelText('Message input')).toHaveValue('do not lose me');
     });
 
@@ -1690,24 +1689,23 @@ describe('InputBar', () => {
 
   describe('mobile voice controls', () => {
     function renderComposer() {
-      const composer = () => <InputBar onSend={vi.fn()} isGenerating={false} />;
+      const composer = () => <InputBar onSend={vi.fn()} />;
       const view = render(composer());
       return { ...view, rerenderComposer: () => view.rerender(composer()) };
     }
 
-    it('shows a 44px microphone control on coarse-pointer layouts', () => {
-      setCoarsePointer(true);
+    it.each([true, false])('has a microphone in the bar with a finger and with a mouse (touch: %s)', (touch) => {
+      setCoarsePointer(touch);
       renderComposer();
-
-      const mic = screen.getByRole('button', { name: 'Start voice input' });
-      expect(mic).toHaveClass('min-h-[44px]', 'min-w-[44px]');
+      expect(screen.getByRole('button', { name: 'Start voice input' })).toBeEnabled();
     });
 
-    it('keeps the microphone hidden on fine-pointer layouts', () => {
-      setCoarsePointer(false);
+    it.each([[true, 'Tap the microphone to send'], [false, 'Left Shift sends it, twice in a row discards it']])('says how a recording is sent (touch: %s)', (touch, words) => {
+      setCoarsePointer(touch);
+      voiceMock.voiceState = 'recording';
       renderComposer();
-
-      expect(screen.queryByRole('button', { name: 'Start voice input' })).not.toBeInTheDocument();
+      expect(screen.getByText('Recording')).toBeInTheDocument();
+      expect(screen.getByText(words)).toBeInTheDocument();
     });
 
     it('starts recording on tap and stops/sends on the second tap', () => {
@@ -1752,7 +1750,6 @@ describe('InputBar', () => {
       renderComposer();
 
       expect(screen.getByText('hello from my phone')).toHaveAttribute('aria-live', 'polite');
-      expect(screen.getByText('Recording… tap the mic to send')).toBeInTheDocument();
     });
   });
 });
@@ -1770,7 +1767,7 @@ describe('InputBar ArrowUp behavior', () => {
       navigateDown: vi.fn(() => null),
     } as ReturnType<typeof useInputHistory>);
 
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
     const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: 'current draft' } });
     input.setSelectionRange(input.value.length, input.value.length);
@@ -1793,7 +1790,7 @@ describe('InputBar ArrowUp behavior', () => {
       navigateDown: vi.fn(() => null),
     } as ReturnType<typeof useInputHistory>);
 
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
     const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: 'current draft' } });
     input.setSelectionRange(0, 0);
@@ -1806,7 +1803,7 @@ describe('InputBar ArrowUp behavior', () => {
 
   it('sends from the Send button while the agent is answering, as Enter does', async () => {
     const onSend = vi.fn(async () => ({ ok: true as const }));
-    render(<InputBar onSend={onSend} isGenerating />);
+    render(<InputBar onSend={onSend} state="working" />);
     const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: 'also check the tests' } });
 
@@ -1819,7 +1816,7 @@ describe('InputBar ArrowUp behavior', () => {
   });
 
   it('lets a plain Escape through to the app, which stops a running reply with it', () => {
-    render(<InputBar onSend={vi.fn()} isGenerating />);
+    render(<InputBar onSend={vi.fn()} state="working" />);
     const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: 'next question' } });
     const seen: boolean[] = [];
@@ -1844,17 +1841,16 @@ describe('InputBar ArrowUp behavior', () => {
       mockUseInputHistory.mockReset();
       localStorage.removeItem('nerve-input-history');
     });
-    const route = vi.fn(() => true);
+    const question = asked('q', { secret: true, text: '/private-example', ready: true });
     const onSend = vi.fn();
-    const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} question={{ id: 'q', secret: true, busy: false, route }} />);
-    const input = screen.getByLabelText('Message input');
-    fireEvent.input(input, { target: { value: '/private-example' } });
-    fireEvent.keyDown(input, { key: 'Enter' });
-    expect(route).toHaveBeenCalledWith('/private-example');
+    const { rerender } = render(<InputBar onSend={onSend} question={question} />);
+    const masked = screen.getByLabelText('Private answer');
+    fireEvent.keyDown(masked, { key: 'Enter' });
+    expect(question.next).toHaveBeenCalledOnce();
     expect(onSend).not.toHaveBeenCalled();
-    expect(input).toHaveValue('');
     expect(localStorage.getItem('nerve-input-history')).toBe(JSON.stringify(['previous command']));
-    rerender(<InputBar onSend={onSend} isGenerating={false} />);
+    rerender(<InputBar onSend={onSend} />);
+    const input = screen.getByLabelText('Message input');
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(input).toHaveValue('previous command');
     fireEvent.input(input, { target: { value: 'ordinary message' } });
@@ -1872,7 +1868,7 @@ describe('InputBar ArrowUp behavior', () => {
       localStorage.removeItem('nerve-input-history');
     });
 
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
     const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: 'half-written draft' } });
     input.setSelectionRange(input.value.length, input.value.length);
@@ -1899,7 +1895,7 @@ describe('InputBar ArrowUp behavior', () => {
       navigateDown: vi.fn(() => null),
     } as ReturnType<typeof useInputHistory>);
 
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
     const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: 'line 1\nline 2' } });
     input.setSelectionRange(input.value.length, input.value.length);
@@ -1940,7 +1936,7 @@ describe('InputBar ArrowUp behavior', () => {
     onTestFinished(() => fetchSpy.mockRestore());
 
     const ref = createRef<InputBarHandle>();
-    render(<InputBar ref={ref} onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar ref={ref} onSend={vi.fn()} />);
 
     // Call addWorkspacePath immediately while /api/upload-config is still in flight.
     const addPromise = ref.current!.addWorkspacePath('docs/note.md', 'file', 'main');
@@ -2001,7 +1997,7 @@ describe('InputBar ArrowUp behavior', () => {
       }
     };
 
-    render(<InputBar ref={refCallback} onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar ref={refCallback} onSend={vi.fn()} />);
 
     // Both the ref callback and mount useEffect must share the single /api/upload-config request.
     expect(uploadConfigCalls).toBe(1);
@@ -2024,7 +2020,7 @@ describe('InputBar ArrowUp behavior', () => {
     expect(screen.getByText('early.md')).toBeInTheDocument();
   });
 
-  it('disables the voice button while a realtime voice call is active and uses 44px mobile touch targets', () => {
+  it('disables the voice button while a realtime voice call is active', () => {
     resetInputBarComposerSnapshotForTests();
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, 'matchMedia', {
@@ -2051,15 +2047,9 @@ describe('InputBar ArrowUp behavior', () => {
       });
     });
 
-    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    render(<InputBar onSend={vi.fn()} />);
 
-    const sendBtn = screen.getByRole('button', { name: 'Send message' });
-    const attachBtn = screen.getByRole('button', { name: /attach photos or files/i });
-    const micBtn = screen.getByRole('button', { name: 'Start voice input' });
-
-    expect(sendBtn).toHaveClass('min-h-[44px]');
-    expect(attachBtn).toHaveClass('max-sm:min-h-[44px]', 'max-sm:min-w-[44px]');
-    expect(micBtn).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Start voice input' })).toBeEnabled();
 
     act(() => {
       setVoiceCallActive(true);
@@ -2119,7 +2109,7 @@ describe('InputBar ArrowUp behavior', () => {
       resetInputBarComposerSnapshotForTests();
     });
 
-    const { container } = render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    const { container } = render(<InputBar onSend={vi.fn()} />);
     const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
     await waitFor(() => expect(fileInput).toBeTruthy());
 

@@ -46,6 +46,17 @@ const asked = (part: string, method?: string) => fetchMock.mock.calls.filter(([u
   String(url).startsWith(part) && (!method || (init as RequestInit | undefined)?.method === method)
 )).length;
 
+/** The page of SOUL.md in the Config tab. */
+async function renderSoul() {
+  const { ConfigTab } = await import('@/features/workspace/tabs/ConfigTab');
+  const { resetPages, setPageOf } = await import('@/features/workspace/panel/panelPages');
+  const { PanelContext } = await import('@/features/workspace/panel/panelContext');
+  resetPages();
+  setPageOf('config', 'file:soul@ops');
+  const panel = { tab: 'config' as const, active: true, wide: false, compact: false, lost: { since: null, trying: false, tryNow: () => {} }, tell: () => {}, request: null };
+  render(<PanelContext.Provider value={panel}><ConfigTab agentId="ops" /></PanelContext.Provider>);
+}
+
 beforeEach(() => {
   routes = {};
   fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -123,20 +134,20 @@ describe('Create session without the create methods (review thread 6)', () => {
   it('keeps Create session while a subagent can be started through its parent (sessions.list and chat.send)', async () => {
     act(() => publishGatewayMethods(without('agents.create', 'sessions.create')));
     await renderList();
-    expect(screen.getByRole('button', { name: 'Create session' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New agent' })).toBeInTheDocument();
   });
 
   it('hides it when there is no way at all', async () => {
     act(() => publishGatewayMethods(new Set(['chat.history', 'sessions.list'])));
     await renderList();
-    expect(screen.queryByRole('button', { name: 'Create session' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New agent' })).not.toBeInTheDocument();
   });
 });
 
 describe('a workspace file the gateway can read but not write (review thread 3)', () => {
   it('reports a typed 501 on save as unavailable, keeps the file, and sets no error', async () => {
     routes['/api/workspace/soul?'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
-    routes['/api/files/write'] = () => Response.json({ ...UNSUPPORTED, remoteWorkspace: true }, { status: 501 });
+    routes['/api/workspace/soul'] = () => Response.json({ ...UNSUPPORTED, remoteWorkspace: true }, { status: 501 });
     const { useWorkspaceFile } = await import('@/features/workspace/hooks/useWorkspaceFile');
     const { result } = renderHook(() => useWorkspaceFile('ops'));
     await act(async () => { await result.current.load('soul'); });
@@ -154,20 +165,18 @@ describe('a workspace file the gateway can read but not write (review thread 3)'
     act(() => publishGatewayMethods(without('agents.files.set')));
     routes['/api/workspace/'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true, readOnly: true });
     routes['/api/files/tree'] = () => Response.json({ ok: true, entries: [] });
-    const { ConfigTab } = await import('@/features/workspace/tabs/ConfigTab');
-    render(<ConfigTab agentId="ops" />);
+    await renderSoul();
     expect(await screen.findByText('soul')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Edit file' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
   });
 
   it('offers Edit as before when the gateway lists agents.files.set', async () => {
     act(() => publishGatewayMethods(new Set(ALL)));
     routes['/api/workspace/'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
     routes['/api/files/tree'] = () => Response.json({ ok: true, entries: [] });
-    const { ConfigTab } = await import('@/features/workspace/tabs/ConfigTab');
-    render(<ConfigTab agentId="ops" />);
+    await renderSoul();
     expect(await screen.findByText('soul')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Edit file' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
   });
 });
 
@@ -175,7 +184,8 @@ describe('Skills (review threads 2, 7 and 8)', () => {
   it('asks this host for skills even when the gateway lists no skills.status', async () => {
     act(() => publishGatewayMethods(without('skills.status')));
     routes['/api/skills'] = () => Response.json({ ok: true, skills: [] });
-    const { useSkills } = await import('@/features/workspace/hooks/useSkills');
+    const { resetSkills, useSkills } = await import('@/features/workspace/hooks/useSkills');
+    resetSkills();
     const { result } = renderHook(() => useSkills('ops'));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(asked('/api/skills')).toBe(1);
@@ -185,7 +195,8 @@ describe('Skills (review threads 2, 7 and 8)', () => {
   it('is unavailable after the route says so, even with no method list, and loads again on a new connection', async () => {
     let answer: () => Response = () => Response.json(UNSUPPORTED);
     routes['/api/skills'] = () => answer();
-    const { useSkills } = await import('@/features/workspace/hooks/useSkills');
+    const { resetSkills, useSkills } = await import('@/features/workspace/hooks/useSkills');
+    resetSkills();
     const { result } = renderHook(() => useSkills('ops'));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(result.current.unavailable).toBe(true);
@@ -248,15 +259,14 @@ describe('incremental review: answers that hold for one connection only', () => 
     act(() => publishGatewayMethods(without('agents.files.set')));
     routes['/api/workspace/'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
     routes['/api/files/tree'] = () => Response.json({ ok: true, entries: [] });
-    const { ConfigTab } = await import('@/features/workspace/tabs/ConfigTab');
-    render(<ConfigTab agentId="ops" />);
+    await renderSoul();
     expect(await screen.findByText('soul')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Edit file' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
   });
 
   it('forgets a refused save on the next connection, keeping the file (thread 14)', async () => {
     routes['/api/workspace/soul?'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
-    routes['/api/files/write'] = () => Response.json({ ...UNSUPPORTED, remoteWorkspace: true }, { status: 501 });
+    routes['/api/workspace/soul'] = () => Response.json({ ...UNSUPPORTED, remoteWorkspace: true }, { status: 501 });
     const { useWorkspaceFile } = await import('@/features/workspace/hooks/useWorkspaceFile');
     const { result } = renderHook(() => useWorkspaceFile('ops'));
     await act(async () => { await result.current.load('soul'); });
@@ -285,7 +295,8 @@ describe('incremental review: answers that hold for one connection only', () => 
   it('lets a Refresh list skills that appeared on this host after "not available" (thread 11)', async () => {
     let answer: () => Response = () => Response.json({ skills: [], ...UNSUPPORTED });
     routes['/api/skills'] = () => answer();
-    const { useSkills } = await import('@/features/workspace/hooks/useSkills');
+    const { resetSkills, useSkills } = await import('@/features/workspace/hooks/useSkills');
+    resetSkills();
     const { result } = renderHook(() => useSkills('ops'));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(result.current.unavailable).toBe(true);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { Command } from '@/features/command-palette/types';
 import { notesStore } from './notesStore';
-import { useMediaQuery } from './useMediaQuery';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 
 export interface Scratchpad {
   /** A phone sized screen, where the top bar takes two rows and the pad the whole screen. */

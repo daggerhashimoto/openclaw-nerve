@@ -1,0 +1,718 @@
+/* The message box: one plate at the foot of a chat, as wide as the transcript above it. The field is on top, its
+   tools on one line below, and what the agent needs opens above both. --u is one design pixel; --box-lead is the
+   first column of a line with a mark. */
+@layer components {
+  /* As high as what is open in it, and never higher than the column: then what the agent needs scrolls, and
+     the field with its buttons stays */
+  .chat-foot {
+    --box-lead: calc(38 * var(--u));
+    /* The quiet words, where the ground is warm */
+    --box-quiet: color-mix(in srgb, var(--color-foreground) 45%, var(--color-muted-foreground));
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    /* The sides of the transcript: the box begins where its words begin */
+    padding: calc(6 * var(--u)) calc(88 * var(--u)) calc(14 * var(--u));
+  }
+  .box {
+    position: relative;
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    border: 1px solid var(--color-plate-line);
+    border-radius: calc(4 * var(--u));
+    background-color: var(--color-plate);
+    box-shadow: inset 0 1px 0 0 var(--color-plate-glint), var(--shadow-box);
+    transition: border-color var(--motion-state) var(--motion-ease);
+  }
+  .box > * {
+    flex: none;
+  }
+
+  /* Your own light in the margin, level with the first line: dark until you write or something waits for you */
+  .box-lamp {
+    position: absolute;
+    top: calc(17 * var(--u));
+    left: calc(-24 * var(--u) - 1px);
+  }
+  .box:has(.box-write:focus-within, .box-text:not(:placeholder-shown)) {
+    border-color: color-mix(in srgb, var(--color-operator) 60%, transparent);
+  }
+  .box:has(.box-write:focus-within, .box-text:not(:placeholder-shown)) > .box-lamp[data-state='off'] {
+    background-color: var(--color-operator);
+    box-shadow: none;
+  }
+
+  /* What was just done with a task, above the rule */
+  .box-toast {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    z-index: 5;
+  }
+
+  /* === The live horizon === */
+  .live-horizon {
+    --step: calc(14 * var(--u));
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: -1;
+    height: calc(16 * var(--step));
+    overflow: hidden;
+    pointer-events: none;
+    opacity: 0.24;
+    mask-image:
+      linear-gradient(to top, black calc(100% - 9 * var(--step)), transparent 100%),
+      repeating-linear-gradient(to top, black 0 calc(10 * var(--u)), transparent calc(10 * var(--u)) var(--step));
+    mask-composite: intersect;
+  }
+  /* It rises with the box, always eight cells above it, and in whole cells */
+  @supports (height: round(up, 1px, 1px)) {
+    .live-horizon {
+      height: round(up, 100% + 8 * var(--step), var(--step));
+    }
+  }
+  html[data-theme='light'] .live-horizon {
+    opacity: 0.16;
+  }
+  .live-horizon > i {
+    position: absolute;
+    bottom: 0;
+    width: calc(10 * var(--u));
+    height: 100%;
+    background-color: var(--color-live);
+    animation: horizon-a 6s step-end infinite;
+  }
+
+  /* === What the agent needs === */
+  .box > .box-need {
+    flex: 0 1 auto;
+    min-height: calc(72 * var(--u));
+  }
+  .box-need {
+    display: flex;
+    flex-direction: column;
+    gap: calc(12 * var(--u));
+    max-height: min(52dvh, calc(620 * var(--u)));
+    padding: calc(13 * var(--u)) calc(16 * var(--u)) calc(16 * var(--u));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-bottom: 1px solid var(--color-border);
+    border-radius: calc(3 * var(--u)) calc(3 * var(--u)) 0 0;
+    /* It waits for you, so it carries your light along its upper edge */
+    box-shadow: inset 0 1px 0 0 color-mix(in srgb, var(--color-operator) 55%, transparent);
+    outline: none;
+    scrollbar-width: thin;
+  }
+  .box-need[data-tone='error'] {
+    box-shadow: inset 0 1px 0 0 color-mix(in srgb, var(--color-red) 55%, transparent);
+  }
+  .box-need > * {
+    flex: none;
+  }
+  .box-need:has(.ask-options) {
+    gap: calc(14 * var(--u));
+  }
+  .box-need.is-short {
+    gap: 0;
+  }
+  .box-need p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  /* What the agent says beside its question belongs to the question */
+  .box-need-message {
+    margin-top: calc(-8 * var(--u));
+    white-space: pre-wrap;
+  }
+  .box-need-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: calc(4 * var(--u)) calc(16 * var(--u));
+  }
+  .box-need-head > h2 {
+    flex: 1 1 calc(200 * var(--u));
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+  /* On the line of the title when there is room, or under it, together */
+  .box-need-aside {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: calc(4 * var(--u)) calc(16 * var(--u));
+  }
+  /* Folding is Escape's. The arrow shows with the pointer or the focus, and always where neither is */
+  .box-fold {
+    margin-block: calc(-2 * var(--u));
+    opacity: 0;
+    transition: opacity var(--motion-touch) var(--motion-ease);
+  }
+  .box-need:is(:hover, :focus-within) .box-fold {
+    opacity: 1;
+  }
+
+  /* === Lines above the field === */
+  .box-row {
+    display: grid;
+    grid-template-columns: var(--box-lead) minmax(0, 1fr) auto;
+    align-items: center;
+    min-height: calc(40 * var(--u));
+    padding: calc(6 * var(--u)) calc(20 * var(--u)) calc(6 * var(--u)) 0;
+    border-bottom: 1px solid var(--color-border);
+    font-size: calc(13 * var(--u));
+    line-height: calc(20 * var(--u));
+    color: var(--color-foreground);
+  }
+  .box-row[data-size='44'] {
+    min-height: calc(44 * var(--u));
+  }
+  .box-row[data-size='48'] {
+    min-height: calc(48 * var(--u));
+    padding-right: calc(10 * var(--u));
+    font-size: calc(14 * var(--u));
+  }
+  .box-row[data-tone='waiting'] {
+    color: var(--color-operator-text);
+  }
+  .box-row[data-tone='failed'] {
+    color: var(--color-red-text);
+  }
+  .box-mark {
+    display: flex;
+    justify-content: center;
+    color: var(--color-muted-foreground);
+  }
+  .box-mark svg {
+    width: calc(14 * var(--u));
+    height: calc(14 * var(--u));
+  }
+  .box-row-words {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 calc(8 * var(--u));
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .box-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: calc(4 * var(--u)) calc(16 * var(--u));
+    padding-left: calc(16 * var(--u));
+  }
+  .box-row[data-size='48'] .box-row-actions {
+    gap: 0;
+    padding-left: calc(8 * var(--u));
+  }
+  .box-row[data-size='48'] .box-row-actions > .word {
+    margin: 0 calc(8 * var(--u));
+  }
+  .box-row-field {
+    flex: 1 1 calc(160 * var(--u));
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    letter-spacing: inherit;
+    color: var(--color-heading);
+    outline: none;
+  }
+  /* Messages that wait: more than three scroll */
+  .box-waiting {
+    max-height: calc(160 * var(--u));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-bottom: 1px solid var(--color-border);
+    scrollbar-width: thin;
+  }
+  .box-waiting > .box-row:last-child {
+    border-bottom: 0;
+  }
+  /* What will happen goes on the line of the message, or under it when both are long */
+  .box-waiting .box-row {
+    padding-block: calc(4 * var(--u));
+  }
+  .box-waiting .box-row-words {
+    column-gap: calc(6 * var(--u));
+  }
+  .box-waiting .diamond {
+    border-color: var(--color-muted-foreground);
+    background-color: transparent;
+  }
+  .waiting-text {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-heading);
+  }
+  .box-waiting .type-small {
+    max-width: 100%;
+    line-height: calc(18 * var(--u));
+  }
+  .better-error,
+  .better-tools {
+    flex-basis: 100%;
+    max-height: calc(80 * var(--u));
+    overflow-y: auto;
+  }
+  .better-error {
+    white-space: pre-wrap;
+    color: var(--color-red-text);
+  }
+  .better-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 calc(12 * var(--u));
+  }
+  .better-tool {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .better-tool[data-state='running'] {
+    color: var(--color-live-text);
+  }
+  .better-tool[data-state='failed'] {
+    color: var(--color-red-text);
+  }
+
+  /* The list behind Prompts: whole questions have more room than other menus */
+  .menu.prompts-menu {
+    width: calc(520 * var(--u));
+    max-width: calc(100vw - 16px);
+  }
+
+  /* === Files === */
+  .box-files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(8 * var(--u));
+    max-height: calc(190 * var(--u));
+    margin: 0;
+    padding: calc(12 * var(--u)) calc(14 * var(--u)) 0;
+    overflow-y: auto;
+    list-style: none;
+  }
+  .file-chip {
+    display: flex;
+    align-items: center;
+    gap: calc(8 * var(--u));
+    box-sizing: border-box;
+    max-width: min(100%, calc(300 * var(--u)));
+    min-height: calc(40 * var(--u));
+    padding: calc(3 * var(--u)) calc(3 * var(--u)) calc(3 * var(--u)) calc(5 * var(--u));
+    border: 1px solid var(--color-edge-soft);
+    border-radius: calc(4 * var(--u));
+    background-color: var(--color-sheet);
+    box-shadow: inset 0 -2px 0 0 var(--color-control-edge);
+  }
+  .file-chip[data-attachment-state='error'] {
+    border-color: var(--color-red);
+  }
+  .file-chip > img,
+  .file-chip-icon {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: calc(28 * var(--u));
+    height: calc(28 * var(--u));
+    border-radius: calc(2 * var(--u));
+    object-fit: cover;
+    color: var(--color-muted-foreground);
+  }
+  .file-chip-icon > svg {
+    width: calc(14 * var(--u));
+    height: calc(14 * var(--u));
+  }
+  .file-chip-words {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    font-size: calc(13 * var(--u));
+    line-height: calc(16 * var(--u));
+  }
+  .file-chip-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-heading);
+  }
+  .file-chip-facts,
+  .file-chip-facts > .type-mono {
+    font-size: calc(12 * var(--u));
+    line-height: calc(16 * var(--u));
+    color: var(--color-muted-foreground);
+  }
+  .file-chip-error {
+    font-size: calc(12 * var(--u));
+    color: var(--color-red-text);
+  }
+  .file-chip > .tool {
+    width: calc(28 * var(--u));
+    height: calc(28 * var(--u));
+  }
+
+  /* === The field === */
+  .box-write {
+    position: relative;
+    border-radius: 0 0 calc(3 * var(--u)) calc(3 * var(--u));
+    transition: background-color var(--motion-state) var(--motion-ease);
+  }
+  .box > .box-lamp + .box-write {
+    border-radius: calc(3 * var(--u));
+  }
+  /* While you are in it, it is warm: what you write is yours */
+  .box-write:is(:focus-within, :has(.box-text:not(:placeholder-shown))) {
+    background-color: var(--color-written);
+    --color-muted-foreground: var(--box-quiet);
+  }
+  .box-drop {
+    position: absolute;
+    inset: calc(4 * var(--u));
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px dashed var(--color-picked-edge);
+    border-radius: calc(4 * var(--u));
+    background-color: var(--color-plate);
+    color: var(--color-live-text);
+    pointer-events: none;
+  }
+  .box-text {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    /* One line to seven, with 11 above and 8 below */
+    min-height: calc(45 * var(--u));
+    max-height: calc(201 * var(--u));
+    margin: 0;
+    padding: calc(11 * var(--u)) calc(14 * var(--u)) calc(8 * var(--u));
+    border: 0;
+    background: transparent;
+    font-family: var(--font-sans);
+    font-size: calc(16 * var(--u));
+    line-height: calc(26 * var(--u));
+    letter-spacing: var(--track-reading);
+    color: var(--color-heading);
+    resize: none;
+    outline: none;
+    scrollbar-width: thin;
+  }
+  /* The words of an empty field stay on its one line */
+  .box-text:placeholder-shown {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .box-text::placeholder {
+    color: var(--color-muted-foreground);
+    opacity: 1;
+  }
+  .box-spoken {
+    max-height: calc(80 * var(--u));
+    padding: 0 calc(14 * var(--u)) calc(6 * var(--u));
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* === The bar: quiet tools on the left, a hint and Send on the right === */
+  .box-bar {
+    display: flex;
+    align-items: center;
+    gap: calc(2 * var(--u));
+    padding: calc(4 * var(--u)) calc(5 * var(--u));
+    border-top: 1px solid var(--color-border);
+  }
+  .box-write:is(:focus-within, :has(.box-text:not(:placeholder-shown))) > .box-bar {
+    border-top-color: color-mix(in srgb, var(--color-operator) 16%, transparent);
+  }
+  .box-end {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: flex-end;
+    gap: calc(4 * var(--u));
+    margin-left: auto;
+  }
+  .box-bar > .tool[data-word] {
+    flex: 0 1 auto;
+    min-width: calc(32 * var(--u));
+  }
+  .box-bar .tool svg:not(.box-caret) {
+    width: calc(16 * var(--u));
+    height: calc(16 * var(--u));
+  }
+  .box-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(6 * var(--u));
+    margin-right: calc(8 * var(--u));
+    white-space: nowrap;
+  }
+  .box-picked {
+    min-width: 0;
+    max-width: calc(200 * var(--u));
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tool svg.box-caret {
+    width: calc(10 * var(--u));
+    height: calc(10 * var(--u));
+  }
+  .box-end .btn {
+    height: calc(32 * var(--u));
+    padding-inline: calc(12 * var(--u));
+  }
+  /* Yours is the warm one: Send, and what stands in its place while you answer */
+  .btn.box-main[data-variant='main'] {
+    border-color: var(--color-operator);
+    background-color: var(--color-operator);
+    box-shadow: inset 0 -2px 0 0 color-mix(in srgb, var(--color-operator) 68%, black);
+    color: var(--color-send-ink);
+  }
+  .btn.box-main[data-variant='main']:hover:not([aria-disabled='true']) {
+    border-color: var(--color-operator);
+    background-color: color-mix(in srgb, var(--color-operator) 90%, white);
+    box-shadow: none;
+  }
+  .btn.box-main[data-refused] {
+    border-color: var(--color-red);
+  }
+  .box-clock {
+    margin: 0 calc(8 * var(--u));
+  }
+  .box-voice {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: calc(8 * var(--u));
+    padding-left: calc(8 * var(--u));
+  }
+  .box-voice-hint {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* === Commands after a slash === */
+  .slash {
+    position: absolute;
+    right: -1px;
+    bottom: calc(100% + 7 * var(--u));
+    left: -1px;
+    z-index: 20;
+    overflow: hidden;
+  }
+  /* Above the whole box, also when something is open in it */
+  .box:has(.slash:not([data-over])) .box-write {
+    position: static;
+  }
+  .slash-list {
+    max-height: min(calc(320 * var(--u)), 44dvh, var(--slash-room, 100dvh));
+    padding: calc(5 * var(--u));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .slash-group {
+    margin: 0;
+    padding: calc(6 * var(--u)) calc(9 * var(--u)) calc(4 * var(--u));
+  }
+  .slash-row {
+    display: flex;
+    width: 100%;
+    min-height: calc(36 * var(--u));
+    align-items: center;
+    gap: calc(14 * var(--u));
+    padding: 0 calc(9 * var(--u));
+    border: 0;
+    border-radius: calc(3 * var(--u));
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+  }
+  .slash-row:is(:hover, [aria-selected='true']) {
+    background-color: var(--color-hover);
+  }
+  .slash-row[aria-selected='true'] {
+    box-shadow: inset 2px 0 0 0 var(--color-info);
+  }
+  .slash-name {
+    flex: none;
+    min-width: calc(200 * var(--u));
+    font-family: var(--font-mono);
+    font-size: calc(13 * var(--u));
+    letter-spacing: 0;
+    color: var(--color-heading);
+  }
+  .slash-hint {
+    color: var(--color-muted-foreground);
+  }
+
+  /* === Less room === */
+  @container chat (width < 68rem) {
+    .box-hint {
+      display: none;
+    }
+  }
+  @container chat (width < 57.3333rem) {
+    .chat-foot {
+      padding-right: calc(24 * var(--u));
+      padding-left: calc(48 * var(--u));
+    }
+    .box-tool-word {
+      display: none;
+    }
+  }
+  @container chat (width <= 41.3333rem) {
+    /* Descriptions go under their labels */
+    .box .option-list[data-size='44'] .option {
+      grid-template-columns: calc(22 * var(--u)) minmax(0, 1fr);
+      row-gap: 0;
+      padding-block: calc(9 * var(--u)) calc(10 * var(--u));
+    }
+    .box .option > :nth-child(3) {
+      grid-column: 2;
+    }
+    .box .option > :nth-child(3):empty {
+      display: none;
+    }
+    .box-voice-hint {
+      display: none;
+    }
+    .slash-name {
+      min-width: 0;
+    }
+  }
+  /* Also in pixels: small text makes a phone no wider for a finger */
+  @container chat (width <= 29.3333rem) or (width <= 480px) {
+    .chat-foot {
+      padding-inline: calc(12 * var(--u));
+      padding-bottom: calc(12 * var(--u));
+    }
+    /* No margin is left to stand in */
+    .box-lamp {
+      display: none;
+    }
+    .box-need {
+      padding-inline: calc(12 * var(--u));
+    }
+    .box-row {
+      padding-right: calc(12 * var(--u));
+    }
+    /* What to do about it goes under what it says */
+    .box-row:has(> .box-row-actions > :nth-child(2)) {
+      grid-template-columns: var(--box-lead) minmax(0, 1fr);
+    }
+    .box-row:has(> .box-row-actions > :nth-child(2)) > .box-row-actions {
+      grid-column: 2;
+      justify-content: flex-start;
+      padding-left: 0;
+    }
+  }
+  /* The smallest phones have no room for the clock beside Stop; the running step above has one */
+  @container chat (width < 24rem) {
+    .box-clock {
+      display: none;
+    }
+  }
+  /* Large words on a small phone: a second line for the buttons */
+  @container chat (max-width: 18rem) {
+    .box-bar {
+      flex-wrap: wrap;
+      row-gap: calc(4 * var(--u));
+    }
+  }
+  /* No pointer rests anywhere, and a finger needs room */
+  @media (pointer: coarse) {
+    @container chat (width < 430px) {
+      .box-clock {
+        display: none;
+      }
+    }
+    .box-fold {
+      opacity: 1;
+    }
+    .box-end .btn {
+      min-width: 44px;
+    }
+    .box-end .btn,
+    .box-need .btn,
+    .box-row .btn,
+    .slash-row {
+      min-height: 44px;
+    }
+    .box-text,
+    .box-row-field {
+      font-size: max(16px, calc(16 * var(--u)));
+    }
+  }
+}
+
+/* Bars step from height to height in whole cells: a meter, not a pulse */
+@keyframes horizon-a {
+  0% { transform: translateY(calc(6 * var(--step))); }
+  10% { transform: translateY(calc(3 * var(--step))); }
+  20% { transform: translateY(calc(5 * var(--step))); }
+  30% { transform: translateY(calc(1 * var(--step))); }
+  40% { transform: translateY(calc(4 * var(--step))); }
+  50% { transform: translateY(0); }
+  60% { transform: translateY(calc(7 * var(--step))); }
+  70% { transform: translateY(calc(2 * var(--step))); }
+  80% { transform: translateY(calc(8 * var(--step))); }
+  90% { transform: translateY(calc(4 * var(--step))); }
+}
+@keyframes horizon-b {
+  0% { transform: translateY(calc(4 * var(--step))); }
+  10% { transform: translateY(calc(7 * var(--step))); }
+  20% { transform: translateY(calc(2 * var(--step))); }
+  30% { transform: translateY(calc(6 * var(--step))); }
+  40% { transform: translateY(calc(1 * var(--step))); }
+  50% { transform: translateY(calc(5 * var(--step))); }
+  60% { transform: translateY(calc(3 * var(--step))); }
+  70% { transform: translateY(calc(9 * var(--step))); }
+  80% { transform: translateY(0); }
+  90% { transform: translateY(calc(7 * var(--step))); }
+}
+@keyframes horizon-c {
+  0% { transform: translateY(calc(8 * var(--step))); }
+  10% { transform: translateY(calc(5 * var(--step))); }
+  20% { transform: translateY(calc(9 * var(--step))); }
+  30% { transform: translateY(calc(3 * var(--step))); }
+  40% { transform: translateY(calc(7 * var(--step))); }
+  50% { transform: translateY(calc(6 * var(--step))); }
+  60% { transform: translateY(calc(10 * var(--step))); }
+  70% { transform: translateY(calc(4 * var(--step))); }
+  80% { transform: translateY(calc(6 * var(--step))); }
+  90% { transform: translateY(calc(11 * var(--step))); }
+}
+@keyframes horizon-d {
+  0% { transform: translateY(calc(2 * var(--step))); }
+  10% { transform: translateY(calc(4 * var(--step))); }
+  20% { transform: translateY(0); }
+  30% { transform: translateY(calc(5 * var(--step))); }
+  40% { transform: translateY(calc(3 * var(--step))); }
+  50% { transform: translateY(calc(8 * var(--step))); }
+  60% { transform: translateY(calc(4 * var(--step))); }
+  70% { transform: translateY(calc(1 * var(--step))); }
+  80% { transform: translateY(calc(6 * var(--step))); }
+  90% { transform: translateY(calc(3 * var(--step))); }
+}

@@ -20,14 +20,19 @@ import {
   parseQuestionRecord,
   parseQuestionResolved,
   pendingForSession,
+  pickByKey,
+  readTypedAnswer,
   routeTypedMessage,
   setFreeText as setFreeTextDraft,
   setNotice,
   setStep as setStepState,
   setSubmitting,
   suspendPending,
+  takeLeft as takeLeftWords,
   toggleOption as toggleOptionDraft,
   updateDraft,
+  writeKept,
+  type PromptDrafts,
   type QuestionPrompt,
   type QuestionsState,
 } from './questionModel';
@@ -50,14 +55,24 @@ export interface UseQuestionsInput {
 }
 
 export interface QuestionsApi {
+  /**
+   * The questions as they were when the line dropped, until it is back, for what only shows or counts
+   * them. The store itself lets go of the open ones, because only the next list says who may answer.
+   */
+  known?: QuestionsState['prompts'];
+  /** The list has been read over this connection, or cannot be. Before that no question is no news. */
+  listed?: boolean;
   state: QuestionsState;
   /** Choose or toggle an option on a pending question. */
-  toggleOption: (promptId: string, questionId: string, value: string) => void;
+  toggleOption: (promptId: string, questionId: string, value: string, byKey?: boolean) => void;
   /** Type the free-text ("Other") answer. */
   setFreeText: (promptId: string, questionId: string, text: string) => void;
   setStep: (promptId: string, step: number) => void;
-  /** Resolve with whether the gateway took the answer (false when refused or no longer pending). */
-  submit: (promptId: string) => Promise<boolean>;
+  /**
+   * Resolve with whether the gateway took the answer (false when refused or no longer pending). `answer` is
+   * what was decided when it is sent later: what is typed meanwhile does not change it.
+   */
+  submit: (promptId: string, answer?: PromptDrafts) => Promise<boolean>;
   skip: (promptId: string) => Promise<boolean>;
   /**
    * A message typed into the normal composer while a question waits: fill the
@@ -68,11 +83,35 @@ export interface QuestionsApi {
   /** False when this connection may see questions but not answer them: typed text then stays a chat message. */
   canResolve?: boolean;
   dismissNotice: (promptId: string) => void;
+  /**
+   * Reads the own answer of the question on show as a typed message is read: an option's number or
+   * label picks it. True when it said something else than its words, which now stands to be checked.
+   */
+  readTyped: (promptId: string) => boolean;
+  /**
+   * Speech for the question on show: it joins the own answer, is read as a typed message is, and
+   * stands to be checked. False when the question is gone or being sent.
+   */
+  hear: (promptId: string, text: string) => boolean;
+  /** The message box has put the words left over from an ended question into its field. */
+  takeLeft: (promptId: string) => void;
   refresh: () => Promise<void>;
 }
 
 /** Errors that mean the prompt is gone from the gateway (answered elsewhere, expired, or unknown). */
 const GONE_ERROR = /not found|no longer|unavailable|expired|already (?:answered|resolved)|not pending/iu;
+
+/** A message filled in answers: go to the first of them, and say so, so that nothing is sent unseen. */
+function showRead(state: QuestionsState, prompt: QuestionPrompt, { drafts, filled }: { drafts: PromptDrafts; filled: string[] }, words: string): QuestionsState {
+  const errors = { ...state.errors };
+  delete errors[prompt.id];
+  const next: QuestionsState = { ...state, drafts: { ...state.drafts, [prompt.id]: drafts }, errors };
+  // A private answer belongs only in its masked form field, including keyed multi-line replies.
+  const secret = prompt.questions.findIndex((q) => q.isSecret && filled.includes(q.questionId));
+  const step = secret >= 0 ? secret : prompt.questions.findIndex((q) => q.questionId === filled[0]);
+  return setNotice(step >= 0 ? setStepState(next, prompt.id, step) : next, prompt.id,
+    secret >= 0 ? 'Private answer moved to the masked field. Check it, then submit.' : words);
+}
 
 export function useQuestions({ rpc, subscribe, connectionState, currentSessionKey, connectionEpoch, viewerEpoch = 0, requesterEnabled = true, canResolve = true, now = Date.now }: UseQuestionsInput): QuestionsApi {
   const [state, setState] = useState<QuestionsState>(EMPTY_QUESTIONS_STATE);
@@ -156,7 +195,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
       if (snapshots.current.has(changed) && /scope|permission|denied|forbidden|unauthorized|not authorized/i.test(String(err))) {
         snapshots.current.clear();
         generation.current++;
-        update(s => applyPendingList(s, []));
+        update(s => ({ ...applyPendingList(s, []), left: undefined }));
       }
     } finally {
       snapshots.current.delete(changed);
@@ -164,12 +203,20 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   }, [connectionState, parse, update]);
 
   const listAbsent = useGatewayLacks('question.list');
+  const [listedOver, setListedOver] = useState<number | undefined>(undefined);
+  // A line that hung comes back on the same connection, and what the store let go of is not known until the next answer
+  if (connectionState !== 'connected' && listedOver !== undefined) setListedOver(undefined);
+  const listed = listAbsent || (connectionState === 'connected' && listedOver === connectionEpoch);
   useEffect(() => {
     if (connectionState !== 'connected' || listAbsent) return;
-    void refresh();
+    let current = true;
+    void refresh().finally(() => { if (current) setListedOver(connectionEpoch); });
     const resume = () => { if (document.visibilityState === 'visible') void refresh(); };
     document.addEventListener('visibilitychange', resume);
-    return () => document.removeEventListener('visibilitychange', resume);
+    return () => {
+      current = false;
+      document.removeEventListener('visibilitychange', resume);
+    };
   }, [connectionState, connectionEpoch, currentSessionKey, listAbsent, refresh]);
 
   // ── Expiry ──
@@ -194,18 +241,18 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   }, [nextExpiry, update]);
 
   // ── Drafts ──
-  const toggleOption = useCallback((promptId: string, questionId: string, value: string) => {
+  const toggleOption = useCallback((promptId: string, questionId: string, value: string, byKey = false) => {
     update((s) => {
       const question = s.prompts[promptId]?.questions.find((q) => q.questionId === questionId);
       if (!question) return s;
-      return updateDraft(s, promptId, questionId, toggleOptionDraft(question, s.drafts[promptId]?.[questionId], value));
+      return updateDraft(s, promptId, questionId, (byKey ? pickByKey : toggleOptionDraft)(question, s.drafts[promptId]?.[questionId], value));
     });
   }, [update]);
 
   const setFreeText = useCallback((promptId: string, questionId: string, text: string) => {
     update((s) => {
       const question = s.prompts[promptId]?.questions.find((q) => q.questionId === questionId);
-      if (!question) return s;
+      if (!question) return writeKept(s, promptId, questionId, text);
       return updateDraft(s, promptId, questionId, setFreeTextDraft(question, s.drafts[promptId]?.[questionId], text));
     });
   }, [update]);
@@ -218,8 +265,40 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     update((s) => setNotice(s, promptId, null));
   }, [update]);
 
+  const takeLeft = useCallback((promptId: string) => {
+    update((s) => takeLeftWords(s, promptId));
+  }, [update]);
+
+  const readTyped = useCallback((promptId: string): boolean => {
+    const s = stateRef.current;
+    const prompt = s.prompts[promptId];
+    const read = prompt?.status === 'pending' && !s.submitting[promptId]
+      ? readTypedAnswer(prompt, s.drafts[promptId], s.steps[promptId] ?? 0) : null;
+    if (!prompt || !read) return false;
+    update((st) => showRead(st, prompt, read, read.filled.length > 1
+      ? 'Your message filled in several answers. Check them, then submit.'
+      : 'Your message picked an answer. Check it, then submit.'));
+    return true;
+  }, [update]);
+
+  const hear = useCallback((promptId: string, text: string): boolean => {
+    const s = stateRef.current;
+    const prompt = s.prompts[promptId];
+    if (!canResolve || prompt?.status !== 'pending' || s.submitting[promptId] || !text.trim()) return false;
+    const at = s.steps[promptId] ?? 0;
+    const question = prompt.questions[at];
+    const draft = s.drafts[promptId]?.[question.questionId];
+    const joined = [draft?.freeText.trim() ? draft.freeText : '', text].filter(Boolean).join(question.isSecret ? '' : ' ');
+    const drafts = { ...s.drafts[promptId], [question.questionId]: setFreeTextDraft(question, draft, joined) };
+    const read = readTypedAnswer(prompt, drafts, at);
+    update((st) => showRead(st, prompt, read ?? { drafts, filled: [question.questionId] }, read
+      ? 'Your words picked an answer. Check it, then submit.'
+      : 'Your words are in the answer below. Check them, then submit.'));
+    return true;
+  }, [canResolve, update]);
+
   // ── Resolve ──
-  const resolve = useCallback(async (promptId: string, action: 'submit' | 'skip'): Promise<boolean> => {
+  const resolve = useCallback(async (promptId: string, action: 'submit' | 'skip', answer?: PromptDrafts): Promise<boolean> => {
     if (connectionState !== 'connected') return false;
     if (!canResolve) {
       update((st) => setSubmitting(st, promptId, false, 'This connection cannot answer questions. Answer in OpenClaw.'));
@@ -229,7 +308,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     const s = stateRef.current;
     const prompt = s.prompts[promptId];
     if (!prompt || prompt.status !== 'pending' || s.submitting[promptId]) return false;
-    const drafts = s.drafts[promptId];
+    const drafts = answer ?? s.drafts[promptId];
     if (action === 'submit' && !canSubmitPrompt(prompt, drafts)) return false;
     const params = buildResolveParams(prompt, drafts, action);
     const answers = action === 'submit' ? buildAnswerMap(prompt, drafts) : undefined;
@@ -257,7 +336,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     }
   }, [canResolve, connectionState, recordChange, update, refresh]);
 
-  const submit = useCallback((promptId: string) => resolve(promptId, 'submit'), [resolve]);
+  const submit = useCallback((promptId: string, answer?: PromptDrafts) => resolve(promptId, 'submit', answer), [resolve]);
   const skip = useCallback((promptId: string) => resolve(promptId, 'skip'), [resolve]);
 
   const routeComposerMessage = useCallback((sessionKey: string, text: string, promptId?: string) => {
@@ -267,17 +346,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     if (!prompt || !text.trim() || stateRef.current.submitting[prompt.id]) return false;
     update((st) => {
       const routed = routeTypedMessage(prompt, st.drafts[prompt.id], st.steps[prompt.id] ?? 0, text);
-      const nextErrors = { ...st.errors };
-      delete nextErrors[prompt.id];
-      let next: QuestionsState = { ...st, drafts: { ...st.drafts, [prompt.id]: routed.drafts }, errors: nextErrors };
-      // A private answer belongs only in its masked form field, including keyed multi-line replies.
-      const secret = prompt.questions.findIndex((q) => q.isSecret && routed.filled.includes(q.questionId));
-      if (secret >= 0) {
-        return setNotice(setStepState(next, prompt.id, secret), prompt.id, 'Private answer moved to the masked field. Check it, then submit.');
-      }
-      const firstFilled = prompt.questions.findIndex((q) => q.questionId === routed.filled[0]);
-      if (firstFilled >= 0) next = setStepState(next, prompt.id, firstFilled);
-      return setNotice(next, prompt.id, routed.filled.length > 1
+      return showRead(st, prompt, routed, routed.filled.length > 1
         ? 'Your message filled in the answers below. Check them, then submit.'
         : 'Your message is in the answer below. Check it, then submit.');
     });
@@ -286,6 +355,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
 
   return useMemo(() => ({
     state,
+    listed,
     canResolve,
     toggleOption,
     setFreeText,
@@ -294,6 +364,9 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     skip,
     routeComposerMessage,
     dismissNotice,
+    readTyped,
+    hear,
+    takeLeft,
     refresh,
-  }), [state, canResolve, toggleOption, setFreeText, setStep, submit, skip, routeComposerMessage, dismissNotice, refresh]);
+  }), [state, listed, canResolve, toggleOption, setFreeText, setStep, submit, skip, routeComposerMessage, dismissNotice, readTyped, hear, takeLeft, refresh]);
 }

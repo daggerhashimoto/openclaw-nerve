@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
-import { AWAY_MS, composeSinceLine, sinceSentence, type SinceInput } from './sinceLine';
+import { AWAY_MS, composeSinceLine, type SinceInput, type SinceLine } from './sinceLine';
 import type { AttentionItem } from './types';
 
 const at = (hour: number, minute = 0) => new Date(2026, 10, 28, hour, minute).getTime();
@@ -55,6 +55,11 @@ function compose(overrides: Partial<SinceInput> = {}) {
     nameOf: (id) => names[id] ?? id,
     ...overrides,
   });
+}
+
+/** The line as it is read. */
+function sinceSentence(line: SinceLine): string {
+  return `${line.lead}: ${line.clauses.map((clause) => clause.text).join(', ')}.`;
 }
 
 describe('composeSinceLine', () => {

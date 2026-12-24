@@ -36,6 +36,8 @@ export interface Intervention {
   refresh: () => void;
   hideNotice: () => void;
   more?: () => void;
+  /** Send keys of the messages a reply in progress took (Steer), for as long as the page is open. */
+  steered: ReadonlySet<string>;
   processes?: {
     key: string; sessionId: string; canStop: boolean; rpc: Rpc; revision: string;
     current: () => boolean;
@@ -118,6 +120,7 @@ export function useIntervention(
   const processes = enabled && access?.read && methods?.has('sessions.processes.list');
   const own = enabled && access?.profileId && methods?.has('chat.pendingInputs.own');
   const [revision, setRevision] = useState(0);
+  const [steered, setSteered] = useState<ReadonlySet<string>>(() => new Set());
   const scope = useMemo(() => ({ key, sessionId, enabled, history, write, processes, own, modern, connectionState, connectionEpoch,
     profile: access?.profileId, custody: access?.custody, read: access?.read, stop: access?.stop, methods,
     role: row?.sharingRole, invite: row?.invitedAccess, denied: row?.sendDisabledReason, revision }),
@@ -351,6 +354,8 @@ export function useIntervention(
         // A change in what the runtime can do now says nothing about it.
         const status = (answer as { status?: string })?.status;
         const queued = action !== 'dismiss' && status === 'queued';
+        const taken = input.runId;
+        if (action === 'steer' && status === 'accepted' && taken) setSteered(before => new Set([...before, taken]));
         const untouched = queued || (action === 'now' && (status === 'blocked' || status === 'unavailable'));
         if (untouched && input.runId && unresolved.get(input.runId) === sent) unresolved.delete(input.runId);
         if (!current() || attempt !== operation) return;
@@ -445,7 +450,7 @@ export function useIntervention(
   return useMemo(() => {
     const current = () => scope === latest.current.scope ? controller.current : null;
     const intervention: Intervention | undefined = enabled || legacyStop ? {
-      rows: display.rows, busy: display.busy, notice: display.notice, canStop, actions,
+      rows: display.rows, busy: display.busy, notice: display.notice, canStop, actions, steered,
       act: (input, action) => { void current()?.act(input, action); },
       refresh: () => current()?.refresh(),
       hideNotice: () => {
@@ -481,7 +486,7 @@ export function useIntervention(
       },
       clear: () => current()?.clear(),
     };
-  }, [scope, enabled, legacyStop, display, canStop, actions, processes, sessionId, key, rpc, write, rosterVoided, methods,
+  }, [scope, enabled, legacyStop, display, canStop, actions, steered, processes, sessionId, key, rpc, write, rosterVoided, methods,
     connectionEpoch, revision, row?.sharingRole, row?.invitedAccess, row?.sendDisabledReason, access?.profileId,
     historyRpc, targetRun, stopToken, submissions, history, access?.read]);
 }

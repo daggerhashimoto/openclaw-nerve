@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { GatewayEvent } from '@/types';
 import { useQuestions, type UseQuestionsInput } from './useQuestions';
-import { pendingForSession, resolvedForSession } from './questionModel';
+import { leftForSession, pendingForSession, resolvedForSession, type QuestionsState } from './questionModel';
 import { lifestyleRecord } from './testFixtures';
 
 const SESSION = 'agent:lifestyle:main';
@@ -36,6 +36,21 @@ function setup(options: { list?: unknown[]; resolve?: (params: Record<string, un
 }
 
 describe('useQuestions', () => {
+  it('says whether the open questions were read since the line came up', async () => {
+    const { hook, initialProps: props } = setup({ list: [lifestyleRecord()] });
+    const initialProps = { ...props, connectionEpoch: 1 };
+    hook.rerender(initialProps);
+    expect(hook.result.current.listed).toBe(false);
+    await waitFor(() => expect(hook.result.current.listed).toBe(true));
+    expect(pendingForSession(hook.result.current.state, SESSION)).toHaveLength(1);
+    // The line hangs and is back on the same connection: what was let go is not known until the next answer
+    hook.rerender({ ...initialProps, connectionState: 'reconnecting' });
+    expect(hook.result.current.listed).toBe(false);
+    hook.rerender({ ...initialProps, connectionState: 'connected' });
+    expect(hook.result.current.listed).toBe(false);
+    await waitFor(() => expect(hook.result.current.listed).toBe(true));
+  });
+
   it('recovers pending questions with question.list on connect', async () => {
     const { hook, calls } = setup({ list: [lifestyleRecord()] });
     await waitFor(() => expect(pendingForSession(hook.result.current.state, SESSION)).toHaveLength(1));
@@ -51,6 +66,16 @@ describe('useQuestions', () => {
     hook.rerender({ ...initialProps, currentSessionKey: 'agent:main:main' });
     await waitFor(() => expect(calls).toHaveLength(3));
     expect(calls.every((c) => c.method === 'question.list')).toBe(true);
+  });
+
+  it('says whether the list was read over this connection, also when it could not be', async () => {
+    const { hook, initialProps } = setup();
+    hook.rerender({ ...initialProps, connectionEpoch: 1 });
+    expect(hook.result.current.listed).toBe(false);
+    await waitFor(() => expect(hook.result.current.listed).toBe(true));
+    hook.rerender({ ...initialProps, connectionEpoch: 2, rpc: async () => { throw new Error('timed out'); } });
+    expect(hook.result.current.listed).toBe(false);
+    await waitFor(() => expect(hook.result.current.listed).toBe(true));
   });
 
   it('shows a requested question and dismisses it on question.resolved', async () => {
@@ -327,6 +352,20 @@ describe('useQuestions', () => {
     expect(hook.result.current.state.errors['q-hyphen']).toBeUndefined();
   });
 
+  it('sends the answer it is given, whatever was picked since', async () => {
+    const record = lifestyleRecord({ id: 'q-late', questions: [{ questionId: 'env', question: 'Which environment?', options: [{ label: 'Staging' }, { label: 'Prod' }] }] });
+    const sent: unknown[] = [];
+    const { hook, emit, calls } = setup({ resolve: (params: unknown) => { sent.push(params); return Promise.resolve({ status: 'answered' }); } });
+    await waitFor(() => expect(calls).toHaveLength(1));
+    emit('question.requested', record);
+    act(() => hook.result.current.toggleOption('q-late', 'env', 'Staging'));
+    const decided = hook.result.current.state.drafts['q-late'];
+    act(() => hook.result.current.toggleOption('q-late', 'env', 'Prod'));
+    await act(async () => { expect(await hook.result.current.submit('q-late', decided)).toBe(true); });
+    expect(JSON.stringify([sent, calls])).toContain('Staging');
+    expect(JSON.stringify([sent, calls])).not.toContain('Prod');
+  });
+
   it('ignores out-of-order question.list responses from older refresh calls', async () => {
     const pendingLists: Array<(res: { questions: unknown[] }) => void> = [];
     const rpc = vi.fn((method: string) => {
@@ -547,10 +586,32 @@ describe('requester-scoped questions', () => {
     });
 
     const [first, ...rest] = asked.questions as Array<Record<string, unknown>>;
+    /** The words wait for the message box of the chat, and are in no question. */
+    const waitsForTheBox = (state: QuestionsState) => {
+      expect(leftForSession(state, SESSION)).toEqual([{ id: 'q-1', text: 'Tuesday, after the release' }]);
+      expect(JSON.stringify([state.prompts, state.drafts, state.kept])).not.toContain('Tuesday');
+    };
+    const inNoQuestion = (state: QuestionsState) => {
+      for (const draft of Object.values(state.drafts['q-1'] ?? {})) expect(draft).toEqual({ selected: [], freeText: '' });
+      expect(state.steps['q-1'] ?? 0).toBe(0);
+    };
+
     it.each([
       ['is gone', []],
       ['has other options', [lifestyleRecord({ questions: [{ ...first, options: [{ label: 'Nights' }] }, ...rest] })]],
       ['has other fields', [lifestyleRecord({ questions: [first, secretKey] })]],
+    ])('leaves its words to the message box when the question %s', async (_name, list) => {
+      const { hook, back, calls, options } = await writeThenDrop();
+      options.list = list;
+      back();
+      await settled(calls, 3);
+      waitsForTheBox(hook.result.current.state);
+      inNoQuestion(hook.result.current.state);
+      act(() => { hook.result.current.takeLeft('q-1'); });
+      expect(JSON.stringify(hook.result.current.state)).not.toContain('Tuesday');
+    });
+
+    it.each([
       ['became private', [lifestyleRecord({ questions: [{ ...first, isSecret: true }, ...rest] })]],
       ['belongs to another chat', [{ ...asked, sessionKey: 'agent:lifestyle:other' }]],
     ])('is dropped when the question %s', async (_name, list) => {
@@ -559,17 +620,16 @@ describe('requester-scoped questions', () => {
       back();
       await settled(calls, 3);
       expect(JSON.stringify(hook.result.current.state)).not.toContain('Tuesday');
-      for (const draft of Object.values(hook.result.current.state.drafts['q-1'] ?? {})) expect(draft).toEqual({ selected: [], freeText: '' });
-      expect(hook.result.current.state.steps['q-1'] ?? 0).toBe(0);
+      inNoQuestion(hook.result.current.state);
     });
 
-    it('is dropped when the question was answered elsewhere before the list came', async () => {
+    it('leaves its words to the message box when the question was answered elsewhere before the list came', async () => {
       const { hook, back, emit } = await writeThenDrop();
       back();
       emit('question.resolved', { id: 'q-1', status: 'answered', answers: { answers: { use_moment: ['Mornings (Recommended)'] } } });
-      expect(JSON.stringify(hook.result.current.state)).not.toContain('Tuesday');
+      waitsForTheBox(hook.result.current.state);
       await act(async () => {});
-      expect(JSON.stringify(hook.result.current.state)).not.toContain('Tuesday');
+      waitsForTheBox(hook.result.current.state);
     });
 
     it('stays when the line drops again before the list came, whatever else was asked meanwhile', async () => {

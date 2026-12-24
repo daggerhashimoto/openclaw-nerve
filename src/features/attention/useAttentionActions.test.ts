@@ -48,10 +48,10 @@ function lastCall() {
 }
 
 describe('approval actions', () => {
-  it('rejects a Night approval that expired during Undo before contacting the gateway', async () => {
+  it('an approval that ran out during its time for Undo never reaches the gateway', async () => {
     const rpc = vi.fn();
     const expired = item('approval', { source: 'approvals', deadline: Date.now() - 1 });
-    await expect(postAction(expired, 'allow-once', undefined, rpc, { night: true })).rejects.toThrow('expired');
+    await expect(postAction(expired, 'allow-once', undefined, rpc)).rejects.toThrow('time ran out before it was sent');
     expect(rpc).not.toHaveBeenCalled();
   });
 
@@ -107,7 +107,7 @@ describe('actionsFor', () => {
 describe('postAction', () => {
   const cases: Array<[AttentionKind, ActionId, string | undefined, string, unknown]> = [
     ['review', 'approve', undefined, '/api/kanban/tasks/id%2F1/approve', {}],
-    ['review', 'request-changes', '  Add a test  ', '/api/kanban/tasks/id%2F1/reject', { note: 'Add a test' }],
+    ['review', 'request-changes', '  Add a test  ', '/api/kanban/tasks/id%2F1/reject', { note: 'Add a test', start: true }],
     ['proposal', 'approve-proposal', undefined, '/api/kanban/proposals/id%2F1/approve', undefined],
     ['proposal', 'reject-proposal', undefined, '/api/kanban/proposals/id%2F1/reject', {}],
     ['task-failed', 'retry', undefined, '/api/kanban/tasks/id%2F1/execute', {}],

@@ -9,7 +9,7 @@
  * nerve-client.conformance.test.ts:
  * - `status`: Nerve's real GatewayProvider (src/contexts/GatewayContext.tsx) connects and polls it;
  *   its `model` must be Hermes' default, and its thinking level stays unknown;
- * - `agents.list`: what SessionContext reads from it (`readAgentIds`, `readAgentIdentityNames`).
+ * - `agents.list`: what SessionContext reads from it (`readAgentIdentityNames`).
  *
  * Server side, through Nerve's real server client (server/lib/gateway-rpc.ts, with `expectFinal`):
  * - `models.list`: Nerve's real `/api/gateway/models` route (server/routes/gateway.ts), with no
@@ -57,7 +57,7 @@ import gatewayRoutes from '../../../../server/routes/gateway.js';
 import { lookupAgentDisplayName, resetAgentNames } from '../../../../server/lib/agent-names.js';
 import { createAttentionSummaries } from '../../../../server/lib/attention-summaries.js';
 import { GatewayProvider, useGateway } from '@/contexts/GatewayContext';
-import { readAgentIdentityNames, readAgentIds } from '@/contexts/SessionContext';
+import { readAgentIdentityNames } from '@/contexts/SessionContext';
 import { modelDisplay } from '@/lib/modelLabels';
 import { silentLogger } from '../../src/log.js';
 import { startSidecar, type RunningSidecar } from '../../src/server.js';
@@ -161,7 +161,7 @@ describe('browser: GatewayProvider and SessionContext', () => {
 
   it('reads the roster and the agent\'s name from agents.list', async () => {
     const answer = await gateway.result.current.rpc('agents.list', {});
-    expect(readAgentIds(answer)).toEqual(['hermes']);
+    expect(answer).toMatchObject({ agents: [{ id: 'hermes' }] });
     expect(readAgentIdentityNames(answer)).toEqual({ hermes: 'Hermes' });
   });
 });

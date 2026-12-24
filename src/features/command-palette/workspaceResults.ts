@@ -34,7 +34,6 @@ export interface WorkspaceSearch extends Omit<SearchScope, 'paths' | 'tasks'> {
   showTasks: boolean;
   memoriesFailed?: boolean;
   memoriesLoading?: boolean;
-  loadMemories?: () => Promise<void>;
   history?: { more: boolean; state: 'idle' | 'loading' | 'error'; read: () => boolean };
 }
 
@@ -147,7 +146,7 @@ export function workspaceResults(commands: Command[], input: string, scope: Sear
     if (!scope.visibleRooms.has(key)) continue;
     const root = getRootAgentSessionKey(key) === key;
     const destination = key.replace(/^agent:/, '').replace(/:main$/, '').replaceAll(':', ' / ');
-    add({ ...row, category: root ? 'agents' : 'sessions', detail: (root ? 'Agent' : 'Session') + ' · ' + destination });
+    add({ ...row, category: root ? 'agents' : 'sessions', detail: (root ? 'Agent' : 'Chat') + ', ' + destination });
   }
   if (term && scope.agent) {
     for (let i = scope.messages.length - 1; i >= 0; i--) {
@@ -155,25 +154,25 @@ export function workspaceResults(commands: Command[], input: string, scope: Sear
       if (!holdsQuery(m, term)) continue;
       add({
         id: 'message-' + scope.room + '-' + (m.msgId ?? m.tempId ?? identity(m)),
-        label: matches(m.rawText) ? excerpt(m.rawText, term) : 'Match in tool result',
-        category: 'messages', detail: 'This chat · ' + m.role,
+        label: matches(m.rawText) ? excerpt(m.rawText, term) : 'Found in what a tool gave back',
+        category: 'messages', detail: 'This chat, ' + (m.role === 'user' ? 'from you' : m.role === 'assistant' ? 'from the agent' : m.role),
         action: () => scope.onMessage(m, query),
       });
     }
     for (const path of scope.paths) {
       if (matches(path)) add({
         id: 'path-' + path, label: path.split('/').at(-1)!, category: 'paths',
-        detail: 'Editor · ' + path, exact: exact(path), action: () => scope.onPath(path),
+        detail: 'File, ' + path, exact: exact(path), action: () => scope.onPath(path),
       });
     }
     for (const memory of scope.memories) {
-      if (memory.pending || memory.failed || memory.deleting || !matches(memory.text)) continue;
+      if (!matches(memory.text)) continue;
       add({
         // Polling recreates each object. Use the same fields as the memory viewer
         // so a refresh preserves selection but a changed item cannot take its place.
         id: 'memory-' + JSON.stringify([scope.agent, memory.type, memory.date, memory.text]),
         label: excerpt(memory.text, term), category: 'memories',
-        detail: 'Memory · ' + (memory.date ?? scope.agent), action: () => scope.onMemory(memory),
+        detail: 'Memory, ' + (memory.date ?? scope.agent), action: () => scope.onMemory(memory),
       });
     }
   }
@@ -181,7 +180,7 @@ export function workspaceResults(commands: Command[], input: string, scope: Sear
     for (const task of currentTasks(scope.tasks ?? [])) {
       if (matches(task.title)) add({
         id: 'task-' + JSON.stringify([task.id, task.creationId ?? task.createdAt]), label: task.title, category: 'tasks',
-        detail: 'Shared board · ' + task.status, action: () => scope.onTask(task.id),
+        detail: 'On the board, ' + (task.status === 'todo' ? 'to do' : task.status.replace(/-/g, ' ')), action: () => scope.onTask(task.id),
       });
     }
     extra.forEach(add);

@@ -119,14 +119,14 @@ function openRoom() {
     <ChatPanel messages={[question, reply]} onSend={vi.fn()} onAbort={vi.fn()} isGenerating={false}
       stream={{ html: '', text: '' } as never} historyLoaded />,
   );
-  const list = screen.getByRole('log', { name: 'Chat messages' });
+  const list = screen.getByRole('log', { name: /^Chat: / });
   const layout = layOut(list);
   nextFrame();
   expect(list.scrollTop).toBe(CONTENT - VIEWPORT);
   return { list, layout };
 }
 
-const scrollToBottomButton = () => screen.queryByRole('button', { name: /^Scroll to bottom/ });
+const scrollToBottomButton = () => screen.queryByRole('button', { name: /^Latest message/ });
 
 describe('following the conversation as a reply grows after it rendered', () => {
   it.each([
@@ -250,7 +250,7 @@ describe('opening a room', () => {
 
   it('shows the latest message of the room opened, wherever the last room was scrolled to', () => {
     const { rerender } = render(panel([question, reply], 'room-a'));
-    const list = screen.getByRole('log', { name: 'Chat messages' });
+    const list = screen.getByRole('log', { name: /^Chat: / });
     layOut(list);
     nextFrame();
     fireEvent.scroll(list);
@@ -278,7 +278,7 @@ describe('opening a room', () => {
         stream={{ html: '', text: '' } as never} historyLoaded roomKey={roomKey} loadMore={() => true} hasMore />
     );
     const { rerender } = render(withMore([question, reply], 'room-a'));
-    const list = screen.getByRole('log', { name: 'Chat messages' });
+    const list = screen.getByRole('log', { name: /^Chat: / });
     layOut(list);
     nextFrame();
     fireEvent.scroll(list);
@@ -297,7 +297,7 @@ describe('opening a room', () => {
 
   it('shows rows that arrive while following at the end before the frame paints', () => {
     const { rerender } = render(panel([], 'room-a'));
-    const list = screen.getByRole('log', { name: 'Chat messages' });
+    const list = screen.getByRole('log', { name: /^Chat: / });
     layOut(list);
 
     rerender(panel([question, reply], 'room-a'));
@@ -318,7 +318,7 @@ describe('sending while reading above the end', () => {
   /** The reader is rereading the start of a long reply, well above the end. */
   function readAbove() {
     const view = render(panel([question, reply]));
-    const list = screen.getByRole('log', { name: 'Chat messages' });
+    const list = screen.getByRole('log', { name: /^Chat: / });
     const layout = layOut(list);
     nextFrame();
     fireEvent.scroll(list);
@@ -356,12 +356,12 @@ describe('sending while reading above the end', () => {
     list.scrollTop = 200;
     fireEvent.scroll(list);
     // Their own message never counted: the button has no unread count on it
-    expect(screen.getByRole('button', { name: 'Scroll to bottom' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Latest message' })).toBeTruthy();
 
     rerender(panel([question, reply, { ...answer, pending: false }], true));
 
     expect(list.scrollTop).toBe(200);
-    expect(screen.getByRole('button', { name: 'Scroll to bottom' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Latest message' })).toBeTruthy();
   });
 
   it('still counts a message that is not the operator\'s own send as unread', () => {
@@ -372,6 +372,6 @@ describe('sending while reading above the end', () => {
     rerender(panel([question, reply, elsewhere]));
 
     expect(list.scrollTop).toBe(200);
-    expect(screen.getByRole('button', { name: 'Scroll to bottom, 1 unread messages' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Latest message, 1 new' })).toBeTruthy();
   });
 });

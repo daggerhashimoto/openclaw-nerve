@@ -1,0 +1,531 @@
+/*
+ * The Tasks board: lanes on graph paper, the cards on them, and a card in the hand. --u is one pixel
+ * of the design at a text size of 15 (parts.css). The plate of a card is surface-plate.
+ */
+@layer components {
+  /* === Card === */
+  .task-card {
+    position: relative;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    min-width: 0;
+    cursor: grab;
+    user-select: none;
+    transition:
+      transform var(--motion-settle) var(--motion-ease),
+      translate var(--motion-settle) var(--motion-ease),
+      box-shadow var(--motion-state) var(--motion-ease),
+      border-color var(--motion-state) var(--motion-ease);
+  }
+  .task-card[data-form="tall"] {
+    container: task-card / inline-size;
+    padding: calc(10 * var(--u)) calc(10 * var(--u)) calc(14 * var(--u)) calc(13 * var(--u));
+  }
+  /* On a narrow card the name comes before the words. The key, the edge and the button still say it. */
+  @container task-card (max-width: 14.6rem) {
+    .card-asks {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+  .task-card[data-form="low"] {
+    container: low-card / inline-size;
+    padding: calc(9 * var(--u)) calc(6 * var(--u)) calc(12 * var(--u)) calc(11 * var(--u));
+  }
+  .task-card[data-form="low"][data-rest] {
+    padding-bottom: calc(10 * var(--u));
+  }
+  .task-card[data-picked] {
+    border-color: var(--color-picked-edge);
+  }
+  /* A card that cannot be picked up is only pressed */
+  .task-card:not(:has([data-grip])) {
+    cursor: pointer;
+  }
+  .card-top {
+    display: flex;
+    align-items: center;
+    gap: calc(8 * var(--u));
+    min-height: calc(22 * var(--u));
+  }
+  .card-row {
+    display: flex;
+    align-items: center;
+    gap: calc(12 * var(--u));
+    min-height: calc(28 * var(--u));
+  }
+  .card-words {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  /* On a small phone with large text a button, a clock or a priority goes below the words */
+  @container low-card (width < 18rem) {
+    .card-row {
+      flex-wrap: wrap;
+    }
+    .card-words {
+      flex-basis: calc(100% - 76 * var(--u));
+    }
+    .card-words ~ :not(.card-grip) {
+      order: 1;
+      margin-inline-start: calc(40 * var(--u));
+    }
+  }
+  /* The title opens the task, and answers for the whole card */
+  .card-open {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    width: 100%;
+    overflow: hidden;
+    padding: 0;
+    border: 0;
+    background: none;
+    overflow-wrap: anywhere;
+    text-align: start;
+    text-wrap: pretty;
+    cursor: inherit;
+  }
+  .card-open::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: calc(4 * var(--u));
+  }
+  .card-open:focus-visible {
+    outline: none;
+  }
+  .task-card:has(.card-open:focus-visible) {
+    outline: calc(3 * var(--u)) solid var(--color-ring);
+    outline-offset: calc(2 * var(--u));
+  }
+  .card-about {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    margin-top: calc(4 * var(--u));
+    padding-inline-end: calc(6 * var(--u));
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  .card-about[data-waits] {
+    min-height: calc(39 * var(--u));
+  }
+  .card-steps {
+    display: flex;
+    align-items: center;
+    gap: calc(10 * var(--u));
+    min-width: 0;
+  }
+  .task-card[data-form="tall"] .card-steps:not(:empty) {
+    margin-top: calc(10 * var(--u));
+  }
+  .task-card[data-form="low"] .card-steps {
+    gap: calc(12 * var(--u));
+  }
+  .card-foot {
+    display: flex;
+    align-items: center;
+    gap: calc(8 * var(--u));
+    min-height: calc(22 * var(--u));
+    margin-top: calc(12 * var(--u));
+    padding-inline-end: calc(4 * var(--u));
+  }
+  .task-card .btn {
+    z-index: 1;
+  }
+  .card-grip {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: calc(28 * var(--u));
+    height: calc(24 * var(--u));
+    margin: calc(-1 * var(--u)) calc(-3 * var(--u)) 0 calc(-2 * var(--u));
+    padding: 0;
+    border: 0;
+    border-radius: calc(3 * var(--u));
+    background: none;
+    color: var(--color-edge);
+    cursor: grab;
+    touch-action: none;
+    transition:
+      color var(--motion-touch) var(--motion-ease),
+      background-color var(--motion-touch) var(--motion-ease);
+  }
+  .task-card[data-form="low"] .card-grip {
+    margin: 0 0 0 calc(-4 * var(--u));
+  }
+  .card-grip svg {
+    width: calc(14 * var(--u));
+    height: calc(14 * var(--u));
+    pointer-events: none;
+  }
+  .task-card:is(:hover, [data-hand]) .card-grip,
+  .card-grip:focus-visible {
+    color: var(--color-foreground);
+  }
+  .card-grip:hover {
+    background-color: var(--color-hover);
+  }
+  /* Two dots of a finger's width would not do: the grip answers over 44 */
+  @media (pointer: coarse) {
+    .card-grip::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: max(100%, 44px);
+      height: max(100%, 44px);
+      transform: translate(-50%, -50%);
+    }
+  }
+
+  /* === In the hand === */
+  .task-card[data-hand] {
+    z-index: 30;
+    cursor: grabbing;
+    transition:
+      box-shadow var(--motion-state) var(--motion-ease),
+      border-color var(--motion-state) var(--motion-ease);
+  }
+  [data-carrying="keys"] .task-card[data-hand],
+  .task-card[data-landing] {
+    transition:
+      transform var(--motion-settle) var(--motion-ease),
+      box-shadow var(--motion-settle) var(--motion-ease);
+  }
+  .task-card[data-landing] {
+    --surface-shadow: var(--shadow-rest);
+  }
+  .task-card[data-landing] .card-effect {
+    display: none;
+  }
+  .card-effect {
+    position: absolute;
+    top: calc(100% + 7 * var(--u));
+    left: calc(12 * var(--u));
+    padding: calc(5 * var(--u)) calc(10 * var(--u)) calc(7 * var(--u));
+    border: 1px solid var(--color-edge-soft);
+    border-radius: calc(4 * var(--u));
+    background-color: var(--color-popover);
+    white-space: nowrap;
+  }
+  .card-effect[data-effect="starts"] {
+    border-color: color-mix(in srgb, var(--color-live-text) 50%, transparent);
+  }
+  .card-effect[data-effect="stops"] {
+    border-color: var(--color-red-edge);
+  }
+
+  /* === Board === */
+  .task-board {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    /* What the page of an open task covers */
+    --board-page: calc(578 * var(--u));
+  }
+  .board-strip {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(12 * var(--u)) calc(8 * var(--u));
+    min-height: calc(84 * var(--u));
+    padding: calc(16 * var(--u)) calc(24 * var(--u));
+    border-bottom: 1px solid var(--color-bar-line);
+  }
+  .board-scroll {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-edge) transparent;
+    scroll-padding: calc(58 * var(--u)) calc(10 * var(--u)) calc(10 * var(--u));
+  }
+  /* Equal lanes that fill the board, or stand at their least width and scroll sideways. Their width
+     comes from their number alone, never from what lies in them. */
+  .board-lanes {
+    --lane-least: calc(236 * var(--u));
+    position: relative;
+    display: grid;
+    flex: none;
+    grid-template-columns: repeat(var(--lanes), minmax(0, 1fr));
+    width: max(100%, var(--lanes) * var(--lane-least));
+    min-height: 100%;
+  }
+  .board-lane {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .board-lane + .board-lane {
+    border-inline-start: 1px solid var(--color-border);
+  }
+  .lane-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: calc(8 * var(--u));
+    height: calc(48 * var(--u));
+    padding: 0 calc(12 * var(--u)) 0 calc(24 * var(--u));
+    border-bottom: 1px solid var(--color-border);
+    background-color: var(--color-background);
+    transition: background-color var(--motion-state) var(--motion-ease);
+  }
+  .lane-cards {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: calc(10 * var(--u));
+    padding: calc(10 * var(--u)) calc(10 * var(--u)) calc(40 * var(--u));
+    transition: background-color var(--motion-state) var(--motion-ease);
+  }
+  .board-lane[data-over] .lane-cards {
+    background-color: var(--color-picked);
+  }
+  .board-lane[data-over] .lane-head {
+    background-image: linear-gradient(var(--color-picked), var(--color-picked));
+  }
+  .lane-note {
+    padding: calc(4 * var(--u)) calc(3 * var(--u));
+  }
+  [data-carrying] [data-over] .lane-note {
+    visibility: hidden;
+  }
+
+  /* The hatched mark where the card will lie */
+  .board-slot {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: none;
+    box-sizing: border-box;
+    pointer-events: none;
+    transition: transform var(--motion-state) var(--motion-ease);
+  }
+  .board-lanes[data-carrying] {
+    cursor: grabbing;
+  }
+  .board-lanes[data-carrying] > .board-slot {
+    display: block;
+  }
+  .board-lanes[data-carrying] .card-grip {
+    cursor: grabbing;
+  }
+  /* Read at rest: no card risen, none on its way */
+  .board-lanes[data-measuring] .task-card {
+    transform: none !important;
+    translate: none !important;
+    transition: none !important;
+  }
+
+  /* === Beside the board: the page of a task === */
+  .board-aside {
+    position: absolute;
+    inset-block: 0;
+    right: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    width: min(var(--board-page), 100%);
+    border-inline-start: 1px solid var(--color-border);
+    background-color: var(--color-card);
+    box-shadow: -6px 0 0 0 var(--color-frame-shadow);
+  }
+  /* The lanes under the page can still be scrolled into view */
+  .task-board[data-open] .board-lanes {
+    margin-inline-end: var(--board-page);
+  }
+  .task-board[data-open] .board-scroll {
+    scroll-padding-inline-end: calc(var(--board-page) + 10 * var(--u));
+  }
+  @media (min-width: 1100px) {
+    .task-board[data-open] .board-toast {
+      padding-inline-end: var(--board-page);
+    }
+  }
+}
+@layer components {
+  /* === A new task, written on its card === */
+  .new-task {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    padding: calc(12 * var(--u)) calc(12 * var(--u)) calc(14 * var(--u)) calc(14 * var(--u));
+    border-color: var(--color-info);
+  }
+  .new-task-title {
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-family: var(--font-serif);
+    font-size: calc(15 * var(--u));
+    line-height: calc(24 * var(--u));
+    letter-spacing: 0;
+    color: var(--color-heading);
+    outline: none;
+  }
+  .new-task-title::placeholder {
+    color: var(--color-muted-foreground);
+    opacity: 1;
+  }
+  .new-task-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(8 * var(--u));
+    margin-top: calc(12 * var(--u));
+  }
+}
+@layer components {
+  .board-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(12 * var(--u)) calc(8 * var(--u));
+  }
+  .board-search {
+    width: calc(240 * var(--u));
+    gap: calc(8 * var(--u));
+  }
+  .board-search > svg {
+    width: calc(12 * var(--u));
+    height: calc(12 * var(--u));
+  }
+  .board-search input::-webkit-search-cancel-button {
+    appearance: none;
+  }
+
+  /* === Proposals from agents === */
+  .proposal-box {
+    width: min(calc(420 * var(--u)), calc(100vw - 16px));
+    padding: 0;
+  }
+  .proposals {
+    max-height: min(calc(420 * var(--u)), 60vh);
+    overflow-y: auto;
+    scrollbar-gutter: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-edge) transparent;
+  }
+  .proposal {
+    display: flex;
+    flex-direction: column;
+    gap: calc(10 * var(--u));
+    padding: calc(12 * var(--u)) calc(16 * var(--u)) calc(14 * var(--u));
+  }
+  .proposal + .proposal {
+    border-top: 1px solid var(--color-border);
+  }
+  .proposal[data-highlighted] {
+    background-color: var(--color-picked);
+    box-shadow: inset 2px 0 0 0 var(--color-operator);
+  }
+}
+@layer components {
+  .board-aside {
+    --panel-side: calc(24 * var(--u));
+    container: panel / inline-size;
+  }
+  .board-state {
+    --panel-side: calc(24 * var(--u));
+    flex: 1 1 auto;
+  }
+  .board-state > .panel-lead {
+    max-width: calc(620 * var(--u));
+  }
+  .board-note {
+    flex: none;
+    padding: calc(8 * var(--u)) calc(24 * var(--u));
+    border-bottom: 1px solid var(--color-border);
+  }
+}
+@layer components {
+  /* === Narrow windows and phones === */
+  .lane-names {
+    display: none;
+  }
+  @media (max-width: 900px) {
+    .lane-names {
+      display: flex;
+      flex: none;
+      overflow-x: auto;
+      border-bottom: 1px solid var(--color-bar-line);
+      scrollbar-gutter: auto;
+      scrollbar-width: none;
+    }
+    .lane-name {
+      display: inline-flex;
+      flex: none;
+      align-items: center;
+      gap: calc(6 * var(--u));
+      min-height: 44px;
+      padding-inline: calc(12 * var(--u));
+      border: 0;
+      background: none;
+      font-family: var(--font-sans);
+      font-size: calc(14 * var(--u));
+      line-height: calc(20 * var(--u));
+      letter-spacing: var(--track-text);
+      color: var(--color-muted-foreground);
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .lane-name:is(:hover, :focus-visible) {
+      color: var(--color-heading);
+    }
+  }
+  @media (max-width: 639px) {
+    .board-strip {
+      padding: calc(12 * var(--u)) calc(16 * var(--u));
+    }
+    /* The title and the tools share a line, and the search has the next one */
+    .board-tools {
+      display: contents;
+    }
+    .board-search {
+      order: 1;
+      width: 100%;
+    }
+    .board-lanes {
+      --lane-least: max(calc(236 * var(--u)), min(82vw, 20rem));
+    }
+    /* The page of a task is all there is, so it has no edge */
+    .board-aside {
+      --panel-side: calc(16 * var(--u));
+      width: 100%;
+      border: 0;
+      box-shadow: none;
+    }
+    .board-aside > .rule-node {
+      display: none;
+    }
+  }
+}
+/* Outside the layer, to win over what a type class brings: half pixels, as the cards are drawn */
+.lane-head .type-card {
+  line-height: calc(22.5 * var(--u));
+}
+.task-card .type-small:not(.card-asks) {
+  line-height: calc(19.5 * var(--u));
+  letter-spacing: calc(-0.35 * var(--u));
+}

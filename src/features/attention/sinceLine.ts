@@ -113,8 +113,3 @@ export function composeSinceLine(input: SinceInput): SinceLine | null {
   // "Since 18:40", or "Since Fri 18:40" when the last look was on another day.
   return { since: lastLook, lead: `Since ${formatDayClock(lastLook, now)}`, clauses: clauses.slice(0, MAX_CLAUSES) };
 }
-
-/** The whole sentence, as a screen reader and the tests read it. */
-export function sinceSentence(line: SinceLine): string {
-  return `${line.lead}: ${line.clauses.map((clause) => clause.text).join(', ')}.`;
-}

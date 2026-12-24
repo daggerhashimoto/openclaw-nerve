@@ -60,7 +60,7 @@ export interface AttentionItemDetail {
   proposalChange?: string;
   /**
    * What the decision rests on, whole: a proposal's description, a review's result, or without a
-   * result the newest note an agent left on its task. Rows show its deciding sentence, the plate
+   * result the newest note an agent left on its task. Rows show its deciding sentence, the large form
    * all of it.
    */
   evidence?: string;

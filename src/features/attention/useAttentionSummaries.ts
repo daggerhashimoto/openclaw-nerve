@@ -1,6 +1,6 @@
 /**
  * "What happened" summaries, and the ask judged with each, for the board: requests for every
- * session it shows (today's chats, the Start here plate, open rows), chunked to match the
+ * session it shows (today's chats, what stands large, open rows), chunked to match the
  * server's history concurrency ({@link SUMMARY_CLIENT_BATCH_SIZE}) so each request finishes in a
  * single wave within {@link SUMMARY_FETCH_TIMEOUT_MS}, and repeated with a back-off while any is
  * still being summarized. The server answers cached summaries cheaply, so a new `signal`
@@ -178,7 +178,7 @@ async function fetchChunkWithTimeout(sessionKeys: string[], outerSignal: AbortSi
 interface Options {
   /** The board is on screen; nothing is requested while it is not. */
   active: boolean;
-  /** Sessions of the items shown as cards or Start here. */
+  /** Sessions of the items that are open or stand large. */
   sessionKeys: string[];
   /** Any change asks again (unless `keySignals` narrows updates to changed/unsettled keys). */
   signal: string;

@@ -238,6 +238,7 @@ Most mutating endpoints validate bodies with [Zod](https://zod.dev/) schemas; a 
 | `POST /api/transcribe` | File present, at most 12 MB, MIME type on the audio allowlist when the browser sends one |
 | `POST /api/memories` | `text` 1 to 10000 chars, `section` at most 200, `category` enum, `importance` 0 to 1 (Zod) |
 | `PUT /api/memories/section` | `title` 1 to 200, `content` at most 50000, optional `baseContent` at most 50000, `date` at most 100 (Zod) |
+| `PUT /api/memories/text` | `file` a file name without `.md` (at most 252 chars, `^[a-zA-Z0-9._-]+$`) or `null`, `at` a whole number from 0, `baseContent` and `content` at most 2,000,000 chars (Zod) |
 | `DELETE /api/memories` | `query` 1 to 1000, `type` one of `section`, `item`, `daily`, `date` at most 100 (Zod) |
 | Memory `date` values | Must match `^[a-zA-Z0-9._-]+$` and contain no `..`, since they become file names |
 | `PUT /api/workspace/:key` | `key` on a fixed allowlist, `content` a string of at most 100,000 chars (hand-written) |
@@ -417,6 +418,7 @@ If the gateway rejects the device (`device token mismatch`, `device signature in
 | TTS config value | 2,000 characters | Route check |
 | Memory text | 10,000 characters | Zod |
 | Memory section content | 50,000 characters | Zod |
+| Memory file after a range save (`PUT /api/memories/text`) | 2 MB | Zod and route check (413) |
 | Workspace file (`PUT /api/workspace/:key`) | 100,000 characters | Route check |
 | File browser read and write | 1 MB | Route check |
 | File browser `raw` | 10 MB (images), 50 MB (PDF), none (video, audio) | Route check |

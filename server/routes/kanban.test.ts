@@ -752,6 +752,21 @@ describe('DELETE /api/kanban/tasks/:id', () => {
     const res = await app.request('/api/kanban/tasks/missing', { method: 'DELETE' });
     expect(res.status).toBe(404);
   });
+
+  it('keeps a task that changed since the version it was deleted at', async () => {
+    const app = await buildApp();
+    const task = await createTask(app);
+    const changed = await (await app.request(`/api/kanban/tasks/${task.id}`, jsonPatch({ version: task.version, priority: 'high' }))).json() as KanbanTask;
+
+    const late = await app.request(`/api/kanban/tasks/${task.id}?version=${task.version}`, { method: 'DELETE' });
+    expect(late.status).toBe(409);
+    expect(await late.json()).toMatchObject({ error: 'version_conflict', serverVersion: changed.version, latest: { id: task.id, priority: 'high' } });
+    expect((await app.request(`/api/kanban/tasks/${task.id}`)).status).toBe(200);
+
+    expect((await app.request(`/api/kanban/tasks/${task.id}?version=soon`, { method: 'DELETE' })).status).toBe(400);
+    expect((await app.request(`/api/kanban/tasks/${task.id}?version=${changed.version}`, { method: 'DELETE' })).status).toBe(200);
+    expect((await app.request(`/api/kanban/tasks/${task.id}`)).status).toBe(404);
+  });
 });
 
 // ── POST /api/kanban/tasks/:id/reorder ───────────────────────────────
@@ -3858,6 +3873,46 @@ describe('POST /api/kanban/tasks/:id/reject', () => {
 
     const res = await app.request(`/api/kanban/tasks/${task.id}/reject`, json({}));
     expect(res.status).toBe(400);
+  });
+
+  it('starts the agent on the note in the same request', async () => {
+    const launchMock = vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string; task: string }) => ({
+      sessionKey: buildMockRootSessionKey(label), parentSessionKey, knownSessionKeysBefore: [parentSessionKey],
+    }));
+    vi.doMock('../lib/kanban-subagent-fallback.js', () => ({ buildKanbanFallbackRunKey: buildMockRootSessionKey, launchKanbanFallbackSubagentViaRpc: launchMock }));
+    const app = await buildApp();
+    const task = await createTask(app, { status: 'review', assignee: 'agent:reviewer' });
+
+    const res = await app.request(`/api/kanban/tasks/${task.id}/reject`, json({ note: 'Make it about snow', start: true, version: task.version }));
+    expect(res.status).toBe(200);
+    const started = await res.json() as KanbanTask;
+    expect(started).toMatchObject({ status: 'in-progress', run: { status: 'running' }, feedback: [{ note: 'Make it about snow' }] });
+    expect(started).not.toHaveProperty('startError');
+    await waitInRealTime(() => expect(launchMock).toHaveBeenCalledTimes(1));
+    expect(launchMock.mock.calls[0][0].task).toContain('Make it about snow');
+  });
+
+  it('only returns a task that no agent has', async () => {
+    const app = await buildApp();
+    const task = await createTask(app, { status: 'review', assignee: 'operator' });
+    const back = await (await app.request(`/api/kanban/tasks/${task.id}/reject`, json({ note: 'Again', start: true }))).json() as KanbanTask;
+    expect(back.status).toBe('todo');
+    expect(back.run).toBeUndefined();
+  });
+
+  it('keeps the note and says on the card why the agent did not start', async () => {
+    const app = await buildApp({ gatewayRpcMock: vi.fn(async (method: string) => (method === 'sessions.list' ? { sessions: [] } : {})) });
+    const task = await createTask(app, { status: 'review', assignee: 'agent:reviewer' });
+
+    const res = await app.request(`/api/kanban/tasks/${task.id}/reject`, json({ note: 'Make it about snow', start: true }));
+    expect(res.status).toBe(200);
+    const why = 'Parent agent session not found: agent:reviewer:main';
+    expect(await res.json()).toMatchObject({ status: 'todo', startError: { error: 'invalid_execution_target', details: why } });
+
+    // Whoever opens the board later sees it as well
+    const later = await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
+    expect(later).toMatchObject({ status: 'todo', feedback: [{ note: 'Make it about snow' }], run: { status: 'error', error: why } });
+    expect(later).not.toHaveProperty('startError');
   });
 
   it('returns 400 when note is empty string', async () => {

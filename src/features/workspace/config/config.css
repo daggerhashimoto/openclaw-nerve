@@ -1,0 +1,432 @@
+/*
+ * Config: an index of an agent's files, a file as a page to read, and the page of skills. The panel's
+ * parts are in panel/panel.css, the editor in editor/editor.css. --u is one pixel of the design at a
+ * text size of 15 (parts.css).
+ */
+@layer components {
+  .config-page {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .config-whose {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* Room below the last part */
+  .config-index {
+    padding-bottom: calc(40 * var(--u));
+  }
+  .config-end {
+    height: calc(48 * var(--u));
+  }
+
+  /* === Index: rows of 58 with a rule between them === */
+  .panel-part:is(.config-part, .skills-part, .config-read) {
+    --part-name-line: calc(22 * var(--u));
+  }
+  .panel-part.config-part {
+    padding-block: calc(12 * var(--u));
+  }
+  .config-part .panel-part-name {
+    padding-top: calc(8 * var(--u));
+  }
+  .config-row,
+  .skill-row {
+    position: relative;
+    /* Names of files, programs and settings are one word each, and as long as they like */
+    overflow-wrap: anywhere;
+  }
+  .config-row {
+    display: flex;
+    align-items: center;
+    column-gap: calc(14 * var(--u));
+    min-height: calc(58 * var(--u));
+  }
+  :is(.config-row, .skill-row) + :is(.config-row, .skill-row) {
+    border-top: 1px solid var(--color-border);
+  }
+  /* The tint reaches 12 past the text at both sides */
+  .config-row::before,
+  .skill-row::before {
+    content: "";
+    position: absolute;
+    inset: 0 calc(-12 * var(--u));
+    border-radius: calc(4 * var(--u));
+    pointer-events: none;
+    transition: background-color var(--motion-touch) var(--motion-ease);
+  }
+  .config-row:hover::before,
+  .skill-row:hover::before {
+    background-color: var(--color-hover);
+  }
+  .config-row[data-here]::before {
+    background-color: var(--color-picked);
+  }
+  .config-open {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    padding: calc(8 * var(--u)) 0 calc(9 * var(--u));
+    text-align: start;
+    cursor: pointer;
+  }
+  .config-name,
+  .skill-name {
+    color: var(--color-heading);
+  }
+  .config-row[data-missing] .config-name,
+  .skill-row:not([data-ready]) .skill-name {
+    color: var(--color-muted-foreground);
+  }
+  .config-row > .btn,
+  .config-unsaved {
+    position: relative;
+    flex: none;
+  }
+  .config-said {
+    padding-block: calc(9 * var(--u));
+  }
+
+  /* === A file as a page === */
+  .config-file {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .config-strip,
+  .config-locked {
+    padding: calc(12 * var(--u)) calc(20 * var(--u)) calc(13 * var(--u)) var(--panel-side);
+    border-top: 1px solid var(--color-border);
+    background-color: var(--color-plate);
+  }
+  .config-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(8 * var(--u)) calc(14 * var(--u));
+  }
+  .config-strip > p {
+    flex: 1 1 calc(220 * var(--u));
+  }
+  .panel-part.config-read {
+    padding-block: calc(16 * var(--u)) calc(18 * var(--u));
+  }
+  .panel-part.config-read[data-lead] {
+    padding-block: calc(20 * var(--u)) calc(22 * var(--u));
+  }
+  .config-read > .panel-margin {
+    position: sticky;
+    top: calc(14 * var(--u));
+    align-self: start;
+    padding-top: calc(2 * var(--u));
+  }
+  .config-tools {
+    margin-top: calc(7 * var(--u));
+    font-size: calc(13 * var(--u));
+    line-height: calc(20 * var(--u));
+    opacity: 0;
+    transition: opacity var(--motion-state) var(--motion-ease);
+  }
+  .config-read:is(:hover, :focus-within) .config-tools {
+    opacity: 1;
+  }
+  .config-none {
+    max-width: calc(400 * var(--u));
+    padding: calc(20 * var(--u)) var(--panel-side) 0;
+  }
+  .config-none > p + p {
+    margin-top: calc(6 * var(--u));
+  }
+  .config-none > .btn {
+    margin-top: calc(20 * var(--u));
+  }
+  .config-raw,
+  .config-paths code,
+  .config-pairs {
+    font-family: var(--font-mono);
+    font-size: calc(13 * var(--u));
+    line-height: calc(22 * var(--u));
+    letter-spacing: 0;
+    color: var(--color-foreground);
+    overflow-wrap: anywhere;
+  }
+  .config-raw {
+    white-space: pre-wrap;
+  }
+  .config-paths code {
+    font-size: 0.93em;
+    line-height: inherit;
+  }
+  .config-odd {
+    margin-bottom: calc(12 * var(--u));
+  }
+  .config-paths > li {
+    position: relative;
+    padding-inline-start: calc(19 * var(--u));
+  }
+  .config-paths > li + li {
+    margin-top: calc(6 * var(--u));
+  }
+  .config-paths > li::before {
+    content: "";
+    position: absolute;
+    top: calc(11 * var(--u));
+    left: 0;
+    width: calc(5 * var(--u));
+    height: calc(5 * var(--u));
+    background-color: var(--color-edge);
+    transform: rotate(45deg);
+  }
+  .config-pairs {
+    font-size: calc(13.02 * var(--u));
+    line-height: calc(20 * var(--u));
+  }
+  .config-pairs > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    column-gap: calc(16 * var(--u));
+    padding-block: calc(7 * var(--u));
+  }
+  .config-pairs > div + div {
+    border-top: 1px solid var(--color-border);
+  }
+  .config-pairs dt {
+    color: var(--color-heading);
+  }
+
+  /* === Skills: the name in a column of 124, what it does beside it === */
+  .panel-part.skills-part {
+    padding-block: calc(14 * var(--u));
+  }
+  .skills-part .panel-part-name {
+    padding-top: calc(8 * var(--u));
+  }
+  .skill-open {
+    position: relative;
+    display: grid;
+    grid-template-columns: calc(124 * var(--u)) minmax(0, 1fr);
+    column-gap: calc(16 * var(--u));
+    align-items: baseline;
+    width: 100%;
+    padding: calc(9 * var(--u)) 0 calc(10 * var(--u));
+    text-align: start;
+    cursor: pointer;
+  }
+  .skill-reason {
+    grid-column: 2;
+  }
+  .skill-more {
+    position: relative;
+    padding: calc(2 * var(--u)) 0 calc(16 * var(--u)) calc(140 * var(--u));
+  }
+  .skill-more dl > div {
+    display: grid;
+    grid-template-columns: calc(96 * var(--u)) minmax(0, 1fr);
+    padding-block: calc(3 * var(--u));
+  }
+  .skill-more dt {
+    color: var(--color-muted-foreground);
+  }
+  .skill-more code {
+    font-family: var(--font-mono);
+    font-size: 0.93em;
+    letter-spacing: 0;
+  }
+  .skill-more p {
+    margin-top: calc(8 * var(--u));
+  }
+
+  @media (hover: none) {
+    .config-tools {
+      opacity: 1;
+    }
+  }
+  @container panel (width < 34.667rem) {
+    .config-read > .panel-margin {
+      position: static;
+      display: flex;
+      align-items: baseline;
+      column-gap: calc(12 * var(--u));
+    }
+    .config-tools {
+      margin-top: 0;
+    }
+    :is(.config-part, .skills-part) .panel-part-name {
+      padding-top: 0;
+    }
+    .skill-open {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .skill-reason {
+      grid-column: 1;
+    }
+    .skill-more {
+      padding-inline-start: 0;
+    }
+  }
+}
+
+/*
+ * What a file says, by the app's own Markdown renderer. Its base styles stand outside the layers, so
+ * these do too.
+ */
+.config-text .markdown-content,
+.config-lead .markdown-content {
+  font: inherit;
+  letter-spacing: inherit;
+}
+.config-text {
+  font-size: calc(16 * var(--u));
+  line-height: calc(26 * var(--u));
+  letter-spacing: -0.012em;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.config-lead {
+  font-family: var(--font-serif);
+  font-size: calc(18.4 * var(--u));
+  line-height: calc(28 * var(--u));
+  letter-spacing: 0;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  color: var(--color-heading);
+}
+.config-lead + .config-text {
+  margin-top: calc(12 * var(--u));
+}
+.config-text .markdown-content > *,
+.config-lead .markdown-content > * {
+  margin-block: 0;
+}
+.config-text .markdown-content > * + * {
+  margin-top: calc(12 * var(--u));
+}
+.config-text .markdown-content :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--font-serif);
+  font-size: 1rem;
+  line-height: calc(22 * var(--u));
+  letter-spacing: 0;
+  color: var(--color-heading);
+}
+.config-text .markdown-content > * + :is(h1, h2, h3, h4, h5, h6) {
+  margin-top: calc(18 * var(--u));
+}
+.config-text .markdown-content > :is(h1, h2, h3, h4, h5, h6) + * {
+  margin-top: calc(6 * var(--u));
+}
+.config-text .markdown-content h1 {
+  font-size: calc(18.4 * var(--u));
+  line-height: calc(24 * var(--u));
+}
+.config-text .markdown-content :is(ul, ol) {
+  margin-block: 0;
+  padding: 0;
+  list-style: none;
+}
+.config-text .markdown-content li {
+  position: relative;
+  margin: 0;
+  padding: 0 0 0 calc(19 * var(--u));
+}
+.config-text .markdown-content li + li,
+.config-text .markdown-content li > :is(ul, ol),
+.config-text .markdown-content li > p + p {
+  margin-top: calc(6 * var(--u));
+}
+.config-text .markdown-content ul > li::before {
+  content: "";
+  position: absolute;
+  top: calc(11 * var(--u));
+  left: 0;
+  width: calc(5 * var(--u));
+  height: calc(5 * var(--u));
+  background-color: var(--color-edge);
+  transform: rotate(45deg);
+}
+.config-text .markdown-content ol {
+  counter-reset: config-item;
+}
+.config-text .markdown-content ol > li {
+  counter-increment: config-item;
+  padding-inline-start: calc(28 * var(--u));
+}
+.config-text .markdown-content ol > li::before {
+  content: counter(config-item);
+  position: absolute;
+  left: 0;
+  font-family: var(--font-mono);
+  font-size: calc(12 * var(--u));
+  letter-spacing: 0;
+  color: var(--color-muted-foreground);
+}
+.config-text .markdown-content li:has(> input[type="checkbox"])::before {
+  display: none;
+}
+:is(.config-text, .config-lead) .markdown-content strong {
+  font-weight: 400;
+  color: var(--color-heading);
+}
+:is(.config-text, .config-lead) .markdown-content :not(pre) > code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--font-mono);
+  font-size: 0.93em;
+  letter-spacing: 0;
+  color: inherit;
+}
+:is(.config-text, .config-lead) .markdown-content a {
+  color: var(--color-info);
+  text-decoration: underline;
+  text-decoration-color: var(--color-info-line);
+  text-underline-offset: calc(4 * var(--u));
+}
+:is(.config-text, .config-lead) .markdown-content a:hover {
+  color: var(--color-heading);
+}
+.config-text .markdown-content blockquote {
+  padding-inline-start: calc(16 * var(--u));
+  border-inline-start: 1px solid var(--color-edge);
+  color: var(--color-muted-foreground);
+}
+.config-text .markdown-content hr {
+  height: 1px;
+  border: 0;
+  background-color: var(--color-border);
+}
+.config-text .markdown-content .table-wrapper {
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+}
+.config-text .markdown-content table.markdown-table {
+  width: 100%;
+  margin: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: calc(13 * var(--u));
+  line-height: calc(20 * var(--u));
+  letter-spacing: -0.025em;
+}
+.config-text .markdown-content table.markdown-table :is(th, td) {
+  padding: calc(10 * var(--u)) calc(14 * var(--u));
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  background: none;
+  text-align: start;
+  vertical-align: top;
+}
+.config-text .markdown-content table.markdown-table thead th {
+  border-top: 0;
+  color: var(--color-muted-foreground);
+}

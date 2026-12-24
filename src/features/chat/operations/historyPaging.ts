@@ -20,7 +20,7 @@
  */
 import type { ChatHistoryResponse, ChatMessage } from '@/types';
 import type { ChatMsg } from '@/features/chat/types';
-import { messageKey } from '../nightTurns';
+import { messageKey } from '../transcript/rows';
 import { latestHeartbeatAt, prepareTurns, processTurns, transcriptRowId } from './loadHistory';
 import { readRunReport } from './inFlightRun';
 import type { RunReport } from './inFlightRun';

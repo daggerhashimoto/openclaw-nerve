@@ -59,7 +59,7 @@ function Shell({ palette = false }: { palette?: boolean }) {
       )}
       <button type="button" onClick={scratchpad.toggleCapture}>Shortcut</button>
       <ScratchpadButton scratchpad={scratchpad} />
-      <ScratchpadPad scratchpad={scratchpad} inChat />
+      <ScratchpadPad scratchpad={scratchpad} columns={608} />
       <ScratchpadCapture scratchpad={scratchpad} agentName="Kim" />
     </>
   );
@@ -124,7 +124,7 @@ describe('scratchpad', () => {
       type('Buy milk');
       enter();
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-      expect(screen.getByText('Note saved')).toBeInTheDocument();
+      expect(screen.getByText('Note saved.')).toBeInTheDocument();
       await waitFor(() => expect(server.notes.map((note) => note.text)).toEqual(['Buy milk']));
       await waitFor(() => expect(composer()).toHaveFocus());
       expect(Object.keys(server.sent('POST')[0].body).sort()).toEqual(['createdAt', 'id', 'text']);
@@ -170,14 +170,14 @@ describe('scratchpad', () => {
       openCapture();
       type('On the ferry');
       enter();
-      expect(await screen.findByText('Saved on this device. Waiting to sync.')).toBeInTheDocument();
+      expect(await screen.findByText('Saved on this device. It is sent when Nerve answers.')).toBeInTheDocument();
       const pad = await openPad();
-      expect(within(pad).getByText(/Waiting to sync/)).toBeInTheDocument();
-      expect(within(pad).getByText('Could not load your notes.')).toBeInTheDocument();
+      expect(within(pad).getByText(/not sent yet/)).toBeInTheDocument();
+      expect(within(pad).getByText('Your notes did not load')).toBeInTheDocument();
 
       server.online = true;
       act(() => notesStore.handleReconnect());
-      await waitFor(() => expect(within(pad).queryByText(/Waiting to sync/)).toBeNull());
+      await waitFor(() => expect(within(pad).queryByText(/not sent yet/)).toBeNull());
       expect(rows(pad)).toHaveLength(1);
       expect(server.notes).toHaveLength(1);
     });
@@ -189,7 +189,7 @@ describe('scratchpad', () => {
       openCapture();
       type('Precious');
       enter();
-      expect(await screen.findByRole('alert')).toHaveTextContent('Could not save this note');
+      expect(await screen.findByRole('alert')).toHaveTextContent('The note was not saved');
       expect(field()).toHaveValue('Precious');
       server.online = true;
       enter();
@@ -308,13 +308,13 @@ describe('scratchpad', () => {
       const archive = within(pad).getByRole('button', { name: 'Archive' });
       archive.focus();
       fireEvent.click(archive);
-      expect(within(pad).getByText('No notes match.')).toBeInTheDocument();
+      expect(within(pad).getByText('No note matches')).toBeInTheDocument();
       fireEvent.change(within(pad).getByRole('searchbox'), { target: { value: '' } });
-      fireEvent.click(within(pad).getByRole('button', { name: 'Archived' }));
+      fireEvent.click(within(pad).getByRole('radio', { name: 'Archived' }));
       const archivedAt = () => server.notes.find((note) => note.text === 'Old')?.archivedAt;
       await waitFor(() => expect(archivedAt()).toEqual(expect.any(Number)));
       fireEvent.click(within(pad).getByRole('button', { name: 'Restore' }));
-      expect(within(pad).getByText('Nothing archived.')).toBeInTheDocument();
+      expect(within(pad).getByText('Nothing is archived')).toBeInTheDocument();
       await waitFor(() => expect(archivedAt()).toBeNull());
     });
 
@@ -336,7 +336,7 @@ describe('scratchpad', () => {
       render(<Shell />);
       const pad = await openPad();
       const action = (name: string) => within(pad).findByRole('button', { name });
-      fireEvent.click(await action('Archived'));
+      fireEvent.click(within(pad).getByRole('radio', { name: 'Archived' }));
       fireEvent.click(await action('Delete'));
       act(() => notesStore.handleServerEvent(server.change({ ...note, text: 'Newer', version: 2 })));
       expect(within(pad).getByText('Newer')).toBeInTheDocument();
@@ -392,7 +392,7 @@ describe('scratchpad', () => {
       server.reset([makeNote({ text: 'Archived', archivedAt: 5 })]);
       render(<Shell />);
       const pad = await openPad();
-      fireEvent.click(within(pad).getByRole('button', { name: 'Archived' }));
+      fireEvent.click(within(pad).getByRole('radio', { name: 'Archived' }));
       fireEvent.click(await within(pad).findByRole('button', { name: 'Delete' }));
       expect(within(pad).getByRole('button', { name: 'Keep' })).toHaveFocus();
       fireEvent.click(within(pad).getByRole('button', { name: 'Keep' }));
@@ -488,7 +488,7 @@ describe('scratchpad', () => {
       vi.stubGlobal('matchMedia', (query: string) => query.includes('639px') ? media : null);
       render(<Shell />);
       const pad = await openPad();
-      fireEvent.click(within(pad).getByRole('button', { name: 'Archived' }));
+      fireEvent.click(within(pad).getByRole('radio', { name: 'Archived' }));
       fireEvent.change(within(pad).getByRole('searchbox'), { target: { value: 'invoice' } });
       for (const phone of [true, false]) {
         media.matches = phone;

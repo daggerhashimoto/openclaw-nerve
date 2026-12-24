@@ -4,7 +4,7 @@ import { useTTS, migrateTTSProvider, type TTSProvider } from '@/features/tts/use
 import { normalizeUiSoundVolume, setUiSoundVolume as applyUiSoundVolume } from '@/features/voice/audio-feedback';
 import { getWakeWordSupport } from '@/features/voice/wakeWordSupport';
 import { type ThemeName, applyTheme, loadStoredTheme } from '@/lib/themes';
-import { type FontName, applyFont, fontNames, DEFAULT_FONT } from '@/lib/fonts';
+import { type FontName, applyFont, fontNames, DEFAULT_FONT, DEFAULT_FONT_SIZE } from '@/lib/fonts';
 import { PERFORMANCE_MODE_STORAGE_KEY, isPerformanceModePreferenceEnabled } from '@/lib/performanceMode';
 import { SYSTEM_RESOURCES_STORAGE_KEY, isSystemResourcesPreferenceEnabled } from '@/lib/systemResourcesPreference';
 
@@ -40,8 +40,6 @@ interface SettingsContextValue {
   liveTranscriptionPreview: boolean;
   toggleLiveTranscriptionPreview: () => void;
   speak: (text: string) => Promise<void>;
-  panelRatio: number;
-  setPanelRatio: (ratio: number) => void;
   telemetryVisible: boolean;
   toggleTelemetry: () => void;
   showHiddenWorkspaceEntries: boolean;
@@ -59,9 +57,6 @@ interface SettingsContextValue {
   setEditorFontSize: (size: number) => void;
   kanbanVisible: boolean;
   toggleKanbanVisible: () => void;
-  /** Offer the Models view and the ways into it. */
-  modelsVisible: boolean;
-  toggleModelsVisible: () => void;
   performanceMode: boolean;
   togglePerformanceMode: () => void;
   /** Show the host's CPU, memory and disk in the status bar (off by default). */
@@ -72,15 +67,11 @@ interface SettingsContextValue {
 const SettingsContext = createContext<SettingsContextValue | null>(null);
 const FONT_REFRESH_STORAGE_KEY = 'nerve:font-refresh-20261031';
 const KANBAN_VISIBILITY_STORAGE_KEY = 'nerve:workspace:kanban-visible';
-const MODELS_VISIBILITY_STORAGE_KEY = 'nerve:models-visible';
 const COMMAND_PALETTE_BUTTON_STORAGE_KEY = 'nerve:showChatboxCommandPaletteButton';
 const LEGACY_TOPBAR_COMMAND_PALETTE_BUTTON_STORAGE_KEY = 'nerve:showTopBarCommandPaletteButton';
 const LEGACY_COMPACT_COMMAND_PALETTE_BUTTON_STORAGE_KEY = 'nerve:showFloatingCommandPaletteButton';
 const UI_SOUND_VOLUME_STORAGE_KEY = 'nerve:uiSoundVolume';
 const WAKE_WORD_STORAGE_KEY = 'nerve:wakeWordEnabled';
-const DEFAULT_PANEL_RATIO = 75;
-const MIN_PANEL_RATIO = 30;
-const MAX_PANEL_RATIO = 85;
 
 function readStorage(key: string): string | null {
   try {
@@ -98,16 +89,11 @@ function writeStorage(key: string, value: string): void {
   }
 }
 
-function normalizePanelRatio(ratio: number): number {
-  if (!Number.isFinite(ratio)) return DEFAULT_PANEL_RATIO;
-  return Math.max(MIN_PANEL_RATIO, Math.min(MAX_PANEL_RATIO, ratio));
-}
-
 const ALLOWED_FONT_SIZES = new Set([10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24]);
 const ALLOWED_EDITOR_FONT_SIZES = new Set([10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24]);
 
 function normalizeFontSize(size: number): number {
-  return Number.isFinite(size) && ALLOWED_FONT_SIZES.has(size) ? size : 15;
+  return Number.isFinite(size) && ALLOWED_FONT_SIZES.has(size) ? size : DEFAULT_FONT_SIZE;
 }
 
 function normalizeEditorFontSize(size: number): number {
@@ -186,10 +172,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     const saved = readStorage('nerve:liveTranscriptionPreview');
     return saved === 'true';
   });
-  const [panelRatio, setPanelRatioState] = useState(() => {
-    const saved = readStorage('oc-panel-ratio');
-    return saved !== null && saved.trim() !== '' ? normalizePanelRatio(Number(saved)) : DEFAULT_PANEL_RATIO;
-  });
   const [telemetryVisible, setTelemetryVisible] = useState(() => {
     const saved = readStorage('oc-telemetry-visible');
     return saved !== 'false';
@@ -214,7 +196,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     const saved = readStorage(KANBAN_VISIBILITY_STORAGE_KEY);
     return saved !== 'false';
   });
-  const [modelsVisible, setModelsVisible] = useState(() => readStorage(MODELS_VISIBILITY_STORAGE_KEY) !== 'false');
   const [performanceMode, setPerformanceMode] = useState(isPerformanceModePreferenceEnabled);
   const [showSystemResources, setShowSystemResources] = useState(isSystemResourcesPreferenceEnabled);
   const { speak } = useTTS(soundEnabled, ttsProvider, ttsModel || undefined);
@@ -385,13 +366,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const setPanelRatio = useCallback((ratio: number) => {
-    if (!Number.isFinite(ratio)) return;
-    const normalized = normalizePanelRatio(ratio);
-    setPanelRatioState(normalized);
-    writeStorage('oc-panel-ratio', String(normalized));
-  }, []);
-
   const toggleTelemetry = useCallback(() => {
     setTelemetryVisible(prev => {
       const next = !prev;
@@ -424,6 +398,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       for (const [key, value] of entries) {
         const previous = localStorage.getItem(key);
         if (previous === value) continue;
+        // A size nobody picked is not stored as if somebody had: it follows the default
+        if (previous === null && key === 'nerve:font-size' && size === DEFAULT_FONT_SIZE) continue;
         localStorage.setItem(key, value);
         written.push([key, previous]);
         if (localStorage.getItem(key) !== value) throw new Error('Preference was not saved');
@@ -476,14 +452,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const toggleModelsVisible = useCallback(() => {
-    setModelsVisible(prev => {
-      const next = !prev;
-      writeStorage(MODELS_VISIBILITY_STORAGE_KEY, String(next));
-      return next;
-    });
-  }, []);
-
   const togglePerformanceMode = useCallback(() => {
     const next = !performanceMode;
     try {
@@ -528,8 +496,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     liveTranscriptionPreview,
     toggleLiveTranscriptionPreview,
     speak,
-    panelRatio,
-    setPanelRatio,
     telemetryVisible,
     toggleTelemetry,
     showHiddenWorkspaceEntries,
@@ -547,8 +513,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     setEditorFontSize,
     kanbanVisible,
     toggleKanbanVisible,
-    modelsVisible,
-    toggleModelsVisible,
     performanceMode,
     togglePerformanceMode,
     showSystemResources,
@@ -559,12 +523,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     sttProvider, changeSttProvider, sttInputMode, changeSttInputMode, sttModel, changeSttModel,
     wakeWordEnabled, handleToggleWakeWord, handleWakeWordState,
     liveTranscriptionPreview, toggleLiveTranscriptionPreview,
-    speak, panelRatio, setPanelRatio, telemetryVisible, toggleTelemetry,
+    speak, telemetryVisible, toggleTelemetry,
     showHiddenWorkspaceEntries, toggleShowHiddenWorkspaceEntries,
     commandPaletteButtonVisible, toggleCommandPaletteButtonVisible,
     theme, setTheme, applyAppearance, font, setFont,
     fontSize, setFontSize, editorFontSize, setEditorFontSize, kanbanVisible, toggleKanbanVisible,
-    modelsVisible, toggleModelsVisible,
     performanceMode, togglePerformanceMode, showSystemResources, toggleShowSystemResources,
   ]);
 

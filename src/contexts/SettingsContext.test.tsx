@@ -27,6 +27,7 @@ vi.mock('@/lib/themes', async (importOriginal) => ({
 vi.mock('@/lib/fonts', () => ({
   fontNames: ['atkinson-hyperlegible', 'instrument-sans'],
   DEFAULT_FONT: 'atkinson-hyperlegible',
+  DEFAULT_FONT_SIZE: 13,
   applyFont: vi.fn(),
 }));
 
@@ -215,12 +216,32 @@ describe('Workbench Night appearance', () => {
     });
     act(() => expect(result.current.applyAppearance(draft)).toBe(false));
     expect(localStorage.getItem('oc-font')).toBe(original);
-    expect(result.current).toMatchObject({ theme: 'workbench-night', fontSize: 15 });
+    expect(result.current).toMatchObject({ theme: 'workbench-night', fontSize: 13 });
     spy.mockRestore();
     act(() => expect(result.current.applyAppearance(draft)).toBe(true));
     unmount();
     const reloaded = renderHook(() => useSettings(), { wrapper });
     expect(reloaded.result.current).toMatchObject(draft);
+  });
+});
+
+describe('the text size nobody picked', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('is 13, and picking a theme does not store it as if it had been picked', () => {
+    const { result } = renderHook(() => useSettings(), { wrapper });
+    expect(result.current.fontSize).toBe(13);
+    act(() => { result.current.applyAppearance({ theme: 'workbench-paper', font: 'instrument-sans', fontSize: 13 }); });
+    expect(localStorage.getItem('oc-theme')).toBe('workbench-paper');
+    expect(localStorage.getItem('nerve:font-size')).toBeNull();
+  });
+
+  it('stays what somebody picked', () => {
+    localStorage.setItem('nerve:font-size', '15');
+    const { result } = renderHook(() => useSettings(), { wrapper });
+    expect(result.current.fontSize).toBe(15);
+    act(() => { result.current.applyAppearance({ theme: 'workbench-paper', font: 'instrument-sans', fontSize: 13 }); });
+    expect(localStorage.getItem('nerve:font-size')).toBe('13');
   });
 });
 
@@ -472,7 +493,7 @@ describe('SettingsContext STT provider on load', () => {
   });
 });
 
-describe('SettingsContext storage resilience, panelRatio validation, and wake word fallback', () => {
+describe('SettingsContext storage resilience and wake word fallback', () => {
   beforeEach(() => {
     localStorage.clear();
   });
@@ -491,32 +512,13 @@ describe('SettingsContext storage resilience, panelRatio validation, and wake wo
 
     const { result } = renderHook(() => useSettings(), { wrapper });
 
-    expect(result.current.panelRatio).toBe(75);
     expect(() => act(() => {
       result.current.toggleSound();
-      result.current.setPanelRatio(60);
       result.current.setFontSize(16);
       result.current.setTheme('nerve-light');
       result.current.toggleKanbanVisible();
     })).not.toThrow();
     expect(result.current.soundEnabled).toBe(true);
-    expect(result.current.panelRatio).toBe(60);
-  });
-
-  it('ignores non-finite panelRatio values on load and update', () => {
-    localStorage.setItem('oc-panel-ratio', 'not-a-number');
-    const { result } = renderHook(() => useSettings(), { wrapper });
-
-    expect(result.current.panelRatio).toBe(75);
-
-    act(() => result.current.setPanelRatio(Number.NaN));
-    expect(result.current.panelRatio).toBe(75);
-
-    act(() => result.current.setPanelRatio(120));
-    expect(result.current.panelRatio).toBe(85);
-
-    act(() => result.current.setPanelRatio(10));
-    expect(result.current.panelRatio).toBe(30);
   });
 
   it('persists wake word toggle cleanly before Chat mounts a voice toggle handler', () => {

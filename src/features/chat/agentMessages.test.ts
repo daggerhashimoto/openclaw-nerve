@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { ChatMessage, Session } from '@/types';
 import { agentMessageGist, describeAgentParty, isLongAgentMessage, receivedAgentMessage, withSendResult } from './agentMessages';
 import { processChatMessages } from './operations/loadHistory';
-import { completedTurns, isWorkStep } from './nightTurns';
+import { isWorkRow } from './transcript/rows';
+import { stepsOf } from './transcript/steps';
+import { buildTurns } from './transcript/turns';
 import { holdsQuery } from './useMessageSearch';
 
 // Shapes from chat.history of an OpenClaw 2026.12.17 gateway.
@@ -60,14 +62,13 @@ describe('messages between agents in history', () => {
     ]);
     expect(rows[2].agentMessage).toMatchObject({ direction: 'sent', text: send.message, summary: 'All done', sessionKey: 'agent:main:main' });
     expect(rows[2].agentMessage?.problem).toBeUndefined();
-    expect(isWorkStep(rows[2])).toBe(false);
-    expect(isWorkStep(rows[1])).toBe(true);
+    expect(rows.slice(1, 3).map(isWorkRow)).toEqual([true, true]);
   });
 
   it('still counts a sent message among the turn’s tool calls', () => {
     const reply: ChatMessage = { role: 'assistant', content: 'Sent.', timestamp: 1797911190000 };
     const rows = processChatMessages([{ role: 'user', content: 'Tell Kim', timestamp: 1797911170000 }, call(send, { status: 'accepted' }), reply]);
-    expect([...completedTurns(rows).values()].at(-1)?.calls).toBe(3);
+    expect(buildTurns(rows).at(-1)?.parts.flatMap((part) => (part.kind === 'work' ? stepsOf(part.rows).filter((step) => step.kind !== 'said') : []))).toHaveLength(3);
   });
 
   it('is found by what its plate shows, not by the call around it', () => {
@@ -84,11 +85,11 @@ describe('messages between agents in history', () => {
     expect(row).toMatchObject({ role: 'assistant', delivered: true, rawText: 'Hello [Kim]\n\nNext?', agentMessage: { sessionKey: 'agent:linus:main' } });
   });
 
-  it('takes over only its own result when results are entries of their own', () => {
+  it('gives each call its own result when results are entries of their own', () => {
     const answer = (toolCallId: string, content: string): ChatMessage => ({ role: 'toolResult', toolCallId, content, timestamp: 1797911181000 });
     const rows = processChatMessages([call(send), answer('c0', 'a.txt'), answer('c1', '{"status":"accepted","runId":"r"}'), answer('c2', '/srv')]);
     expect(rows.map(row => [row.role, row.toolResult])).toEqual([
-      ['assistant', undefined], ['tool', undefined], ['tool', '{"status":"accepted","runId":"r"}'], ['tool', undefined],
+      ['assistant', undefined], ['tool', 'a.txt'], ['tool', '{"status":"accepted","runId":"r"}'], ['tool', '/srv'],
     ]);
   });
 

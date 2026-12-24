@@ -20,7 +20,6 @@ import {
   Suspense,
   type ComponentPropsWithRef,
   type CSSProperties,
-  type UIEvent as ReactUIEvent,
 } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext, type RemoveAgentOpts, type SpawnSessionOpts } from '@/contexts/SessionContext';
@@ -30,9 +29,12 @@ import { getSessionKey, type Memory } from '@/types';
 import type { KanbanFilters } from '@/features/kanban/hooks/useKanban';
 import { useConnectionManager } from '@/hooks/useConnectionManager';
 import { useDashboardData } from '@/hooks/useDashboardData';
+import { readMemoryAgain } from '@/features/memory/memoryEvents';
 import { warmSounds } from '@/features/voice/audio-feedback';
 import { useGatewayRestart } from '@/hooks/useGatewayRestart';
 import { BootMark } from '@/components/BootMark';
+import { ConnectionMessages } from '@/components/ConnectionMessages';
+import { LayoutFocus } from '@/components/LayoutFocus';
 import { TopBar } from '@/components/TopBar';
 import { SilentBoundary } from '@/components/SilentBoundary';
 import { StatusBar } from '@/components/StatusBar';
@@ -44,22 +46,24 @@ import { describeAgentParty } from '@/features/chat/agentMessages';
 import type { TTSProvider } from '@/features/tts/useTTS';
 import type { ViewMode } from '@/features/command-palette/commands';
 import { ResizablePanels } from '@/components/ResizablePanels';
-import { Pane } from '@/components/ui/Pane';
+import { RuleNode } from '@/components/ui/Diamond';
 import { UpdateNotice } from '@/pwa/UpdateNotice';
 import { ConnectDialog } from '@/features/connect/ConnectDialog';
 import { PushSubscriptionSync } from '@/push/PushSubscriptionSync';
 import { getContextLimit } from '@/lib/constants';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useBackHandler } from '@/hooks/useBackHandler';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { BACK_PRIORITY_RETURN, BACK_PRIORITY_VIEW } from '@/pwa/backNavigation';
 import { parseAppDeepLink, takeAppDeepLink, type AppDeepLink } from '@/pwa/deepLinks';
-import { fleetCounts, fleetPane, isSessionLive, sessionPaneState } from '@/lib/paneState';
-import { ChatProgress, ChatProgressProvider } from '@/features/progress/ChatProgress';
+import { fleetCounts, isSessionLive, sessionPaneState } from '@/lib/paneState';
+import { SessionPlanProvider, SessionPlanSource } from '@/features/progress/SessionPlan';
 import { useBoardFleet } from '@/features/attention/boardFleet';
-import { shadeFor, useAgentHues } from '@/lib/agentColors';
 import { isModalDialogOpen } from '@/lib/modalDialog';
-import { getChatRoomNames, getRootAgentId, isSubagentSessionKey, isTopLevelAgentSessionKey, pickDefaultSessionKey } from '@/features/sessions/sessionKeys';
+import { getChatRoomNames, getRootAgentId, getSessionAgentId, getTopLevelAgentSessions, isTopLevelAgentSessionKey, pickDefaultSessionKey } from '@/features/sessions/sessionKeys';
+import { agentKeyLetters } from '@/lib/agentKeys';
+import { chatNames } from '@/features/chat/chatNames';
 import { agentSwitchKeyApplies, getAdjacentAgentSessionKey } from '@/features/sessions/agentSwitch';
 import { buildAgentSidebarTree, flattenAllTreeNodes } from '@/features/sessions/sessionTree';
 import { pruneHiddenRows, useHiddenRows } from '@/features/sessions/hiddenRows';
@@ -73,11 +77,15 @@ import type { FileTreeChangeEvent } from '@/features/file-browser/FileTreePanel'
 import type { TreeSnapshot } from '@/features/file-browser/hooks/useFileTree';
 import { RecentWorkspaces } from '@/features/workspace/recentWorkspaces';
 import { useEdgeSwipeToOpen } from '@/features/file-browser/hooks/useEdgeSwipeToOpen';
+import { CHAT_LEAST, compactUpTo, useFilesColumn } from '@/features/file-browser/hooks/useFilesColumn';
 import type { OpenTarget } from '@/features/attention';
 import { jumpAttention } from '@/features/attention/attentionSegment';
 import { consumeIntroFlag } from '@/features/attention/attentionStorage';
 import { getInitialViewMode } from '@/features/attention/initialViewMode';
-import type { TabId } from '@/features/workspace/WorkspaceTabs';
+import {
+  AGENTS_WIDTH, PANEL_LEAST, PANEL_WIDTH, useSidePanelState, widestPanel, type PanelTab,
+} from '@/features/workspace/sidePanelState';
+import type { ModelsStore } from '@/features/models/store';
 import type { OpenSettingsRequest } from '@/features/models/types';
 import { type BeadLinkTarget, type OpenBeadTab, buildBeadTabId } from '@/features/beads';
 import { isRawAssetFile } from '@/features/file-browser/utils/fileTypes';
@@ -85,6 +93,7 @@ import { buildAgentRootSessionKey, getAgentDisplayName, getSessionDisplayLabel }
 import { shouldGuardWorkspaceSwitch } from '@/features/workspace/workspaceSwitchGuard';
 import { getListedWorkspaceAgentId, getWorkspaceAgentId, getWorkspaceRootSessionKey } from '@/features/workspace/workspaceScope';
 import type { VoiceCallTarget } from '@/features/voice-call/useVoiceCall';
+import { useAgents } from '@/features/sessions/useAgents';
 import { MissedCallsButton, type AgentIdentity } from '@/features/calls/MissedCallsButton';
 import { useIncomingCalls } from '@/features/calls/useIncomingCalls';
 import { buildCallBackOpening, buildIncomingCallOpening } from '@/features/calls/opening';
@@ -92,10 +101,14 @@ import { buildCallBackOpening, buildIncomingCallOpening } from '@/features/calls
 import type { CallRequest } from '@/features/calls/types';
 import { notesStore, ScratchpadButton, ScratchpadCapture, ScratchpadPad, useScratchpad } from '@/features/scratchpad';
 import type { ServerEvent } from '@/hooks/useServerEvents';
-import { useQuestionsContext } from '@/features/questions/QuestionsContext';
+import { useAskedQuestions } from '@/features/questions/QuestionsContext';
 import { questionTranscript } from '@/features/questions/questionSummaryRows';
-import { pendingForSession, sessionsAwaitingAnswer } from '@/features/questions/questionModel';
-import type { ComposerQuestion } from '@/features/chat/types';
+import { sessionsAwaitingAnswer } from '@/features/questions/questionModel';
+import { transcriptWaits, useChatNeeds } from '@/features/chat/box/needs';
+import { useRunFailure } from '@/features/chat/box/useRunFailure';
+import { useTaskReview } from '@/features/chat/box/useTaskReview';
+import { useOpenCronPage } from '@/features/chat/box/useOpenCronPage';
+import { useToast } from '@/hooks/useToast';
 import { fetchGatewayRoute, useGatewayLacks, useSubagentSpawnAbsent, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 
 // Lazy-loaded features (not needed in initial bundle)
@@ -123,9 +136,8 @@ const TabbedContentArea = lazy(() => {
 const WorkspaceSwitchDialog = lazy(() => import('@/components/WorkspaceSwitchDialog').then(m => ({ default: m.WorkspaceSwitchDialog })));
 const SpawnAgentDialog = lazy(() => import('@/features/sessions/SpawnAgentDialog').then(m => ({ default: m.SpawnAgentDialog })));
 const IncomingCallSheet = lazy(() => import('@/features/calls/IncomingCallSheet').then(m => ({ default: m.IncomingCallSheet })));
-const QuestionDock = lazy(() => import('@/features/questions/QuestionDock').then(m => ({ default: m.QuestionDock })));
 const KanbanPanel = lazy(() => import('@/features/kanban/KanbanPanel').then(m => ({ default: m.KanbanPanel })));
-const ModelsView = lazy(() => import('@/features/models/ModelsView').then(m => ({ default: m.ModelsView })));
+const ModelsPage = lazy(() => import('@/features/models/ModelsView').then(m => ({ default: m.ModelsView })));
 const VoiceCallOverlay = lazy(() => import('@/features/voice-call/VoiceCallOverlay').then(m => ({ default: m.VoiceCallOverlay })));
 
 interface AppProps {
@@ -166,7 +178,7 @@ function saveViewMode(mode: ViewMode): void {
 }
 
 /** Read the entry view without removing the link until the layout effect runs. */
-function readInitialViewMode(canShowKanban: boolean, canShowModels: boolean): ViewMode {
+function readInitialViewMode(canShowKanban: boolean): ViewMode {
   const introFresh = consumeIntroFlag();
   const linked = directView(parseAppDeepLink(window.location.search, window.location.pathname));
   if (linked) return linked;
@@ -177,7 +189,7 @@ function readInitialViewMode(canShowKanban: boolean, canShowModels: boolean): Vi
   } catch {
     // ignore storage errors
   }
-  return getInitialViewMode(canShowKanban, { saved, introFresh }, canShowModels);
+  return getInitialViewMode(canShowKanban, { saved, introFresh });
 }
 
 /**
@@ -191,12 +203,28 @@ function nextOpenRequestNonce(): number {
 }
 
 const NO_AWAITING_SESSIONS: Record<string, boolean> = {};
+/** What a canvas preview takes of the room it shares with the chat, until the operator drags its edge. */
+const CANVAS_SHARE = 0.53;
 /** Recent file changes kept for the tree and the Config tab; each handles those it has not seen yet. */
 const MAX_RECENT_FILE_CHANGES = 500;
-/** The chat panel with what changes on every streamed frame, read here so the shell does not render with it. */
-function LiveChatPanel(props: Omit<ComponentPropsWithRef<typeof ChatPanel>, keyof ChatStreamValue>) {
+type LiveChatPanelProps = Omit<ComponentPropsWithRef<typeof ChatPanel>, keyof ChatStreamValue | 'waits' | 'needs'> & {
+  /** Tasks are shown in this app, so a chat can hold one to review. */
+  tasks: boolean;
+  onOpenCron: (id: string) => void;
+};
+
+/** The chat panel with what changes on every streamed frame, and what the chat waits for, read here so the shell does not render with it. */
+function LiveChatPanel({ tasks, onOpenCron, ...props }: LiveChatPanelProps) {
   const stream = useChatStream();
-  return <ChatPanel {...props} {...stream} />;
+  const { roomKey = '', backEnabled = true, isGenerating: running, failedTurn } = props;
+  const waiting = useChatNeeds(roomKey, backEnabled);
+  const cronShown = useOpenCronPage();
+  const failure = useRunFailure(roomKey, { active: backEnabled, running, failedTurn, onOpenCron, cronShown });
+  const toast = useToast();
+  const review = useTaskReview(roomKey, tasks && backEnabled, toast.show);
+  const needs = useMemo(() => ({ ...waiting, failure, review, toast }), [waiting, failure, review, toast]);
+  const waits = useMemo(() => transcriptWaits(waiting), [waiting]);
+  return <ChatPanel {...props} {...stream} waits={waits} needs={needs} />;
 }
 
 export default function App({ onLogout }: AppProps) {
@@ -210,7 +238,7 @@ export default function App({ onLogout }: AppProps) {
 
   // Session state
   const {
-    sessions, sessionsLoading, sessionsReady, sessionsStale, currentSession, setCurrentSession,
+    sessions, sessionsReady, sessionsError, sessionsErrorReason, sessionsStale, currentSession, setCurrentSession,
     busyState, agentStatus, streamedTokens, unreadSessions, markSessionRead, replyMarkers, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
     agentName, identityNames, defaultSessionKey,
   } = useSessionContext();
@@ -223,34 +251,21 @@ export default function App({ onLogout }: AppProps) {
     showResetConfirm, confirmReset, cancelReset,
   } = useChatState();
 
-  // OpenClaw ask_user questions: the dock above the composer, summaries in the transcript,
+  // OpenClaw ask_user questions: open in the message box, summaries in the transcript,
   // and the agents column lit for every session whose agent waits on an answer.
-  const questions = useQuestionsContext();
-  const questionState = questions?.state;
+  const asked = useAskedQuestions();
+  // What the screen shows: while the line is down, the questions as they were when it dropped
+  const shownQuestions = useMemo(() => (asked ? { ...asked, prompts: asked.known } : undefined), [asked]);
   const awaitingSessions = useMemo(
-    () => (questionState ? sessionsAwaitingAnswer(questionState) : NO_AWAITING_SESSIONS),
-    [questionState],
-  );
-  const pendingQuestions = useMemo(
-    () => (questionState ? pendingForSession(questionState, currentSession) : []),
-    [questionState, currentSession],
+    () => (shownQuestions ? sessionsAwaitingAnswer(shownQuestions) : NO_AWAITING_SESSIONS),
+    [shownQuestions],
   );
   const { chatMessages, searchRowsAbove } = useMemo(
-    () => questionTranscript(messages, rowsAbove, questionState, currentSession),
-    [messages, rowsAbove, questionState, currentSession],
+    () => questionTranscript(messages, rowsAbove, shownQuestions, currentSession),
+    [messages, rowsAbove, shownQuestions, currentSession],
   );
-  // The dock and composer address the same request, even when more than one is waiting.
-  const [selectedQuestion, setSelectedQuestion] = useState<{ room: string; id: string } | null>(null);
-  const activeQuestion = pendingQuestions.find((p) => selectedQuestion?.room === currentSession && p.id === selectedQuestion.id)
-    ?? pendingQuestions[0];
-  const composerQuestion: ComposerQuestion | undefined = activeQuestion && questions && questions.canResolve !== false ? {
-    id: activeQuestion.id,
-    busy: Boolean(questions.state.submitting[activeQuestion.id]),
-    secret: activeQuestion.questions.some((q) => q.isSecret),
-    route: (text) => questions.routeComposerMessage(currentSession, text, activeQuestion.id),
-  } : undefined;
 
-  // The top bar's words and its pane count what the Desk's heading counts, on every view: the
+  // The top bar counts what the Desk's heading counts, on every view: the
   // Desk publishes its counts while it is on screen and BoardFleetReader keeps them current
   // while it is not. The fleet by agent stands in until the first of them has answered.
   const agentFleet = useMemo(
@@ -258,9 +273,8 @@ export default function App({ onLogout }: AppProps) {
     [sessions, busyState, unreadSessions, agentStatus, awaitingSessions, isGenerating, currentSession],
   );
   const boardFleet = useBoardFleet();
-  const shellFleet = boardFleet ?? agentFleet;
-  // The whole fleet in one pane: drives the brand pane and the animated logo in the top bar.
-  const shellActivity = fleetPane(shellFleet);
+  // The list of agents knows of no review, proposal, cron or command, so its zero is none yet
+  const shellFleet = useMemo(() => boardFleet ?? { ...agentFleet, known: 'loading' as const }, [boardFleet, agentFleet]);
 
   // Who speaks in the open room and what the session is called when that is not the agent
   // (a Telegram peer, a Discord channel, a cron job). The rule lives in getChatRoomNames.
@@ -269,13 +283,13 @@ export default function App({ onLogout }: AppProps) {
     [currentSession, sessions, agentName, identityNames],
   );
 
-  // Identity hue of the open session's agent family, for the chat header and transcript panes.
+  const openChat = useMemo(
+    () => chatNames(currentSession, sessions, agentName, identityNames),
+    [currentSession, sessions, agentName, identityNames],
+  );
   const currentRootAgentId = chatRoomNames.agentId;
-  const currentRootIds = useMemo(() => (currentRootAgentId ? [currentRootAgentId] : []), [currentRootAgentId]);
-  const { hueFor } = useAgentHues(currentRootIds);
-  const currentAgentHue = currentRootAgentId
-    ? shadeFor(hueFor(currentRootAgentId), isSubagentSessionKey(currentSession) ? 1 : 0)
-    : undefined;
+  const knownAgents = useAgents();
+  const lettersOf = useCallback((agentId: string) => knownAgents.find(({ id }) => id === agentId)?.letters, [knownAgents]);
 
   // A call targets the agent's own main session, so speech, transcripts and
   // consult work land in the same conversation the agent uses everywhere else.
@@ -293,28 +307,29 @@ export default function App({ onLogout }: AppProps) {
       sessionKey: rootKey,
       agentId: currentRootAgentId,
       agentName: callName,
-      agentHue: hueFor(currentRootAgentId),
+      agentLetters: lettersOf(currentRootAgentId),
     });
-  }, [agentName, chatRoomNames.agentName, currentRootAgentId, hueFor, sessions]);
+  }, [agentName, chatRoomNames.agentName, currentRootAgentId, lettersOf, sessions]);
   const closeVoiceCall = useCallback(() => setVoiceCallTarget(null), []);
 
   // ── Agent → operator calls ──
-  // Name and hue for any agent that calls, from its main session when known.
+  // Name and key letters for any agent that calls, from its main session when known.
   const describeCallingAgent = useCallback((agentId: string): AgentIdentity => {
     const rootKey = `agent:${agentId}:main`;
     const rootSession = sessions.find((session) => getSessionKey(session) === rootKey);
     return {
       name: getAgentDisplayName(rootSession, agentId, agentName),
-      hue: hueFor(agentId),
+      letters: lettersOf(agentId),
     };
-  }, [agentName, hueFor, sessions]);
+  }, [agentName, lettersOf, sessions]);
 
   // Both ends of an agent-to-agent message in the open chat.
-  const describeParty = useCallback<DescribeParty>((who) => {
-    const party = describeAgentParty(who, sessions, agentName);
-    const hue = party.agentId && shadeFor(hueFor(party.agentId), who.sessionKey && isSubagentSessionKey(who.sessionKey) ? 1 : 0);
-    return { ...party, hue };
-  }, [agentName, hueFor, sessions]);
+  const describeParty = useCallback<DescribeParty>((who) => describeAgentParty(who, sessions, agentName), [agentName, sessions]);
+  // Every agent the app knows, so that two with one first letter are told apart wherever a key stands.
+  const agentLetters = useMemo(() => agentKeyLetters(getTopLevelAgentSessions(sessions).flatMap((root) => {
+    const id = getSessionAgentId(getSessionKey(root));
+    return id ? [{ id, name: getAgentDisplayName(root, id, agentName) }] : [];
+  })), [agentName, sessions]);
 
   const startCallForRequest = useCallback((request: CallRequest, mode: 'answer' | 'call-back') => {
     const identity = describeCallingAgent(request.agentId);
@@ -322,7 +337,7 @@ export default function App({ onLogout }: AppProps) {
       sessionKey: request.sessionKey,
       agentId: request.agentId,
       agentName: identity.name,
-      agentHue: identity.hue,
+      agentLetters: identity.letters,
       direction: mode === 'answer' ? 'incoming' : 'outgoing',
       openingContext: mode === 'answer'
         ? buildIncomingCallOpening(request.reason)
@@ -366,16 +381,12 @@ export default function App({ onLogout }: AppProps) {
     sttProvider, setSttProvider, sttInputMode, setSttInputMode, sttModel, setSttModel,
     wakeWordEnabled, handleToggleWakeWord, handleWakeWordState,
     liveTranscriptionPreview, toggleLiveTranscriptionPreview,
-    panelRatio, setPanelRatio,
-    theme, setTheme, setFont,
+    setTheme, setFont, fontSize = 15,
     kanbanVisible,
-    modelsVisible,
     commandPaletteButtonVisible,
     performanceMode,
     showSystemResources,
   } = useSettings();
-
-  const night = theme === 'workbench-night';
 
   // Connection management (extracted hook)
   const {
@@ -399,55 +410,41 @@ export default function App({ onLogout }: AppProps) {
   } | null>(null);
   const fileTreeChangeSequenceRef = useRef(0);
 
-  const initialCompactLayout = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 900px)').matches;
-  const initialDesktopFileBrowserCollapsed = (() => {
-    try {
-      const saved = localStorage.getItem('nerve-file-tree-collapsed');
-      if (saved !== null) return saved === 'true';
-    } catch {
-      // ignore storage errors and fall back to desktop default
-    }
-
-    return false;
-  })();
-
-  // File browser collapse state for mobile optimization
-  const [fileBrowserCollapsed, setFileBrowserCollapsedState] = useState(() => (
-    initialCompactLayout ? true : initialDesktopFileBrowserCollapsed
-  ));
-  const [desktopFileBrowserCollapsed, setDesktopFileBrowserCollapsed] = useState(initialDesktopFileBrowserCollapsed);
-
-  // Responsive layout state (chat-first on smaller viewports)
-  const [isCompactLayout, setIsCompactLayout] = useState(initialCompactLayout);
-
-  const persistDesktopFileBrowserCollapsed = useCallback((collapsed: boolean) => {
-    setDesktopFileBrowserCollapsed(collapsed);
-
-    try {
-      localStorage.setItem('nerve-file-tree-collapsed', String(collapsed));
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
-
-  const setFileBrowserCollapsed = useCallback((nextCollapsed: boolean | ((prev: boolean) => boolean)) => {
-    setFileBrowserCollapsedState(prevCollapsed => {
-      const resolvedCollapsed = typeof nextCollapsed === 'function'
-        ? nextCollapsed(prevCollapsed)
-        : nextCollapsed;
-
-      if (!isCompactLayout) {
-        persistDesktopFileBrowserCollapsed(resolvedCollapsed);
-      }
-
-      return resolvedCollapsed;
-    });
-  }, [isCompactLayout, persistDesktopFileBrowserCollapsed]);
-
-  /** Toggle file browser collapse state (mobile). */
-  const handleToggleFileBrowser = useCallback(() => {
-    setFileBrowserCollapsed(prev => !prev);
-  }, [setFileBrowserCollapsed]);
+  // Compact layout: the chat fills the window, Files are a drawer and the panels open from the top bar
+  const isCompactLayout = useMediaQuery(`(max-width: ${compactUpTo(fontSize)}px)`);
+  // On a phone, upright or on its side, what the top bar opens is a page and no window over the chat
+  const panelsArePages = useMediaQuery('(max-width: 639px), (max-width: 950px) and (max-height: 500px)');
+  const sidePanel = useSidePanelState();
+  const panelOpen = sidePanel.tab !== 'agents';
+  const {
+    shown: filesShown, over: filesOver, stepsAside: filesStepAside, width: filesWidth,
+    setShown: setFilesShown, toggle: toggleFiles, setWidth: setFilesWidth,
+  } = useFilesColumn({
+    compact: isCompactLayout,
+    panelOpen,
+    textSize: fontSize,
+  });
+  const filesCoverChat = filesShown && (isCompactLayout || filesOver);
+  // Hide and Show stand in different columns, and the one that was pressed goes. The focus moves on to the other.
+  const filesToolPressed = useRef(false);
+  const pressFilesTool = useCallback(() => {
+    filesToolPressed.current = true;
+    toggleFiles();
+  }, [toggleFiles]);
+  /** Hides Files, or shows them. Whatever had the focus and goes with that hands it to the way back. */
+  const changeFiles = useCallback((shown: boolean) => {
+    if (document.activeElement?.closest(shown ? '[data-files-tool]' : '[data-files]')) filesToolPressed.current = true;
+    setFilesShown(shown);
+  }, [setFilesShown]);
+  const toggleFilesByKey = useCallback(() => changeFiles(!filesShown), [changeFiles, filesShown]);
+  useEffect(() => {
+    if (!filesToolPressed.current) return;
+    filesToolPressed.current = false;
+    const tool = document.querySelector<HTMLElement>(`${filesShown ? '[data-files]' : '#main-chat'} [data-files-tool]`);
+    // With a file open the chat's header is out of sight, and the open tab stands for it
+    if (tool?.closest('[hidden], .hidden')) document.querySelector<HTMLElement>('#main-content [role="tab"][aria-selected="true"]')?.focus();
+    else tool?.focus();
+  }, [filesShown]);
 
   const workspaceAgentId = useMemo(
     () => getListedWorkspaceAgentId(currentSession, sessions, defaultSessionKey),
@@ -471,7 +468,7 @@ export default function App({ onLogout }: AppProps) {
   const {
     openFiles, activeTab, setActiveTab: selectTab,
     openFile: openTab, closeFile, updateContent, saveFile, reloadFile, resyncOpenFiles,
-    handleFileChanged, ignorePathChange, dismissDiskChange, remapOpenPaths, closeOpenPathsByPrefix,
+    handleFileChanged, ignorePathChange, dismissDiskChange, goOnFromDisk, remapOpenPaths, closeOpenPathsByPrefix,
     hasDirtyFiles, hasAnyDirtyFiles = hasDirtyFiles, tabLimitDialog, saveAllDirtyFiles, discardAllDirtyFiles, discardDirtyFilesFor,
   } = useOpenFiles(workspaceAgentId);
 
@@ -489,19 +486,20 @@ export default function App({ onLogout }: AppProps) {
   }, [cancelLink, selectTab]);
   const openFile = useCallback((path: string, options?: { reveal?: boolean }) => {
     cancelLink();
-    if (night && isCompactLayout) setFileBrowserCollapsed(true);
+    // Where Files lie over the chat they would cover what was opened
+    if (isCompactLayout || filesOver) changeFiles(false);
     // Kept here and not in the panel, which is gone on a phone by now: it shows the file when it opens again.
     if (options?.reveal) setRevealRequest({ id: nextOpenRequestNonce(), path, kind: 'file', agentId: workspaceAgentId });
     return openTab(path);
-  }, [cancelLink, isCompactLayout, night, openTab, setFileBrowserCollapsed, workspaceAgentId]);
+  }, [cancelLink, changeFiles, filesOver, isCompactLayout, openTab, workspaceAgentId]);
   const dropRevealRequest = useCallback((id: number) => {
     setRevealRequest((current) => (current?.id === id ? null : current));
   }, []);
   const revealFolder = useCallback((path: string) => {
     cancelLink();
-    setFileBrowserCollapsed(false);
+    setFilesShown(true);
     setRevealRequest({ id: nextOpenRequestNonce(), path, kind: 'directory', agentId: workspaceAgentId });
-  }, [cancelLink, setFileBrowserCollapsed, workspaceAgentId]);
+  }, [cancelLink, setFilesShown, workspaceAgentId]);
 
   const [pendingWorkspaceSwitch, setPendingWorkspaceSwitch] = useState<PendingWorkspaceSwitch | null>(null);
   const pendingWorkspaceSwitchRef = useRef<PendingWorkspaceSwitch | null>(null);
@@ -543,17 +541,16 @@ export default function App({ onLogout }: AppProps) {
     void saveFile(filePath, { reportFailure: true });
   }, [saveFile]);
 
-  // Keep mine on that notice: the tab's edits replace the version on disk.
-  const handleOverwriteFile = useCallback((filePath: string) => {
-    void saveFile(filePath, { overwrite: true, reportFailure: true });
-  }, [saveFile]);
-
-  // Single file.changed handler, feeds both open files and tree refresh.
-  const onFileChanged = useCallback((path: string, targetAgentId: string) => {
-    handleFileChanged(path, targetAgentId);
-    const change = { path, agentId: targetAgentId, sequence: ++fileTreeChangeSequenceRef.current };
+  // The tree and the Config tab each pick what is theirs; the tab can show another agent's files.
+  const noteFileChange = useCallback((path: string, agentId: string, ts: number) => {
+    const change = { path, agentId, ts, sequence: ++fileTreeChangeSequenceRef.current };
     setFileChanges((prev) => [...prev, change].slice(-MAX_RECENT_FILE_CHANGES));
-  }, [handleFileChanged]);
+  }, []);
+  // Single file.changed handler, feeds both open files and tree refresh.
+  const onFileChanged = useCallback((path: string, targetAgentId: string, ts: number) => {
+    handleFileChanged(path, targetAgentId);
+    noteFileChange(path, targetAgentId, ts);
+  }, [handleFileChanged, noteFileChange]);
 
   // The event stream is back after a drop: file changes sent meanwhile are lost, so read the open tabs and the tree again.
   const [fileTreeResyncRequest, setFileTreeResyncRequest] = useState(0);
@@ -562,9 +559,9 @@ export default function App({ onLogout }: AppProps) {
     setFileTreeResyncRequest((request) => request + 1);
   }, [resyncOpenFiles]);
 
-  // View mode state (attention | chat | kanban | models), persisted to localStorage
-  const [viewMode, setViewModeRaw] = useState<ViewMode>(() => readInitialViewMode(kanbanVisible, modelsVisible));
-  useLayoutEffect(() => cancelLink, [cancelLink, workspaceAgentId, viewMode, night]);
+  // View mode state (attention | chat | kanban), persisted to localStorage
+  const [viewMode, setViewModeRaw] = useState<ViewMode>(() => readInitialViewMode(kanbanVisible));
+  useLayoutEffect(() => cancelLink, [cancelLink, workspaceAgentId, viewMode]);
   // On a cold Chat opening, off-screen reads and sound downloads compete with
   // the gateway handshake and first messages. Never pause them on later switches.
   const [openingChat, setOpeningChat] = useState(() => viewMode === 'chat');
@@ -580,50 +577,56 @@ export default function App({ onLogout }: AppProps) {
   useEffect(() => {
     if (!openingChat && uiSoundVolume > 0) warmSounds();
   }, [openingChat, uiSoundVolume]);
-  const [backgroundCronCount, setBackgroundCronCount] = useState<number | null | undefined>(null);
   // Attention stays mounted once it has been shown, so its scroll and frozen order survive a visit elsewhere
   const [attentionMounted, setAttentionMounted] = useState(() => viewMode === 'attention');
   const [chatMounted, setChatMounted] = useState(() => viewMode === 'chat');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMounted, setPaletteMounted] = useState(false);
-  const [topBarDashboardNeeded, setTopBarDashboardNeeded] = useState(false);
   if (viewMode === 'chat' && !chatMounted) setChatMounted(true);
-  // Models stays mounted once shown, so changes nobody saved yet survive a visit elsewhere
-  const [modelsMounted, setModelsMounted] = useState(() => viewMode === 'models');
-  if (viewMode === 'models' && !modelsMounted) setModelsMounted(true);
+  // Models is a tab of Settings. Its store is kept here, so changes nobody saved yet survive closing Settings
+  const modelsStore = useRef<ModelsStore | null>(null);
   const [unsavedModels, setUnsavedModels] = useState(0);
+  const hasUnsavedModels = unsavedModels > 0;
+  useEffect(() => {
+    if (!hasUnsavedModels) return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [hasUnsavedModels]);
   const [modelsRequest, setModelsRequest] = useState<OpenSettingsRequest | null>(null);
-  // The view reads and writes the gateway's config: one that lists its methods without them has none to offer
+  // It reads and writes the gateway's config: one that lists its methods without them has none to offer
   const modelsAbsent = useGatewayLacks('config.get', 'config.patch', 'models.list', 'sessions.describe');
-  const canShowModels = modelsVisible && !modelsAbsent;
-  const showsModels = viewMode === 'models' && canShowModels;
+  const canShowModels = !modelsAbsent;
   if (paletteOpen && !paletteMounted) setPaletteMounted(true);
   const [usageOpen, setUsageOpen] = useState(false);
+  /** The side panel is open under the compact top bar. */
+  const [compactPanelOpen, setCompactPanelOpen] = useState(false);
   const handleTopBarPanelChange = useCallback((panel: 'usage' | 'sessions' | 'workspace' | null) => {
     setUsageOpen(panel === 'usage');
-    if (panel === 'workspace') setTopBarDashboardNeeded(true);
+    setCompactPanelOpen(panel === 'sessions' || panel === 'workspace');
   }, []);
 
   // Dashboard data (extracted hook) — single SSE connection handles all events.
-  // On compact Desk boot, memories and workspace are off-screen until Chat or the workspace drawer opens.
-  const { memories, memoriesLoading, memoriesFailed, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
+  // The memories are for the search of the command palette. The Memory tab reads the notes by itself.
+  const { memories, memoriesLoading, memoriesFailed, tokenData, tokenRange, setTokenRange } = useDashboardData({
     agentId: workspaceAgentId,
     onFileChanged,
+    onOtherFileChanged: noteFileChange,
     onServerEvent: handleServerEvent,
     onReconnect: onServerReconnect,
-    enabled: !isCompactLayout || chatMounted || topBarDashboardNeeded,
+    enabled: paletteOpen,
     usageOpen,
   });
 
   // UI state
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Set when Settings opens targeting a specific tab (Host or Connection); each request increments id.
-  const [settingsFocus, setSettingsFocus] = useState<{ id: number; section: 'host' | 'advanced' } | null>(null);
+  const [settingsFocus, setSettingsFocus] = useState<{ id: number; section: 'host' | 'advanced' | 'models' } | null>(null);
   const [booted, setBooted] = useState(false);
   const [isMobileTopBarHidden, setIsMobileTopBarHidden] = useState(false);
+  if (!isCompactLayout && isMobileTopBarHidden) setIsMobileTopBarHidden(false);
   const [topBarHeight, setTopBarHeight] = useState<number | null>(null);
   const topBarContainerRef = useRef<HTMLDivElement>(null);
-  const [desktopRightPanelWidth, setDesktopRightPanelWidth] = useState<number | null>(null);
   const chatPanelRef = useRef<ChatPanelHandle>(null);
   const pendingAddToChatRef = useRef<Array<{
     path: string;
@@ -666,15 +669,17 @@ export default function App({ onLogout }: AppProps) {
   // Command palette / dialog state
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTarget, setSearchTarget] = useState<{ query: string; message: ChatMsg; room: string; nonce: number } | null>(null);
-  if (searchTarget && (!night || !searchOpen || searchTarget.room !== currentSession)) {
+  if (searchTarget && (!searchOpen || searchTarget.room !== currentSession)) {
     setSearchTarget(null);
     setSearchOpen(false);
   }
   const [spawnDialogOpen, setSpawnDialogOpen] = useState(false);
   // Set when an item opened from the brief; hardware back returns to the Desk while it is set
   const [cameFromAttention, setCameFromAttention] = useState(false);
+  // The chat that was opened from the brief: only beside this one stands the way back
+  const [deskChat, setDeskChat] = useState<string | null>(null);
   const [taskVisit, setTaskVisit] = useState<{ id: string; session: string | null; filters: KanbanFilters } | null>(null);
-  const returningFromRun = night && kanbanVisible && viewMode === 'chat' && taskVisit?.session === currentSession;
+  const returningFromRun = kanbanVisible && viewMode === 'chat' && taskVisit?.session === currentSession;
   const [pendingTaskId, setPendingTaskId] = useState<string | null>(null);
   const [pendingProposalId, setPendingProposalId] = useState<string | null>(null);
   // A Create task request from the palette, kept until Tasks has mounted and opened its dialog.
@@ -682,22 +687,22 @@ export default function App({ onLogout }: AppProps) {
   // Only an explicit link may open Tasks while its chip is hidden.
   const [forcedKanbanView, setForcedKanbanView] = useState(viewMode === 'kanban' && !kanbanVisible);
   const [workspaceFocusRequest, setWorkspaceFocusRequest] = useState<{
-    tab: TabId; cronId?: string; memory?: { agent: string; item: Memory }; nonce: number;
+    tab: PanelTab; cronId?: string; memory?: { agent: string; item: Memory }; nonce: number;
   } | null>(null);
-  if (workspaceFocusRequest?.memory && (!night || workspaceFocusRequest.memory.agent !== workspaceAgentId)) {
+  if (workspaceFocusRequest?.memory && workspaceFocusRequest.memory.agent !== workspaceAgentId) {
     setWorkspaceFocusRequest(null);
   }
   const [topBarPanelRequest, setTopBarPanelRequest] = useState<{ panel: 'workspace'; nonce: number } | null>(null);
   const [openBeads, setOpenBeads] = useState<OpenBeadTab[]>([]);
   const setViewMode = useCallback((mode: ViewMode, options: { force?: boolean } = {}) => {
     const force = options.force === true;
-    const nextMode = (mode === 'kanban' && !kanbanVisible && !force) || (mode === 'models' && !canShowModels) ? 'chat' : mode;
+    const nextMode = mode === 'kanban' && !kanbanVisible && !force ? 'chat' : mode;
     const applyMode = () => {
       setViewModeRaw(nextMode);
       if (nextMode === 'attention') setAttentionMounted(true);
       setForcedKanbanView(force && nextMode === 'kanban' && !kanbanVisible);
     };
-    // The view switch is a view transition (the lifted chip slides across its track, the room
+    // The view switch is a view transition (the diamond slides to the open tab, the room
     // cross-fades) where the browser supports it and the operator has not asked for reduced motion
     const doc = document as Document & { startViewTransition?: (update: () => void) => unknown };
     const reduceMotion = performanceMode || (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -707,22 +712,24 @@ export default function App({ onLogout }: AppProps) {
       applyMode();
     }
 
-    // Full-area views (Attention, Tasks, Models) close the compact file drawer
+    // Full-area views (Attention, Tasks) close the compact file drawer
     if (nextMode !== 'chat' && isCompactLayout) {
-      setFileBrowserCollapsed(true);
+      setFilesShown(false);
     }
 
     saveViewMode(nextMode);
-  }, [canShowModels, isCompactLayout, kanbanVisible, performanceMode, setFileBrowserCollapsed]);
+  }, [isCompactLayout, kanbanVisible, performanceMode, setFilesShown]);
   /** A view the operator chose directly (a view chip or the palette): the trip from the brief is over. */
   const chooseViewMode = useCallback((mode: ViewMode, options: { force?: boolean } = {}) => {
     setTaskVisit(null);
     setCameFromAttention(false);
+    setDeskChat(null);
     setViewMode(mode, options);
   }, [setViewMode]);
   const backToAttention = useCallback(() => {
     setTaskVisit(null);
     setCameFromAttention(false);
+    setDeskChat(null);
     setViewMode('attention');
   }, [setViewMode]);
 
@@ -734,10 +741,27 @@ export default function App({ onLogout }: AppProps) {
     setViewMode('kanban');
   }, [kanbanVisible, taskVisit, setViewMode]);
 
+  // A way back belongs to one visit of the chat it was opened with. Once another chat is open it is
+  // over, also when the first is picked by hand again later.
+  const [lastChat, setLastChat] = useState(currentSession);
+  if (lastChat !== currentSession) {
+    setLastChat(currentSession);
+    if (deskChat === lastChat) setDeskChat(null);
+    if (taskVisit?.session === lastChat) setTaskVisit(null);
+  }
+
+  // One way back beside the views, to where the open chat was opened from. It goes with that chat.
+  const deskChatOpen = viewMode === 'chat' && deskChat !== null && deskChat === currentSession;
+  const back = useMemo(() => (
+    returningFromRun ? { label: 'Back to task', onClick: backToTask }
+      : deskChatOpen ? { label: 'Back to Desk', onClick: backToAttention }
+        : null
+  ), [backToAttention, backToTask, deskChatOpen, returningFromRun]);
+
   // Android hardware back, in closing order. Nested drawers and dialogs register
   // themselves; here the compact file drawer and the search bar yield first, then the
   // one-time return path to Attention, then a full-area view goes back to Chat.
-  useBackHandler(isCompactLayout && viewMode === 'chat' && !fileBrowserCollapsed, () => setFileBrowserCollapsed(true));
+  useBackHandler(isCompactLayout && viewMode === 'chat' && filesShown, () => setFilesShown(false));
   // Search lives in the Chat pane, so it takes back only while Chat shows; left open
   // under Attention or Tasks it is hidden and must not swallow the first back press.
   useBackHandler(searchOpen && viewMode === 'chat', () => setSearchOpen(false));
@@ -850,11 +874,6 @@ export default function App({ onLogout }: AppProps) {
     setViewMode('chat');
   }, [forcedKanbanView, kanbanVisible, setViewMode, viewMode]);
 
-  // Models leaves with its chip: hidden in Settings, or a new connection to a gateway without it
-  useEffect(() => {
-    if (viewMode === 'models' && !canShowModels) setViewMode('chat');
-  }, [canShowModels, setViewMode, viewMode]);
-
   const openBeadId = useCallback((target: BeadLinkTarget) => {
     const normalizedBeadId = target.beadId.trim();
     if (!normalizedBeadId) return;
@@ -958,10 +977,10 @@ export default function App({ onLogout }: AppProps) {
     }
     const notice = { agentId: workspaceAgentId, path: targetPath };
     const stale = () => epoch !== workspaceEpoch.current || request !== pendingLink.current;
-    if (night) setLinkNotice(null);
-    const timer = night ? setTimeout(() => {
+    setLinkNotice(null);
+    const timer = setTimeout(() => {
       if (!stale()) setLinkNotice(notice);
-    }, 120) : undefined;
+    }, 120);
     const res = await fetch(`/api/files/resolve?${params.toString()}`).catch(() => null);
     const data = await res?.json().catch(() => null) as {
       ok?: boolean;
@@ -973,20 +992,21 @@ export default function App({ onLogout }: AppProps) {
     clearTimeout(timer);
     if (stale()) return;
     if (!res?.ok || !data?.ok || !data.path || !data.type) {
-      if (night) setLinkNotice({ ...notice, error: 'Could not open' });
+      setLinkNotice({ ...notice, error: 'Could not open' });
       return;
     }
 
-    if (night) setLinkNotice(data.binary && !isRawAssetFile(data.path)
+    setLinkNotice(data.binary && !isRawAssetFile(data.path)
       ? { ...notice, error: 'No preview for binary file' } : null);
     const canOpen = data.type === 'file' && (!data.binary || isRawAssetFile(data.path));
-    if (!night || !isCompactLayout || !canOpen) setFileBrowserCollapsed(false);
+    // Files that stepped aside for the chat stay there, unless they are all there is to show
+    if (!filesStepAside || !canOpen) setFilesShown(true);
     setRevealRequest({ id: nextOpenRequestNonce(), path: data.path, kind: data.type, agentId: workspaceAgentId });
 
     if (canOpen) {
       await openFile(data.path);
     }
-  }, [isCompactLayout, night, openFile, setFileBrowserCollapsed, workspaceAgentId]);
+  }, [filesStepAside, openFile, setFilesShown, workspaceAgentId]);
 
   const toggleMobileTopBar = useCallback(() => {
     setIsMobileTopBarHidden((prev) => !prev);
@@ -1005,14 +1025,25 @@ export default function App({ onLogout }: AppProps) {
     setSettingsFocus((prev) => ({ id: (prev?.id ?? 0) + 1, section: 'host' }));
     setSettingsOpen(true);
   }, []);
+  // Rows of the Agents list keep the function they were first given, so these never change.
+  const openModels = useCallback((open?: { agentId: string } | { cronId: string }) => {
+    setModelsRequest(open ? { ...open, nonce: nextOpenRequestNonce() } : null);
+    setSettingsFocus((prev) => ({ id: (prev?.id ?? 0) + 1, section: 'models' }));
+    setSettingsOpen(true);
+  }, []);
+  const openAgentModels = useCallback((agentId: string) => openModels({ agentId }), [openModels]);
+  const openCronModels = useCallback((cronId: string) => openModels({ cronId }), [openModels]);
+  const { setWhole: setWholePanel } = sidePanel;
   const openSearch = useCallback(() => {
     setActiveTab('chat');
     chooseViewMode('chat');
+    setWholePanel(false);
     setSearchOpen(true);
-  }, [chooseViewMode, setActiveTab]);
+  }, [chooseViewMode, setActiveTab, setWholePanel]);
   const closeSettings = useCallback(() => {
     setSettingsOpen(false);
     setSettingsFocus(null);
+    setModelsRequest(null);
   }, []);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
   const closePalette = useCallback(() => setPaletteOpen(false), []);
@@ -1050,12 +1081,12 @@ export default function App({ onLogout }: AppProps) {
       onToggleWakeWord: handleToggleWakeWord,
       onOpenSettings: openSettings,
       onRefreshSessions: refreshSessions,
-      onRefreshMemory: refreshMemories,
+      onRefreshMemory: readMemoryAgain,
       onSetViewMode: chooseViewMode,
       onOpenToday: openToday,
       onCreateTask: openCreateTask,
       canShowKanban: kanbanVisible,
-      canShowModels,
+      onOpenModels: canShowModels ? () => openModels() : undefined,
     });
     if (!spawnAbsent && !resetAbsent) return all;
     return all.filter((cmd) => {
@@ -1065,31 +1096,10 @@ export default function App({ onLogout }: AppProps) {
     });
   }, [openSpawnDialog, handleReset, toggleSound, handleAbort, intervention?.canStop, openConnectionSettings, openSettings, openSearch,
     setTheme, setFont, setTtsProvider, handleToggleWakeWord,
-    refreshSessions, refreshMemories, chooseViewMode, openToday, openCreateTask, kanbanVisible, canShowModels, spawnAbsent, resetAbsent]);
+    refreshSessions, chooseViewMode, openToday, openCreateTask, kanbanVisible, canShowModels, openModels, spawnAbsent, resetAbsent]);
 
   // Keyboard shortcut handlers with useCallback
   const handleOpenPalette = useCallback(() => setPaletteOpen(true), []);
-  const handleCtrlC = useCallback(() => {
-    // Ctrl+C stops a reply only on Apple keyboards, where copy is Cmd+C. On Windows and Linux
-    // Ctrl+C is copy, so it never stops a run there; Escape and the stop button do.
-    const copyIsCmdC = /Mac|iPhone|iPad/u.test(navigator.platform || navigator.userAgent || '');
-    if (viewMode === 'chat' && !isModalDialogOpen() && isGenerating && intervention?.canStop && copyIsCmdC) {
-      handleAbort();
-    }
-  }, [viewMode, isGenerating, intervention?.canStop, handleAbort]);
-  const toggleSearch = useCallback(() => setSearchOpen(prev => !prev), []);
-  const handleEscape = useCallback(() => {
-    if (paletteOpen) {
-      setPaletteOpen(false);
-    } else if (viewMode !== 'chat') {
-      // Attention and Tasks hide the chat: Escape there leaves its search and its run alone.
-    } else if (searchOpen) {
-      setSearchOpen(false);
-    } else if (isGenerating && intervention?.canStop) {
-      handleAbort();
-    }
-  }, [paletteOpen, viewMode, searchOpen, isGenerating, intervention?.canStop, handleAbort]);
-
   const handleToggleCapture = useCallback(() => {
     setPaletteOpen(false);
     scratchpad.toggleCapture();
@@ -1104,6 +1114,52 @@ export default function App({ onLogout }: AppProps) {
   const canvas = useCanvas(currentSession, currentSessionData?.sessionId, viewMode === 'chat',
     isCompactLayout && (scratchpad.captureOpen || Boolean(incomingCall || voiceCallTarget)), workspaceAgentId);
   const preview = canvas.visible ? <CanvasPanel key={JSON.stringify([canvas.agentId, canvas.path])} path={canvas.path} agentId={canvas.agentId} compact={isCompactLayout} close={canvas.close} /> : null;
+  // The panel fills the window: Files and the chat step out of sight, and stay mounted
+  const wholePanel = sidePanel.whole && !preview && !isCompactLayout;
+  // Its shortcuts leave a chat alone that is out of sight
+  const chatInView = viewMode === 'chat' && !wholePanel;
+
+  // A count in the top bar shows what it counts in the list of agents. Pressed again while that list
+  // is on screen it shows every agent; from anywhere else it only brings the list back.
+  const listsAgents = !panelOpen && (isCompactLayout ? compactPanelOpen : viewMode === 'chat' && !preview);
+  const { only: shownOnly, showOnly: narrowAgents } = sidePanel;
+  const closePreview = canvas.close;
+  const showOnly = useCallback((kind: 'failed' | 'working') => {
+    if (listsAgents || shownOnly !== kind) narrowAgents(kind);
+    else sidePanel.openTab('agents');
+    if (isCompactLayout) return;
+    // The list stands behind a preview
+    closePreview();
+    chooseViewMode('chat');
+  }, [chooseViewMode, closePreview, isCompactLayout, listsAgents, narrowAgents, shownOnly, sidePanel]);
+
+  const handleCtrlC = useCallback(() => {
+    // Ctrl+C stops a reply only on Apple keyboards, where copy is Cmd+C. On Windows and Linux
+    // Ctrl+C is copy, so it never stops a run there; Escape and the stop button do.
+    const copyIsCmdC = /Mac|iPhone|iPad/u.test(navigator.platform || navigator.userAgent || '');
+    if (chatInView && !isModalDialogOpen() && isGenerating && intervention?.canStop && copyIsCmdC) {
+      handleAbort();
+    }
+  }, [chatInView, isGenerating, intervention?.canStop, handleAbort]);
+  const toggleSearch = useCallback(() => setSearchOpen(prev => !prev), []);
+  const handleEscape = useCallback(() => {
+    if (paletteOpen) {
+      setPaletteOpen(false);
+    } else if (!chatInView) {
+      // Hidden behind another view or the panel, the chat keeps its search and its run.
+    } else if (filesCoverChat) {
+      changeFiles(false);
+    } else if (searchOpen) {
+      setSearchOpen(false);
+    } else if (isGenerating && intervention?.canStop) {
+      handleAbort();
+    }
+  }, [paletteOpen, chatInView, filesCoverChat, changeFiles, searchOpen, isGenerating, intervention?.canStop, handleAbort]);
+
+  const workspaceAgentName = useMemo(() => {
+    const root = sessions.find((session) => getSessionKey(session) === `agent:${workspaceAgentId}:main`);
+    return getAgentDisplayName(root, workspaceAgentId, agentName);
+  }, [sessions, workspaceAgentId, agentName]);
   const contextTokens = currentSessionData?.totalTokens;
   const contextLimit = currentSessionData?.contextTokens || getContextLimit(model);
 
@@ -1247,12 +1303,14 @@ export default function App({ onLogout }: AppProps) {
 
   const switchSession = useCallback((key: string, showChat = true) => (
     requestWorkspaceTransition(key, getWorkspaceSwitchLabel(key), async () => {
+      // A chat that was opened must be seen
+      if (showChat) setWholePanel(false);
       const sameWorkspace = getWorkspaceAgentId(key) === workspaceAgentId;
       pendingChat.current = showChat && !sameWorkspace ? key : null;
       if (showChat && sameWorkspace) setActiveTab('chat');
       setCurrentSession(key);
     })
-  ), [getWorkspaceSwitchLabel, requestWorkspaceTransition, setCurrentSession, setActiveTab, workspaceAgentId]);
+  ), [getWorkspaceSwitchLabel, requestWorkspaceTransition, setCurrentSession, setActiveTab, setWholePanel, workspaceAgentId]);
 
   // Rows of the transcript keep this one, so it stays the same when the session list changes.
   const switchSessionRef = useRef(switchSession);
@@ -1269,12 +1327,12 @@ export default function App({ onLogout }: AppProps) {
   // Picking a session (palette, Sessions list) from the brief or Tasks should show it, so leave the
   // full-area view once switched
   const pickSession = useCallback((key: string) => {
-    void switchSession(key, night || viewMode !== 'chat').then((switched) => {
+    void switchSession(key).then((switched) => {
       if (!switched) return;
       setTaskVisit(null);
       if (viewMode !== 'chat') setViewMode('chat');
     });
-  }, [switchSession, night, viewMode, setViewMode]);
+  }, [switchSession, viewMode, setViewMode]);
 
   // The Sessions list draws an idle row once and keeps it, so it is handed one function for the life
   // of the page. That function calls the latest pickSession, which sees the files open now, the
@@ -1287,6 +1345,7 @@ export default function App({ onLogout }: AppProps) {
   // nothing while kanban is hidden (the brief does not offer them then).
   const openCronsTab = useCallback((cronId?: string) => {
     setViewMode('chat');
+    closePreview();
     const nonce = nextOpenRequestNonce();
     setWorkspaceFocusRequest({ tab: 'crons', cronId, nonce });
     if (isCompactLayout) {
@@ -1294,18 +1353,7 @@ export default function App({ onLogout }: AppProps) {
       setIsMobileTopBarHidden(false);
       setTopBarPanelRequest({ panel: 'workspace', nonce });
     }
-  }, [isCompactLayout, setViewMode]);
-
-  // Rows of the Sessions list keep the function they were first given, so this one never changes.
-  const openModelsRef = useRef<(open: { agentId: string } | { cronId: string }) => void>(() => {});
-  useEffect(() => {
-    openModelsRef.current = (open) => {
-      setModelsRequest({ ...open, nonce: nextOpenRequestNonce() });
-      chooseViewMode('models');
-    };
-  }, [chooseViewMode]);
-  const openAgentModels = useCallback((agentId: string) => openModelsRef.current({ agentId }), []);
-  const openCronModels = useCallback((cronId: string) => openModelsRef.current({ cronId }), []);
+  }, [closePreview, isCompactLayout, setViewMode]);
 
   const handleAttentionOpen = useCallback((target: OpenTarget) => {
     switch (target.type) {
@@ -1327,7 +1375,8 @@ export default function App({ onLogout }: AppProps) {
           if (!switched) return;
           setViewMode('chat');
           setCameFromAttention(true);
-          // The chips are the only on-screen way back now, so a hidden top bar must show again
+          setDeskChat(target.key);
+          // The way back stands in the top bar, so a hidden one must show again
           setIsMobileTopBarHidden(false);
         });
         return;
@@ -1368,6 +1417,14 @@ export default function App({ onLogout }: AppProps) {
       return;
     }
 
+    if (deepLink.settings === 'models') {
+      // Its tab needs the gateway, and Connect may have to come first.
+      if (connectionState !== 'connected') return;
+      openModels();
+      setDeepLink(null);
+      return;
+    }
+
     if (deepLink.sessionKey) {
       // Wait for an authoritative list: a refresh the gateway did not answer ends the
       // loading state with an empty list, which must not drop the link.
@@ -1385,6 +1442,8 @@ export default function App({ onLogout }: AppProps) {
     }
     setDeepLink(null);
   }, [
+    openModels,
+    connectionState,
     chooseViewMode,
     deepLink,
     openTaskInBoard,
@@ -1393,25 +1452,6 @@ export default function App({ onLogout }: AppProps) {
     setViewMode,
     switchSession,
   ]);
-
-  // display: none drops an element's scroll offset in some browsers, so the brief's scroll is
-  // remembered here and put back each time the view shows again
-  const attentionScrollRef = useRef(0);
-  const attentionWrapRef = useRef<HTMLDivElement>(null);
-  const handleAttentionScroll = useCallback((event: ReactUIEvent<HTMLDivElement>) => {
-    const scroller = event.target;
-    // A hidden scroller has no height; whatever it reports then is not the operator's place
-    if (!(scroller instanceof HTMLElement) || !scroller.classList.contains('attention-board') || scroller.clientHeight === 0) return;
-    attentionScrollRef.current = scroller.scrollTop;
-  }, []);
-  useLayoutEffect(() => {
-    if (viewMode !== 'attention') return;
-    // The board scrolls inside its room plate.
-    const scroller = attentionWrapRef.current?.querySelector('.attention-board');
-    if (scroller instanceof HTMLElement && attentionScrollRef.current > 0) {
-      scroller.scrollTop = attentionScrollRef.current;
-    }
-  }, [viewMode]);
 
   const sessionCommands = useMemo(
     () => createSessionCommands(sessions, currentSession, agentName, handleSessionChange),
@@ -1434,7 +1474,7 @@ export default function App({ onLogout }: AppProps) {
 
   const [hiddenRows] = useHiddenRows();
   const nextUnread = useMemo(() => {
-    if (!night || !Object.keys(unreadSessions ?? {}).length) return;
+    if (!Object.keys(unreadSessions ?? {}).length) return;
     const tree = buildAgentSidebarTree(sessions, { pinnedKeys });
     const rows = flattenAllTreeNodes(pruneHiddenRows(tree, hiddenRows, currentSession).visible);
     const at = rows.findIndex(row => row.key === currentSession);
@@ -1442,8 +1482,7 @@ export default function App({ onLogout }: AppProps) {
       const key = rows[(at + step) % rows.length].key;
       if (key !== currentSession && unreadSessions[key]) return key;
     }
-  }, [night, sessions, pinnedKeys, unreadSessions, currentSession, hiddenRows]);
-  const nightSessions = night ? { night, nextUnread, onMarkRead: markSessionRead, replyMarkers } : {};
+  }, [sessions, pinnedKeys, unreadSessions, currentSession, hiddenRows]);
 
   // Global keyboard shortcuts
   useKeyboardShortcuts([
@@ -1453,11 +1492,11 @@ export default function App({ onLogout }: AppProps) {
       handler: () => handleSessionChange(nextUnread),
     }] : []),
     { key: 'k', meta: true, when: () => !isModalDialogOpen(), handler: handleOpenPalette },
-    ...(viewMode === 'chat' ? [{ key: 'b', meta: true, when: () => !isModalDialogOpen(), handler: handleToggleFileBrowser }] : []),
+    ...(chatInView ? [{ key: 'b', meta: true, when: () => !isModalDialogOpen(), handler: toggleFilesByKey }] : []),
     // A thought can come anywhere, so Cmd+J also works over an open drawer or dialog.
     { key: 'j', meta: true, when: (event) => !event.repeat, handler: handleToggleCapture },
     // Cmd+F opens chat search (yields to CodeMirror search in editor). Attention and Tasks hide the chat, so there the browser's own find keeps the key.
-    ...(viewMode === 'chat' ? [{ key: 'f', meta: true, when: () => !isModalDialogOpen(), handler: toggleSearch, skipInEditor: true }] : []),
+    ...(chatInView ? [{ key: 'f', meta: true, when: () => !isModalDialogOpen(), handler: toggleSearch, skipInEditor: true }] : []),
     { key: 'c', ctrl: true, handler: handleCtrlC, preventDefault: false },
     // While a voice call is open, a call is ringing or the missed-calls panel
     // is open, Escape belongs to that surface. Escape otherwise waits for the
@@ -1496,7 +1535,7 @@ export default function App({ onLogout }: AppProps) {
   );
 
   const workspaceSearch = useMemo<WorkspaceSearch | undefined>(() => {
-    if (!night || !paletteOpen) return;
+    if (!paletteOpen) return;
     const visible = pruneHiddenRows(buildAgentSidebarTree(sessions), hiddenRows, currentSession).visible;
     const visibleRooms = new Set(flattenAllTreeNodes(visible).map(row => row.key));
     return {
@@ -1507,7 +1546,6 @@ export default function App({ onLogout }: AppProps) {
       memories,
       memoriesFailed,
       memoriesLoading,
-      loadMemories: isCompactLayout && !chatMounted && !topBarDashboardNeeded ? refreshMemories : undefined,
       history: historyLoaded && visibleRooms.has(currentSession) ? {
         more: Boolean(olderHistory.canRead), state: olderHistory.state, read: readOlderHistory,
       } : undefined,
@@ -1520,6 +1558,7 @@ export default function App({ onLogout }: AppProps) {
       },
       onMemory: item => {
         chooseViewMode('chat');
+        closePreview();
         const nonce = nextOpenRequestNonce();
         setWorkspaceFocusRequest({ tab: 'memory', memory: { agent: workspaceAgentId, item }, nonce });
         if (isCompactLayout) {
@@ -1533,10 +1572,10 @@ export default function App({ onLogout }: AppProps) {
       },
       onTask: openTaskInBoard,
     };
-  }, [night, paletteOpen, sessions, hiddenRows, currentSession, workspaceAgentId, chatMessages, searchRowsAbove,
-    memories, memoriesFailed, memoriesLoading, refreshMemories, chatMounted, topBarDashboardNeeded,
+  }, [paletteOpen, sessions, hiddenRows, currentSession, workspaceAgentId, chatMessages, searchRowsAbove,
+    memories, memoriesFailed, memoriesLoading,
     historyLoaded, olderHistory, readOlderHistory, treeCache, openFiles, kanbanVisible, openSearch,
-    chooseViewMode, isCompactLayout, openFile, openTaskInBoard]);
+    chooseViewMode, closePreview, isCompactLayout, openFile, openTaskInBoard]);
 
   const handleSpawnSession = useCallback((opts: SpawnSessionOpts) => {
     const targetSessionKey = opts.kind === 'root'
@@ -1576,40 +1615,6 @@ export default function App({ onLogout }: AppProps) {
     }
   }, [connectionState, booted]);
 
-  const handleCompactLayoutChange = useCallback((nextIsCompactLayout: boolean) => {
-    setIsCompactLayout(nextIsCompactLayout);
-    if (!nextIsCompactLayout) {
-      setIsMobileTopBarHidden(false);
-    }
-    setFileBrowserCollapsedState(prevCollapsed => {
-      if (nextIsCompactLayout) {
-        persistDesktopFileBrowserCollapsed(prevCollapsed);
-        return true;
-      }
-
-      return desktopFileBrowserCollapsed;
-    });
-  }, [desktopFileBrowserCollapsed, persistDesktopFileBrowserCollapsed]);
-
-  // Responsive mode: switch to chat-first layout on smaller screens
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-
-    const mq = window.matchMedia('(max-width: 900px)');
-    const onChange = (event: MediaQueryListEvent) => {
-      handleCompactLayoutChange(event.matches);
-    };
-
-    if (mq.addEventListener) {
-      mq.addEventListener('change', onChange);
-      return () => mq.removeEventListener('change', onChange);
-    }
-
-    // Safari fallback
-    mq.addListener(onChange);
-    return () => mq.removeListener(onChange);
-  }, [handleCompactLayoutChange]);
-
   // Handlers for TTS provider/model changes
   const handleTtsProviderChange = useCallback((provider: TTSProvider) => {
     setTtsProvider(provider);
@@ -1634,7 +1639,6 @@ export default function App({ onLogout }: AppProps) {
   const chatContent = chatMounted ? (
     <OpenCanvas.Provider value={canvas.open}>
     <TabbedContentArea
-      night={night}
       onRevealFolder={revealFolder}
       linkNotice={linkNotice?.agentId === workspaceAgentId ? linkNotice : null}
       onCancelLink={cancelLink}
@@ -1647,7 +1651,8 @@ export default function App({ onLogout }: AppProps) {
       onContentChange={updateContent}
       onSaveFile={handleSaveFile}
       onReloadFile={reloadFile}
-      onOverwriteFile={handleOverwriteFile}
+      onGoOnFromDisk={goOnFromDisk}
+      workingAgent={workspaceAgentRunning ? workspaceAgentName : null}
       onDismissDiskChange={dismissDiskChange}
       onRetryFile={reloadFile}
       onOpenWorkspacePath={openWorkspacePath}
@@ -1662,7 +1667,6 @@ export default function App({ onLogout }: AppProps) {
             id="main-chat"
             messages={chatMessages}
             onSend={handleSend}
-            question={composerQuestion}
             onAbort={handleAbort}
             intervention={intervention}
             failedTurn={failedTurn}
@@ -1673,9 +1677,14 @@ export default function App({ onLogout }: AppProps) {
             searchOpen={searchOpen}
             searchTarget={searchTarget}
             onSearchClose={closeSearch}
-            agentName={chatRoomNames.agentName}
-            sessionName={chatRoomNames.sessionName}
-            agentHue={currentAgentHue}
+            agentName={openChat.agentName}
+            title={openChat.title}
+            agentLetters={currentRootAgentId ? agentLetters.get(currentRootAgentId) : undefined}
+            agentId={currentRootAgentId ?? undefined}
+            kind={openChat.kind}
+            tasks={kanbanVisible}
+            onOpenCron={openCronsTab}
+            onSearchOpen={openSearch}
             describeParty={describeParty}
             onOpenSession={openAgentChat}
             loadMore={loadMore}
@@ -1689,12 +1698,11 @@ export default function App({ onLogout }: AppProps) {
             hasMore={hasMore}
             historyLoaded={historyLoaded}
             roomKey={currentSession}
-            night={night}
-            replyMarker={night ? replyMarkers?.get(currentSession) : undefined}
-            onReadReply={night ? markSessionRead : undefined}
+            replyMarker={replyMarkers?.get(currentSession)}
+            onReadReply={markSessionRead}
             performanceMode={performanceMode}
-            onToggleFileBrowser={isCompactLayout ? handleToggleFileBrowser : fileBrowserCollapsed ? handleToggleFileBrowser : undefined}
-            isFileBrowserCollapsed={fileBrowserCollapsed}
+            onToggleFileBrowser={isCompactLayout || !filesShown ? pressFilesTool : undefined}
+            isFileBrowserCollapsed={!filesShown}
             onToggleMobileTopBar={isCompactLayout ? toggleMobileTopBar : undefined}
             isMobileTopBarHidden={isMobileTopBarHidden}
             onOpenWorkspacePath={openWorkspacePath}
@@ -1705,39 +1713,17 @@ export default function App({ onLogout }: AppProps) {
             onOpenCommandPalette={handleOpenPalette}
             backEnabled={viewMode === 'chat'}
             onCall={currentRootAgentId ? handleCallAgent : undefined}
-            progressCard={
-              <ChatProgress
-                active={viewMode === 'chat' && activeTab === 'chat' && pendingQuestions.length === 0}
+            renderPlanSource={(onPlan) => (
+              <SessionPlanSource
+                chatKey={currentSession}
+                active={viewMode === 'chat' && activeTab === 'chat'}
                 session={sessionsStale ? undefined : currentSessionData}
                 agentId={currentRootAgentId}
                 runStartedAt={runStartedAt}
-                compact={isCompactLayout}
                 running={isGenerating || (!!currentSessionData && isSessionLive(currentSessionData, busyState, agentStatus))}
+                onPlan={onPlan}
               />
-            }
-            questionDock={questions && pendingQuestions.length > 0 ? (
-              <Suspense fallback={null}>
-              <QuestionDock
-                prompts={pendingQuestions}
-                selectedId={activeQuestion?.id}
-                onSelectRequest={(id) => setSelectedQuestion({ room: currentSession, id })}
-                drafts={questions.state.drafts}
-                steps={questions.state.steps}
-                submitting={questions.state.submitting}
-                errors={questions.state.errors}
-                notices={questions.state.notices}
-                onToggleOption={questions.toggleOption}
-                onFreeText={questions.setFreeText}
-                onStep={questions.setStep}
-                onSubmit={questions.submit}
-                onSkip={questions.skip}
-                onDismissNotice={questions.dismissNotice}
-                agentName={chatRoomNames.agentName}
-                agentHue={currentAgentHue}
-                disabled={connectionState !== 'connected'}
-              />
-              </Suspense>
-            ) : undefined}
+            )}
           />
         </PanelErrorBoundary>
       }
@@ -1745,127 +1731,94 @@ export default function App({ onLogout }: AppProps) {
     </OpenCanvas.Provider>
   ) : null;
 
-  const renderRightPanels = (onSelect: (key: string) => Promise<void> | void) => (
-    <div className="nerve-right-stack flex-1 flex flex-col min-h-0 bg-background">
-      <div className="nerve-right-pane flex-1 flex flex-col min-h-0 overflow-hidden border-b border-border">
-        <PanelErrorBoundary name="Sessions">
-          <Suspense fallback={<LoadingStatus label="Loading sessions" />}>
-            <SessionList
-              {...nightSessions}
-              sessions={sessions}
-              currentSession={currentSession}
-              busyState={busyState}
-              awaitingSessions={awaitingSessions}
-              agentStatus={agentStatus}
-              streamedTokens={streamedTokens}
-              unreadSessions={unreadSessions}
-              onSelect={onSelect}
-              onPrefetch={prefetchHistory}
-              onRefresh={refreshSessions}
-              onDelete={deleteSession}
-              onRemoveAgent={handleRemoveAgent}
-              getAgentRemovalInfo={getAgentRemovalInfo}
-              onSpawn={handleSpawnSession}
-              onRename={renameSession}
-              onAbort={intervention?.canStop ? handleAbort : undefined}
-              onOpenModels={canShowModels ? openAgentModels : undefined}
-              isLoading={sessionsLoading}
-              isStale={sessionsStale}
-              agentName={agentName}
-            />
-          </Suspense>
-        </PanelErrorBoundary>
-      </div>
-      <div className="nerve-right-pane flex-1 flex flex-col min-h-0 overflow-hidden">
-        <PanelErrorBoundary name="Workspace">
-          <Suspense fallback={<LoadingStatus label="Loading workspace" />}>
-            <WorkspacePanel
-              backgroundCronCount={viewMode === 'chat' ? backgroundCronCount : undefined}
-              workspaceAgentId={workspaceAgentId}
-              memories={memories}
-              onRefreshMemories={refreshMemories}
-              memoriesLoading={memoriesLoading}
-              memoriesFailed={memoriesFailed}
-              remoteWorkspace={remoteWorkspace}
-              onOpenBoard={() => setViewMode('kanban')}
-              onOpenTask={openTaskInBoard}
-              onOpenCronModels={canShowModels ? openCronModels : undefined}
-              focusRequest={workspaceFocusRequest}
-              fileChanges={fileChanges}
-            />
-          </Suspense>
-        </PanelErrorBoundary>
-      </div>
-    </div>
+  const renderAgents = (closePanel?: () => void) => (
+    <SessionList
+      sessions={sessions}
+      currentSession={currentSession}
+      busyState={busyState}
+      awaitingSessions={awaitingSessions}
+      agentStatus={agentStatus}
+      currentRunStartedAt={runStartedAt}
+      streamedTokens={streamedTokens}
+      unreadSessions={unreadSessions}
+      replyMarkers={replyMarkers}
+      onMarkRead={markSessionRead}
+      nextUnread={nextUnread}
+      onSelect={closePanel ? (key) => {
+        closePanel();
+        handleSessionChange(key);
+      } : handleSessionChange}
+      onPrefetch={prefetchHistory}
+      onRetry={refreshSessions}
+      onDelete={deleteSession}
+      onRemoveAgent={handleRemoveAgent}
+      getAgentRemovalInfo={getAgentRemovalInfo}
+      onSpawn={handleSpawnSession}
+      onRename={renameSession}
+      onAbort={intervention?.canStop ? handleAbort : undefined}
+      onOpenModels={!canShowModels ? undefined : closePanel ? (agentId) => {
+        closePanel();
+        openAgentModels(agentId);
+      } : openAgentModels}
+      onOpenCron={closePanel ? (id) => {
+        closePanel();
+        openCronsTab(id);
+      } : openCronsTab}
+      onOpenTask={closePanel ? (id) => {
+        closePanel();
+        openTaskInBoard(id);
+      } : openTaskInBoard}
+      isReady={sessionsReady}
+      loadError={sessionsError ? sessionsErrorReason || 'Failed to load agents' : null}
+      isStale={sessionsStale}
+      agentName={agentName}
+      compact={Boolean(closePanel)}
+    />
   );
 
-  // What opens another room from a dropdown closes it, so the room is not left under it
-  const compactSessionsPanel = (closePanel: () => void) => (
-    <Suspense fallback={<LoadingStatus label="Loading sessions" />}>
-      <PanelErrorBoundary name="Sessions">
-        <SessionList
-          {...nightSessions}
-          sessions={sessions}
-          currentSession={currentSession}
-          busyState={busyState}
-          awaitingSessions={awaitingSessions}
-          agentStatus={agentStatus}
-          streamedTokens={streamedTokens}
-          unreadSessions={unreadSessions}
-          onSelect={(key) => {
-            closePanel();
-            handleSessionChange(key);
-          }}
-          onPrefetch={prefetchHistory}
-          onRefresh={refreshSessions}
-          onDelete={deleteSession}
-          onRemoveAgent={handleRemoveAgent}
-          getAgentRemovalInfo={getAgentRemovalInfo}
-          onSpawn={handleSpawnSession}
-          onRename={renameSession}
-          onAbort={intervention?.canStop ? handleAbort : undefined}
-          onOpenModels={canShowModels ? (agentId) => {
-            closePanel();
-            openAgentModels(agentId);
-          } : undefined}
-          isLoading={sessionsLoading}
-          isStale={sessionsStale}
-          agentName={agentName}
-          compact
-        />
-      </PanelErrorBoundary>
-    </Suspense>
-  );
-
-  const compactWorkspacePanel = (closePanel: () => void) => (
-    <Suspense fallback={<LoadingStatus label="Loading workspace" />}>
-      <PanelErrorBoundary name="Workspace">
+  /** What opens another room or view from the panel under the top bar closes it, so it is not left over the room. */
+  const renderSidePanel = (compact: { opensAt: 'agents' | 'wide'; close: () => void } | null) => (
+    <PanelErrorBoundary name="Side panel">
+      <Suspense fallback={<div className="flex-1" />}>
         <WorkspacePanel
-          backgroundCronCount={viewMode === 'chat' ? backgroundCronCount : undefined}
+          agents={renderAgents(compact?.close)}
           workspaceAgentId={workspaceAgentId}
-          memories={memories}
-          onRefreshMemories={refreshMemories}
-          memoriesLoading={memoriesLoading}
-          memoriesFailed={memoriesFailed}
-          remoteWorkspace={remoteWorkspace}
-          compact
-          onOpenBoard={() => setViewMode('kanban')}
-          onOpenTask={openTaskInBoard}
+          compact={compact !== null}
+          inView={viewMode === 'chat'}
+          opensAt={compact?.opensAt}
+          onOpenBoard={() => {
+            compact?.close();
+            setViewMode('kanban');
+          }}
+          onOpenSession={(key) => {
+            compact?.close();
+            openAgentChat(key);
+          }}
           onOpenCronModels={canShowModels ? (cronId) => {
-            closePanel();
+            compact?.close();
             openCronModels(cronId);
           } : undefined}
           focusRequest={workspaceFocusRequest}
           fileChanges={fileChanges}
+          fileResync={fileTreeResyncRequest}
+          onOpenPath={openWorkspacePath}
         />
-      </PanelErrorBoundary>
-    </Suspense>
+      </Suspense>
+    </PanelErrorBoundary>
   );
+  const renderRightPanels = () => renderSidePanel(null);
+  // Two buttons of the compact top bar lead to the same panel, one of them to its first tab
+  const compactSessionsPanel = (close: () => void) => renderSidePanel({ opensAt: 'agents', close });
+  const compactWorkspacePanel = (close: () => void) => renderSidePanel({ opensAt: 'wide', close });
 
-  // Attention, Tasks and Models take the whole main area: no file column, chat or side panels
+  /** A page from the top bar covers the view and the status bar, so nothing in them can be reached. */
+  const pageOpen = panelsArePages && (usageOpen || compactPanelOpen);
+
+  // Attention and Tasks take the whole main area: no file column, chat or side panels
   const fullAreaView = viewMode !== 'chat';
   const showTopBar = !isCompactLayout || !isMobileTopBarHidden || fullAreaView;
-  const showCompactFileBrowser = isCompactLayout && !fullAreaView && !fileBrowserCollapsed;
+  const showCompactFileBrowser = isCompactLayout && !fullAreaView && filesShown;
+  const filesBeside = Boolean(workspaceAgentId) && !isCompactLayout && chatMounted && filesShown && !filesOver && !fullAreaView && !wholePanel;
 
   useLayoutEffect(() => {
     if (!showTopBar) {
@@ -1885,27 +1838,40 @@ export default function App({ onLogout }: AppProps) {
     return () => observer.disconnect();
   }, [showTopBar]);
 
-  const bannerTopClass = showTopBar
-    ? 'top-[calc(env(safe-area-inset-top,0px)+var(--topbar-height,2.933rem)+0.25rem)] max-[639px]:top-[calc(env(safe-area-inset-top,0px)+var(--topbar-height,5.933rem)+0.25rem)]'
-    : 'top-[calc(env(safe-area-inset-top,0px)+0.5rem)]';
   const mobileDrawerTopClass = showTopBar
-    ? 'pt-[calc(env(safe-area-inset-top,0px)+var(--topbar-height,2.933rem))] max-[639px]:pt-[calc(env(safe-area-inset-top,0px)+var(--topbar-height,5.933rem))]'
+    ? 'pt-[calc(env(safe-area-inset-top,0px)+var(--topbar-height,3.7333rem)+1px)]'
     : 'pt-safe';
   const shellStyle = topBarHeight !== null
     ? ({ '--topbar-height': `${topBarHeight}px` } as CSSProperties)
     : undefined;
-  const handleOpenCompactFileBrowserFromSwipe = useCallback(() => {
-    setFileBrowserCollapsed(false);
-  }, [setFileBrowserCollapsed]);
+  const handleOpenCompactFileBrowserFromSwipe = useCallback(() => setFilesShown(true), [setFilesShown]);
   const compactFileBrowserSwipeEnabled =
     isCompactLayout &&
     !fullAreaView &&
-    fileBrowserCollapsed &&
+    !pageOpen &&
+    !filesShown &&
     !paletteOpen;
   const compactFileBrowserSwipe = useEdgeSwipeToOpen({
     enabled: compactFileBrowserSwipeEnabled,
     onOpen: handleOpenCompactFileBrowserFromSwipe,
   });
+
+  // Chat and Tasks have a head of their own to press things in, so there they float below it. Before
+  // the first connect every column is still dark.
+  const inColumn = booted && ((chatInView && chatMounted) || viewMode === 'kanban');
+  const connectionMessages = (
+    <ConnectionMessages
+      place={inColumn ? 'column' : wholePanel && viewMode === 'chat' ? 'panel' : 'window'}
+      heads={[activeTab, openFiles.length, visibleOpenBeads.length, searchOpen, isCompactLayout].join()}
+      online={isOnline}
+      saysOffline={booted && viewMode === 'attention'}
+      reconnecting={connectionState === 'reconnecting'}
+      attempt={reconnectAttempt}
+      restarting={gatewayRestarting}
+      notice={gatewayRestartNotice}
+      onDismissNotice={dismissNotice}
+    />
+  );
 
   // The form shows only while it has something to ask: the connect failed, or there is nothing to connect to by itself.
   const connectDialogOpen = dialogOpen && connectionState !== 'connected' && connectionState !== 'reconnecting';
@@ -1916,15 +1882,15 @@ export default function App({ onLogout }: AppProps) {
       style={shellStyle}
       data-booted={booted}
       data-testid="app-shell"
-      onPointerDownCapture={compactFileBrowserSwipe.bind.onPointerDown}
-      onPointerMoveCapture={compactFileBrowserSwipe.bind.onPointerMove}
-      onPointerUpCapture={compactFileBrowserSwipe.bind.onPointerUp}
-      onPointerCancelCapture={compactFileBrowserSwipe.bind.onPointerCancel}
+      onTouchStartCapture={compactFileBrowserSwipe.bind.onTouchStart}
+      onTouchMoveCapture={compactFileBrowserSwipe.bind.onTouchMove}
+      onTouchEndCapture={compactFileBrowserSwipe.bind.onTouchEnd}
+      onTouchCancelCapture={compactFileBrowserSwipe.bind.onTouchCancel}
     >
       {/* Skip to main content link for keyboard navigation */}
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[100] focus:rounded-[3px] focus:border focus:border-border focus:bg-popover focus:px-3 focus:py-1.5 focus:text-[0.867rem] focus:font-semibold focus:text-foreground"
+        className="surface-float type-text sr-only text-heading focus:not-sr-only focus:absolute focus:left-[0.5333rem] focus:top-[0.5333rem] focus:z-[100] focus:px-[0.8rem] focus:py-[0.5333rem]"
       >
         Skip to main content
       </a>
@@ -1951,51 +1917,8 @@ export default function App({ onLogout }: AppProps) {
         </div>
       )}
 
-      {/*
-       * Connectivity banners. The browser's offline state is the plainest truth: no
-       * request can leave, so say that instead of blaming the gateway. The gateway's
-       * own reconnecting banner takes over as soon as the browser is online again.
-       */}
-      {!isOnline && (!booted || viewMode !== 'attention') && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`fixed left-1/2 ${bannerTopClass} z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow`}
-        >
-          <Pane state="error" />
-          <span className="min-w-0 text-left leading-5">
-            Offline. The gateway is unreachable and messages will not send.
-          </span>
-        </div>
-      )}
+      {!inColumn && connectionMessages}
 
-      {isOnline && connectionState === 'reconnecting' && !gatewayRestarting && !gatewayRestartNotice && (
-        <div className={`fixed left-1/2 ${bannerTopClass} z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow`}>
-          <Pane state="error" />
-          <span className="min-w-0 text-left leading-5">
-            Signal lost. Reconnecting{reconnectAttempt > 1 ? `, attempt ${reconnectAttempt}` : ''}.
-          </span>
-        </div>
-      )}
-
-      {isOnline && gatewayRestarting && (
-        <div className={`fixed left-1/2 ${bannerTopClass} z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow`}>
-          <Pane state="live" />
-          <span className="min-w-0 text-left leading-5">Gateway restarting…</span>
-        </div>
-      )}
-
-      {isOnline && !gatewayRestarting && gatewayRestartNotice && (
-        <button
-          type="button"
-          onClick={dismissNotice}
-          className={`fixed left-1/2 ${bannerTopClass} z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 cursor-pointer items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow transition-colors duration-[120ms] hover:bg-raised`}
-        >
-          <Pane state={gatewayRestartNotice.ok ? 'off' : 'error'} />
-          <span className="min-w-0 text-left leading-5">{gatewayRestartNotice.message}</span>
-        </button>
-      )}
-      
       {/* The compact bar can be hidden from chat only; the full-area views always keep it, as it holds the view chips */}
       {showTopBar && (
         <div ref={topBarContainerRef} className="shrink-0">
@@ -2005,20 +1928,20 @@ export default function App({ onLogout }: AppProps) {
             tokenRange={tokenRange}
             onTokenRangeChange={setTokenRange}
             mobilePanelButtonsVisible={isCompactLayout}
+            asPages={panelsArePages}
             sessionsPanel={compactSessionsPanel}
             workspacePanel={compactWorkspacePanel}
             viewMode={viewMode}
             onViewModeChange={chooseViewMode}
             showKanbanView={kanbanVisible}
-            showModelsView={canShowModels}
             unsavedModels={unsavedModels}
-            performanceMode={performanceMode}
-            activity={shellActivity}
             fleet={shellFleet}
+            only={listsAgents ? sidePanel.only : null}
+            onShowOnly={showOnly}
+            back={back}
             phoneAction={scratchpad.phone && <ScratchpadButton scratchpad={scratchpad} />}
             extraActions={
               <>
-                {!scratchpad.phone && <ScratchpadButton scratchpad={scratchpad} />}
                 <MissedCallsButton
                   missed={incomingCalls.missed}
                   unseenMissed={incomingCalls.unseenMissed}
@@ -2028,6 +1951,7 @@ export default function App({ onLogout }: AppProps) {
                   onDismiss={(id) => { void incomingCalls.dismissMissed(id); }}
                   onOpenChange={setMissedPanelOpen}
                 />
+                {!scratchpad.phone && <ScratchpadButton scratchpad={scratchpad} />}
               </>
             }
             openPanelRequest={topBarPanelRequest}
@@ -2040,10 +1964,23 @@ export default function App({ onLogout }: AppProps) {
         <PanelErrorBoundary name="Settings">
           <Suspense fallback={null}>
             <SettingsDrawer
-              night={night}
               open={settingsOpen}
               onClose={closeSettings}
               focus={settingsFocus}
+              unsavedModels={unsavedModels}
+              models={canShowModels && (
+                <PanelErrorBoundary name="Models">
+                  <Suspense fallback={<LoadingStatus label="Loading models" fill />}>
+                    <ModelsPage
+                      keep={modelsStore}
+                      request={modelsRequest}
+                      onOpenChat={(key) => { closeSettings(); void handleSessionChange(key); }}
+                      onOpenCron={(id) => { closeSettings(); openCronsTab(id); }}
+                      onUnsaved={setUnsavedModels}
+                    />
+                  </Suspense>
+                </PanelErrorBoundary>
+              )}
               gatewayUrl={editableUrl}
               gatewayToken={editableToken}
               onUrlChange={setEditableUrl}
@@ -2077,22 +2014,31 @@ export default function App({ onLogout }: AppProps) {
         </PanelErrorBoundary>
       )}
       
-      {/* Only for a run's chat: the view chips do not lead back to its task. They do lead back to the Desk. */}
-      {returningFromRun && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 text-[0.867rem]">
-          <button type="button" className="shell-chip max-sm:min-h-11" onClick={backToTask}>← Back to task</button>
-        </div>
-      )}
-      <main id="main-content" tabIndex={-1} className="nerve-shell-main flex-1 flex overflow-hidden min-h-0 outline-none">
-        {/* File tree: desktop inline, mobile drawer */}
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="frame-columns"
+        inert={pageOpen}
+        data-files-beside={filesBeside || undefined}
+        data-strip={openFiles.length > 0 || visibleOpenBeads.length > 0 || undefined}
+      >
+        {/* Files: a column beside the chat, or over its edge where there is no room; a drawer on a compact layout */}
         {workspaceAgentId && !isCompactLayout && chatMounted && (
-          <div className={`nerve-col-left ${fullAreaView ? 'hidden' : fileBrowserCollapsed ? 'contents' : 'h-full min-h-0 bg-background'}`}>
-            <PanelErrorBoundary name="File Explorer">
-              <Suspense fallback={fileBrowserCollapsed ? null : <LoadingStatus label="Loading files" />}>
+          <div
+            className="files-column"
+            data-files
+            hidden={fullAreaView || wholePanel}
+            data-away={!filesShown || undefined}
+            data-over={filesOver || undefined}
+            style={{ '--files-width': filesWidth } as CSSProperties}
+          >
+            <PanelErrorBoundary name="Files">
+              <Suspense fallback={filesShown ? <LoadingStatus label="Loading files" /> : null}>
               <FileTreePanel
                 treeCache={treeCache}
                 workspaceAgentId={workspaceAgentId}
                 onOpenFile={openFile}
+                openPath={tabFilePath(activeTab)}
                 onUserSelect={cancelLink}
                 onAddToChat={handleAddToChat}
                 addToChatEnabled={addToChatEnabled}
@@ -2103,13 +2049,21 @@ export default function App({ onLogout }: AppProps) {
                 onRemapOpenPaths={remapOpenPaths}
                 onPathChangeStart={ignorePathChange}
                 onCloseOpenPaths={closeOpenPathsByPrefix}
-                isCompactLayout={false}
-                collapsed={fileBrowserCollapsed}
-                onCollapseChange={setFileBrowserCollapsed}
+                collapsed={!filesShown}
+                onHide={pressFilesTool}
+                width={filesWidth}
+                onWidthChange={setFilesWidth}
                 agentRunning={workspaceAgentRunning}
               />
               </Suspense>
             </PanelErrorBoundary>
+            {filesBeside && (
+              <>
+                <RuleNode className="left-[calc(100%+0.5px)] top-[-0.5px]" />
+                <RuleNode className="left-[calc(100%+0.5px)] top-[calc(59*var(--u)+0.5px)]" />
+                <RuleNode className="left-[calc(100%+0.5px)] top-[calc(100%+0.5px)]" />
+              </>
+            )}
           </div>
         )}
 
@@ -2117,18 +2071,19 @@ export default function App({ onLogout }: AppProps) {
           <>
             <button
               type="button"
-              className="fixed inset-0 z-30 hidden bg-black/48 max-[900px]:block"
-              onClick={() => setFileBrowserCollapsed(true)}
-              aria-label="Close file explorer"
+              className="fixed inset-0 z-30 bg-background/80"
+              onClick={() => setFilesShown(false)}
+              aria-label="Hide files"
             />
-            <div className={`nerve-mobile-drawer pointer-events-none fixed inset-0 z-40 hidden pb-[calc(var(--row-unit)+env(safe-area-inset-bottom,0px))] max-[900px]:flex ${mobileDrawerTopClass}`}>
-              <div className="pointer-events-auto h-full w-[min(86vw,320px)] max-w-full border-r border-border bg-card pl-safe nerve-menu-shadow animate-in slide-in-from-left-4 duration-200">
-                <PanelErrorBoundary name="File Explorer">
+            <div className={`pointer-events-none fixed inset-0 z-[35] flex pb-[calc(32*var(--u)+1px+env(safe-area-inset-bottom,0px))] ${mobileDrawerTopClass}`}>
+              <div className="files-drawer pointer-events-auto pl-safe" data-files>
+                <PanelErrorBoundary name="Files">
                   <Suspense fallback={<LoadingStatus label="Loading files" />}>
                   <FileTreePanel
                     treeCache={treeCache}
                     workspaceAgentId={workspaceAgentId}
                     onOpenFile={openFile}
+                    openPath={tabFilePath(activeTab)}
                     onUserSelect={cancelLink}
                     onAddToChat={handleAddToChat}
                     addToChatEnabled={addToChatEnabled}
@@ -2139,10 +2094,10 @@ export default function App({ onLogout }: AppProps) {
                     onRemapOpenPaths={remapOpenPaths}
                     onPathChangeStart={ignorePathChange}
                     onCloseOpenPaths={closeOpenPathsByPrefix}
-                    isCompactLayout={true}
+                    isCompactLayout
                     collapsed={false}
-                    onCollapseChange={setFileBrowserCollapsed}
-                agentRunning={workspaceAgentRunning}
+                    onHide={pressFilesTool}
+                    agentRunning={workspaceAgentRunning}
                   />
                   </Suspense>
                 </PanelErrorBoundary>
@@ -2161,22 +2116,17 @@ export default function App({ onLogout }: AppProps) {
         {viewMode !== 'attention' && !openingChat && (
           <SilentBoundary name="BoardFleetReader">
             <Suspense fallback={null}>
-              <BoardFleetReader active kanbanEnabled={kanbanVisible} onCronCount={setBackgroundCronCount} />
+              <BoardFleetReader active kanbanEnabled={kanbanVisible} />
             </Suspense>
           </SilentBoundary>
         )}
         {/* Attention stays mounted after its first showing and is only hidden while another view is open */}
         {attentionMounted && (
-          <div
-            ref={attentionWrapRef}
-            onScrollCapture={handleAttentionScroll}
-            className={`nerve-col-center boot-panel flex-1 min-w-0 min-h-0 overflow-hidden bg-background${viewMode === 'attention' ? '' : ' hidden'}`}
-          >
+          <div className={`boot-panel flex-1 min-w-0 min-h-0${viewMode === 'attention' ? '' : ' hidden'}`}>
             <PanelErrorBoundary name="Desk">
               <Suspense fallback={<LoadingStatus label="Loading Desk" fill />}>
                 <AttentionView
                   active={viewMode === 'attention'}
-                  night={night}
                   compact={isCompactLayout}
                   kanbanEnabled={kanbanVisible}
                   onOpen={handleAttentionOpen}
@@ -2186,14 +2136,14 @@ export default function App({ onLogout }: AppProps) {
           </div>
         )}
         {viewMode === 'kanban' && (
-          <div className="nerve-col-center boot-panel flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-background">
+          <div className="boot-panel relative flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+            {inColumn && connectionMessages}
             <PanelErrorBoundary name="Tasks">
               <Suspense fallback={<LoadingStatus label="Loading tasks" fill />}>
                 <KanbanPanel
                   initialTaskId={pendingTaskId}
-                  night={night}
-                  initialFilters={night ? taskVisit?.filters : undefined}
-                  onOpenRun={night ? openTaskRun : undefined}
+                  initialFilters={taskVisit?.filters}
+                  onOpenRun={openTaskRun}
                   onInitialTaskConsumed={() => setPendingTaskId(null)}
                   initialProposalId={pendingProposalId}
                   onInitialProposalConsumed={() => setPendingProposalId(null)}
@@ -2204,68 +2154,70 @@ export default function App({ onLogout }: AppProps) {
             </PanelErrorBoundary>
           </div>
         )}
-        {/* Models stays mounted after its first showing, also while Settings hides it: it holds changes nobody saved yet */}
-        {modelsMounted && !modelsAbsent && (
-          <div className={`nerve-col-center boot-panel flex-1 min-w-0 min-h-0 overflow-hidden bg-background${showsModels ? '' : ' hidden'}`}>
-            <PanelErrorBoundary name="Models">
-              <Suspense fallback={<LoadingStatus label="Loading models" fill />}>
-                <ModelsView
-                  active={showsModels}
-                  request={modelsRequest}
-                  onOpenChat={handleSessionChange}
-                  onOpenCron={openCronsTab}
-                  onUnsaved={setUnsavedModels}
-                />
-              </Suspense>
-            </PanelErrorBoundary>
-          </div>
-        )}
-        <ChatProgressProvider>
-          {chatMounted && (isCompactLayout ? (
-            <div className={`nerve-col-center flex-1 min-w-0 min-h-0 overflow-hidden bg-background boot-panel${fullAreaView ? ' hidden' : ''}`}>
-              <Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>
-              {preview}
-            </div>
-          ) : (
+        <LayoutFocus compact={isCompactLayout} />
+        <SessionPlanProvider>
+          {/* One tree for both layouts: a window that gets narrow keeps the chat, its text and the focus in it */}
+          {chatMounted && (
             <div style={{ display: fullAreaView ? 'none' : 'contents' }}>
               <ResizablePanels
-                leftPercent={preview ? canvas.ratio : panelRatio}
-                onResize={preview ? canvas.setRatio : setPanelRatio}
-                minLeftPercent={30}
-                maxLeftPercent={85}
-                rightWidthPx={!preview && fileBrowserCollapsed ? desktopRightPanelWidth : null}
-                onRightWidthChange={preview || fileBrowserCollapsed ? undefined : setDesktopRightPanelWidth}
-                leftClassName="nerve-col-center boot-panel overflow-hidden bg-background"
-                rightClassName="nerve-col-right boot-panel flex flex-col bg-background"
-                left={<Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>}
-                right={(
+                column={preview ? {
+                  width: canvas.width,
+                  usual: room => room * CANVAS_SHARE,
+                  least: room => room * 0.15,
+                  most: room => room * 0.7,
+                  onChange: canvas.setWidth,
+                } : sidePanel.tab === 'agents' ? {
+                  width: AGENTS_WIDTH, usual: () => AGENTS_WIDTH, least: () => AGENTS_WIDTH, most: () => AGENTS_WIDTH,
+                } : {
+                  width: sidePanel.width,
+                  usual: () => PANEL_WIDTH,
+                  // Where both cannot have their least width the panel gives way, not the chat
+                  least: room => Math.min(PANEL_LEAST, room - CHAT_LEAST - 1),
+                  most: room => Math.min(widestPanel(room), room - CHAT_LEAST - 1),
+                  onChange: sidePanel.setWidth,
+                }}
+                whole={wholePanel}
+                textSize={fontSize}
+                edgeLabel={preview ? 'Preview width' : 'Panel width'}
+                nodes={(
+                  <>
+                    <RuleNode className="left-[-0.5px] top-[-0.5px]" />
+                    <RuleNode className="left-[-0.5px] top-[calc(59*var(--u)+0.5px)]" />
+                    <RuleNode className="left-[-0.5px] top-[calc(100%+0.5px)]" />
+                  </>
+                )}
+                leftClassName={isCompactLayout ? 'boot-panel overflow-hidden' : 'boot-panel'}
+                rightClassName="boot-panel"
+                left={(
+                  <>
+                    <Suspense fallback={<LoadingStatus label="Loading messages" fill />}>{chatContent}</Suspense>
+                    {inColumn && chatInView && connectionMessages}
+                    {isCompactLayout && preview}
+                  </>
+                )}
+                right={isCompactLayout ? null : (
                   <>
                     {preview}
-                    <div className={preview ? 'hidden' : 'contents'}>{renderRightPanels(handleSessionChange)}</div>
+                    <div className={preview ? 'hidden' : 'contents'}>{renderRightPanels()}</div>
                   </>
                 )}
               />
             </div>
-          ))}
-        </ChatProgressProvider>
-        <ScratchpadPad scratchpad={scratchpad} inChat={viewMode === 'chat'} />
+          )}
+        </SessionPlanProvider>
+        <ScratchpadPad
+          scratchpad={scratchpad}
+          columns={viewMode === 'chat' ? (panelOpen ? sidePanel.width : AGENTS_WIDTH) + (filesBeside ? filesWidth : 0) : 0}
+        />
       </main>
 
-      {/* Status Bar. Not on a phone's Desk: its heading already gives the counts, and the room is
-          short. The shell's own padding keeps the Desk clear of the home indicator. */}
+      {/* Not on a phone's Desk: the room is short, and the shell's own padding keeps the Desk clear of
+          the home indicator. The context belongs to the open chat, so it shows with the chat. */}
       {!(isCompactLayout && viewMode === 'attention') && (
-        <div data-testid="statusbar-slot" className="nerve-statusbar-slot boot-panel" style={{ transitionDelay: '200ms' }}>
+        <div data-testid="statusbar-slot" className="status-place boot-panel" inert={pageOpen} style={{ transitionDelay: '200ms' }}>
           <StatusBar
             connectionState={connectionState}
-            sessionCount={sessions.length}
-            sessions={sessions}
-            busyState={busyState}
-            unreadSessions={unreadSessions}
-            agentStatus={agentStatus}
-            awaitingSessions={awaitingSessions}
-            generating={isGenerating}
-            currentSessionKey={currentSession}
-            contextTokens={contextTokens}
+            contextTokens={viewMode === 'chat' ? contextTokens : undefined}
             contextLimit={contextLimit}
             lastHeartbeatAt={lastHeartbeatAt}
             performanceMode={performanceMode}
@@ -2282,7 +2234,7 @@ export default function App({ onLogout }: AppProps) {
         <PanelErrorBoundary name="Command Palette">
           <Suspense fallback={null}>
             <CommandPalette
-              key={night ? currentSession : 'standard'}
+              key={currentSession}
               workspace={workspaceSearch}
               open={paletteOpen}
               onClose={closePalette}
@@ -2297,8 +2249,8 @@ export default function App({ onLogout }: AppProps) {
         <Suspense fallback={null}>
         <ConfirmDialog
           open={showResetConfirm}
-          title="Reset session"
-          message="This will start fresh and clear all context."
+          title="Reset this chat?"
+          message="The agent starts fresh here, and the context of this chat is cleared."
           confirmLabel="Reset"
           cancelLabel="Cancel"
           onConfirm={confirmReset}
@@ -2313,8 +2265,8 @@ export default function App({ onLogout }: AppProps) {
         <Suspense fallback={null}>
         <ConfirmDialog
           open={showGatewayRestartConfirm}
-          title="Restart OpenClaw gateway"
-          message="This will briefly interrupt gateway connectivity. Continue?"
+          title="Restart the OpenClaw gateway?"
+          message="The connection is gone for a moment, and Nerve comes back by itself."
           confirmLabel="Restart"
           cancelLabel="Cancel"
           onConfirm={confirmGatewayRestart}
@@ -2330,11 +2282,11 @@ export default function App({ onLogout }: AppProps) {
         <Suspense fallback={null}>
         <ConfirmDialog
           open={pendingTabClose !== undefined}
-          title="Unsaved changes"
+          title="This file is not saved"
           message={tabClose?.phase === 'failed'
             ? `Could not save ${pendingTabClose?.name ?? 'this file'}. Try again, or discard its changes.`
             : `${pendingTabClose?.name ?? 'This file'} has unsaved changes. Save them before closing it?`}
-          confirmLabel={tabCloseSaving ? 'Saving...' : 'Save'}
+          confirmLabel="Save"
           alternateLabel="Discard"
           cancelLabel="Cancel"
           onConfirm={handleSaveTabClose}
@@ -2376,7 +2328,7 @@ export default function App({ onLogout }: AppProps) {
           key={incomingCall.request.id}
           view={incomingCall}
           agentName={incomingCaller.name}
-          agentHue={incomingCaller.hue}
+          agentLetters={incomingCaller.letters}
           onAnswer={() => { void incomingCalls.answer(incomingCall.request.id); }}
           onDecline={() => { void incomingCalls.decline(incomingCall.request.id); }}
         />

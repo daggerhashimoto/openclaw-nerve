@@ -100,6 +100,6 @@ describe('LightweightChart', () => {
     };
     rerender(<LightweightChart chart={negativeDelta} />);
     const loss = getByText('-50.0%');
-    expect(loss).toHaveClass('text-red');
+    expect(loss).toHaveClass('text-red-text');
   });
 });

@@ -1,64 +1,84 @@
-/**
- * The board's keys in one small popover, opened with ? (or the keycap on the heading row).
- */
+/** The keys of the Desk and of a chat's message box, in one window. `?` opens and closes it. */
 
-import { cn } from '@/lib/utils';
-import { variantClass } from './actionStyles';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Keycap } from '@/components/ui/Keycap';
 
 /** `then` marks a sequence (g then n); other key pairs are alternatives. */
 const SHORTCUTS: Array<{ keys: string[]; label: string; then?: boolean }> = [
   { keys: ['j', 'k'], label: 'Next or previous item' },
-  { keys: ['Enter'], label: 'Open or close the item' },
-  { keys: ['a'], label: 'Approve, allow, retry or run (a group opens first, a again for all); on a question, Next or Submit' },
-  { keys: ['x'], label: 'Reject or deny; on a question, Skip (with Undo)' },
-  { keys: ['c'], label: 'Request changes' },
+  { keys: ['Enter'], label: 'Open or close it' },
+  { keys: ['a'], label: 'Approve, allow, retry or run. A group opens first, a again takes all. On a question: Next, or Submit answer' },
+  { keys: ['x'], label: 'Reject or deny. On a question: Skip' },
+  { keys: ['c'], label: 'Send back with a note' },
   { keys: ['r'], label: 'Reply' },
-  { keys: ['s'], label: 'Stop (s again to confirm)' },
+  { keys: ['s'], label: 'Stop a run, s again to confirm' },
   { keys: ['p'], label: 'Pause a cron' },
-  { keys: ['e'], label: 'Mark seen; on a chat question, review or proposal, Dismiss (with Undo)' },
+  { keys: ['e'], label: 'Mark seen. On a question from a chat, a review or a proposal: Dismiss' },
   { keys: ['h'], label: 'Later' },
-  { keys: ['o'], label: 'Open the source' },
+  { keys: ['v'], label: 'Show the chat beside it, or hide it' },
+  { keys: ['o'], label: 'Open the task, the cron or the chat it comes from' },
+  { keys: ['1', '9'], label: 'Pick an answer' },
   { keys: ['u'], label: 'Undo the last action' },
-  { keys: ['n'], label: 'Show new items' },
-  { keys: ['g', 'n'], label: 'Go to Needs you', then: true },
+  { keys: ['n'], label: 'Show what is new' },
+  { keys: ['g', 'n'], label: 'Go to the top', then: true },
   { keys: ['g', 's'], label: 'Go to Working', then: true },
-  { keys: ['g', 't'], label: 'Go to Completed today', then: true },
-  { keys: ['/'], label: 'Ask the agent' },
-  { keys: ['?'], label: 'Show or hide these keys' },
+  { keys: ['g', 't'], label: 'Go to Done today', then: true },
+  { keys: ['/'], label: 'Go to the box' },
+  { keys: ['?'], label: 'Open or close this window' },
 ];
 
-export function ShortcutsPanel({ compact, onClose }: { compact: boolean; onClose: () => void }) {
+/** The keys of a chat's message box. Its bar has only the most used one of them. */
+const CHAT_SHORTCUTS: typeof SHORTCUTS = [
+  { keys: ['↵'], label: 'Send, or submit the answer' },
+  { keys: ['⇧ ↵'], label: 'A new line' },
+  { keys: ['⇧ ⇧'], label: 'Dictate: Left Shift twice; once more sends it' },
+  { keys: ['1', '9'], label: 'Pick an answer' },
+  { keys: ['Esc'], label: 'Fold the question, or stop the reply' },
+  { keys: ['↑', '↓'], label: 'Earlier messages' },
+  { keys: ['⌘ K'], label: 'Commands' },
+];
+
+function Keys({ rows }: { rows: typeof SHORTCUTS }) {
   return (
-    <section
-      aria-labelledby="attention-shortcuts"
-      data-testid="attention-shortcuts"
-      // A popover over the board: the popover ground and the menu token (a soft shadow in Night
-      // light, the hard print in Workbench).
-      className={cn('nerve-menu-shadow flex min-w-0 flex-col gap-2 rounded-[3px] border border-border bg-popover px-3 py-2.5', compact ? 'mx-4' : 'max-w-[34rem]')}
-    >
-      <div className="flex items-center gap-2">
-        <h2 id="attention-shortcuts" className="m-0 text-[0.867rem] font-semibold text-foreground">Keyboard</h2>
-        <span className="text-[0.8rem] text-muted-foreground">Off while you type</span>
-        <span className="flex-1" />
-        <button type="button" onClick={onClose} className={cn(variantClass('text', compact), 'text-[0.8rem]')}>
-          Close
-        </button>
-      </div>
-      <dl className="m-0 grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 text-[0.8rem] sm:grid-cols-[auto_1fr_auto_1fr]">
-        {SHORTCUTS.map(({ keys, label, then }) => (
-          <div key={label} className="contents">
-            <dt className="flex items-center gap-1">
-              {keys.map((key, index) => (
-                <span key={key} className="inline-flex items-center gap-1">
-                  {index > 0 && then && <span className="text-muted-foreground">then</span>}
-                  <kbd className="cockpit-kbd">{key}</kbd>
-                </span>
-              ))}
-            </dt>
-            <dd className="m-0 text-muted-foreground">{label}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
+    <dl className="desk-keys">
+      {rows.map(({ keys, label, then }) => (
+        <div key={label} className="contents">
+          <dt>
+            {keys.map((key, index) => (
+              <span key={key} className="inline-flex items-center gap-[0.2667rem]">
+                {index > 0 && then && <span className="type-small">then</span>}
+                <Keycap>{key}</Keycap>
+              </span>
+            ))}
+          </dt>
+          <dd className="type-small">{label}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function ShortcutsPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent
+        data-testid="attention-shortcuts"
+        className="desk-keys-window"
+        onKeyDown={(event) => {
+          if (event.key !== '?') return;
+          event.preventDefault();
+          onClose();
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>Keys</DialogTitle>
+          <DialogDescription>They rest while you type.</DialogDescription>
+        </DialogHeader>
+        <h3 className="type-card">On the Desk</h3>
+        <Keys rows={SHORTCUTS} />
+        <h3 className="type-card">In a chat</h3>
+        <Keys rows={CHAT_SHORTCUTS} />
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -278,3 +278,93 @@ describe('useExecApprovals forced reload generation guard (CR #564)', () => {
     gatewayHasRpc = true;
   });
 });
+
+describe('one list for the whole app', () => {
+  const at = (id: string, more: Record<string, unknown> = {}) => ({ id, createdAtMs: NOW, request: { command: `run ${id}`, sessionKey: 'agent:ada:main' }, ...more });
+  const emit = (event: string, payload: unknown) => act(() => { for (const listener of [...gatewayListeners]) listener({ event, payload }); });
+  const two = async (list: unknown[]) => {
+    gatewayListeners.clear();
+    gatewayHasRpc = true;
+    gatewayRpcMock.mockReset();
+    gatewayRpcMock.mockImplementation(async (method: string) => (method === 'exec.approval.list' ? list : {}));
+    const chat = renderHook(() => useExecApprovals({ active: true, connected: true }));
+    const desk = renderHook(() => useExecApprovals({ active: true, connected: true }));
+    await act(async () => {});
+    return { chat: chat.result, desk: desk.result };
+  };
+
+  it('reads and listens once for every view of it', async () => {
+    const { chat, desk } = await two([at('a')]);
+    expect(gatewayRpcMock).toHaveBeenCalledTimes(1);
+    expect(gatewayListeners.size).toBe(1);
+    expect(desk.current.approvals).toBe(chat.current.approvals);
+  });
+
+  it('reads again for a view that opens later, so that it has an answer of its own', async () => {
+    const { chat } = await two([at('a')]);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+    const opened = Date.now();
+    const bar = renderHook(() => useExecApprovals({ active: true, connected: true }));
+    await act(async () => {});
+    expect(gatewayRpcMock).toHaveBeenCalledTimes(2);
+    expect(bar.result.current.status.checkedAt).toBeGreaterThanOrEqual(opened);
+    expect(bar.result.current.approvals).toBe(chat.current.approvals);
+  });
+
+  it('lets go everywhere at once, and remembers how each request ended', async () => {
+    const { chat, desk } = await two([at('a'), at('b'), at('c'), at('d')]);
+    await act(async () => { await resolveApproval(gatewayRpcMock, 'a', 'allow-once'); chat.current.forget('a'); });
+    await act(async () => { await resolveApproval(gatewayRpcMock, 'b', 'deny', 'withdrawn'); });
+    emit('exec.approval.resolved', { id: 'b', decision: 'deny' });
+    emit('exec.approval.resolved', { id: 'c', decision: 'deny' });
+    expect(desk.current.approvals.map(({ id }) => id)).toEqual(['d']);
+    expect(desk.current.ended.map(({ approval, end, here }) => [approval.id, end, here])).toEqual([['a', 'allowed', true], ['b', 'withdrawn', true], ['c', 'denied', false]]);
+  });
+
+  it('keeps no answer that the gateway refused', async () => {
+    const { chat } = await two([at('a')]);
+    await expect(resolveApproval(async () => { throw new Error('no'); }, 'a', 'allow-once')).rejects.toThrow('no');
+    emit('exec.approval.resolved', { id: 'a' });
+    expect(chat.current.ended.map(({ end, here }) => [end, here])).toEqual([['answered', false]]);
+  });
+
+  it('remembers what was pressed here when the line was lost before the answer', async () => {
+    const list = [at('a'), at('b'), at('c'), at('d')];
+    const { chat } = await two(list);
+    const lost = async () => { throw new Error('WebSocket disconnected'); };
+    await expect(resolveApproval(lost, 'a', 'allow-once')).rejects.toThrow('WebSocket disconnected');
+    await expect(resolveApproval(lost, 'b', 'allow-once')).rejects.toThrow('WebSocket disconnected');
+    await expect(resolveApproval(lost, 'c', 'allow-once')).rejects.toThrow('WebSocket disconnected');
+    // The next list says that one arrived, and another waits on. The gateway tells of a third that somebody said no
+    list.splice(0, 1);
+    emit('exec.approval.resolved', { id: 'c', decision: 'deny' });
+    list.splice(1, 1);
+    await act(async () => { chat.current.reload(); });
+    expect(chat.current.approvals.map(({ id }) => id)).toEqual(['b', 'd']);
+    // It was only late
+    emit('exec.approval.resolved', { id: 'b', decision: 'allow-once' });
+    expect(chat.current.ended.map(({ approval, end, here }) => [approval.id, end, here])).toEqual([['c', 'denied', false], ['a', 'allowed', true], ['b', 'allowed', true]]);
+  });
+
+  it('says of a request that is gone without a word only that it is gone', async () => {
+    const list = [at('a')];
+    const { chat } = await two(list);
+    list.length = 0;
+    await act(async () => { chat.current.reload(); });
+    expect(chat.current.ended.map(({ end, here }) => [end, here])).toEqual([['gone', false]]);
+  });
+
+  it('drops a request at the moment its time is over', async () => {
+    vi.useFakeTimers();
+    try {
+      const { chat } = await two([at('a', { expiresAtMs: Date.now() + 5_000 }), at('b')]);
+      act(() => { vi.advanceTimersByTime(4_900); });
+      expect(chat.current.approvals).toHaveLength(2);
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(chat.current.approvals.map(({ id }) => id)).toEqual(['b']);
+      expect(chat.current.ended.map(({ approval, end }) => [approval.id, end])).toEqual([['a', 'expired']]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

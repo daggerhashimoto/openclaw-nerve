@@ -104,7 +104,7 @@ function redactHistory(messages: ChatMsg[], redactions: QuestionRedaction[]): Ch
 export function questionTranscript(
   messages: ChatMsg[],
   rowsAbove: ChatMsg[],
-  state: QuestionsState | undefined,
+  state: Pick<QuestionsState, 'prompts' | 'historyRedactions'> | undefined,
   sessionKey: string,
 ) {
   if (!state) return { chatMessages: messages, searchRowsAbove: rowsAbove };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deliveryOf, executionOf, normalizeCronRun, parseReceiptPage } from './cronReceipts';
+import { deliveryOf, normalizeCronRun, parseReceiptPage } from './cronReceipts';
 
 describe('receipt projection', () => {
   it('preserves native fields without inferring success, intent or delivery from silence', () => {
@@ -11,9 +11,6 @@ describe('receipt projection', () => {
     expect(deliveryOf({ ...run, delivered: false, deliveryStatus: 'not-requested' })).toBe('Not requested');
     expect(deliveryOf({ ...run, delivered: false })).toBe('Not delivered');
     expect(deliveryOf({ ...run, delivered: true })).toBe('Delivered');
-    expect(executionOf({ ...run, status: 'new-status' })).toBe('Unknown');
-    expect(executionOf({ ...run, action: 'spawned', manual: true })).toBe('Started');
-    expect(executionOf({ ...run, manual: true })).toBe('Unknown');
   });
 
   it('keeps supported outcomes, ignores arbitrary artifacts, and marks old responses incomplete', () => {

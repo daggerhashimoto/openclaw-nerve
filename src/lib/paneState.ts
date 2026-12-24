@@ -66,7 +66,7 @@ function isFailedSessionStatus(session: Session): boolean {
     && session.suppressErrorNotice !== true;
 }
 
-/** Running test shared by the agents column, the status strip and the brand pane. */
+/** Running test shared by the agents column and the counts of the top bar. */
 export function isSessionRunning(session: Session, busy = false): boolean {
   if (busy) return true;
   if (isTerminalSessionStatus(session)) return false;
@@ -79,7 +79,7 @@ export function isSessionRunning(session: Session, busy = false): boolean {
 }
 
 /**
- * The one test for "this session is working", shared by the fleet words, the Attention board,
+ * The one test for "this session is working", shared by the top bar's counts, the Attention board,
  * its Agents strip and the Today digest. A granular status from the gateway is authoritative:
  * ERROR is never working, live work is, and DONE or IDLE is not even while the snapshot still
  * says running. Without one, a terminal session status beats stale snapshot flags (busy or
@@ -132,7 +132,7 @@ export interface RunEnd {
 
 /**
  * The one reading of how a session's last run ended, shared by the Desk, Today, the agents column
- * and the status bar. Null while it works, or when nothing says it ended.
+ * and the top bar. Null while it works, or when nothing says it ended.
  *
  * What the gateway recorded decides, so a page that loads afterwards says the same as one that
  * watched. A failure only this page saw counts beside a record of success, or none, or of an earlier
@@ -190,27 +190,17 @@ export function sessionPaneState(session: Session, { busyState, unreadSessions, 
   });
 }
 
-/**
- * The whole fleet in one pane: red while any run stands failed, live while any
- * agent works, operator while any finished work waits on the operator, otherwise off.
- */
-export function fleetActivity(input: FleetActivityInput): PaneState {
-  return fleetPane(fleetCounts(input));
-}
-
-/** The pane for fleet counts, from whichever source counted them. */
-export function fleetPane({ failed, running, waiting }: Pick<FleetCounts, 'failed' | 'running' | 'waiting'>): PaneState {
-  if (failed > 0) return 'error';
-  if (running > 0) return 'live';
-  return waiting > 0 ? 'operator' : 'off';
-}
-
 /** The fleet in numbers: how many agents there are, and how many work, wait on the operator, or stand failed. */
 export interface FleetCounts {
   total: number;
   running: number;
   waiting: number;
   failed: number;
+  /**
+   * What the numbers are worth: `loading` while something is still being read, `failed` when something
+   * could not be. A zero says nothing then. Absent when everything was read.
+   */
+  known?: 'loading' | 'failed';
 }
 
 /** `agent:<id>:...` to its agent id; any other key is its own family. */
@@ -256,40 +246,6 @@ export function fleetCounts({ sessions, busyState, unreadSessions, agentStatus, 
     else if (state === 'operator') waiting += 1;
   }
   return { total: families.size, running, waiting, failed };
-}
-
-/** The fleet in sessions, for the status bar's "14 sessions: 2 running". */
-export function sessionCounts({ sessions, busyState, unreadSessions, agentStatus, awaitingSessions, generating, currentSessionKey }: FleetActivityInput): FleetCounts {
-  let running = 0;
-  let waiting = 0;
-  let failed = 0;
-  let currentLive = false;
-  for (const session of sessions) {
-    const state = sessionPaneState(session, { busyState, unreadSessions, agentStatus, awaitingSessions });
-    if (state === 'error') failed += 1;
-    else if (state === 'live') running += 1;
-    else if (state === 'operator') waiting += 1;
-    if (state === 'live' && currentSessionKey && getSessionKey(session) === currentSessionKey) currentLive = true;
-  }
-  // The open session generating before the gateway says so is one more worker, unless it
-  // is already counted (or, without a key to check, unless anything at all is counted).
-  const currentAwaiting = Boolean(currentSessionKey && awaitingSessions?.[currentSessionKey]);
-  if (generating && !currentAwaiting && !(currentSessionKey ? currentLive : running > 0)) running += 1;
-  return { total: sessions.length, running, waiting, failed };
-}
-
-/**
- * The fleet in words for the top bar, in the board heading's urgency order (failing, waiting on
- * you, working); quiet when nothing is happening.
- */
-export function fleetWords({ total, running, waiting, failed }: FleetCounts): string {
-  const parts: string[] = [];
-  if (failed > 0) parts.push(`${failed} failing`);
-  if (waiting > 0) parts.push(`${waiting} waiting on you`);
-  if (running > 0) parts.push(`${running} working`);
-  if (parts.length > 0) return parts.join(', ');
-  if (total === 0) return 'No agents';
-  return `${total} ${total === 1 ? 'agent' : 'agents'}, all quiet`;
 }
 
 /** Plain-language name for a pane state, for labels and tooltips. */

@@ -15,7 +15,7 @@ import type { ChatMessage, ChatEventPayload, ContentBlock } from '@/types';
 import { useChatStreaming } from '@/hooks/useChatStreaming';
 import { groupToolMessages, processChatMessages, splitToolCallMessage } from './operations/loadHistory';
 import { extractFinalMessages, extractStreamDelta } from './operations/streamEventHandler';
-import { StreamingMessage } from './components/StreamingMessage';
+import { ArrivingAnswer } from './transcript/Answer';
 import { ChatPanel } from './ChatPanel';
 import type { ChatMsg } from './types';
 
@@ -41,7 +41,7 @@ vi.mock('./components/useModelEffort', () => ({
 beforeAll(async () => {
   // jsdom has no layout; the panel scrolls its list into view.
   Element.prototype.scrollIntoView = vi.fn();
-  // MessageBubble lazy-loads the real markdown renderer. Load it once up front so a
+  // The transcript lazy-loads the real markdown renderer. Load it once up front so a
   // busy full-suite run does not outlast the default findBy timeout on first render.
   await import('@/features/markdown/MarkdownRenderer');
   // Diff and file previews are lazy too.
@@ -95,10 +95,22 @@ function panel(messages: ChatMsg[], options: { searchOpen?: boolean } = {}) {
   );
 }
 
-const toolRow = (name: RegExp) => screen.getByRole('button', { name });
+/** Opens the line of finished work, unless it is open. */
+function openWork() {
+  const line = document.querySelector<HTMLElement>('.work-press');
+  if (line?.getAttribute('aria-expanded') === 'false') fireEvent.click(line);
+}
+/** The control of the step whose line says `words`, with the work it stands in opened. */
+function toolRow(words: RegExp): HTMLElement {
+  openWork();
+  const step = screen.getAllByRole('listitem').find((item) => words.test((item.querySelector('.step-words')?.textContent ?? '').replace(/\s+/g, ' ')));
+  const control = step?.querySelector<HTMLElement>('button[aria-expanded]');
+  expect(control, `a step that says ${words}`).toBeTruthy();
+  return control as HTMLElement;
+}
 
 function shownResult(container: HTMLElement): HTMLElement {
-  const result = container.querySelector<HTMLElement>('.tool-result');
+  const result = container.querySelector<HTMLElement>('.step-result');
   expect(result).not.toBeNull();
   return result as HTMLElement;
 }
@@ -110,7 +122,7 @@ describe('tool results from history', () => {
     expect(container.textContent).not.toMatch(LEAK);
     expect(screen.queryByText('System')).toBeNull();
 
-    fireEvent.click(toolRow(/reading\s*memory\/2026-11-15\.md/));
+    fireEvent.click(toolRow(/^Read 2026-11-15\.md/));
 
     expect(shownResult(container).textContent).toBe('Optional file not found: memory/2026-11-15.md.');
     expect(container.textContent).not.toMatch(LEAK);
@@ -120,9 +132,9 @@ describe('tool results from history', () => {
     const empty = nestedTool('n-1', 2, 'exec', { command: 'true' }, []);
     const { container } = render(panel(processChatMessages([prompt, empty])));
 
-    fireEvent.click(toolRow(/exec\s*true/));
+    fireEvent.click(toolRow(/^Ran true/));
 
-    expect(shownResult(container).textContent).toBe('(empty result)');
+    expect(shownResult(container).textContent).toBe('Nothing came back.');
     expect(container.textContent).not.toMatch(LEAK);
   });
 
@@ -131,7 +143,7 @@ describe('tool results from history', () => {
     const raw = nestedRead('n-1', 2, 'notes.md', text);
     const { container } = render(panel(processChatMessages([prompt, raw])));
 
-    fireEvent.click(toolRow(/reading\s*notes\.md/));
+    fireEvent.click(toolRow(/^Read notes\.md/));
 
     const result = shownResult(container);
     expect(result.textContent).toBe(text);
@@ -159,8 +171,8 @@ describe('tool results from history', () => {
     ];
     const { container } = render(panel(processChatMessages(raw)));
 
-    fireEvent.click(screen.getByRole('button', { name: /Used 3 tools/ }));
-    fireEvent.click(toolRow(/reading\s*memory\/2026-11-15\.md/));
+    openWork();
+    fireEvent.click(toolRow(/^Read 2026-11-15\.md/));
 
     expect(shownResult(container).textContent).toBe('Optional file not found: memory/2026-11-15.md.');
     expect(container.textContent).not.toMatch(LEAK);
@@ -178,7 +190,7 @@ describe('tool results from history', () => {
     const { container } = render(panel(groupToolMessages(splitToolCallMessage(mixed))));
 
     expect(await screen.findByText('Carry on', undefined, { timeout: 5000 })).toBeInTheDocument();
-    fireEvent.click(toolRow(/tool result\s*file body/));
+    fireEvent.click(toolRow(/^tool result: file body/));
     expect(shownResult(container).textContent).toBe('file body');
     expect(container.textContent).not.toMatch(LEAK);
   });
@@ -191,12 +203,12 @@ describe('tool results from history', () => {
     });
     const { container } = render(panel(processChatMessages([prompt, orphan])));
 
-    fireEvent.click(toolRow(/read result\s*late body/));
+    fireEvent.click(toolRow(/^read result: late body/));
 
     expect(shownResult(container).textContent).toBe('late body');
   });
 
-  it('still hides tool result entries of their own, as before', () => {
+  it('gives the result of an entry of its own to its call, and hides one that answers no call', () => {
     const call = entry('a-1', 1, {
       role: 'assistant',
       content: [{ type: 'toolCall', id: 'exec-1', name: 'exec', arguments: { command: 'ls' } }],
@@ -205,10 +217,10 @@ describe('tool results from history', () => {
     const blocks = entry('r-2', 3, { role: 'toolResult', content: [{ type: 'tool_result', content: 'block output' }] });
     const { container } = render(panel(processChatMessages([prompt, call, plain, blocks])));
 
-    fireEvent.click(toolRow(/exec\s*ls/));
-
-    expect(container.querySelector('.tool-result')).toBeNull();
     expect(container.textContent).not.toContain('top-level output');
+    fireEvent.click(toolRow(/^Ran ls/));
+
+    expect(shownResult(container).textContent).toBe('top-level output');
     expect(container.textContent).not.toContain('block output');
   });
 });
@@ -222,18 +234,18 @@ describe('tool results next to diffs and file previews', () => {
   it('shows a failed edit as its diff followed by the error', async () => {
     const { container } = render(panel(processChatMessages([prompt, editCall('n-1', 2, 'Error: file not found: src/a.ts')])));
 
-    fireEvent.click(toolRow(/editing\s*src\/a\.ts/));
+    fireEvent.click(toolRow(/^Changed a\.ts/));
 
-    await waitFor(() => expect(container.querySelector('.diff-container')).not.toBeNull());
+    expect(screen.getByRole('group', { name: 'Changes in src/a.ts' })).toBeInTheDocument();
     expect(shownResult(container).textContent).toBe('Error: file not found: src/a.ts');
   });
 
   it('shows a write as its file preview followed by the result', async () => {
     const { container } = render(panel(processChatMessages([prompt, writeCall('n-1', 2, 'Wrote 19 bytes')])));
 
-    fireEvent.click(toolRow(/writing\s*src\/b\.ts/));
+    fireEvent.click(toolRow(/^Changed b\.ts/));
 
-    await waitFor(() => expect(container.querySelector('.file-content-container')).not.toBeNull());
+    expect(screen.getByRole('group', { name: 'Contents of src/b.ts' })).toBeInTheDocument();
     expect(shownResult(container).textContent).toBe('Wrote 19 bytes');
   });
 
@@ -245,13 +257,14 @@ describe('tool results next to diffs and file previews', () => {
     const raw = [prompt, exec, editCall('n-1', 2, 'Error: file not found: src/a.ts'), writeCall('n-2', 3, 'Wrote 19 bytes')];
     const { container } = render(panel(processChatMessages(raw)));
 
-    fireEvent.click(screen.getByRole('button', { name: /Used 3 tools/ }));
-    // An edit entry starts open on its diff
-    await waitFor(() => expect(container.querySelector('.diff-container')).not.toBeNull());
-    fireEvent.click(toolRow(/writing\s*src\/b\.ts/));
-    await waitFor(() => expect(container.querySelector('.file-content-container')).not.toBeNull());
+    openWork();
+    // An edit shows its diff without a press, and its result with one
+    expect(screen.getByRole('group', { name: 'Changes in src/a.ts' })).toBeInTheDocument();
+    fireEvent.click(toolRow(/^Changed a\.ts/));
+    fireEvent.click(toolRow(/^Changed b\.ts/));
+    expect(screen.getByRole('group', { name: 'Contents of src/b.ts' })).toBeInTheDocument();
 
-    const results = [...container.querySelectorAll('.tool-result')].map((el) => el.textContent);
+    const results = [...container.querySelectorAll('.step-result')].map((el) => el.textContent);
     expect(results).toEqual(['Error: file not found: src/a.ts', 'Wrote 19 bytes']);
   });
 });
@@ -270,7 +283,7 @@ describe('tool results in transcript order', () => {
 
     const before = await screen.findByText('Before the result', undefined, { timeout: 5000 });
     const after = await screen.findByText('After the result', undefined, { timeout: 5000 });
-    const result = toolRow(/tool result\s*file body/);
+    const result = toolRow(/^tool result: file body/);
 
     expect(before.compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(result.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -289,10 +302,9 @@ describe('searching tool results', () => {
     searchFor('not found');
 
     expect(screen.getByText('1 / 1')).toBeInTheDocument();
-    const row = container.querySelector('.msg-tool');
-    expect(row?.className).toContain('ring-operator/60');
     // The current match opens its row (#412)
-    expect(toolRow(/reading\s*memory\/2026-11-15\.md/)).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(container.querySelector('.work-press')).toHaveAttribute('aria-expanded', 'true'));
+    expect(toolRow(/^Read 2026-11-15\.md/)).toHaveAttribute('aria-expanded', 'true');
     // The marks come once typing pauses
     await waitFor(() => expect(shownResult(container).querySelector('mark.search-highlight')?.textContent).toBe('not found'));
   });
@@ -308,10 +320,9 @@ describe('searching tool results', () => {
     searchFor('needle');
 
     expect(screen.getByText('1 / 1')).toBeInTheDocument();
-    expect(container.querySelector('.msg-tool')?.className).toContain('ring-operator/60');
-    // The current match opens the group and, once typing pauses, the entry whose result holds it (#412)
-    expect(screen.getByRole('button', { name: /Used 3 tools/ })).toHaveAttribute('aria-expanded', 'true');
-    await waitFor(() => expect(toolRow(/reading\s*notes\.md/)).toHaveAttribute('aria-expanded', 'true'));
+    // Once typing pauses, the current match opens the work and the step whose result holds it (#412)
+    await waitFor(() => expect(container.querySelector('.work-press')).toHaveAttribute('aria-expanded', 'true'));
+    await waitFor(() => expect(toolRow(/^Read notes\.md/)).toHaveAttribute('aria-expanded', 'true'));
     expect(shownResult(container).querySelector('mark.search-highlight')?.textContent).toBe('needle');
   });
 });
@@ -325,7 +336,7 @@ describe('tool results from live events', () => {
     };
     const { container } = render(panel(processChatMessages(extractFinalMessages(payload))));
 
-    fireEvent.click(toolRow(/reading\s*memory\/2026-11-15\.md/));
+    fireEvent.click(toolRow(/^Read 2026-11-15\.md/));
 
     expect(shownResult(container).textContent).toBe('Optional file not found: memory/2026-11-15.md.');
     expect(container.textContent).not.toMatch(LEAK);
@@ -345,7 +356,7 @@ describe('tool results from live events', () => {
     };
     const { container } = render(panel(processChatMessages(extractFinalMessages(payload))));
 
-    fireEvent.click(toolRow(/tool result\s*streamed body/));
+    fireEvent.click(toolRow(/^tool result: streamed body/));
 
     expect(shownResult(container).textContent).toBe('streamed body');
   });
@@ -369,19 +380,18 @@ describe('tool results from live events', () => {
     act(() => result.current.scheduleStreamingUpdate(RUN, delta?.cleaned ?? ''));
     await waitFor(() => expect(result.current.stream.html).not.toBe(''));
 
-    return render(<StreamingMessage html={result.current.stream.html} elapsedMs={0} />).container;
+    return render(<ArrivingAnswer text={result.current.stream.text ?? ''} />).container;
   }
 
   it('streams a tool result verbatim: no bold, code, links or HTML from inside it', async () => {
     const text = 'see **bold** and `code` at [label](https://example.com/x) <b>raw</b> & <img src=x onerror="alert(1)">';
     const container = await streamResult(text);
 
-    // The block keeps the line break before its closing fence, as renderMarkdown always has
-    const block = container.querySelector('.msg-body pre code');
-    expect(block?.textContent).toBe(text + '\n');
-    expect(container.querySelector('.msg-body pre :is(strong, em, a, b, img, code code)')).toBeNull();
+    const block = container.querySelector('.turn-body pre code');
+    expect(block?.textContent?.trimEnd()).toBe(text);
+    expect(container.querySelector('.turn-body pre code :is(strong, em, a, b, img, code)')).toBeNull();
     // Markdown outside the result still renders
-    expect(container.querySelector('.msg-body > strong:last-of-type')?.textContent).toBe('done');
+    expect([...container.querySelectorAll('.turn-body p strong')].at(-1)?.textContent).toBe('done');
     expect(container.textContent).not.toMatch(LEAK);
   });
 
@@ -389,11 +399,11 @@ describe('tool results from live events', () => {
     const text = 'before\n```js\nconst x = **1**;\n```\nafter';
     const container = await streamResult(text);
 
-    const blocks = container.querySelectorAll('.msg-body pre');
+    const blocks = container.querySelectorAll('.turn-body pre code');
     expect(blocks).toHaveLength(1);
-    expect(blocks[0].querySelector('code')?.textContent).toBe(text + '\n');
-    const outside = (container.querySelector('.msg-body')?.textContent ?? '').replace(blocks[0].textContent ?? '', '');
+    expect(blocks[0].textContent?.trimEnd()).toBe(text);
+    const outside = (container.querySelector('.turn-body')?.textContent ?? '').replace(blocks[0].textContent ?? '', '');
     expect(outside).not.toContain('`');
-    expect(container.querySelector('.msg-body pre strong')).toBeNull();
+    expect(container.querySelector('.turn-body pre strong')).toBeNull();
   });
 });

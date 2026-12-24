@@ -1,6 +1,10 @@
 // Font definitions for Nerve UI
+//
+// Three faces in every theme, all at weight 400: IBM Plex Serif for titles, asks, cards and names,
+// iA Writer Quattro S for reading and controls, IBM Plex Mono for times, paths and commands. The
+// stacks are the --font-* tokens in src/index.css. A pick in Settings replaces Quattro only.
 
-export type FontName = 'atkinson-hyperlegible' | 'instrument-sans' | 'space-grotesk' | 'jetbrains-mono';
+export type FontName = 'atkinson-hyperlegible' | 'instrument-sans' | 'space-grotesk' | 'jetbrains-mono' | 'atkinson-next';
 
 export interface Font {
   name: FontName;
@@ -10,8 +14,8 @@ export interface Font {
 }
 
 /**
- * The default face. Its id is kept so stored values keep working; index.css
- * sets Atkinson Hyperlegible Next as --font-sans when no explicit pick is set.
+ * The default face, iA Writer Quattro S. The id dates from when the default was Atkinson; it is
+ * kept so stored values keep working.
  */
 export const DEFAULT_FONT: FontName = 'atkinson-hyperlegible';
 
@@ -19,52 +23,40 @@ export const fonts: Record<FontName, Font> = {
   'atkinson-hyperlegible': {
     name: 'atkinson-hyperlegible',
     label: 'Nerve default',
-    family: "'Atkinson Hyperlegible Next', 'Helvetica Neue', Arial, sans-serif",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap',
+    family: "'iA Writer Quattro S', 'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif",
   },
   'instrument-sans': {
     name: 'instrument-sans',
     label: 'Instrument Sans',
     family: "'Instrument Sans', 'Helvetica Neue', Arial, sans-serif",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap',
+    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Instrument+Sans:ital@0;1&display=swap',
   },
   'space-grotesk': {
     name: 'space-grotesk',
     label: 'Space Grotesk',
     family: "'Space Grotesk', 'Helvetica Neue', Arial, sans-serif",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&display=swap',
+    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Space+Grotesk&display=swap',
   },
   'jetbrains-mono': {
     name: 'jetbrains-mono',
     label: 'JetBrains Mono',
     family: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Consolas', monospace",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap',
+    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital@0;1&display=swap',
+  },
+  'atkinson-next': {
+    name: 'atkinson-next',
+    label: 'Atkinson Hyperlegible',
+    family: "'Atkinson Hyperlegible Next', 'Helvetica Neue', Arial, sans-serif",
+    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital@0;1&display=swap',
   },
 };
 
 /** All available font names as a typed array. */
 export const fontNames = Object.keys(fonts) as FontName[];
 
-/** Nerve's monospace stack for code, timestamps, and measurements: the --font-mono default in index.css. */
-export const monoFont = "'Atkinson Hyperlegible Mono', 'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Consolas', monospace";
-
-const MONO_FONT_URL = 'https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;500;600&display=swap';
-
-/**
- * Nerve's display face for the wordmark and agent names: Geist,
- * a clean variable grotesque that stays sleek at any size (--font-display in index.css).
- */
-export const displayFont = "'Geist', 'Atkinson Hyperlegible Next', 'Helvetica Neue', Arial, sans-serif";
-
-const DISPLAY_FONT_URL = 'https://fonts.googleapis.com/css2?family=Geist:wght@400..800&display=swap';
-
-/**
- * The Workbench themes' faces from Google Fonts: IBM Plex Serif for the wordmark
- * and names, IBM Plex Mono for code and measures. Their reading and UI face,
- * iA Writer Quattro S, is self-hosted under public/fonts (index.css @font-face).
- */
-const WORKBENCH_FONTS_URL =
-  'https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Serif:wght@400;500;600&display=swap';
+/** The two Plex faces at weight 400, upright and italic. Quattro is self-hosted (index.css @font-face). */
+const PLEX_FONTS_URL =
+  'https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital@0;1&family=IBM+Plex+Serif:ital@0;1&display=swap';
 
 // Track which fonts have been loaded
 const loadedFonts = new Set<string>();
@@ -83,14 +75,14 @@ function loadGoogleFont(url: string): void {
 /** Load a selected face for a sample without changing the app's font. */
 export function previewFont(name: FontName): void {
   const url = fonts[name]?.googleFontsUrl;
-  if (name !== DEFAULT_FONT && url) loadGoogleFont(url);
+  if (url) loadGoogleFont(url);
 }
 
 /**
  * Apply a font choice to the document root.
- * The default clears the inline --font-sans so index.css decides; an explicit
- * pick sets it inline and lazy-loads the face. Monospace is never user-set, so
- * any inline --font-mono left over from older builds is cleared either way.
+ * The default clears the inline tokens so index.css decides; an explicit pick sets --font-sans and
+ * takes Quattro's tight tracking away, and lazy-loads the face. Serif and mono are never user-set,
+ * so any inline --font-mono left over from older builds is cleared either way.
  */
 export function applyFont(fontName: FontName): void {
   const font = fonts[fontName];
@@ -101,22 +93,22 @@ export function applyFont(fontName: FontName): void {
 
   if (fontName === DEFAULT_FONT) {
     root.style.removeProperty('--font-sans');
+    root.style.removeProperty('--track-text');
+    root.style.removeProperty('--track-reading');
     return;
   }
 
-  // Lazy-load the font if it has a Google Fonts URL
   previewFont(fontName);
 
-  // Set the UI font (--font-sans variable)
   root.style.setProperty('--font-sans', font.family);
+  root.style.setProperty('--track-text', '0em');
+  root.style.setProperty('--track-reading', '0em');
 }
 
-/** Load the Workbench themes' Google faces (once); called by applyTheme for a Workbench theme. */
-export function loadWorkbenchFonts(): void {
-  loadGoogleFont(WORKBENCH_FONTS_URL);
+/** Load the two Plex faces, once. Every theme and every first screen uses them; main.tsx calls it. */
+export function loadPlexFonts(): void {
+  loadGoogleFont(PLEX_FONTS_URL);
 }
 
-// Initialize fonts used in the default shell before settings hydrate
-loadGoogleFont(fonts[DEFAULT_FONT].googleFontsUrl!);
-loadGoogleFont(MONO_FONT_URL);
-loadGoogleFont(DISPLAY_FONT_URL);
+/** The text size until somebody picks one. Everything is drawn at 15 (`--u`, and the widths in rem) and grows and shrinks with it. */
+export const DEFAULT_FONT_SIZE = 13;

@@ -21,6 +21,8 @@ export interface GranularAgentState {
   retry?: RunRetry;
   toolName?: string;
   toolDescription?: string;
+  /** The call itself, short: "reading src/App.tsx", "exec: npm test". */
+  toolCall?: string;
   /**
    * Tool calls started in the current run: counts up on every tool start (also a second call to the
    * same tool) and starts over with the run. It tells two calls of one tool apart.
@@ -38,24 +40,6 @@ export interface Memory {
   type: 'section' | 'item' | 'daily';
   text: string;
   date?: string;
-  /** Temporary ID for optimistic updates */
-  tempId?: string;
-  /** True while the operation is pending confirmation */
-  pending?: boolean;
-  /** True if the operation failed (for error display before removal) */
-  failed?: boolean;
-  /** True if this memory is being deleted (fade out animation) */
-  deleting?: boolean;
-}
-
-/** Memory category types for storing new memories */
-export type MemoryCategory = 'preference' | 'fact' | 'decision' | 'entity' | 'other';
-
-/** API response for memory operations */
-export interface MemoryApiResponse {
-  ok: boolean;
-  error?: string;
-  result?: unknown;
 }
 
 /** The date ranges the usage panel offers. Each ends today. */
@@ -246,6 +230,8 @@ export interface ContentBlock {
   /** On a tool result block: whether the tool failed (`is_error` is the Anthropic spelling). */
   isError?: boolean;
   is_error?: boolean;
+  /** On a tool call block, set while a read is prepared: its result came and said nothing more than that it worked. */
+  cameBack?: boolean;
   /** On a tool result block: the tool that produced it (OpenClaw nested tool entries say so). */
   toolName?: string;
   /** On a `tool_reference` part of a ToolSearch result: the tool it loaded. */
@@ -370,17 +356,8 @@ export interface AgentToolStreamData {
   args?: Record<string, unknown>;
   /** On a result: what the tool reported, e.g. a web search's `query` (Codex knows it only then). */
   result?: unknown;
-}
-
-/** Payload for 'cron' events */
-export interface CronEventPayload {
-  name?: string;
-}
-
-/** Payload for error events */
-export interface ErrorEventPayload {
-  message?: string;
-  error?: string;
+  /** On a result: whether the tool failed. */
+  isError?: boolean;
 }
 
 /** Sessions list RPC response */

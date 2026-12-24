@@ -11,7 +11,7 @@ import type { ThreadSummary } from './useAttentionSummaries';
 export type ComposerKind = 'note' | 'reply';
 
 /** What a keyboard command asks of the focused item. */
-export type ItemCommand = 'primary' | 'reject' | 'changes' | 'pause' | 'reply' | 'stop' | 'seen' | 'open' | 'toggle' | 'later';
+export type ItemCommand = 'primary' | 'reject' | 'changes' | 'pause' | 'reply' | 'stop' | 'seen' | 'open' | 'toggle' | 'later' | 'chat';
 
 /** Answers a command; false when the item has nothing for it. */
 export type CommandHandler = (command: ItemCommand) => boolean;
@@ -40,7 +40,7 @@ export function findNavItem(root: ParentNode | null | undefined, key: string): H
   return null;
 }
 
-/** Moves focus to an item's head (its toggle, the plate, an agent line). */
+/** Moves focus to an item's head (its toggle, or what stands large). */
 export function focusNavItem(root: ParentNode | null | undefined, key: string): boolean {
   const item = findNavItem(root, key);
   const head = item?.querySelector<HTMLElement>('[data-nav-head]') ?? (item?.hasAttribute('data-nav-head') ? item : null);
@@ -229,8 +229,10 @@ export interface Triage {
   readSummary?: (sessionKey: string) => { summary?: ThreadSummary; awaited: boolean };
   /** Registers the commands an item answers while it is on the board. */
   register: (key: string, handler: CommandHandler) => () => void;
-  /** The item whose keycap hints show (the keyboard-focused one, on desktop), or null. */
+  /** The item whose keycap hints show (the one the keyboard is on), or null. */
   hintKey: string | null;
+  /** The keyboard is in use, so the keys may show. */
+  hints: boolean;
   /** Takes back the action waiting on `key`, or the latest one. */
   undo: (key?: string) => void;
 }

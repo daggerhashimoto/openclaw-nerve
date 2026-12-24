@@ -2,14 +2,20 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { Search } from 'lucide-react';
 import './models.css';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { RuleNode } from '@/components/ui/Diamond';
+import { Lamp } from '@/components/ui/Lamp';
+import { LoadingStatus } from '@/components/ui/LoadingStatus';
+import { WordButton } from '@/components/ui/WordButton';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
 import { useSessionContext } from '@/contexts/SessionContext';
-import { getAgentDisplayName, isPlaceholderIdentityName } from '@/features/sessions/sessionKeys';
+import { getAgentDisplayName, getGivenAgentName, isPlaceholderIdentityName } from '@/features/sessions/sessionKeys';
 import { buildAgentSidebarTree } from '@/features/sessions/sessionTree';
 import { usePinnedSessions } from '@/features/sessions/pinnedSessions';
 import { useBackHandler } from '@/hooks/useBackHandler';
-import { useAgentHues } from '@/lib/agentColors';
+import { agentKeyLetters } from '@/lib/agentKeys';
 import { useGatewayRouteEpoch } from '@/lib/gatewayMethods';
+import { isStill, motionMs, MOTION_EASE } from '@/lib/motion';
 import { isSessionLive } from '@/lib/paneState';
 import { getSessionKey } from '@/types';
 import { AgentsTable } from './AgentsTable';
@@ -32,48 +38,48 @@ const REFRESH_MS = 60_000;
 /** The gateway can still be finding models when it is first asked. */
 const FOLLOW_UP_MS = [3_000, 10_000] as const;
 
-/** Room for the tables and the setter side by side; under it the setter comes in over the room's end. */
-const WIDE_PX = 1200;
+/** Room for the tables and the setter side by side, in design pixels; under it the setter comes in over the room's end. */
+const WIDE = 1200;
 /** Under this the tables stack and the setter comes up from the bottom. */
-const PHONE_PX = 560;
+const PHONE = 560;
+/** The text size a design pixel is measured at. */
+const DESIGN_TEXT = 15;
 
 type Width = 'wide' | 'drawer' | 'phone';
 const NOTHING_HOT: ReadonlySet<string> = new Set();
 
 interface ModelsViewProps {
-  /** The view is on screen. It stays mounted while another one is, so drafts and the selection last. */
-  active: boolean;
+  /** Where the store is kept, so that changes nobody saved outlive the page. Without it they go with the page. */
+  keep?: { current: ModelsStore | null };
   /** What another part of Nerve wants selected. Applied once per nonce. */
   request?: OpenSettingsRequest | null;
   onOpenChat: (sessionKey: string) => void;
   onOpenCron: (cronId: string) => void;
-  /** How many changes wait to be saved. */
+  /** How many changes wait to be saved. Heard by the store from its first moment on. */
   onUnsaved?: (count: number) => void;
 }
 
-/** How much room the view has, from its own width: the notes pad can stand beside it. */
+/** How much room the view has, from its own width: the notes pad can stand beside it, and a larger text needs more. */
 function useRoomWidth(room: React.RefObject<HTMLElement | null>): Width {
   const [width, setWidth] = useState<Width>('wide');
   useLayoutEffect(() => {
     const element = room.current;
     if (!element) return;
     const measure = () => {
-      const px = element.clientWidth;
+      const text = parseFloat(getComputedStyle(document.documentElement).fontSize) || DESIGN_TEXT;
+      const space = (element.clientWidth * DESIGN_TEXT) / text;
       // Hidden behind another view: whatever it reports then is not its width.
-      if (px > 0) setWidth(px >= WIDE_PX ? 'wide' : px >= PHONE_PX ? 'drawer' : 'phone');
+      if (space > 0) setWidth(space >= WIDE ? 'wide' : space >= PHONE ? 'drawer' : 'phone');
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    // The head is sized by the text, so it says when that changes
+    if (element.firstElementChild) observer.observe(element.firstElementChild);
     return () => observer.disconnect();
   }, [room]);
   return width;
-}
-
-function isStill(): boolean {
-  return document.documentElement.dataset.performance === 'on'
-    || (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 
 /** A button in the bar is about to go or to be switched off: let go of the focus first, so it can be given back. */
@@ -84,9 +90,14 @@ function leaveBar(): void {
 
 const panesIn = (element: HTMLElement | null) => [...element?.querySelectorAll<HTMLElement>('[data-place]') ?? []];
 
-/** Every model and effort in the fleet, on one page: who runs on what, and the way to change it. */
-export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onUnsaved }: ModelsViewProps) {
-  const [store] = useState(() => new ModelsStore());
+function storeIn(keep: ModelsViewProps['keep'], onUnsaved: ModelsViewProps['onUnsaved']): ModelsStore {
+  if (!keep) return new ModelsStore(onUnsaved);
+  return (keep.current ??= new ModelsStore(onUnsaved));
+}
+
+/** Every model and effort in the fleet, on one page: who runs on what, and the way to change it. It is the Models tab of Settings. */
+export function ModelsView({ keep, request = null, onOpenChat, onOpenCron, onUnsaved }: ModelsViewProps) {
+  const [store] = useState(() => storeIn(keep, onUnsaved));
   const state = useSyncExternalStore(store.subscribe, store.get, store.get);
   const { view, drafts } = state;
   const { sessions, busyState, agentStatus, agentName, refreshSessions } = useSessionContext();
@@ -98,7 +109,6 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   // ── Reading ──
   const epoch = useGatewayRouteEpoch();
   useEffect(() => {
-    if (!active) return;
     const refresh = (after: number) => {
       if (document.visibilityState !== 'hidden' && Date.now() - store.readAt > after) void store.load();
     };
@@ -110,9 +120,9 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [active, epoch, store]);
+  }, [epoch, store]);
 
-  const unsettled = active && view?.settled === false;
+  const unsettled = view?.settled === false;
   const followUps = useRef(0);
   useEffect(() => {
     if (!unsettled) return;
@@ -132,16 +142,16 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   );
   const orderKey = agentOrder.join(' ');
   const board = useMemo(() => view && buildBoard(view, orderKey.split(' ')), [view, orderKey]);
-  const agentIds = useMemo(() => view?.agents.map(({ id }) => id) ?? [], [view]);
-  const { hueFor } = useAgentHues(agentIds);
   const sessionsByKey = useMemo(() => new Map(sessions.map((session) => [getSessionKey(session), session])), [sessions]);
   const nameOf = useCallback((id: string) => {
     const session = sessionsByKey.get(`agent:${id}:main`);
     const configured = view?.agents.find((agent) => agent.id === id)?.name;
     const identity = session?.identityName;
-    if (configured && !(identity && !isPlaceholderIdentityName(identity)) && !isPlaceholderIdentityName(configured)) return configured;
+    if (configured && !getGivenAgentName(session) && !(identity && !isPlaceholderIdentityName(identity)) && !isPlaceholderIdentityName(configured)) return configured;
     return getAgentDisplayName(session, id, agentName);
   }, [agentName, sessionsByKey, view]);
+  const letters = useMemo(() => agentKeyLetters(view?.agents.map(({ id }) => ({ id, name: nameOf(id) })) ?? []), [nameOf, view]);
+  const lettersOf = useCallback((id: string) => letters.get(id), [letters]);
   const isLive = useCallback((setting: Setting) => {
     const key = setting.chatKey ?? (setting.cron ? `agent:${setting.agentId}:cron:${setting.cron.id}` : null);
     const session = key ? sessionsByKey.get(key) : undefined;
@@ -168,7 +178,7 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   /** Without room for the setter beside the tables, clicks collect places first and it opens when asked. */
   const [collects, setCollects] = useState(false);
   const isCollecting = collects && width !== 'wide';
-  const isOver = active && isOpen && width !== 'wide' && !isCollecting;
+  const isOver = isOpen && width !== 'wide' && !isCollecting;
 
   const pick = useCallback<BoardContextValue['pick']>((keys, as = null, withModifier = false) => {
     const add = withModifier || isCollecting;
@@ -207,7 +217,7 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
     setCollects(false);
     returnFocus();
   }, [returnFocus]);
-  useBackHandler(active && (isOpen || isCollecting), close);
+  useBackHandler(isOpen || isCollecting, close);
 
   // The setter takes the focus when it covers the room, and when a place was opened from the keyboard.
   const viaKeyboard = useRef(false);
@@ -248,10 +258,10 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   }, [searchedRequest, store]);
   const scrolledTo = useRef<number | null>(null);
   useEffect(() => {
-    if (!active || !reveal || scrolledTo.current === reveal.nonce) return;
+    if (!reveal || scrolledTo.current === reveal.nonce) return;
     scrolledTo.current = reveal.nonce;
     root.current?.querySelector(`[data-setting="${CSS.escape(reveal.key)}"]`)?.scrollIntoView?.({ block: 'center' });
-  }, [active, reveal]);
+  }, [reveal]);
 
   // ── Changing ──
   // A pane that changes models slides from the old one's row to the new one's.
@@ -268,7 +278,7 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
       const from = before.get(pane.dataset.place!);
       const to = pane.getBoundingClientRect();
       if (!from || (from.x === to.x && from.y === to.y)) continue;
-      pane.animate?.([{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
+      pane.animate?.([{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: 'none' }], { duration: motionMs('page'), easing: MOTION_EASE });
     }
   }, [drafts]);
 
@@ -288,18 +298,8 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
     returnFocus();
   }, [returnFocus, store]);
 
-  const unsaved = drafts.size;
-  useEffect(() => { onUnsaved?.(unsaved); }, [onUnsaved, unsaved]);
-  useEffect(() => {
-    if (unsaved === 0) return;
-    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', ask);
-    return () => window.removeEventListener('beforeunload', ask);
-  }, [unsaved]);
-
   // ── Keys ──
   useEffect(() => {
-    if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target;
       if (event.defaultPrevented || event.isComposing || !(target instanceof HTMLElement)) return;
@@ -326,7 +326,7 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [active, close, isCollecting, isOpen, isOver, query, save]);
+  }, [close, isCollecting, isOpen, isOver, query, save]);
 
   // ── The page ──
   const words = query.trim().toLowerCase();
@@ -340,27 +340,26 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   }, [board, drafts, nameOf, words]);
 
   const context = useMemo<BoardContextValue | null>(
-    () => board && { board, drafts, picked, hot, nameOf, hueOf: hueFor, isLive, pick, setHot },
-    [board, drafts, picked, hot, nameOf, hueFor, isLive, pick, setHot],
+    () => board && { board, drafts, picked, hot, nameOf, lettersOf, isLive, pick, setHot },
+    [board, drafts, picked, hot, nameOf, lettersOf, isLive, pick, setHot],
   );
 
+  // Both forms have the same elements at their root, so the one that is measured stays the same
   if (!context || !board) {
     return (
-      <div ref={root} className="models-view nerve-room-plate isolate" data-width={width}>
-        <div className="models-scroll nerve-room">
-          <div className="models-sheet">
-            <header className="models-title"><h1 className="nerve-nameplate">Models</h1></header>
-            {state.unavailable ? <GatewayUnavailable what="model settings" className="py-16" />
-              : state.error ? (
-                <div role="alert" className="models-empty">
-                  <p>Could not read the model settings.</p>
-                  <p className="text-muted-foreground">{state.error}</p>
-                  <Button variant="outline" size="sm" onClick={() => { void store.load({ again: true }); }}>Retry</Button>
-                </div>
-              ) : <LoadingRows />}
-          </div>
+      <BoardContext.Provider value={context}>
+        <div ref={root} className="models-view" data-width={width}>
+          <header className="models-strip"><p className="type-small">Every model and effort in the fleet</p></header>
+          {state.unavailable ? <GatewayUnavailable what="model settings" className="px-[1.6rem] py-[1.6rem] text-left" />
+            : state.error ? (
+              <div role="alert" className="models-empty">
+                <p className="type-title flex items-baseline gap-[0.7333rem]"><Lamp state="error" />The model settings did not load</p>
+                <p className="type-small">{state.error}</p>
+                <Button variant="main" onClick={() => { void store.load({ again: true }); }}>Retry</Button>
+              </div>
+            ) : <LoadingStatus label="Loading model settings" fill />}
         </div>
-      </div>
+      </BoardContext.Provider>
     );
   }
 
@@ -390,7 +389,12 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
   );
   const tables = (
     <div key="tables" className="models-tables">
-      {nothingFound ? <p className="models-empty">Nothing matches “{query.trim()}”.</p> : (
+      {nothingFound ? (
+        <div className="models-empty">
+          <p className="type-title">Nothing matches “{query.trim()}”</p>
+          <p className="type-small">Try the name of an agent, a cron or a model.</p>
+        </div>
+      ) : (
         <>
           <AgentsTable shows={shows} />
           <CronsTable shows={shows} finding={words !== ''} />
@@ -401,39 +405,47 @@ export function ModelsView({ active, request = null, onOpenChat, onOpenCron, onU
 
   return (
     <BoardContext.Provider value={context}>
-      <div ref={root} className="models-view nerve-room-plate isolate" data-width={width}>
-        <div className="models-scroll nerve-room" inert={isOver} onFocus={rememberFocus}>
-          <div className="models-sheet">
-            <header className="models-title">
-              <h1 className="nerve-nameplate">Models</h1>
-              {state.error ? (
-                <p role="alert" className="models-title-words text-destructive">
-                  Could not refresh. {state.error}{' '}
-                  <button type="button" className="models-text" onClick={() => { void store.load({ again: true }); }}>Retry</button>
-                </p>
-              ) : (
-                <p className="models-title-words font-mono tabular">{inUse} in use, {activeCount} settings</p>
-              )}
-              {width !== 'wide' && (
-                <button type="button" className="models-text" aria-pressed={isCollecting} onClick={() => (isCollecting ? close() : setCollects(true))}>
-                  {isCollecting ? 'Cancel' : 'Select'}
-                </button>
-              )}
-              <label className="models-field">
-                <Search size={14} aria-hidden="true" />
-                <input ref={findRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a setting" aria-label="Find an agent, cron or model" autoComplete="off" />
-              </label>
-            </header>
-            {view?.partial && <p className="models-note">Nerve has no admin access to this gateway, so some values may be missing here.</p>}
-            <div className="models-columns">
-              {width === 'wide' ? [tables, side] : [side, tables]}
-            </div>
+      <div ref={root} className="models-view" data-width={width}>
+        <header className="models-strip" inert={isOver} onFocus={rememberFocus}>
+          <div className="models-title">
+            {state.error ? (
+              <p role="alert" className="type-small text-red-text">
+                These settings did not refresh. {state.error}{' '}
+                <WordButton onClick={() => { void store.load({ again: true }); }}>Retry</WordButton>
+              </p>
+            ) : (
+              <p className="type-small">{inUse} in use, {activeCount} settings</p>
+            )}
+          </div>
+          {width !== 'wide' && (
+            <Button aria-pressed={isCollecting} onClick={() => (isCollecting ? close() : setCollects(true))}>
+              {isCollecting ? 'Cancel' : 'Select'}
+            </Button>
+          )}
+          <Input
+            ref={findRef}
+            type="search"
+            size={36}
+            icon={Search}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Find a setting"
+            aria-label="Find an agent, cron or model"
+            autoComplete="off"
+            className="models-search"
+          />
+        </header>
+        <div className="models-scroll" inert={isOver} onFocus={rememberFocus}>
+          {view?.partial && <p className="models-partial type-small">Nerve has no admin access to this gateway, so some values may be missing here.</p>}
+          <div className="models-columns">
+            {width === 'wide' ? [tables, side] : [side, tables]}
+            {width === 'wide' && <RuleNode className="models-node top-[-0.5px]" />}
           </div>
         </div>
         {!isOver && bar}
         {isOver && (
           <>
-            <div className="models-scrim" onClick={close} />
+            <div className="models-scrim motion-fade-in" onClick={close} />
             <div ref={setterRef} className="models-over" role="dialog" aria-modal="true" aria-label="Set model and effort">
               {setter}
               {bar}
@@ -477,14 +489,4 @@ function wrapFocus(setter: HTMLElement | null, from: HTMLElement, isBack: boolea
   const end = isBack ? controls.at(-1) : controls[0];
   (controls.find((control) => end && isGroup(control, end.name) && (control as HTMLInputElement).checked) ?? end)?.focus();
   return true;
-}
-
-/** The page's rows before its first answer, quiet bars where the text will stand. */
-function LoadingRows() {
-  return (
-    <div className="models-loading nerve-loading" role="status">
-      <span className="sr-only">Loading model settings</span>
-      {Array.from({ length: 8 }, (_, index) => <span key={index} aria-hidden="true" style={{ width: `${88 - (index % 4) * 11}%` }} />)}
-    </div>
-  );
 }

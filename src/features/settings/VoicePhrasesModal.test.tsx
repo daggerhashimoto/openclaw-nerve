@@ -70,7 +70,7 @@ describe('VoicePhrasesModal', () => {
 
     const save = screen.getByRole('button', { name: 'Save phrases' });
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-    await screen.findByPlaceholderText('Send phrase 1...');
+    await screen.findByPlaceholderText('Send phrase 1');
     expect(save).toBeDisabled();
     fireEvent.click(save);
     expect(puts).toHaveLength(0);
@@ -81,7 +81,7 @@ describe('VoicePhrasesModal', () => {
     const onClose = renderModal();
 
     const wakeInput = await screen.findByPlaceholderText('Wake phrase');
-    await screen.findByPlaceholderText('Send phrase 1...');
+    await screen.findByPlaceholderText('Send phrase 1');
 
     fireEvent.change(wakeInput, { target: { value: '  salut robot ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save phrases' }));
@@ -94,8 +94,8 @@ describe('VoicePhrasesModal', () => {
     mockPhrasesApi({ stopPhrases: ['envoie'], cancelPhrases: ['annule'] });
     renderModal('fr');
 
-    await screen.findByPlaceholderText('Send phrase 1...');
-    expect(screen.getByText(/Set the phrases you'll say in Francais/)).toBeInTheDocument();
+    await screen.findByPlaceholderText('Send phrase 1');
+    expect(screen.getByText(/in Francais to start, send and cancel/)).toBeInTheDocument();
     expect(screen.queryByText(/English phrases always work/i)).not.toBeInTheDocument();
   });
 
@@ -115,10 +115,10 @@ describe('VoicePhrasesModal', () => {
     renderModal('fr');
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/Failed to load phrases \(503\)/);
+    expect(alert).toHaveTextContent(/The phrases did not load: Nerve answered with 503\./);
     expect(screen.getByRole('button', { name: 'Save phrases' })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 
     await waitFor(() => expect(screen.getByPlaceholderText('Wake phrase')).toHaveValue('hey nerve'));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -141,7 +141,7 @@ describe('VoicePhrasesModal', () => {
     }) as typeof fetch;
 
     renderModal('fr');
-    await screen.findByPlaceholderText('Send phrase 1...');
+    await screen.findByPlaceholderText('Send phrase 1');
     fireEvent.click(screen.getByRole('button', { name: 'Save phrases' }));
 
     expect(await screen.findByText('Too many requests')).toBeInTheDocument();

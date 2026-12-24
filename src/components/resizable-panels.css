@@ -1,0 +1,93 @@
+@layer components {
+  .columns {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  /* It clips nothing: the nodes where its rules meet the one at its left stand half outside */
+  .columns-left {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+  }
+  /* The rule at its left lies outside its width, so the column itself has all of it */
+  .columns-right {
+    --column-reach: calc(var(--column-width) * var(--u));
+
+    position: relative;
+    display: flex;
+    flex: none;
+    width: calc(var(--column-reach) + 1px);
+    min-height: 0;
+    border-left: 1px solid var(--color-border);
+  }
+  .columns-right-content {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+  /* On its way, the content already has the width it will have */
+  .columns-right[data-moves] > .columns-right-content > * {
+    width: var(--column-reach);
+  }
+  .columns[data-whole] > .columns-left {
+    display: none;
+  }
+  .columns[data-whole] > .columns-right {
+    flex: 1 1 auto;
+    width: auto;
+    border-left: 0;
+  }
+
+  /* The edge between two columns: a rule that turns blue under the pointer and shows its handle */
+  .column-edge {
+    position: absolute;
+    z-index: 4;
+    inset-block: 0;
+    width: 9px;
+    cursor: col-resize;
+    touch-action: none;
+    outline: none;
+  }
+  .column-edge[data-side="left"] {
+    left: -5px;
+  }
+  .column-edge::before {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    left: 4px;
+    width: 1px;
+    transition: background-color var(--motion-state) var(--motion-ease);
+  }
+  .column-edge::after {
+    content: '';
+    position: absolute;
+    top: calc(50% - 18 * var(--u));
+    left: 1px;
+    width: 7px;
+    height: calc(36 * var(--u));
+    border: 1px solid var(--color-info);
+    border-radius: calc(3 * var(--u));
+    background-color: var(--color-popover);
+    opacity: 0;
+    transition: opacity var(--motion-state) var(--motion-ease);
+  }
+  .column-edge:is(:hover, :focus-visible, [data-dragging])::before {
+    background-color: var(--color-info);
+  }
+  .column-edge:is(:hover, :focus-visible, [data-dragging])::after {
+    opacity: 1;
+  }
+}
+
+/* Outside the layer, because the mark the page boots with (.boot-panel) names transitions of its own */
+.columns > .columns-right[data-moves] {
+  transition: width var(--motion-columns) var(--motion-ease);
+}

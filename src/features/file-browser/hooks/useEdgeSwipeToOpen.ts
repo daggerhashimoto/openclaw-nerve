@@ -13,11 +13,19 @@ function isModalOpen(): boolean {
   return typeof document !== 'undefined' && document.querySelector(OPEN_MODAL_SELECTOR) !== null;
 }
 
+/** Whether something under the finger can still move to the right by itself, such as wide code. */
+function scrollsBack(target: EventTarget | null, shell: Element): boolean {
+  for (let node = target instanceof Element ? target : null; node && node !== shell; node = node.parentElement) {
+    if (node.scrollLeft > 0) return true;
+  }
+  return false;
+}
+
 interface EdgeSwipeBindings {
-  onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
-  onPointerMove: (event: React.PointerEvent<HTMLDivElement>) => void;
-  onPointerUp: (event: React.PointerEvent<HTMLDivElement>) => void;
-  onPointerCancel: (event: React.PointerEvent<HTMLDivElement>) => void;
+  onTouchStart: (event: React.TouchEvent<HTMLDivElement>) => void;
+  onTouchMove: (event: React.TouchEvent<HTMLDivElement>) => void;
+  onTouchEnd: (event: React.TouchEvent<HTMLDivElement>) => void;
+  onTouchCancel: (event: React.TouchEvent<HTMLDivElement>) => void;
 }
 
 interface UseEdgeSwipeToOpenOptions {
@@ -29,72 +37,72 @@ interface UseEdgeSwipeToOpenResult {
   bind: EdgeSwipeBindings;
 }
 
+interface Swipe {
+  finger: number;
+  x: number;
+  y: number;
+}
+
+/**
+ * A swipe from the left edge. It follows touches, not pointers: over a page that scrolls the browser
+ * takes the gesture after the first moves and cancels its pointer, while touches go on arriving.
+ */
 export function useEdgeSwipeToOpen({
   enabled,
   onOpen,
 }: UseEdgeSwipeToOpenOptions): UseEdgeSwipeToOpenResult {
-  const pointerIdRef = useRef<number | null>(null);
-  const startRef = useRef<{ x: number; y: number } | null>(null);
+  const swipeRef = useRef<Swipe | null>(null);
 
   const reset = useCallback(() => {
-    pointerIdRef.current = null;
-    startRef.current = null;
+    swipeRef.current = null;
   }, []);
 
+  // A swipe in flight when the gesture turns off must not survive until it is
+  // back on: the handlers bail while disabled and would never see the finger lift.
   useEffect(() => {
-    if (!enabled) {
-      reset();
-    }
+    if (!enabled) reset();
   }, [enabled, reset]);
 
-  // No pointer capture on purpose. A touch is already delivered to the element it started on,
-  // so the shell sees the whole gesture, and capturing here would redirect the click that ends
-  // a tap in the edge strip away from the control under the finger.
-  const onPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (!enabled || event.pointerType !== 'touch' || event.clientX > EDGE_SWIPE_ZONE_PX) return;
-    if (pointerIdRef.current !== null) return;
-    if (isModalOpen()) return;
-
-    pointerIdRef.current = event.pointerId;
-    startRef.current = { x: event.clientX, y: event.clientY };
+  const onTouchStart = useCallback((event: React.TouchEvent<HTMLDivElement>) => {
+    if (!enabled) return;
+    // Its element can leave the page under the finger, and then no end of that touch arrives here
+    const running = swipeRef.current;
+    if (running && Array.from(event.touches).some((one) => one.identifier === running.finger)) return;
+    swipeRef.current = null;
+    const touch = event.changedTouches[0];
+    if (!touch || touch.clientX > EDGE_SWIPE_ZONE_PX) return;
+    if (isModalOpen() || scrollsBack(event.target, event.currentTarget)) return;
+    swipeRef.current = { finger: touch.identifier, x: touch.clientX, y: touch.clientY };
   }, [enabled]);
 
-  const onPointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (!enabled || event.pointerType !== 'touch') return;
-    if (pointerIdRef.current !== event.pointerId || !startRef.current) return;
+  const onTouchMove = useCallback((event: React.TouchEvent<HTMLDivElement>) => {
+    const swipe = swipeRef.current;
+    if (!enabled || !swipe) return;
+    const touch = Array.from(event.changedTouches).find((one) => one.identifier === swipe.finger);
+    if (!touch) return;
 
-    const dx = event.clientX - startRef.current.x;
-    const dy = event.clientY - startRef.current.y;
-
-    if (Math.abs(dy) > MAX_VERTICAL_DRIFT_PX) {
+    if (Math.abs(touch.clientY - swipe.y) > MAX_VERTICAL_DRIFT_PX) {
       reset();
       return;
     }
 
-    if (dx >= OPEN_THRESHOLD_PX) {
+    if (touch.clientX - swipe.x >= OPEN_THRESHOLD_PX) {
       onOpen();
       reset();
     }
   }, [enabled, onOpen, reset]);
 
-  const onPointerUp = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (pointerIdRef.current === event.pointerId) {
-      reset();
-    }
-  }, [reset]);
-
-  const onPointerCancel = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (pointerIdRef.current === event.pointerId) {
-      reset();
-    }
+  const onTouchEnd = useCallback((event: React.TouchEvent<HTMLDivElement>) => {
+    const finger = swipeRef.current?.finger;
+    if (Array.from(event.changedTouches).some((one) => one.identifier === finger)) reset();
   }, [reset]);
 
   const bind = useMemo<EdgeSwipeBindings>(() => ({
-    onPointerDown,
-    onPointerMove,
-    onPointerUp,
-    onPointerCancel,
-  }), [onPointerCancel, onPointerDown, onPointerMove, onPointerUp]);
+    onTouchStart,
+    onTouchMove,
+    onTouchEnd,
+    onTouchCancel: onTouchEnd,
+  }), [onTouchEnd, onTouchMove, onTouchStart]);
 
   return {
     bind,

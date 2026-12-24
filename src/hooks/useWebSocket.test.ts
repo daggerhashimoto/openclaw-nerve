@@ -1098,6 +1098,30 @@ describe('useWebSocket', () => {
       expect(sockets[2].sentMessages).toHaveLength(1);
     });
 
+    it('says when the gateway was last heard, from the drop until it is back', async () => {
+      const sockets = trackSockets();
+      const { result } = await connectHook(sockets);
+      expect(result.current.lostAt).toBeNull();
+      await settle(20_000);
+      act(() => sockets[0].simulateMessage({ type: 'event', event: 'tick' }));
+      const heard = Date.now();
+      expect(result.current.heardAt()).toBe(heard);
+      await settle(40_000);
+      await loseSocket(sockets);
+      expect(result.current.lostAt).toBe(heard);
+
+      // Attempts that fail do not move it
+      await settle(1_000);
+      await loseSocket(sockets);
+      expect(result.current.connectionState).toBe('reconnecting');
+      expect(result.current.lostAt).toBe(heard);
+
+      await settle(3_000);
+      act(() => simulateAuthHandshake(sockets[2]));
+      expect(result.current.connectionState).toBe('connected');
+      expect(result.current.lostAt).toBeNull();
+    });
+
     it('does nothing while the socket is connected', async () => {
       const sockets = trackSockets();
       const { result } = await connectHook(sockets);

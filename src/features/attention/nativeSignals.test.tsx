@@ -1,10 +1,12 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GatewayEvent } from '@/types';
-import { NativeApprovalCard } from './NativeApprovalCard';
+import { PluginRow } from './desk/PluginRow';
+import { InDesk } from './desk/InDesk';
+import { Working } from './desk/Working';
 import { parseNativeApproval, pluginReview } from './nativeApproval';
 import { rosterAttention } from './rosterAttention';
-import { SlotProgress } from './slots/SlotProgress';
+import type { WorkingSlot } from './slots/buildWorkingSlots';
 import { useNativeApprovals } from './useNativeApprovals';
 
 const listeners = new Set<(event: GatewayEvent) => void>();
@@ -139,9 +141,9 @@ describe('approval isolation', () => {
   });
   it('requires full exact review twice, shows evidence and sends only one decision', async () => {
     rpc.mockResolvedValueOnce(review).mockResolvedValueOnce(review).mockResolvedValueOnce({ ok: true });
-    render(<NativeApprovalCard row={row} reload={() => {}} />);
+    render(<InDesk><PluginRow row={row} reload={() => {}} /></InDesk>);
     expect(screen.queryByText('Allow once')).toBeNull();
-    fireEvent.click(screen.getByText('Review plugin request'));
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     expect(await screen.findByText('Reviewed evidence')).toBeInTheDocument();
     const allow = screen.getByText('Allow once');
     fireEvent.click(allow);
@@ -155,8 +157,8 @@ describe('approval isolation', () => {
   });
   it('does not resolve when review evidence changed or the reviewed row was removed', async () => {
     rpc.mockResolvedValueOnce(review).mockResolvedValueOnce({ ...review, reviewEvidence: 'different' });
-    render(<NativeApprovalCard row={row} reload={() => {}} />);
-    fireEvent.click(screen.getByText('Review plugin request'));
+    render(<InDesk><PluginRow row={row} reload={() => {}} /></InDesk>);
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     fireEvent.click(await screen.findByText('Allow once'));
     await screen.findByRole('alert');
     expect(rpc.mock.calls.map(([method]) => method)).toEqual(['approval.get', 'approval.get']);
@@ -165,16 +167,17 @@ describe('approval isolation', () => {
     const scope = { kind: 'message-send', target: 'team', recipientCount: 2, recipients: ['A', 'B'], audience: 'external' };
     const entry = parseNativeApproval('plugin', { ...plugin, request: { ...request, scope } }, now)!;
     rpc.mockResolvedValueOnce({ approval: { ...review.approval, presentation: { ...review.approval.presentation, scope } } });
-    render(<NativeApprovalCard row={entry} reload={() => {}} />);
+    render(<InDesk><PluginRow row={entry} reload={() => {}} /></InDesk>);
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     expect(screen.getByText(/Send to team/)).toHaveTextContent('Audience: external Recipient: A Recipient: B');
-    fireEvent.click(screen.getByText('Review plugin request'));
     await screen.findByRole('link');
     expect(screen.queryByText('Allow once')).toBeNull();
   });
   it('hands off system changes without ever treating them as commands', () => {
-    render(<NativeApprovalCard row={parseNativeApproval('openclaw', system, now)!} reload={() => {}} />);
-    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://gw.test/control/approve/system-agent%3Atwo');
-    expect(screen.queryByRole('button')).toBeNull();
+    render(<InDesk><PluginRow row={parseNativeApproval('openclaw', system, now)!} reload={() => {}} /></InDesk>);
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+expect(screen.getByRole('link')).toHaveAttribute('href', 'https://gw.test/control/approve/system-agent%3Atwo');
+    expect(screen.queryByRole('button', { name: /Allow|Deny|Review/ })).toBeNull();
     expect(rpc).not.toHaveBeenCalled();
   });
   it('rejects unrecognized, external, hidden, expired, mismatched and malformed reviews', () => {
@@ -192,9 +195,18 @@ describe('approval isolation', () => {
   });
 });
 
-describe('slot progress', () => {
+describe('the plan of a run', () => {
   const slot = { key, sessionKey: key, state: 'live', title: 'Task', kind: 'chat', rank: 1, open: null,
     progress: { epoch: 1, sessionId: 'one', refresh: 0 } } as const;
+  const run = (one: object) => (
+    <InDesk>
+      <Working
+        board={{ slotCount: 1, agentCount: 1, idle: [], waiting: 0, groups: [{ key: 'main', agentId: 'main', name: 'Main', roomOpen: null, contextPct: null, slots: [one as WorkingSlot] }] }}
+        now={now} held={false} fresh={0} unknown={false} statusOf={() => undefined} onSteer={() => {}} canSteer={() => true}
+      />
+    </InDesk>
+  );
+  const plan = () => screen.queryByRole('list', { name: 'The plan of Main' });
   const card = (revision: number) => ({ card: { sessionKey: key, revision, steps: [
     { step: 'Prepare', status: 'completed' }, { step: 'Phase ' + revision, status: 'in_progress' },
   ] } });
@@ -202,21 +214,21 @@ describe('slot progress', () => {
     const raw = { ...slot, sessionKey: 'global', agentId: 'research' };
     rpc.mockResolvedValueOnce({ card: { ...card(1).card, sessionKey: 'global' } })
       .mockResolvedValueOnce({ card: { ...card(2).card, sessionKey: 'agent:research:global' } });
-    const { rerender } = render(<SlotProgress slot={raw} />);
-    await screen.findByText(/Agent plan · 1\/2 · Phase 1/);
+    const { rerender } = render(run(raw));
+    await screen.findByText('Phase 1');
     expect(rpc.mock.calls[0][1]).toEqual({ sessionKey: 'global' });
     gateway.nativeAttention.progressAgentScope = true;
-    rerender(<SlotProgress slot={raw} />);
-    expect(screen.queryByText(/Agent plan · 1\/2 · Phase 1/)).toBeNull();
-    await screen.findByText(/Agent plan · 1\/2 · Phase 2/);
+    rerender(run(raw));
+    expect(screen.queryByText('Phase 1')).toBeNull();
+    await screen.findByText('Phase 2');
     expect(rpc.mock.calls[1][1]).toEqual({ sessionKey: 'global', agentId: 'research' });
   });
 
   it('allows a Desk read to be retried without a previous snapshot', async () => {
     rpc.mockRejectedValueOnce(new Error('Timeout')).mockResolvedValueOnce(card(1));
-    render(<SlotProgress slot={slot} />);
+    render(run(slot));
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
-    await screen.findByText(/Agent plan · 1\/2 · Phase 1/);
+    await screen.findByText('Phase 1');
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(rpc.mock.calls.map(([method]) => method)).toEqual(['progressCard.get', 'progressCard.get']);
   });
@@ -224,47 +236,47 @@ describe('slot progress', () => {
   it('subscribes before recovery, ignores stale and foreign events, clears on null and access loss', async () => {
     let finish!: (value: unknown) => void;
     rpc.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce(card(2));
-    const { rerender } = render(<SlotProgress slot={slot} />);
+    const { rerender } = render(run(slot));
     emit('progressCard.changed', { sessionKey: 'agent:other:main', revision: 2 });
     expect(rpc).toHaveBeenCalledTimes(1);
     emit('progressCard.changed', { sessionKey: key, revision: 2 });
-    await screen.findByText(/Agent plan · 1\/2 · Phase 2/);
+    await screen.findByText('Phase 2');
     await act(async () => finish(card(1)));
     emit('progressCard.changed', { sessionKey: key, revision: 1 });
     expect(rpc).toHaveBeenCalledTimes(2);
     rpc.mockResolvedValueOnce({ card: null });
     await act(async () => emit('progressCard.changed', { sessionKey: key, revision: null }));
-    expect(screen.queryByText(/Agent plan/)).toBeNull();
+    expect(plan()).toBeNull();
     rpc.mockResolvedValueOnce(card(1));
     emit('progressCard.changed', { sessionKey: key, revision: 1 });
-    await screen.findByText(/Agent plan · 1\/2 · Phase 1/);
+    await screen.findByText('Phase 1');
     rpc.mockRejectedValueOnce(new Error('forbidden'));
-    await act(async () => rerender(<SlotProgress slot={{ ...slot, progress: { ...slot.progress, epoch: 2 } }} />));
-    expect(screen.queryByText(/Agent plan/)).toBeNull();
+    await act(async () => rerender(run({ ...slot, progress: { ...slot.progress, epoch: 2 } })));
+    expect(plan()).toBeNull();
   });
   it('expires current data, and will not render an old incarnation after replacement', async () => {
     vi.useFakeTimers();
     rpc.mockResolvedValueOnce({ card: { ...card(1).card, expiresAt: Date.now() + 100 } });
-    const { rerender } = render(<SlotProgress slot={slot} />);
+    const { rerender } = render(run(slot));
     await act(async () => {});
-    expect(screen.getByText(/Agent plan/)).toBeInTheDocument();
+    expect(plan()).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(101));
-    expect(screen.queryByText(/Agent plan/)).toBeNull();
+    expect(plan()).toBeNull();
     rpc.mockResolvedValueOnce(card(3));
-    await act(async () => rerender(<SlotProgress slot={{ ...slot, progress: { ...slot.progress, sessionId: 'new' } }} />));
-    expect(screen.getByText(/Agent plan · 1\/2 · Phase 3/)).toBeInTheDocument();
-    rerender(<SlotProgress slot={{ ...slot, progress: undefined }} />);
-    expect(screen.queryByText(/Agent plan/)).toBeNull();
+    await act(async () => rerender(run({ ...slot, progress: { ...slot.progress, sessionId: 'new' } })));
+    expect(screen.getByText('Phase 3')).toBeInTheDocument();
+    rerender(run({ ...slot, progress: undefined }));
+    expect(plan()).toBeNull();
   });
   it('removes a plan at its deadline while a refresh is still waiting', async () => {
     vi.useFakeTimers();
     const card = { sessionKey: key, revision: 1, steps: [{ step: 'Old step', status: 'in_progress' }], expiresAt: Date.now() + 60_000 };
     rpc.mockResolvedValueOnce({ card }).mockImplementation(() => new Promise(() => {}));
     const slot = (refresh: number) => ({ sessionKey: key, progress: { epoch: 1, sessionId: 's', refresh } }) as never;
-    const { rerender } = render(<SlotProgress slot={slot(0)} />);
+    const { rerender } = render(run(slot(0)));
     await act(async () => {});
     expect(screen.getAllByText(/Old step/).length).toBeGreaterThan(0);
-    rerender(<SlotProgress slot={slot(1)} />);
+    rerender(run(slot(1)));
     expect(rpc).toHaveBeenCalledTimes(2);
     act(() => { vi.advanceTimersByTime(59_000); });
     expect(screen.getAllByText(/Old step/).length).toBeGreaterThan(0);

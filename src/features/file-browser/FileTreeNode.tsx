@@ -1,9 +1,12 @@
 import { useEffect, useRef } from 'react';
-import { ChevronRight, ChevronDown, EllipsisVertical, Loader2 } from 'lucide-react';
+import { ChevronRight, ChevronDown, EllipsisVertical } from 'lucide-react';
 import { FileRenameInput } from './FileRenameInput';
 import { opensInEditor } from './utils/fileTypes';
 import type { TreeEntry } from './types';
-import { Pane } from '@/components/ui/Pane';
+import { Lamp } from '@/components/ui/Lamp';
+import { ToolButton } from '@/components/ui/ToolButton';
+import { WordButton } from '@/components/ui/WordButton';
+import { cn } from '@/lib/utils';
 
 const LONG_PRESS_MS = 450;
 const MOVE_TOLERANCE_PX = 10;
@@ -13,6 +16,12 @@ interface FileTreeNodeProps {
   depth: number;
   expandedPaths: Set<string>;
   selectedPath: string | null;
+  /** The file open in the center column; its row is tinted. */
+  openPath?: string | null;
+  /** A folder that something else showed here, such as a link or the search: its row is tinted too. */
+  pointedOut?: boolean;
+  /** The row that Tab reaches. The arrow keys move on from there. */
+  tabStop?: boolean;
   loadingPaths: Set<string>;
   onToggleDir: (path: string) => void;
   onOpenFile: (path: string) => void;
@@ -34,7 +43,9 @@ interface FileTreeNodeProps {
   renderChildren?: boolean;
   compact?: boolean;
   onOpenActions?: (entry: TreeEntry, anchorRect: DOMRect) => void;
-  /** Path the running agent last changed; that row carries a live pane. */
+  /** An entry waits for the folder it moves to, and this one can take it. */
+  onMoveHere?: (path: string) => void;
+  /** Path the running agent last changed; that row carries a blue lamp. */
   livePath?: string | null;
 }
 
@@ -43,6 +54,9 @@ export function FileTreeNode({
   depth,
   expandedPaths,
   selectedPath,
+  openPath = null,
+  pointedOut = false,
+  tabStop = true,
   loadingPaths,
   onToggleDir,
   onOpenFile,
@@ -64,6 +78,7 @@ export function FileTreeNode({
   renderChildren = true,
   compact,
   onOpenActions,
+  onMoveHere,
   livePath = null,
 }: FileTreeNodeProps) {
   const longPressTimerRef = useRef<number | null>(null);
@@ -74,7 +89,8 @@ export function FileTreeNode({
   const isDir = entry.type === 'directory';
   const isExpanded = expandedPaths.has(entry.path);
   const isSelected = selectedPath === entry.path;
-  // The live pane sits on the changed file, or on the nearest visible ancestor:
+  const isOpen = !isDir && openPath === entry.path;
+  // The lamp sits on the changed file, or on the nearest visible ancestor:
   // a collapsed folder lights when the changed file is somewhere inside it.
   const isLiveFile = livePath === entry.path;
   const isLiveFolder = isDir && !isExpanded && livePath !== null && livePath.startsWith(`${entry.path}/`);
@@ -117,7 +133,8 @@ export function FileTreeNode({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (isRenaming) return;
+    // The rename field and the buttons in the row keep their own keys
+    if (isRenaming || (e.target as Element).closest('button, input')) return;
     if (e.key === 'Enter') {
       if (isDir) {
         onSelect(entry.path);
@@ -200,17 +217,12 @@ export function FileTreeNode({
       className={renderChildren ? undefined : 'h-full'}
     >
       <div
-        className={`flex h-full min-h-[28px] items-center gap-1.5 pr-2 cursor-pointer select-none text-[0.867rem] leading-5 text-foreground transition-colors duration-[120ms] hover:bg-raised focus-visible:outline-offset-[-2px] ${
-          isSelected ? 'bg-raised font-medium' : ''
-        } ${entry.binary && !canOpen ? 'opacity-50' : ''} ${
-          isDropTarget ? 'bg-raised ring-1 ring-inset ring-muted-foreground' : ''
-        } ${isDragSource ? 'opacity-50' : ''}`}
-        style={{
-          paddingLeft: depth * 16 + 8,
-          userSelect: 'none',
-          WebkitUserSelect: 'none',
-          WebkitTouchCallout: 'none' as const,
-        }}
+        className={cn('file-row focus-inside', !canOpen && entry.binary && 'opacity-50', isDragSource && 'opacity-50')}
+        data-open={isOpen || undefined}
+        data-picked={(isDir ? pointedOut : isSelected) || undefined}
+        data-drop={isDropTarget || undefined}
+        data-tree-path={entry.path}
+        style={{ '--depth': depth } as React.CSSProperties}
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
         onKeyDown={handleKeyDown}
@@ -233,52 +245,52 @@ export function FileTreeNode({
         onDragLeave={isDir ? (e) => onDragLeaveDirectory(entry, e) : undefined}
         onDrop={isDir ? (e) => onDropDirectory(entry, e) : undefined}
         draggable={canDrag}
-        tabIndex={0}
+        tabIndex={tabStop ? 0 : -1}
         title={entry.path}
       >
-        {/* Expand/collapse chevron for directories */}
-        {isDir ? (
-          isLoading ? (
-            <Loader2 className="shrink-0 animate-spin text-muted-foreground" size={14} />
-          ) : isExpanded ? (
-            <ChevronDown className="shrink-0 text-muted-foreground" size={14} />
-          ) : (
-            <ChevronRight className="shrink-0 text-muted-foreground" size={14} />
-          )
-        ) : (
-          <span className="shrink-0 w-3.5" />
+        {isDir && (
+          <span className="file-arrow" data-loading={isLoading || undefined} aria-hidden="true">
+            {isExpanded ? <ChevronDown /> : <ChevronRight />}
+          </span>
         )}
-
-        {/* No type icons: the chevron says folder, weight says folder, and the name does the rest */}
 
         {/* Name */}
         {isRenaming ? (
           <FileRenameInput value={renameValue} onChange={onRenameChange} onCommit={onRenameCommit} onCancel={onRenameCancel} />
         ) : (
-          <span className={`flex-1 min-w-0 truncate${isDir ? ' font-medium' : ''}`}>{entry.name}</span>
+          <span className="min-w-0 flex-1 truncate">{entry.name}</span>
         )}
         {(isLiveFile || isLiveFolder) && (
-          <Pane
+          <Lamp
             state="live"
-            size="sm"
             label={isLiveFile ? 'Changed by the running agent' : 'Contains a file changed by the running agent'}
           />
         )}
+        {onMoveHere && (
+          <WordButton
+            tone="info"
+            className="type-small shrink-0 text-info"
+            aria-label={`Move to ${entry.name}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onMoveHere(entry.path);
+            }}
+          >
+            Move here
+          </WordButton>
+        )}
         {showCompactActions && (
-          <button
-            type="button"
-            className="ml-auto -mr-2 grid h-[44px] w-[44px] shrink-0 place-items-center rounded-[3px] p-0 text-muted-foreground transition-colors duration-[120ms] hover:text-foreground"
-            aria-label={`Open actions for ${entry.name}`}
-            title={`Open actions for ${entry.name}`}
+          <ToolButton
+            icon={EllipsisVertical}
+            label={`Open actions for ${entry.name}`}
+            className="-mr-[1.0667rem] ml-auto"
             draggable={false}
             onClick={handleActionsClick}
             onPointerDown={handleActionsPointerDown}
             onMouseDown={handleActionsMouseDown}
             onKeyDown={handleActionsKeyDown}
             onContextMenu={handleActionsContextMenu}
-          >
-            <EllipsisVertical size={16} />
-          </button>
+          />
         )}
       </div>
 
@@ -292,6 +304,7 @@ export function FileTreeNode({
               depth={depth + 1}
               expandedPaths={expandedPaths}
               selectedPath={selectedPath}
+              openPath={openPath}
               loadingPaths={loadingPaths}
               onToggleDir={onToggleDir}
               onOpenFile={onOpenFile}

@@ -2,16 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { buildAttention } from './buildAttention';
 import {
   checkedAt,
-  checkedWords,
+  failingItems,
   formatClock,
   formatDayClock,
-  gapSentences,
-  headline,
-  headlineFor,
   kindWord,
-  NOT_CONNECTED,
   reasonFor,
-  reasonNamesKind,
 } from './briefCopy';
 import type {
   AttentionBrief,
@@ -56,14 +51,6 @@ function item(overrides: Partial<AttentionItem> = {}): AttentionItem {
   };
 }
 
-let counter = 0;
-function many(count: number, overrides: Partial<AttentionItem> = {}): AttentionItem[] {
-  return Array.from({ length: count }, () => {
-    counter += 1;
-    return item({ key: `k${counter}`, sourceId: `s${counter}`, ...overrides });
-  });
-}
-
 function brief(overrides: Partial<AttentionBrief> = {}): AttentionBrief {
   return {
     decide: [],
@@ -78,6 +65,7 @@ function brief(overrides: Partial<AttentionBrief> = {}): AttentionBrief {
   };
 }
 
+let counter = 0;
 function failingCron(title: string, nextRun?: number): AttentionItem {
   counter += 1;
   return item({
@@ -122,61 +110,10 @@ describe('formatDayClock', () => {
   });
 });
 
-describe('headline', () => {
-  it('counts failing, waiting on you and working, naming only counts above zero', () => {
-    expect(headline(brief({
-      decide: many(5),
-      blocked: many(2, { kind: 'task-failed', section: 'blocked' }),
-    }), 3).text).toBe('2 failing · 5 waiting on you · 3 working');
-    expect(headline(brief({ decide: many(1) }), 0).text).toBe('1 waiting on you');
-    expect(headline(brief({ decide: many(1) }), 2).parts.map((part) => part.tone)).toEqual(['operator', 'live']);
-  });
-
-  it('does not count a run that only went quiet as failing', () => {
-    const quiet = many(1, { kind: 'gone-quiet', section: 'blocked' });
-    expect(headline(brief({ blocked: quiet }), 1).text).toBe('1 working');
-  });
-
-  it('says nothing needs you only when the brief is all clear', () => {
-    expect(headline(brief({ allClear: true }), 0).text).toBe('Nothing needs you');
-    const loading = headline(brief({ sources: { ...live(), crons: { state: 'loading' } } }), 0).text;
-    expect(loading).not.toContain('Nothing needs you');
-  });
-
-  it('says it is loading, never that there is nothing to show, while a source is read for the first time', () => {
-    const none = { failing: 0, waiting: 0, working: 0 };
-    expect(headlineFor(none, false, true).text).toBe('Loading');
-    expect(headlineFor(none, false).text).toBe('Nothing to show');
-    expect(headlineFor({ ...none, waiting: 1 }, false, true).text).toBe('1 waiting on you');
-  });
-});
-
-describe('checkedWords', () => {
-  it('names what the all-clear checked, leaving out what is off', () => {
-    expect(checkedWords(brief({ sources: { ...live(), asks: { state: 'live' } } }))).toBe('tasks, proposals, crons and chats');
-    expect(checkedWords(brief({ sources: { ...live(), tasks: { state: 'off' }, asks: { state: 'live' } } }))).toBe('crons and chats');
-  });
-});
-
-describe('gapSentences', () => {
-  it('is empty when every source is live, and when a gateway has no approvals', () => {
-    expect(gapSentences(brief())).toEqual([]);
-    expect(gapSentences(brief({ sources: { ...live(), approvals: { state: 'off' } } }))).toEqual([]);
-  });
-
-  it('names sources that are loading, unreadable or off', () => {
-    expect(gapSentences(brief({ sources: { ...live(), crons: { state: 'error', error: 'HTTP 502' } } })))
-      .toEqual(['Crons could not be read, so this may be incomplete.']);
-    expect(gapSentences(brief({ sources: { ...live(), tasks: { state: 'loading' }, proposals: { state: 'loading' } } })))
-      .toEqual(['Loading tasks and proposals.']);
-    expect(gapSentences(brief({ sources: { ...live(), tasks: { state: 'off' } } })))
-      .toEqual(['Tasks are turned off.']);
-    expect(gapSentences(brief({ sources: { ...live(), approvals: { state: 'error', error: 'boom' } } })))
-      .toEqual(['Approvals could not be read, so this may be incomplete.']);
-  });
-
-  it('leaves a lost gateway to the outage notice', () => {
-    expect(gapSentences(brief({ sources: { ...live(), sessions: { state: 'error', error: NOT_CONNECTED } } }))).toEqual([]);
+describe('what counts as failing', () => {
+  it('is everything that stands failed, and not a run that only went quiet', () => {
+    const items = [item({ kind: 'task-failed', section: 'blocked' }), item({ kind: 'gone-quiet', section: 'blocked' })];
+    expect(failingItems(items)).toEqual([items[0]]);
   });
 });
 
@@ -200,7 +137,7 @@ describe('checkedAt', () => {
       sources: live(),
     });
     expect(formatClock(checkedAt(built, NOW))).toBe('08:22');
-    expect(headline(built, 0).text).toBe('Nothing needs you');
+    expect(failingItems(built.blocked)).toEqual([]);
   });
 });
 
@@ -228,14 +165,6 @@ describe('reasonFor', () => {
     expect(kindWord(unconfirmed)).toBe('Stop not confirmed');
     expect(reasonFor(item({ kind: 'session-failed', updatedAt: NOW - HOUR }), NOW))
       .toBe('Run failed 1h ago');
-  });
-
-  it('a failure says its kind once: the reason starts with it, so no kind word goes before it', () => {
-    expect(reasonNamesKind(item({ kind: 'cron-failed' }))).toBe(true);
-    expect(reasonNamesKind(item({ kind: 'task-failed' }))).toBe(true);
-    expect(reasonNamesKind(item({ kind: 'session-failed' }))).toBe(true);
-    expect(reasonNamesKind(item({ kind: 'review' }))).toBe(false);
-    expect(reasonFor(item({ kind: 'task-failed', updatedAt: NOW - HOUR }), NOW)).toBe('Run failed 1h ago');
   });
 
   it('gone quiet counts from the last activity', () => {
@@ -295,17 +224,13 @@ describe('reasonFor', () => {
 });
 
 describe('copy hygiene', () => {
-  it('headline, notes and reasons never say verified or approved, and use no dashes', () => {
-    const texts = [
-      headline(brief({ allClear: true }), 0).text,
-      headline(brief({ decide: many(2), blocked: many(2, { kind: 'task-failed', section: 'blocked' }) }), 1).text,
-      headline(brief(), 0).text,
-      reasonFor(failingCron('Nightly backup', at(2, 0, 1)), NOW),
-      ...gapSentences(brief({ sources: { ...live(), crons: { state: 'error', error: 'HTTP 502' }, tasks: { state: 'loading' } } })),
-    ];
-    for (const text of texts) {
-      expect(text).not.toMatch(/verified|approved/i);
-      expect(text).not.toMatch(/[\u2014\u2013]/);
+  it('never says verified or approved, and uses no dashes', () => {
+    const kinds: AttentionKind[] = ['approval', 'ask', 'review', 'proposal', 'task-failed', 'cron-failed', 'session-failed', 'gone-quiet', 'task-running', 'session-running', 'task-finished', 'cron-recovered'];
+    for (const kind of kinds) {
+      for (const text of [kindWord(item({ kind })), reasonFor(item({ kind }), NOW)]) {
+        expect(text).not.toMatch(/verified|approved/i);
+        expect(text).not.toMatch(/[\u2014\u2013]/);
+      }
     }
   });
 });

@@ -12,11 +12,9 @@ interface GatewayUnavailableProps {
  */
 export function GatewayUnavailable({ what, className }: GatewayUnavailableProps) {
   return (
-    <div role="status" data-gateway-unavailable="" className={cn('space-y-1 px-3 py-4 text-center', className)}>
-      <div className="text-[0.867rem] font-medium text-foreground">Not available on this gateway</div>
-      <p className="text-[0.8rem] leading-relaxed text-muted-foreground">
-        The connected gateway does not offer {what}.
-      </p>
+    <div role="status" data-gateway-unavailable="" className={cn('px-[1.0667rem] py-[1.0667rem] text-center', className)}>
+      <p className="type-title">Not available on this gateway</p>
+      <p className="type-small">The gateway you are connected to does not offer {what}.</p>
     </div>
   );
 }

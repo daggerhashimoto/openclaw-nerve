@@ -2,9 +2,9 @@
  * useCrons: fetch, toggle, run, add, update, and delete cron jobs.
  */
 
-import { parseReceiptPage, type CronReceipt } from '../cronReceipts';
+import { parseReceiptPage, type CronRunEntry } from '../cronReceipts';
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteEpoch, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 
 const CRONS_URL = '/api/crons';
@@ -16,6 +16,9 @@ export function cronRunsUrl(id: string): string {
   return `/api/crons/${encodeURIComponent(id)}/runs`;
 }
 
+/** Said about a run history when it could not be read. The runs that are handed over then are none. */
+export const RUNS_NOT_READ = 'Run history could not be read.';
+
 export interface CronDelivery {
   mode: string;
   /** `owner`: OpenClaw finds the owner's own chat when it sends. */
@@ -25,8 +28,18 @@ export interface CronDelivery {
   bestEffort?: boolean;
 }
 
-/** How a save ended. `latest` is the job as it is now, when it was changed since it was opened. */
-export type CronSave = { ok: true } | { ok: false; error: string; latest?: CronJob };
+/**
+ * How a save ended. `job` is the job as the gateway keeps it from now on. `latest` is the job as it is
+ * now, when it was changed since it was opened.
+ */
+export type CronSave = { ok: true; job?: CronJob } | { ok: false; error: string; latest?: CronJob };
+
+/** A run that was started with Run now in this window. */
+export interface StartedRun {
+  /** When it was pressed, by this browser's clock. */
+  at: number;
+  runId?: string;
+}
 
 export interface CronJob {
   id: string;
@@ -67,6 +80,8 @@ export interface CronJob {
   delivery?: CronDelivery;
   // State
   running?: boolean;
+  /** When the run under way began. */
+  runningAtMs?: number;
   nextRun?: string;
   lastRun?: string;
   lastManualAtMs?: number;
@@ -82,7 +97,7 @@ export interface CronJob {
   lastDeliveryStatus?: string;
 }
 
-export interface CronRun extends CronReceipt {
+export interface CronRun extends CronRunEntry {
   timestamp: string;
   duration?: number;
 }
@@ -140,7 +155,8 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
     everyMs: sched.everyMs as number | undefined,
     anchorMs: typeof sched.anchorMs === 'number' && Number.isFinite(sched.anchorMs) ? sched.anchorMs : undefined,
     staggerMs: typeof sched.staggerMs === 'number' && Number.isFinite(sched.staggerMs) ? sched.staggerMs : undefined,
-    at: sched.at as string | undefined,
+    // Older gateways may keep it as a number
+    at: typeof sched.at === 'number' ? String(sched.at) : sched.at as string | undefined,
     // Payload
     payloadKind: payload.kind === 'systemEvent' || payload.kind === 'command' || payload.kind === 'script' ? payload.kind : 'agentTurn',
     command: Array.isArray(payload.argv) ? payload.argv.join(' ') : typeof payload.script === 'string' ? payload.script : undefined,
@@ -165,6 +181,7 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
     delivery,
     // State
     running: typeof state.runningAtMs === 'number' && state.runningAtMs > 0,
+    runningAtMs: typeof state.runningAtMs === 'number' && state.runningAtMs > 0 ? state.runningAtMs : undefined,
     nextRun: toIsoDate(state.nextRunAtMs),
     lastManualAtMs: typeof state.lastManualAtMs === 'number' ? state.lastManualAtMs : undefined,
     lastRun: toIsoDate(lastRun),
@@ -207,16 +224,47 @@ const CRONS_POLL_MS = 30_000;
 const CRONS_RUN_REFRESH_MS = 5_000;
 
 /**
+ * Every reader of crons in this window hears of a run that one of them started, so that a cron's page
+ * and the message box of its chat say the same.
+ */
+const readers = new Set<(id: string, run: StartedRun, byAnother: boolean) => void>();
+
+/** The job in the answer to a save, when the gateway sent it along. */
+function jobOf(result: unknown): CronJob | undefined {
+  const raw = isRecord(result) && isRecord(result.job) ? result.job : result;
+  return isRecord(raw) && isRecord(raw.schedule) && (raw.id || raw.jobId) ? normalizeCronJob(raw) : undefined;
+}
+
+type JobsRead = { jobs: CronJob[] } | { failed: string } | { unsupported: true };
+
+async function readJobs(): Promise<JobsRead> {
+  try {
+    const res = await fetchGatewayRoute(CRONS_URL);
+    const data = await res.json().catch(() => null) as { ok?: boolean; result?: unknown; error?: string } | null;
+    if (isGatewayUnsupported(data)) return { unsupported: true };
+    if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch crons');
+    return { jobs: decodeCronJobs(data.result) };
+  } catch (err) {
+    return { failed: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
  * Hook to list, create, update, delete, and toggle cron jobs via the gateway API.
  * While `active` (the Crons tab is in view) the jobs are loaded again on a timer, so a run's result,
  * a failure and the next-run times do not go stale. Nothing is asked while the page is hidden.
  */
-export function useCrons({ active = false, loadBadge = true }: { active?: boolean; loadBadge?: boolean } = {}) {
+export function useCrons({ active = false }: { active?: boolean } = {}) {
   const [jobs, setJobs] = useState<CronJob[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const fetchedRef = useRef(false);
+  /** The list was read at least once from this gateway, even if it was empty. */
+  const [loaded, setLoaded] = useState(false);
+  /** Why the last read of the list failed, apart from what a change to a cron ran into. */
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadedRef = useRef(false);
   const inFlightRef = useRef(0);
+  const [started, setStarted] = useState<Readonly<Record<string, StartedRun>>>({});
   /** The message of the last failed load, so a later good one takes down that banner and no other. */
   const loadErrorRef = useRef<string | null>(null);
   const runRefreshRef = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -229,7 +277,13 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
   const setErrorState = useCallback((err: unknown) => {
     const message = err instanceof Error ? err.message : String(err);
     setError(message);
+    return message;
   }, []);
+
+  /** Every read of the list has a number. An answer counts while no newer one is in and no cron was changed since it was asked for. */
+  const reads = useRef({ last: 0, landed: 0, changed: 0 });
+  /** A cron was just changed here, so a list that was asked for before this moment may still have it as it was. */
+  const noteChange = useCallback(() => { reads.current.changed = reads.current.last; }, []);
 
   // A quiet load is a background reload: no spinner, and the banner only moves for its own failure
   const loadJobs = useCallback(async (quiet: boolean) => {
@@ -240,46 +294,54 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
     }
     inFlightRef.current += 1;
     try {
-      const res = await fetchGatewayRoute(CRONS_URL);
-      const data = await res.json().catch(() => null) as { ok?: boolean; result?: unknown; error?: string } | null;
-      if (isGatewayUnsupported(data)) {
-        setJobs([]);
+      for (;;) {
+        reads.current.last += 1;
+        const read = reads.current.last;
+        const answer = await readJobs();
+        const { last, landed, changed } = reads.current;
+        // It may have had news of other crons, so it is asked again, unless a newer read does that
+        if (read <= changed && read === last) continue;
+        if (read <= changed || read < landed) return;
+        reads.current.landed = read;
+        if ('unsupported' in answer) {
+          setJobs([]);
+          return;
+        }
+        if ('failed' in answer) {
+          loadErrorRef.current = answer.failed;
+          setLoadError(answer.failed);
+          setError(answer.failed);
+          return;
+        }
+        setJobs(answer.jobs);
+        loadedRef.current = true;
+        setLoaded(true);
+        setLoadError(null);
+        const failed = loadErrorRef.current;
+        if (failed !== null) {
+          loadErrorRef.current = null;
+          setError(current => (current === failed ? null : current));
+        }
         return;
       }
-      if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch crons');
-      setJobs(decodeCronJobs(data.result));
-      const failed = loadErrorRef.current;
-      if (failed !== null) {
-        loadErrorRef.current = null;
-        setError(current => (current === failed ? null : current));
-      }
-    } catch (err) {
-      loadErrorRef.current = err instanceof Error ? err.message : String(err);
-      setErrorState(err);
     } finally {
       inFlightRef.current -= 1;
       if (!quiet) setIsLoading(false);
     }
-  }, [setErrorState]);
+  }, []);
 
   // Takes no argument, so it can sit straight on an onClick
   const fetchJobs = useCallback(() => loadJobs(false), [loadJobs]);
 
-  // An off-screen board reader may already be supplying the badge.
-  useEffect(() => {
-    if ((active || loadBadge) && !fetchedRef.current && !unavailable) {
-      fetchedRef.current = true;
-      fetchJobs();
-    }
-  }, [active, loadBadge, fetchJobs, unavailable]);
-
-  // While the tab is in view: load now, then every 30 s, and again when the page comes back. A hidden
-  // page asks for nothing, and a request still waiting is waited for rather than queued behind.
+  // While the tab is in view: load now, then every 30 s, and again when the page or the connection
+  // comes back. A hidden page asks for nothing, and a request still waiting is waited for rather than
+  // queued behind.
+  const connection = useGatewayRouteEpoch();
   useEffect(() => {
     if (!active || unavailable) return;
     const poll = () => {
       if (document.visibilityState === 'hidden' || inFlightRef.current > 0) return;
-      void loadJobs(true);
+      void loadJobs(loadedRef.current);
     };
     poll();
     const timer = setInterval(poll, CRONS_POLL_MS);
@@ -291,11 +353,26 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [active, unavailable, loadJobs]);
+  }, [active, unavailable, connection, loadJobs]);
 
   useEffect(() => () => clearTimeout(runRefreshRef.current), []);
 
-  const toggleJob = useCallback(async (id: string, enabled: boolean) => {
+  const hearStart = useCallback((id: string, run: StartedRun, byAnother: boolean) => {
+    setStarted(prev => ({ ...prev, [id]: run }));
+    if (!active) return;
+    // Whoever started it reads the jobs again by itself
+    if (byAnother) void loadJobs(true);
+    // Acceptance only queues a run. Keep the previous outcome and its
+    // timestamp together until the gateway reports the new run.
+    clearTimeout(runRefreshRef.current);
+    runRefreshRef.current = setTimeout(() => { void loadJobs(true); }, CRONS_RUN_REFRESH_MS);
+  }, [active, loadJobs]);
+  useEffect(() => {
+    readers.add(hearStart);
+    return () => { readers.delete(hearStart); };
+  }, [hearStart]);
+
+  const toggleJob = useCallback(async (id: string, enabled: boolean, onRefused?: (reason: string) => void) => {
     try {
       const res = await fetch(`/api/crons/${encodeURIComponent(id)}/toggle`, {
         method: 'POST',
@@ -304,18 +381,23 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
       });
       const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to toggle');
-      setJobs(prev => prev.map(j => j.id === id ? { ...j, enabled } : j));
+      noteChange();
+      // The answer has the time of the next run, which turning it on or off changes too
+      const now = jobOf((data as { result?: unknown }).result);
+      setJobs(prev => prev.map(j => j.id === id ? { ...j, enabled, ...(now?.id === id ? { nextRun: now.nextRun, configRevision: now.configRevision } : {}) } : j));
       return true;
     } catch (err) {
-      setErrorState(err);
+      const reason = setErrorState(err);
+      onRefused?.(reason);
       return false;
     }
-  }, [setErrorState]);
+  }, [noteChange, setErrorState]);
 
-  const runJob = useCallback(async (id: string) => {
+  const runJob = useCallback(async (id: string, onRefused?: (reason: string) => void) => {
+    const at = Date.now();
     try {
       const res = await fetch(`/api/crons/${encodeURIComponent(id)}/run`, { method: 'POST' });
-      const data = await res.json().catch(() => null) as { ok?: boolean; ran?: boolean; reason?: string; error?: string } | null;
+      const data = await res.json().catch(() => null) as { ok?: boolean; ran?: boolean; reason?: string; error?: string; result?: unknown } | null;
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to run');
       // The gateway can decline to start a run (ok with ran: false). No new run
       // began, so leave lastRun alone and tell the user why.
@@ -324,16 +406,16 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
           ? 'This job is already running.'
           : `The job was not started${data.reason ? ` (${data.reason})` : ''}.`);
       }
-      // Acceptance only queues a run. Keep the previous outcome and its
-      // timestamp together until the gateway reports the new run.
-      clearTimeout(runRefreshRef.current);
-      runRefreshRef.current = setTimeout(() => { void loadJobs(true); }, CRONS_RUN_REFRESH_MS);
+      noteChange();
+      const runId = isRecord(data.result) && typeof data.result.runId === 'string' ? data.result.runId : undefined;
+      for (const hear of [...readers]) hear(id, { at, ...(runId ? { runId } : {}) }, hear !== hearStart);
       return true;
     } catch (err) {
-      setErrorState(err);
+      const reason = setErrorState(err);
+      onRefused?.(reason);
       return false;
     }
-  }, [loadJobs, setErrorState]);
+  }, [hearStart, noteChange, setErrorState]);
 
   const fetchRuns = useCallback(async (id: string, onCoverage?: (note: string) => void): Promise<CronRun[]> => {
     try {
@@ -346,7 +428,7 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
       onCoverage?.(page.partial ? 'Partial run history.' : page.hasMore ? 'Recent runs only. Older history omitted.' : '');
       return page.entries.map(run => ({ ...run, timestamp: new Date(run.at).toISOString(), duration: run.durationMs }));
     } catch {
-      onCoverage?.('Run history could not be read.');
+      onCoverage?.(RUNS_NOT_READ);
       return [];
     }
   }, []);
@@ -358,15 +440,17 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ job }),
       });
-      const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+      const data = await res.json().catch(() => null) as { ok?: boolean; error?: string; result?: unknown } | null;
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to add cron');
+      noteChange();
       await fetchJobs();
-      return { ok: true };
+      const made = jobOf(data.result);
+      return { ok: true, ...(made ? { job: made } : {}) };
     } catch (err) {
       setErrorState(err);
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-  }, [fetchJobs, setErrorState]);
+  }, [fetchJobs, noteChange, setErrorState]);
 
   /** Changes parts of a job. With the revision it had when it was opened, a change made meanwhile is not overwritten. */
   const updateJob = useCallback(async (id: string, patch: Record<string, unknown>, revision?: string): Promise<CronSave> => {
@@ -382,31 +466,36 @@ export function useCrons({ active = false, loadBadge = true }: { active?: boolea
         return { ok: false, error: data.error ?? '', latest: normalizeCronJob(data.job) };
       }
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to update cron');
+      noteChange();
       await fetchJobs();
       return { ok: true };
     } catch (err) {
       setErrorState(err);
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-  }, [fetchJobs, loadJobs, setErrorState]);
+  }, [fetchJobs, loadJobs, noteChange, setErrorState]);
 
-  const deleteJob = useCallback(async (id: string) => {
+  const deleteJob = useCallback(async (id: string, onRefused?: (reason: string) => void) => {
     try {
       const res = await fetch(`/api/crons/${encodeURIComponent(id)}`, { method: 'DELETE' });
       const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to delete');
+      noteChange();
       setJobs(prev => prev.filter(j => j.id !== id));
       return true;
     } catch (err) {
-      setErrorState(err);
+      const reason = setErrorState(err);
+      onRefused?.(reason);
       return false;
     }
-  }, [setErrorState]);
+  }, [noteChange, setErrorState]);
 
   const activeCount = jobs.filter(j => j.enabled).length;
 
   return {
-    jobs, isLoading, error, activeCount, fetchJobs, toggleJob, runJob, fetchRuns, addJob, updateJob, deleteJob,
+    jobs, isLoading, error, loaded, loadError, activeCount, fetchJobs, toggleJob, runJob, fetchRuns, addJob, updateJob, deleteJob,
+    /** The runs that were started in this window, by job: the last one of each. */
+    started,
     /** The gateway does not offer crons: the tab says so instead of listing. */
     unavailable,
   };

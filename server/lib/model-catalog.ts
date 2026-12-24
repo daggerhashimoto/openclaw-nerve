@@ -1,7 +1,7 @@
 /**
  * The gateway's model catalog (`models.list`) in the shape Nerve's pickers read: one row per
  * `provider/model`, named with the harness that runs it, with the effort levels it offers.
- * Shared by the model picker's route (`routes/gateway.ts`) and the Models view's.
+ * Shared by the model picker's route (`routes/gateway.ts`) and that of Models in Settings.
  * @module
  */
 

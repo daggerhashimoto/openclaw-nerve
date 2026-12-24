@@ -1,8 +1,11 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Meter } from '@/components/ui/Meter';
 import { useSettings } from '@/contexts/SettingsContext';
+import { SettingNote, SettingsPart } from '@/features/settings/parts';
+import { formatClock } from '@/lib/timeWords';
 import {
-  formatBytes, formatPercent, formatRate, formatUptime, levelFillClass, levelTextClass, levelWord, primaryMount, resourceLevel,
-  temperatureLevel, availableVitals, vitalFlag, worstVital, type ResourceLevel, type Vital,
+  formatBytes, formatPercent, formatRate, formatUptime, levelFillClass, levelMeterTone, levelTextClass, levelWord, primaryMount, resourceLevel,
+  temperatureLevel, availableVitals, vitalFlag, worstVital, type Vital,
 } from './format';
 import { HOST_POLL_MS, PERFORMANCE_POLL_FACTOR, useSystemResources } from './systemResourcesStore';
 import { Sparkline } from './Sparkline';
@@ -29,54 +32,39 @@ function splitRate(bytesPerSec: number | null): { value: string; unit: string } 
 /* ── Small parts ─────────────────────────────────────────────────────────── */
 
 /** A reading with its state in words beside it, so colour is never the only signal. */
-function Reading({ percent, level = resourceLevel(percent) }: { percent: number | null | undefined; level?: ResourceLevel }) {
+function Reading({ percent }: { percent: number | null | undefined }) {
+  const level = resourceLevel(percent);
   const text = formatPercent(percent);
-  if (!text) return <span className="text-muted-foreground">-</span>;
+  if (!text) return <span className="type-mono">-</span>;
   const word = levelWord(level);
   return (
-    <span className={`font-mono tabular ${levelTextClass(level)}`}>
+    <span className={`type-mono ${levelTextClass(level)}`}>
       {text}
-      {word && <span className="ml-1.5 font-sans">{word}</span>}
+      {word && <span className="type-small ml-[0.4rem] text-inherit">{word}</span>}
     </span>
   );
 }
 
 function Stat({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
   return (
-    <div className="flex min-h-[var(--row-unit)] items-center justify-between gap-3 text-[0.8rem]" title={title}>
-      <span className="shrink-0 text-muted-foreground">{label}</span>
-      <span className="min-w-0 truncate text-right font-mono tabular text-foreground">{children}</span>
+    <div className="host-line" title={title}>
+      <span className="type-small shrink-0">{label}</span>
+      <span className="type-mono truncate text-foreground">{children}</span>
     </div>
   );
 }
 
-/** A thin track like the context meter's, neutral until the operator colour at 85% and red at 95%. */
-function Meter({ percent, motion }: { percent: number; motion: boolean }) {
+function MeterRow({ label, percent, detail }: { label: string; percent: number | null; detail: ReactNode }) {
   return (
-    <div className="h-[2px] w-full overflow-hidden rounded-[1px] bg-border" aria-hidden="true">
-      <div
-        className={`h-full ${levelFillClass(resourceLevel(percent))} ${motion ? 'transition-[width,background-color] duration-[120ms] motion-reduce:transition-none' : ''}`}
-        style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
-      />
-    </div>
-  );
-}
-
-function MeterRow({ label, percent, detail, motion }: { label: string; percent: number | null; detail: ReactNode; motion: boolean }) {
-  return (
-    <div className="py-1.5 text-[0.8rem]">
-      <div className="flex min-h-[calc(var(--row-unit)-0.5rem)] items-center justify-between gap-3">
-        <span className="min-w-0 truncate text-foreground">{label}</span>
+    <div className="pb-[0.8rem] first:pt-[0.2667rem]">
+      <div className="host-line">
+        <span className="min-w-0 truncate text-heading">{label}</span>
         <Reading percent={percent} />
       </div>
-      {percent !== null && <Meter percent={percent} motion={motion} />}
-      <div className="mt-1 text-muted-foreground">{detail}</div>
+      {percent !== null && <Meter percent={percent} tone={levelMeterTone(resourceLevel(percent))} />}
+      <p className="type-small mt-[0.4rem]">{detail}</p>
     </div>
   );
-}
-
-function Heading({ children }: { children: ReactNode }) {
-  return <h4 className="flex min-h-[var(--row-unit)] items-end pb-1 text-[0.8rem] font-semibold text-foreground">{children}</h4>;
 }
 
 /* ── The vitals ──────────────────────────────────────────────────────────── */
@@ -88,13 +76,12 @@ interface VitalCellProps {
   graph: ReactNode;
   detail: string;
   snapshot: ResourcesSnapshot;
-  motion: boolean;
   onSelect: () => void;
   onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
   buttonRef: (el: HTMLButtonElement | null) => void;
 }
 
-function VitalCell({ vital, selected, figure, graph, detail, snapshot, motion, onSelect, onKeyDown, buttonRef }: VitalCellProps) {
+function VitalCell({ vital, selected, figure, graph, detail, snapshot, onSelect, onKeyDown, buttonRef }: VitalCellProps) {
   // A worse reading in the detail (a full /boot, a hot sensor) takes the fact line, so it is seen without opening the cell.
   const flag = vitalFlag(snapshot, vital);
   return (
@@ -108,22 +95,19 @@ function VitalCell({ vital, selected, figure, graph, detail, snapshot, motion, o
       tabIndex={selected ? 0 : -1}
       onClick={onSelect}
       onKeyDown={onKeyDown}
-      data-selected={selected}
-      className={`flex min-w-0 flex-col gap-1.5 px-3 pb-2.5 pt-2 text-left ${motion ? 'transition-colors duration-[120ms] motion-reduce:transition-none' : ''} focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
-        selected ? 'bg-raised shadow-[inset_0_-2px_0_var(--color-foreground)]' : 'hover:bg-raised'
-      }`}
+      className="host-vital focus-inside"
     >
-      <span className={`text-[0.8rem] ${selected ? 'text-foreground' : 'text-muted-foreground'}`}>{VITAL_LABEL[vital]}</span>
-      <span className="flex min-h-[1.6rem] items-baseline gap-1.5 whitespace-nowrap">{figure}</span>
-      <span className="flex h-8 w-full items-end">{graph}</span>
+      <span className={`type-small ${selected ? 'text-heading' : ''}`}>{VITAL_LABEL[vital]}</span>
+      <span className="flex items-baseline gap-[0.4rem] whitespace-nowrap">{figure}</span>
+      <span className="host-vital-graph">{graph}</span>
       {flag
         ? (
-          <span className={`flex min-w-0 gap-1 text-[0.8rem] ${levelTextClass(flag.level)}`}>
+          <span className={`type-small flex min-w-0 flex-wrap gap-x-[0.2667rem] ${levelTextClass(flag.level)}`}>
             <span className="min-w-0 truncate" title={flag.label}>{flag.label}</span>
             <span className="shrink-0 whitespace-nowrap">{flag.reading}</span>
           </span>
         )
-        : <span className="min-w-0 truncate text-[0.8rem] text-muted-foreground">{detail}</span>}
+        : <span className="type-small min-w-0">{detail}</span>}
     </button>
   );
 }
@@ -131,13 +115,13 @@ function VitalCell({ vital, selected, figure, graph, detail, snapshot, motion, o
 /** A percent as the cell's figure: large, in the level's colour, the state word beside it. */
 function PercentFigure({ percent }: { percent: number | null | undefined }) {
   const text = formatPercent(percent);
-  if (!text) return <span className="text-[1.2rem] text-muted-foreground">-</span>;
+  if (!text) return <span className="type-title text-muted-foreground">-</span>;
   const level = resourceLevel(percent);
   const word = levelWord(level);
   return (
     <>
-      <span className={`font-mono tabular text-[1.2rem] leading-none ${levelTextClass(level)}`}>{text}</span>
-      {word && <span className={`text-[0.8rem] ${levelTextClass(level)}`}>{word}</span>}
+      <span className={`type-title tabular ${level === 'ok' ? '' : levelTextClass(level)}`}>{text}</span>
+      {word && <span className={`type-small ${levelTextClass(level)}`}>{word}</span>}
     </>
   );
 }
@@ -147,10 +131,9 @@ interface VitalsProps {
   history: HistoryPoint[];
   selected: Vital;
   onSelect: (vital: Vital) => void;
-  motion: boolean;
 }
 
-function Vitals({ snapshot, history, selected, onSelect, motion }: VitalsProps) {
+function Vitals({ snapshot, history, selected, onSelect }: VitalsProps) {
   const buttons = useRef<Partial<Record<Vital, HTMLButtonElement | null>>>({});
   const windowMs = snapshot.historyWindowMs;
   const gapMs = snapshot.intervalMs * 4;
@@ -160,7 +143,7 @@ function Vitals({ snapshot, history, selected, onSelect, motion }: VitalsProps) 
   const tx = network ? network.interfaces.reduce<number | null>((sum, i) => (i.txBytesPerSec === null ? sum : (sum ?? 0) + i.txBytesPerSec), null) : null;
   const rxParts = splitRate(rx);
 
-  const lineClass = (vital: Vital) => (vital === selected ? 'text-foreground' : 'text-muted-foreground');
+  const lineClass = (vital: Vital) => (vital === selected ? 'text-info' : 'text-muted-foreground');
   const percentSpark = (vital: Vital, key: 'cpu' | 'mem', what: string) => {
     const points = toSpark(history, key);
     return (
@@ -169,7 +152,7 @@ function Vitals({ snapshot, history, selected, onSelect, motion }: VitalsProps) 
         max={100}
         windowMs={windowMs}
         gapMs={gapMs}
-        heightClass="h-8"
+        heightClass="h-full"
         label={`${what} over the last ${spanLabel(points, windowMs) || 'few minutes'}`}
       />
     );
@@ -204,7 +187,6 @@ function Vitals({ snapshot, history, selected, onSelect, motion }: VitalsProps) 
       graph={graph}
       detail={detail}
       snapshot={snapshot}
-      motion={motion}
       onSelect={() => onSelect(vital)}
       onKeyDown={onKeyDown}
       buttonRef={(el) => { buttons.current[vital] = el; }}
@@ -215,13 +197,13 @@ function Vitals({ snapshot, history, selected, onSelect, motion }: VitalsProps) 
     <div
       role="tablist"
       aria-label="Host resources"
-      className="grid grid-cols-2 border-y border-border [&>*:nth-child(odd)]:border-r [&>*:nth-child(-n+2)]:border-b [&>*]:border-border"
+      className="host-vitals"
     >
       {cpu && cell(
         'cpu',
         <PercentFigure percent={cpu.percent} />,
         percentSpark('cpu', 'cpu', 'CPU use'),
-        cpu.load ? `${cpu.cores} cores · load ${cpu.load[0].toFixed(2)}` : `${cpu.cores} ${cpu.cores === 1 ? 'core' : 'cores'}`,
+        cpu.load ? `${cpu.cores} cores, load ${cpu.load[0].toFixed(2)}` : `${cpu.cores} ${cpu.cores === 1 ? 'core' : 'cores'}`,
       )}
       {memory && cell(
         'memory',
@@ -232,25 +214,25 @@ function Vitals({ snapshot, history, selected, onSelect, motion }: VitalsProps) 
       {disk && cell(
         'disk',
         <PercentFigure percent={disk.usedPercent} />,
-        <Meter percent={disk.usedPercent} motion={motion} />,
+        <Meter percent={disk.usedPercent} tone={levelMeterTone(resourceLevel(disk.usedPercent))} />,
         `${formatBytes(disk.availableBytes)} free of ${formatBytes(disk.totalBytes)}`,
       )}
       {network && network.interfaces.length > 0 && cell(
         'network',
         rxParts
           ? <>
-              <span className="font-mono tabular text-[1.2rem] leading-none text-foreground">{rxParts.value}</span>
-              <span className="text-[0.8rem] text-muted-foreground">{rxParts.unit} in</span>
+              <span className="type-title tabular">{rxParts.value}</span>
+              <span className="type-small">{rxParts.unit} in</span>
             </>
-          : <span className="text-[1.2rem] text-muted-foreground">-</span>,
+          : <span className="type-title text-muted-foreground">-</span>,
         <Sparkline
           series={[{ points: toSpark(history, 'rx'), className: lineClass('network') }, { points: toSpark(history, 'tx'), className: 'text-muted-foreground opacity-60' }]}
           windowMs={windowMs}
           gapMs={gapMs}
-          heightClass="h-8"
+          heightClass="h-full"
           label="Network traffic in (bright) and out (dim), all interfaces"
         />,
-        tx === null ? 'out -' : `out ${formatRate(tx)}`,
+        tx === null ? '' : `${formatRate(tx)} out`,
       )}
     </div>
   );
@@ -258,20 +240,27 @@ function Vitals({ snapshot, history, selected, onSelect, motion }: VitalsProps) 
 
 /* ── The detail under the vitals ─────────────────────────────────────────── */
 
+/** Columns of numbers under a head, as wide as their longest reading. */
+const CELL = 'type-mono w-[5.0667rem] shrink-0 text-right';
+
 function ProcessRow({ process: p, emphasis }: { process: ProcessInfo; emphasis: 'cpu' | 'memory' }) {
   return (
-    <div className="flex min-h-[var(--row-unit)] items-center gap-3 text-[0.8rem]">
+    <div className="host-line">
       <span className="min-w-0 flex-1 truncate">
-        <span className="text-foreground">{p.name}</span>
-        <span className="ml-1.5 font-mono tabular text-muted-foreground">{p.pid}</span>
+        <span>{p.name}</span> <span className="type-mono ml-[0.2667rem]">{p.pid}</span>
       </span>
-      <span className={`w-14 shrink-0 text-right font-mono tabular ${emphasis === 'cpu' ? 'text-foreground' : 'text-muted-foreground'}`}>
-        {p.cpuPercent === null ? '' : formatPercent(p.cpuPercent)}
-      </span>
-      <span className={`w-[4.5rem] shrink-0 text-right font-mono tabular ${emphasis === 'memory' ? 'text-foreground' : 'text-muted-foreground'}`}>
-        {formatBytes(p.memoryBytes)}
-      </span>
+      <span className={`${CELL} ${emphasis === 'cpu' ? 'text-foreground' : ''}`}>{p.cpuPercent === null ? '' : formatPercent(p.cpuPercent)}</span>
+      <span className={`${CELL} ${emphasis === 'memory' ? 'text-foreground' : ''}`}>{formatBytes(p.memoryBytes)}</span>
     </div>
+  );
+}
+
+/** What stands over the columns of a part. */
+function Heads({ names, titles = [] }: { names: readonly string[]; titles?: readonly string[] }) {
+  return (
+    <span className="flex gap-[0.8rem]">
+      {names.map((name, index) => <span key={name} title={titles[index]} className="type-small w-[5.0667rem] shrink-0 text-right">{name}</span>)}
+    </span>
   );
 }
 
@@ -283,33 +272,23 @@ function Processes({ snapshot, by }: { snapshot: ResourcesSnapshot; by: 'cpu' | 
   const ownPids = new Set(own.map((p) => p.pid));
   const top = (by === 'cpu' ? processes.topCpu : processes.topMemory).filter((p) => !ownPids.has(p.pid)).slice(0, 5);
   return (
-    <section aria-label={by === 'cpu' ? 'Processes by CPU' : 'Processes by memory'}>
-      <div className="flex min-h-[var(--row-unit)] items-end gap-3 pb-1 text-[0.8rem]">
-        <h4 className="min-w-0 flex-1 font-semibold text-foreground">{by === 'cpu' ? 'Busiest processes' : 'Largest processes'}</h4>
-        <span className="w-14 shrink-0 text-right text-muted-foreground" title="Percent of one core, as top shows it: a busy process can pass 100%">CPU</span>
-        <span className="w-[4.5rem] shrink-0 text-right text-muted-foreground">Memory</span>
-      </div>
+    <SettingsPart
+      name={by === 'cpu' ? 'Busiest processes' : 'Largest processes'}
+      side={<Heads names={['CPU', 'Memory']} titles={['Percent of one core, as top shows it: a busy process can pass 100%']} />}
+    >
       {own.map((p) => <ProcessRow key={`own${p.pid}`} process={p} emphasis={by} />)}
-      {own.length > 0 && top.length > 0 && <div className="my-1 border-t border-border" aria-hidden="true" />}
+      {own.length > 0 && top.length > 0 && <div className="my-[0.2667rem] border-t border-border" aria-hidden="true" />}
       {top.map((p) => <ProcessRow key={`top${p.pid}`} process={p} emphasis={by} />)}
-      {top.length === 0 && by === 'cpu' && (
-        <p className="flex min-h-[var(--row-unit)] items-center border-t border-border text-[0.8rem] text-muted-foreground">Nothing else is busy.</p>
-      )}
-    </section>
+      {top.length === 0 && by === 'cpu' && <p className="type-small border-t border-border pt-[0.4rem]">Nothing else is busy.</p>}
+    </SettingsPart>
   );
 }
 
 function PerCore({ percents }: { percents: number[] }) {
   return (
-    <div
-      className="flex h-6 w-full items-end gap-0.5"
-      role="img"
-      aria-label={`Per core: ${percents.map((p) => `${Math.round(p)}%`).join(', ')}`}
-    >
+    <div className="host-cores" role="img" aria-label={`Per core: ${percents.map((p) => `${Math.round(p)}%`).join(', ')}`}>
       {percents.map((percent, i) => (
-        <span key={i} className="flex h-full min-w-0 flex-1 items-end bg-border/60">
-          <span className={`block w-full ${levelFillClass(resourceLevel(percent))}`} style={{ height: `${Math.max(3, percent)}%` }} />
-        </span>
+        <span key={i}><span className={levelFillClass(resourceLevel(percent))} style={{ height: `${Math.max(3, percent)}%` }} /></span>
       ))}
     </div>
   );
@@ -317,40 +296,38 @@ function PerCore({ percents }: { percents: number[] }) {
 
 function CpuDetail({ cpu, snapshot }: { cpu: CpuInfo; snapshot: ResourcesSnapshot }) {
   const temps = snapshot.host.temperatures ?? [];
+  const hasFacts = Boolean(cpu.load || cpu.model || cpu.iowait !== null || cpu.steal !== null || temps.length > 0);
   return (
     <>
-      {cpu.perCore && cpu.perCore.length > 1 && (
-        <div className="pb-1">
-          <Heading>Per core</Heading>
-          <PerCore percents={cpu.perCore} />
-        </div>
+      {cpu.perCore && cpu.perCore.length > 1 && <SettingsPart name="Per core"><PerCore percents={cpu.perCore} /></SettingsPart>}
+      {hasFacts && (
+        <SettingsPart name="Processor">
+          {cpu.load && <Stat label="Load average (1, 5, 15 min)">{cpu.load.map((n) => n.toFixed(2)).join('  ')}</Stat>}
+          {/* The cell already counts the cores; the row names the chip. */}
+          {cpu.model && <Stat label="Model" title={cpu.model}>{cpu.model}</Stat>}
+          {cpu.iowait !== null && <Stat label="Waiting on disk (iowait)">{formatPercent(cpu.iowait)}</Stat>}
+          {cpu.steal !== null && <Stat label="Taken by the host (steal)" title="Time the hypervisor gave to other machines">{formatPercent(cpu.steal)}</Stat>}
+          {temps.map((t, index) => {
+            const level = temperatureLevel(t.celsius);
+            const word = levelWord(level);
+            return (
+              <Stat key={`${t.label}-${index}`} label={t.label}>
+                <span className={levelTextClass(level)}>{Math.round(t.celsius)} °C{word && <span className="type-small ml-[0.4rem] text-inherit">{word}</span>}</span>
+              </Stat>
+            );
+          })}
+        </SettingsPart>
       )}
-      <div>
-        {cpu.load && <Stat label="Load average (1, 5, 15 min)">{cpu.load.map((n) => n.toFixed(2)).join('  ')}</Stat>}
-        {/* The cell already counts the cores; the row names the chip. */}
-        {cpu.model && <Stat label="Processor" title={cpu.model}>{cpu.model}</Stat>}
-        {cpu.iowait !== null && <Stat label="Waiting on disk (iowait)">{formatPercent(cpu.iowait)}</Stat>}
-        {cpu.steal !== null && <Stat label="Taken by the host (steal)" title="Time the hypervisor gave to other machines">{formatPercent(cpu.steal)}</Stat>}
-        {temps.map((t, index) => {
-          const level = temperatureLevel(t.celsius);
-          const word = levelWord(level);
-          return (
-            <Stat key={`${t.label}-${index}`} label={t.label}>
-              <span className={levelTextClass(level)}>{Math.round(t.celsius)} °C{word && <span className="ml-1.5 font-sans">{word}</span>}</span>
-            </Stat>
-          );
-        })}
-      </div>
       <Processes snapshot={snapshot} by="cpu" />
     </>
   );
 }
 
-function MemoryDetail({ memory, snapshot, motion }: { memory: MemoryInfo; snapshot: ResourcesSnapshot; motion: boolean }) {
+function MemoryDetail({ memory, snapshot }: { memory: MemoryInfo; snapshot: ResourcesSnapshot }) {
   const { swap, tmpfs } = memory;
   return (
     <>
-      <div>
+      <SettingsPart name="Memory">
         <Stat label="Available">{formatBytes(memory.availableBytes)}</Stat>
         {memory.wiredBytes !== null && <Stat label="Wired">{formatBytes(memory.wiredBytes)}</Stat>}
         {memory.compressedBytes !== null && <Stat label="Compressed">{formatBytes(memory.compressedBytes)}</Stat>}
@@ -358,33 +335,32 @@ function MemoryDetail({ memory, snapshot, motion }: { memory: MemoryInfo; snapsh
         {swap && swap.usedPercent === null && <Stat label="Swap used">{formatBytes(swap.usedBytes)}</Stat>}
         {memory.oomKills !== null && <Stat label="Out-of-memory kills since boot">{memory.oomKills}</Stat>}
         {swap && swap.usedPercent !== null && (
-          <MeterRow label="Swap" percent={swap.usedPercent} motion={motion} detail={`${formatBytes(swap.usedBytes)} of ${formatBytes(swap.totalBytes)}`} />
+          <MeterRow label="Swap" percent={swap.usedPercent} detail={`${formatBytes(swap.usedBytes)} of ${formatBytes(swap.totalBytes)}`} />
         )}
-      </div>
+      </SettingsPart>
       {tmpfs && tmpfs.length > 0 && (
         // RAM-backed mounts are mostly empty: one line each, with the figure coloured and worded only when it fills.
-        <div>
-          <Heading>Held in RAM</Heading>
+        <SettingsPart name="Held in RAM">
           {tmpfs.map((mount, index) => (
-            <div key={`${mount.mount}-${index}`} className="flex min-h-[var(--row-unit)] items-center gap-3 text-[0.8rem]">
-              <span className="min-w-0 flex-1 truncate font-mono text-foreground">{mount.mount}</span>
-              <span className="shrink-0 font-mono tabular text-muted-foreground">{formatBytes(mount.usedBytes)} of {formatBytes(mount.totalBytes)}</span>
-              <span className="w-[5.5rem] shrink-0 text-right"><Reading percent={mount.usedPercent} /></span>
+            <div key={`${mount.mount}-${index}`} className="host-line">
+              <span className="type-mono min-w-0 flex-1 truncate text-foreground">{mount.mount}</span>
+              <span className="type-mono shrink-0">{formatBytes(mount.usedBytes)} of {formatBytes(mount.totalBytes)}</span>
+              <span className="w-[5.8667rem] shrink-0"><Reading percent={mount.usedPercent} /></span>
             </div>
           ))}
-        </div>
+        </SettingsPart>
       )}
       <Processes snapshot={snapshot} by="memory" />
     </>
   );
 }
 
-function DiskDetail({ snapshot, motion }: { snapshot: ResourcesSnapshot; motion: boolean }) {
+function DiskDetail({ snapshot }: { snapshot: ResourcesSnapshot }) {
   const disks = snapshot.disks;
   if (!disks) return null;
   return (
     <>
-      <div>
+      <SettingsPart name="Disks">
         {disks.mounts.map((mount, index) => {
           const inodeLevel = resourceLevel(mount.inodesPercent);
           return (
@@ -392,49 +368,44 @@ function DiskDetail({ snapshot, motion }: { snapshot: ResourcesSnapshot; motion:
               key={`${mount.mount}-${index}`}
               label={mount.mount}
               percent={mount.usedPercent}
-              motion={motion}
               detail={
                 <>
-                  {formatBytes(mount.usedBytes)} used · {formatBytes(mount.availableBytes)} free · {formatBytes(mount.totalBytes)}
+                  {formatBytes(mount.usedBytes)} of {formatBytes(mount.totalBytes)} used, {formatBytes(mount.availableBytes)} free
                   {mount.inodesPercent !== null && (
-                    <span className={inodeLevel === 'ok' ? '' : levelTextClass(inodeLevel)}>
-                      {' '}· inodes {formatPercent(mount.inodesPercent)}{levelWord(inodeLevel) && ` ${levelWord(inodeLevel)}`}
-                    </span>
+                    <>
+                      {', '}
+                      <span className={inodeLevel === 'ok' ? '' : levelTextClass(inodeLevel)}>
+                        inodes {formatPercent(mount.inodesPercent)}{levelWord(inodeLevel) && ` ${levelWord(inodeLevel)}`}
+                      </span>
+                    </>
                   )}
                 </>
               }
             />
           );
         })}
-      </div>
+      </SettingsPart>
       {(disks.readBytesPerSec !== null || disks.writeBytesPerSec !== null) && (
-        <div>
-          <Heading>Activity</Heading>
+        <SettingsPart name="Activity">
           {disks.readBytesPerSec !== null && <Stat label="Read">{formatRate(disks.readBytesPerSec)}</Stat>}
           {disks.writeBytesPerSec !== null && <Stat label="Write">{formatRate(disks.writeBytesPerSec)}</Stat>}
-        </div>
+        </SettingsPart>
       )}
     </>
   );
 }
 
 function NetworkDetail({ snapshot }: { snapshot: ResourcesSnapshot }) {
-  const interfaces = snapshot.network?.interfaces ?? [];
   return (
-    <div>
-      <div className="flex min-h-[var(--row-unit)] items-end gap-3 pb-1 text-[0.8rem]">
-        <h4 className="min-w-0 flex-1 font-semibold text-foreground">Interfaces</h4>
-        <span className="w-[5.5rem] shrink-0 text-right text-muted-foreground">In</span>
-        <span className="w-[5.5rem] shrink-0 text-right text-muted-foreground">Out</span>
-      </div>
-      {interfaces.map((iface) => (
-        <div key={iface.name} className="flex min-h-[var(--row-unit)] items-center gap-3 text-[0.8rem]">
-          <span className="min-w-0 flex-1 truncate font-mono text-foreground">{iface.name}</span>
-          <span className="w-[5.5rem] shrink-0 text-right font-mono tabular text-foreground">{formatRate(iface.rxBytesPerSec) || '-'}</span>
-          <span className="w-[5.5rem] shrink-0 text-right font-mono tabular text-foreground">{formatRate(iface.txBytesPerSec) || '-'}</span>
+    <SettingsPart name="Interfaces" side={<Heads names={['In', 'Out']} />}>
+      {(snapshot.network?.interfaces ?? []).map((iface) => (
+        <div key={iface.name} className="host-line">
+          <span className="type-mono min-w-0 flex-1 truncate text-foreground">{iface.name}</span>
+          <span className={`${CELL} text-foreground`}>{formatRate(iface.rxBytesPerSec) || '-'}</span>
+          <span className={`${CELL} text-foreground`}>{formatRate(iface.txBytesPerSec) || '-'}</span>
         </div>
       ))}
-    </div>
+    </SettingsPart>
   );
 }
 
@@ -442,24 +413,17 @@ function NetworkDetail({ snapshot }: { snapshot: ResourcesSnapshot }) {
 
 function HostHeader({ snapshot, stale }: { snapshot: ResourcesSnapshot; stale: boolean }) {
   const { host } = snapshot;
-  const facts = [host.os, host.uptimeSeconds !== null ? `up ${formatUptime(host.uptimeSeconds)}` : null].filter(Boolean).join(' · ');
+  const facts = [host.os, host.uptimeSeconds !== null ? `up ${formatUptime(host.uptimeSeconds)}` : null].filter(Boolean).join(', ');
   return (
-    <div className="flex items-start justify-between gap-3 pb-3">
-      <div className="min-w-0">
-        <h3 className="truncate font-mono text-[0.867rem] font-semibold text-foreground" title={host.hostname ?? undefined}>
-          {host.hostname ?? 'This machine'}
-        </h3>
-        {facts && <p className="text-[0.8rem] text-muted-foreground">{facts}</p>}
-      </div>
+    <div className="settings-part">
+      <h3 className="type-title truncate" title={host.hostname ?? undefined}>{host.hostname ?? 'This machine'}</h3>
+      {facts && <p className="type-small">{facts}</p>}
       {stale && (
-        <p role="status" className="shrink-0 pt-px text-right text-[0.8rem] text-operator-text">
-          Update failed
-          {snapshot.sampledAt > 0 && (
-            <span className="block text-muted-foreground">
-              showing <span className="font-mono tabular">{new Date(snapshot.sampledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
-            </span>
-          )}
-        </p>
+        <div className="pt-[0.6667rem]">
+          <SettingNote state="error" role="status">
+            The last reading failed.{snapshot.sampledAt > 0 && ` These numbers are from ${formatClock(snapshot.sampledAt)}.`}
+          </SettingNote>
+        </div>
       )}
     </div>
   );
@@ -486,41 +450,35 @@ export function HostTab() {
 
   if (!snapshot) {
     return (
-      <p role="status" className="py-2 text-[0.8rem] text-muted-foreground">
-        {error ? 'The host readout is not available right now.' : 'Reading the host'}
-      </p>
+      <div className="settings-part">
+        <p role="status" className="type-title">{error ? 'The readings did not come' : 'Reading the host'}</p>
+        {error && <p className="type-small">Nerve did not answer. It tries again while this tab is open.</p>}
+      </div>
     );
   }
 
-  const motion = !performanceMode;
   // A vital whose readings went away (no interfaces any more) hands over to one that is shown.
   const available = availableVitals(snapshot);
   const vital = selected && available.includes(selected) ? selected : worstVital(snapshot);
 
   return (
-    <div>
+    <>
       <HostHeader snapshot={snapshot} stale={error} />
       {vital && (
         <>
-          <Vitals snapshot={snapshot} history={history} selected={vital} onSelect={setSelected} motion={motion} />
+          <Vitals snapshot={snapshot} history={history} selected={vital} onSelect={setSelected} />
           {/* A focus stop of its own: nothing inside it takes focus, so Tab from a vital lands on its detail. */}
-          <div
-            id="host-vital-panel"
-            role="tabpanel"
-            tabIndex={0}
-            aria-labelledby={`host-vital-${vital}`}
-            className="space-y-3 rounded-[2px] pt-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
+          <div id="host-vital-panel" role="tabpanel" tabIndex={0} aria-labelledby={`host-vital-${vital}`} className="focus-inside">
             {vital === 'cpu' && snapshot.cpu && <CpuDetail cpu={snapshot.cpu} snapshot={snapshot} />}
-            {vital === 'memory' && snapshot.memory && <MemoryDetail memory={snapshot.memory} snapshot={snapshot} motion={motion} />}
-            {vital === 'disk' && <DiskDetail snapshot={snapshot} motion={motion} />}
+            {vital === 'memory' && snapshot.memory && <MemoryDetail memory={snapshot.memory} snapshot={snapshot} />}
+            {vital === 'disk' && <DiskDetail snapshot={snapshot} />}
             {vital === 'network' && <NetworkDetail snapshot={snapshot} />}
           </div>
         </>
       )}
-      <p className="mt-4 border-t border-border pt-2 text-[0.8rem] text-muted-foreground">
-        {[snapshot.host.kernel, `Node ${snapshot.host.nodeVersion}`].filter(Boolean).join(' · ')}. Updates while this tab is open. It only colours: nothing alerts.
+      <p className="type-small border-t border-border px-(--settings-side) py-[0.9333rem]">
+        {[snapshot.host.kernel, `Node ${snapshot.host.nodeVersion}`].filter(Boolean).join(', ')}. It reads while this tab is open, and never alerts.
       </p>
-    </div>
+    </>
   );
 }

@@ -1,0 +1,305 @@
+/*
+ * The side panel: one ruled page. Names stand in the margin, content beside them. --u is one pixel
+ * of the design at a text size of 15 (parts.css), so columns and steps grow with the text.
+ *
+ * Steps go by the panel's own width, in a container named `panel`:
+ *   under 520   34.667rem   names above their content, 16 at the sides
+ *   from  740   49.333rem
+ *   from  940   62.667rem   list and page side by side (data-wide on .panel-pages)
+ */
+@layer components {
+  .side-panel {
+    /* What it stands on: the window's paper beside the chat, a sheet of its own under the top bar */
+    --panel-ground: var(--color-background);
+    --panel-grain: var(--paper-grain);
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .side-panel[data-compact] {
+    --panel-ground: var(--color-popover);
+    --panel-grain: none;
+  }
+  /* For a part that stays in place while others scroll under it */
+  .panel-ground {
+    background-color: var(--panel-ground, var(--color-background));
+    background-image: var(--panel-grain, none);
+    background-size: 180px 180px;
+  }
+  html[data-performance="on"] .panel-ground {
+    background-image: none;
+  }
+
+  /* === Header: 60 with its rule of 1, level with the header of the chat === */
+  .panel-head {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: calc(59 * var(--u) + 1px);
+    padding-inline: calc(12 * var(--u)) calc(16 * var(--u));
+    border-bottom: 1px solid var(--color-bar-line);
+  }
+  /* Where the tabs have no room, on a phone with large text, the row scrolls sideways. It reaches 5
+     below the rule, so the diamond on the rule is not cut off. */
+  .panel-tabs {
+    position: relative;
+    display: flex;
+    align-self: stretch;
+    min-width: 0;
+    margin-bottom: calc(-5 * var(--u));
+    padding-bottom: calc(5 * var(--u));
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+  .panel-tab {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    gap: calc(7 * var(--u));
+    padding: 0 calc(12 * var(--u));
+    border: 0;
+    background: none;
+    font-size: calc(14 * var(--u));
+    line-height: calc(20 * var(--u));
+    color: var(--color-muted-foreground);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color var(--motion-touch) var(--motion-ease);
+  }
+  .panel-tab:is(:hover, [aria-selected="true"]) {
+    color: var(--color-heading);
+  }
+  .panel-tab:focus-visible {
+    outline-offset: calc(-8 * var(--u));
+    border-radius: calc(12 * var(--u));
+  }
+  /* The diamond stands on the header's rule and runs along it to the tab that opens */
+  .panel-tab-mark {
+    position: absolute;
+    bottom: calc(1.5 * var(--u) - 0.5px);
+    left: 0;
+    z-index: 3;
+    width: calc(7 * var(--u));
+    height: calc(7 * var(--u));
+    background-color: var(--color-info);
+    transform: translateX(var(--panel-tab-at, 0)) rotate(45deg);
+    pointer-events: none;
+  }
+  .panel-tab-mark[data-moves] {
+    transition: transform var(--motion-tab) var(--motion-ease);
+  }
+  .panel-whole {
+    margin-inline-start: auto;
+  }
+  .side-panel[data-tab="agents"] .panel-head {
+    padding-inline-end: calc(8 * var(--u));
+  }
+  .side-panel:is([data-tab="agents"], [data-compact]) .panel-tab {
+    padding-inline: calc(8 * var(--u));
+  }
+  .side-panel[data-compact] .panel-head {
+    padding-inline: calc(8 * var(--u));
+  }
+
+  /* === Body === */
+  .panel-body {
+    container: panel / inline-size;
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  /* --panel-side is the room at the sides of everything on a page. Rows of a tab's own use it too. */
+  .panel-tabpanel {
+    --panel-side: calc(24 * var(--u));
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .panel-tabpanel[hidden],
+  .panel-list[hidden] {
+    display: none;
+  }
+  .panel-pages {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  .panel-list,
+  .panel-view {
+    position: relative;
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .panel-pages[data-wide] > .panel-list {
+    flex: 0 0 calc(607 * var(--u));
+  }
+  .panel-pages[data-wide] > .panel-view {
+    border-inline-start: 1px solid var(--color-border);
+  }
+  .panel-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-edge) transparent;
+  }
+  /* A page slides in by 12, and the list it came from fades back */
+  .panel-pages:not([data-wide]) > .panel-view .panel-scroll {
+    animation: page-in var(--motion-page) var(--motion-ease);
+  }
+  .panel-pages:not([data-wide]) > .panel-list > .panel-scroll {
+    animation: surface-in var(--motion-fold) var(--motion-ease);
+  }
+
+  /* === Bar === */
+  .panel-bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    column-gap: calc(12 * var(--u));
+    height: calc(55 * var(--u) + 1px);
+    padding-inline: var(--panel-side);
+    border-bottom: 1px solid var(--color-border);
+  }
+  .panel-bar .tool {
+    column-gap: calc(8 * var(--u));
+  }
+  .panel-keys {
+    display: flex;
+    flex: none;
+    gap: calc(4 * var(--u));
+  }
+  .panel-keys-more svg {
+    width: calc(14 * var(--u));
+    height: calc(14 * var(--u));
+  }
+  .panel-search {
+    flex: 1 1 0;
+    width: auto;
+  }
+  .panel-search input::-webkit-search-cancel-button {
+    appearance: none;
+  }
+  .panel-back {
+    margin-inline-start: calc(-10 * var(--u));
+  }
+  .panel-pages[data-wide] .panel-back {
+    display: none;
+  }
+  .panel-bar-end {
+    display: flex;
+    align-items: center;
+    column-gap: calc(12 * var(--u));
+    margin-inline-start: auto;
+  }
+
+  /* === Headline === */
+  .panel-lead {
+    display: flex;
+    flex-wrap: wrap;
+    /* A name in it can be one long word */
+    overflow-wrap: anywhere;
+    align-items: center;
+    gap: calc(12 * var(--u)) calc(16 * var(--u));
+    /* Lines of 23.92 and 19.5: the parts below stand where they stand on the screens, to the half pixel */
+    min-height: calc(83.42 * var(--u));
+    padding: calc(22 * var(--u)) var(--panel-side) calc(18 * var(--u));
+  }
+  /* Where a button has no room beside the words, it goes below them rather than break the headline */
+  .panel-lead > :first-child {
+    flex: 1 1 calc(240 * var(--u));
+    min-width: 0;
+  }
+  .loading-cells {
+    position: relative;
+    height: calc(12 * var(--u));
+    margin: calc(5 * var(--u)) 0 calc(2.5 * var(--u));
+    overflow: hidden;
+    background-color: var(--color-cell-off);
+    mask: repeating-linear-gradient(90deg, black 0 calc(9 * var(--u)), transparent calc(9 * var(--u)) calc(10 * var(--u)));
+  }
+  .loading-light {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent 72%, var(--color-live));
+    transform: translateX(-34%);
+    animation: loading-light 1.8s steps(72) infinite;
+  }
+
+  /* === Part and title of a page === */
+  .panel-part {
+    display: grid;
+    grid-template-columns: calc(120 * var(--u)) minmax(0, 1fr);
+    column-gap: calc(16 * var(--u));
+    padding: calc(18 * var(--u)) var(--panel-side) calc(20 * var(--u));
+    border-top: 1px solid var(--color-border);
+  }
+  .panel-margin {
+    min-width: 0;
+  }
+  .panel-part-name {
+    overflow-wrap: anywhere;
+  }
+  .panel-title {
+    display: flex;
+    align-items: flex-start;
+    gap: calc(16 * var(--u));
+    padding: calc(26 * var(--u)) var(--panel-side) calc(28 * var(--u));
+  }
+  /* In the whole window the content of a page stays readable: 620 at most */
+  .panel-pages[data-wide] > .panel-view .panel-part {
+    grid-template-columns: calc(120 * var(--u)) minmax(0, calc(620 * var(--u)));
+  }
+  .panel-pages[data-wide] > .panel-view .panel-title {
+    max-width: calc(804 * var(--u));
+  }
+
+  @container panel (width < 34.667rem) {
+    .panel-tabpanel {
+      --panel-side: calc(16 * var(--u));
+    }
+    /* The search has a line of its own under the keys */
+    .panel-bar:has(> .panel-search) {
+      flex-wrap: wrap;
+      justify-content: space-between;
+      row-gap: calc(10 * var(--u));
+      height: auto;
+      padding-block: calc(11 * var(--u));
+    }
+    .panel-bar > .panel-search {
+      flex-basis: 100%;
+      order: 3;
+    }
+    .panel-part {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: calc(6 * var(--u));
+    }
+  }
+
+  .side-panel[data-tab="agents"] .panel-tabpanel {
+    --panel-side: calc(20 * var(--u));
+  }
+
+  /* === Not connected: all of it can be read. What would change something is dimmed. === */
+  .side-panel[data-cut] [data-changes] {
+    opacity: 0.42;
+    cursor: default;
+  }
+}
+@keyframes loading-light {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(28%); }
+}

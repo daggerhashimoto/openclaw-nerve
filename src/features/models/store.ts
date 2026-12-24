@@ -1,5 +1,5 @@
 /**
- * The Models view's state outside React: the settings as last read, the changes nobody saved yet
+ * The state of Models outside React: the settings as last read, the changes nobody saved yet
  * and what became of the last save. One store lives as long as the page, so drafts outlast a visit
  * to another view.
  */
@@ -97,6 +97,10 @@ export class ModelsStore {
   /** When the settings were last read in this page's life; 0 before that. */
   readAt = 0;
 
+  /** `onUnsaved` hears how many changes wait to be saved, also while nothing shows them. */
+  private readonly onUnsaved?: (count: number) => void;
+  constructor(onUnsaved?: (count: number) => void) { this.onUnsaved = onUnsaved; }
+
   readonly get = (): ModelsState => this.state;
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -105,8 +109,10 @@ export class ModelsStore {
   };
 
   private set(change: Partial<ModelsState>): void {
+    const unsaved = this.state.drafts.size;
     this.state = { ...this.state, ...change };
     for (const listener of this.listeners) listener();
+    if (this.state.drafts.size !== unsaved) this.onUnsaved?.(this.state.drafts.size);
   }
 
   private board(): Board | null {

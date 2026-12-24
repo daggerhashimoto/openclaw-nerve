@@ -1,9 +1,9 @@
 /**
  * Folding same-kind requests on Waiting on you. Three or more waiting items from one agent of one
  * kind (reviews, proposals, exec approvals of the same command family) fold into one row,
- * "Linus · 6 reviews ready", whose main action takes them all at once ("Approve all 6", "Allow
- * all 3"). A fold never offers Reject, Deny or Stop as its main action, and the Start here
- * plate's item is never inside one (the caller folds only the rows under the plate). Pure.
+ * "Forge has 6 tasks to review", whose main action takes them all at once ("Approve 6", "Allow
+ * 3"). A fold never offers Reject, Deny or Stop as its main action, and what stands large
+ * is never inside one (the caller folds only the rows under it). Pure.
  */
 
 import type { ActionId } from './useAttentionActions';
@@ -11,6 +11,7 @@ import type { AttentionItem } from './types';
 
 /** Fewest items that fold. */
 export const FOLD_MIN = 3;
+const NO_FOLDS: ReadonlySet<string> = new Set();
 
 type FoldKind = 'review' | 'proposal' | 'approval';
 
@@ -92,9 +93,14 @@ function foldIdOf(item: AttentionItem): { agentId: string; kind: FoldKind; famil
 
 /**
  * The rows in board order, with each group of three or more in its first item's place. Items
- * `canFold` turns down stay rows of their own (one already waiting in its own undo window).
+ * `canFold` turns down stay rows of their own. A fold in `standing` is open or under the pointer: it stays
+ * a fold however few of its items are left, so that answering one of three does not take it apart.
  */
-export function foldRows(items: readonly AttentionItem[], canFold: (item: AttentionItem) => boolean = () => true): FoldedRow[] {
+export function foldRows(
+  items: readonly AttentionItem[],
+  canFold: (item: AttentionItem) => boolean = () => true,
+  standing: ReadonlySet<string> = NO_FOLDS,
+): FoldedRow[] {
   const groups = new Map<string, Fold>();
   for (const item of items) {
     const id = canFold(item) ? foldIdOf(item) : null;
@@ -106,7 +112,7 @@ export function foldRows(items: readonly AttentionItem[], canFold: (item: Attent
   }
   const folded = new Map<string, Fold>();
   for (const fold of groups.values()) {
-    if (fold.items.length >= FOLD_MIN) for (const item of fold.items) folded.set(item.key, fold);
+    if (fold.items.length >= FOLD_MIN || standing.has(fold.key)) for (const item of fold.items) folded.set(item.key, fold);
   }
   const rows: FoldedRow[] = [];
   const placed = new Set<string>();
@@ -127,21 +133,21 @@ export function foldAction(fold: Pick<Fold, 'kind'>): ActionId {
   return FOLD_ACTION[fold.kind];
 }
 
-/** "6 reviews ready", "3 proposals", "3 git commands to allow". */
-export function foldWords(fold: Pick<Fold, 'kind' | 'family'>, count: number): string {
+/** "6 tasks to review", "3 proposals to decide on", "3 git commands to allow". */
+export function foldKindWords(fold: Pick<Fold, 'kind' | 'family'>, count: number): string {
   switch (fold.kind) {
     case 'review':
-      return `${count} ${count === 1 ? 'review' : 'reviews'} ready`;
+      return `${count} ${count === 1 ? 'task' : 'tasks'} to review`;
     case 'proposal':
-      return `${count} ${count === 1 ? 'proposal' : 'proposals'}`;
+      return `${count} ${count === 1 ? 'proposal' : 'proposals'} to decide on`;
     case 'approval':
       return `${count} ${fold.family} ${count === 1 ? 'command' : 'commands'} to allow`;
   }
 }
 
-/** "Approve all 6", "Allow all 3". */
+/** "Approve 6", "Allow 3". */
 export function foldActionLabel(fold: Pick<Fold, 'kind'>, count: number): string {
-  return `${fold.kind === 'approval' ? 'Allow' : 'Approve'} all ${count}`;
+  return `${fold.kind === 'approval' ? 'Allow' : 'Approve'} ${count}`;
 }
 
 /** The newest titles, newest first, for the fold's one muted line. */

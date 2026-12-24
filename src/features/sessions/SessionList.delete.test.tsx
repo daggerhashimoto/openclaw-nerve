@@ -10,7 +10,6 @@ function renderSessionList(sessions: Session[], onDelete: (sessionKey: string) =
       currentSession=""
       busyState={{}}
       onSelect={() => {}}
-      onRefresh={() => {}}
       onDelete={onDelete}
       onRename={async () => {}}
     />,
@@ -30,7 +29,7 @@ describe('SessionList delete', () => {
     renderSessionList([{ sessionKey: 'agent:ops:subagent:worker', label: 'Worker' }], onDelete);
 
     act(() => {
-      screen.getByTitle('Delete session').click();
+      screen.getByTitle('Delete').click();
     });
     await act(async () => {
       screen.getByRole('button', { name: 'Delete' }).click();
@@ -56,11 +55,11 @@ describe('SessionList delete', () => {
     const current = vi.fn().mockResolvedValue(undefined);
     const view = renderSessionList(sessions, stale);
     act(() => {
-      screen.getByTitle('Delete session').click();
+      screen.getByTitle('Delete').click();
     });
     // The list moves on while the dialog is open; the first confirmation still meets the old action.
     view.rerender(
-      <SessionList sessions={sessions} currentSession="" busyState={{}} onSelect={() => {}} onRefresh={() => {}}
+      <SessionList sessions={sessions} currentSession="" busyState={{}} onSelect={() => {}}
         onDelete={current} onRename={async () => {}} />,
     );
     await act(async () => {
@@ -84,7 +83,7 @@ describe('SessionList delete', () => {
     ], vi.fn(async () => {}));
 
     // Every row can still be renamed; only the two child rows can be deleted
-    expect(screen.getAllByTitle('Rename session')).toHaveLength(4);
-    expect(screen.getAllByTitle('Delete session')).toHaveLength(2);
+    expect(screen.getAllByTitle('Rename')).toHaveLength(4);
+    expect(screen.getAllByTitle('Delete')).toHaveLength(2);
   });
 });

@@ -37,7 +37,7 @@ describe('UpdateBadge', () => {
     await user.click(await screen.findByRole('button', { name: /update available: version 1.5.3/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Project directory')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^Nerve v.* is ready$/ })).toBeInTheDocument();
     });
 
     expect(screen.getByText('/tmp/nerve repo')).toBeInTheDocument();
@@ -65,7 +65,7 @@ describe('UpdateBadge', () => {
     expect(screen.getByText(
       /npm run update -- --version v1\.5\.3 --yes --no-restart && sudo systemctl restart nerve\.service/,
     )).toBeInTheDocument();
-    expect(screen.queryByText(/verify health/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/checks that it runs/i)).not.toBeInTheDocument();
   });
 
   it('does not render when the server omits the project directory', async () => {

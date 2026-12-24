@@ -14,6 +14,7 @@ import {
   initialDraft,
   outcomeWords,
   parseQuestionRecord,
+  pickByKey,
   parseQuestionResolved,
   pendingForSession,
   resolvedForSession,
@@ -22,7 +23,6 @@ import {
   setFreeText,
   toggleOption,
   updateDraft,
-  formatRemaining,
   type QuestionPrompt,
 } from './questionModel';
 import { lifestyleRecord } from './testFixtures';
@@ -130,6 +130,25 @@ describe('drafts and answers', () => {
     expect(answersForQuestion(multi, d)).toEqual(['Weather', 'commute_time', 'Tide times']);
     d = toggleOption(multi, d, 'Weather');
     expect(answersForQuestion(multi, d)).toEqual(['commute_time', 'Tide times']);
+  });
+
+  it('never takes a pick away when it is picked again', () => {
+    const picked = toggleOption(single, undefined, 'Evenings');
+    expect(toggleOption(single, picked, 'Evenings').selected).toEqual(['Evenings']);
+    expect(pickByKey(single, picked, 'Evenings').selected).toEqual(['Evenings']);
+    const preferred = { ...multi, defaultAnswers: ['Weather'] };
+    const start = initialDraft(preferred);
+    expect(pickByKey(preferred, start, 'Weather').selected).toEqual(['Weather']);
+    expect(pickByKey(preferred, start, 'commute_time').selected).toEqual(['Weather', 'commute_time']);
+    expect(pickByKey(preferred, pickByKey(preferred, start, 'commute_time'), 'commute_time').selected).toEqual(['Weather']);
+    // A press on the option itself lets go of it
+    expect(toggleOption(preferred, start, 'Weather').selected).toEqual([]);
+  });
+
+  it('says of an option that comes picked that the agent prefers it', () => {
+    const options = [{ label: 'Small' }, { label: 'Large', value: 'l' }];
+    const [question] = prompt({ questions: [{ questionId: 'q', header: '', question: 'How big?', options, defaultAnswers: ['l'] }] }).questions;
+    expect(question.options.map(({ recommended }) => recommended)).toEqual([undefined, true]);
   });
 
   it('splits a lines answer into one value per line', () => {
@@ -305,12 +324,9 @@ describe('store transitions', () => {
 });
 
 describe('words', () => {
-  it('names an outcome and a remaining time', () => {
+  it('names an outcome', () => {
     expect(outcomeWords({ ...prompt(), status: 'answered' })).toBe('Answered 3 questions');
     expect(outcomeWords({ ...prompt(), status: 'cancelled' })).toBe('Skipped 3 questions');
     expect(outcomeWords({ ...prompt(), status: 'expired', questions: prompt().questions.slice(0, 1) })).toBe('A question expired');
-    expect(formatRemaining(14 * 60_000 + 32_000)).toBe('14:32');
-    expect(formatRemaining(3_700_000)).toBe('1:01:40');
-    expect(formatRemaining(-5)).toBe('0:00');
   });
 });

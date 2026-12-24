@@ -6,7 +6,7 @@ import { useSettings } from './SettingsContext';
 import { getSessionKey, type Session, type GatewayEvent, type EventPayload, type AgentEventPayload, type ChatEventPayload, type SessionsListResponse, type ChatHistoryResponse, type GranularAgentState } from '@/types';
 import { playPing } from '@/features/voice/audio-feedback';
 import { explainToolUse } from '@/utils/explainToolUse';
-import { extractText } from '@/utils/helpers';
+import { describeToolUse, extractText } from '@/utils/helpers';
 import { HeartbeatRuns } from '@/features/chat/operations/heartbeatRuns';
 import { activeSessionStartedAt, extractLifecycleStartedAt } from '@/features/chat/operations/runClock';
 import { ReplyTurns, type ReplyMarker, type ReplySource, type ReplyTiming } from '@/features/sessions/replyMarkers';
@@ -14,16 +14,14 @@ import { ReplyTurns, type ReplyMarker, type ReplySource, type ReplyTiming } from
 const sameIds = (a: readonly string[] | undefined, b: readonly string[]) =>
   a?.length === b.length && a.every(id => b.includes(id));
 import { buildSessionTree } from '@/features/sessions/sessionTree';
-import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
+import { getSessionDeleteRefusal, noteDeletedChats } from '@/features/sessions/sessionDeletion';
 import { SESSIONS_STALE_MESSAGE, withoutViewerFields } from '@/features/sessions/staleSessions';
 import { unpinSessions, unpinSessionsMatching } from '@/features/sessions/pinnedSessions';
-import { setAgentRoster } from '@/lib/agentColors';
 import { changesAccess } from '@/lib/interventionAccess';
 import { nextGranularState } from '@/features/sessions/statusUtils';
 import { seededRunStatus } from '@/features/sessions/runStatusSeed';
 import { QUIET_RUN_POLL_MS } from '@/features/chat/operations/inFlightRun';
 import { isGranularLive, isSessionLive } from '@/lib/paneState';
-import { CHARS_PER_TOKEN } from '@/lib/tokenRate';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 import { carriesNoText, readRunRetry } from '@/lib/runRetry';
@@ -50,6 +48,8 @@ import {
 const BUSY_STATES = new Set(['running', 'thinking', 'tool_use', 'delta', 'started']);
 const IDLE_STATES = new Set(['idle', 'done', 'error', 'final', 'aborted', 'completed']);
 const TERMINAL_PING_DEDUP_MS = 5_000;
+/** About four characters of prose to a token: how the text of a stream stands in for its token count. */
+const CHARS_PER_TOKEN = 4;
 
 // Use the full session list for the sidebar so older root chats stay visible.
 const FULL_SESSIONS_LIMIT = 1000;
@@ -193,18 +193,6 @@ export function findAgentRemovalInfo(answer: unknown, agentId: string): AgentRem
   return { path: own.path, isOnlyAgent };
 }
 
-/** Every agent id in an agents.list answer, named or not: the roster agent hues are planned from. */
-export function readAgentIds(answer: unknown): string[] {
-  const agents = (answer as { agents?: unknown } | null)?.agents;
-  if (!Array.isArray(agents)) return [];
-  const ids: string[] = [];
-  for (const agent of agents) {
-    const id = (agent as { id?: unknown } | null)?.id;
-    if (typeof id === 'string' && id.trim()) ids.push(id.trim());
-  }
-  return ids;
-}
-
 function readDefaultSessionKey(answer: unknown): string | null {
   const { defaultId, mainKey = 'main' } = (answer ?? {}) as { defaultId?: unknown; mainKey?: unknown };
   if (typeof defaultId !== 'string' || !/^[^:\s]+$/.test(defaultId)) return null;
@@ -262,6 +250,8 @@ interface SessionContextValue {
   sessionsReady: boolean;
   /** A failed list refresh leaves the last known rows in place. */
   sessionsError?: string | null;
+  /** What that refresh ran into, as the gateway or the connection said it. */
+  sessionsErrorReason?: string | null;
   /** How old the rows are when they are not current: the last good list when a refresh failed, else the drop of the line. */
   sessionsUpdatedAt?: number | null;
   currentSession: string;
@@ -312,8 +302,7 @@ function newRosterConnection(subscribePending = false) {
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const { connectionState, connectionEpoch, viewerEpoch = 0, interventionAccess, rpc, subscribe, reportSessions, isPollDeferred, methods } = useGateway();
-  const { soundEnabled, theme } = useSettings();
-  const night = theme === 'workbench-night';
+  const { soundEnabled } = useSettings();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const hadConnectAttemptRef = useRef(false);
@@ -321,7 +310,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // The last list of this connection, and the one the rows on screen came from.
   const lastGoodSessionsAt = useRef<number | null>(null);
   const rowsListedAt = useRef<number | null>(null);
-  const [sessionsFailure, setSessionsFailure] = useState<{ updatedAt: number | null } | null>(null);
+  const [sessionsFailure, setSessionsFailure] = useState<{ updatedAt: number | null; reason: string } | null>(null);
   // The rows outlive a dropped line, so the screen does not come apart with it. A new connection can
   // still be another viewer's: rows it has not listed are marked stale until its first list replaces
   // them, and they go at once when the operator connects or disconnects, when the gateway refuses the
@@ -400,6 +389,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // starts; one that answers after a later refresh has landed is an older snapshot and is dropped, and
   // one that started before a delete landed leaves the deleted rows out (key -> refreshes started by then).
   const deletedBeforeRefreshRef = useRef(new Map<string, number>());
+  // What the operator changed on a row (its name, model, effort), with the refreshes started by then: a list
+  // that was asked for before the change still has the old value, and takes the new one along.
+  const changedBeforeRefreshRef = useRef(new Map<string, { startedBy: number; updates: Partial<Session> }>());
   // Sessions whose access changed, by the last refresh begun before the change ('*' when unkeyed).
   // The list read that last landed with each session, and who wants to hear of one.
   const rosterReadRef = useRef(new Map<string, number>());
@@ -486,15 +478,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // Clear cached excerpts at the same gateway boundary as the transcript cache.
   useEffect(() => {
-    // Kept across theme changes, so a marker that survives one is still backed by its turn.
-    if (connectionState !== 'connected' && connectionState !== 'reconnecting') replyTurns.current.clear();
     if (connectionState === 'connected' || connectionState === 'reconnecting') return;
+    replyTurns.current.clear();
     if (![...unreadSessionKeysRef.current.values()].some(Boolean)) return;
     const next = new Map<string, undefined>();
-    if (!night) for (const key of unreadSessionKeysRef.current.keys()) next.set(key, undefined);
     unreadSessionKeysRef.current = next;
     setUnreadSessionKeys(next);
-  }, [connectionState, night]);
+  }, [connectionState]);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -528,13 +518,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const setCurrentSession = useCallback((key: string) => {
     currentSessionRef.current = key;
     setCurrentSessionRaw(key);
-    if (!night || !unreadSessionKeysRef.current.get(key)) markSessionRead(key);
+    if (!unreadSessionKeysRef.current.get(key)) markSessionRead(key);
     if (key) {
       try { sessionStorage.setItem(OPEN_SESSION_STORAGE_KEY, key); } catch {
         /* ignore storage errors */
       }
     }
-  }, [markSessionRead, night]);
+  }, [markSessionRead]);
 
   // Cron sessions read from the gateway's sessions.json, for older gateways that leave them out
   // of sessions.list. Current OpenClaw writes no such file and lists cron sessions itself; when
@@ -629,7 +619,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setGatewayIdentityNames({});
     setRootIdentityNames({});
     setRootIdentityMisses({});
-    setAgentRoster([]);
     identityAttemptedAtRef.current = {};
     identityRetryAfter.current = 0;
   }, []);
@@ -663,7 +652,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             identityAttemptedAtRef.current = {};
             identityRetryAfter.current = 0;
           }
-          setAgentRoster(readAgentIds(answer));
           setDefaultSessionKey(readDefaultSessionKey(answer));
           setGatewayIdentityNames((prev) => (sameIdentityNames(prev, names) ? prev : names));
         }
@@ -834,12 +822,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [currentSession]);
 
   const startReplyTurn = useCallback((key: string, runId: string | undefined, source: ReplySource, startedAt?: number | null) => {
-    if (!night || !runId || !isTopLevelAgentSessionKey(key)) return;
+    if (!runId || !isTopLevelAgentSessionKey(key)) return;
     const session = sessionsRef.current.find(row => getSessionKey(row) === key);
     const activity = Math.max(session?.updatedAt ?? 0, session?.lastActivityAt ?? 0, session?.endedAt ?? 0);
     const rowStart = source === 'chat' && session?.activeRunIds?.includes(runId) ? activeSessionStartedAt(session) : null;
     turnsFor(key).start(runId, activity, startedAt ?? rowStart ?? undefined);
-  }, [night, turnsFor]);
+  }, [turnsFor]);
 
   const markSessionUnread = useCallback((
     sessionKey: string, runId?: string, preview?: string, replyAt?: number,
@@ -848,12 +836,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!sessionKey) return;
     const marks = unreadSessionKeysRef.current;
     const existing = marks.get(sessionKey);
-    if (marks.has(sessionKey) && !night) return;
     const now = Date.now();
     let runIds: readonly string[] | undefined;
     let earliestReplyAt: number | undefined;
     let marker: ReplyMarker | undefined;
-    if (night && runId && isTopLevelAgentSessionKey(sessionKey)) {
+    if (runId && isTopLevelAgentSessionKey(sessionKey)) {
       const { turn, repeated } = turnsFor(sessionKey).complete(runId, frame.source, frame, existing?.runId);
       const owns = !!existing?.runId && turn.runIds.includes(existing.runId);
       // The operator has seen this reply: a replay of it, under either of its ids, changes nothing.
@@ -888,15 +875,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // An empty notice never erases the words of a reply that is still unread. It is owed a marker
       // of its own once that one is read.
       if (existing?.preview && !preview) {
-        if (night && runId && isTopLevelAgentSessionKey(sessionKey)) turnsFor(sessionKey).owe(runId);
+        if (runId && isTopLevelAgentSessionKey(sessionKey)) turnsFor(sessionKey).owe(runId);
         return;
       }
       // A reply whose marker gives way to another, still unread, is owed one of its own.
-      if (night && existing?.runId && existing.runId !== runId && isTopLevelAgentSessionKey(sessionKey)) {
+      if (existing?.runId && existing.runId !== runId && isTopLevelAgentSessionKey(sessionKey)) {
         turnsFor(sessionKey).owe(existing.runId);
       }
       // Errors are unread notices too, but have no answer to wait for.
-      if (night && (runId || preview !== undefined)) {
+      if (runId || preview !== undefined) {
         marker = {
           runId, runIds, received: now, preview: preview ?? '', replyAt, earliestReplyAt,
         };
@@ -906,7 +893,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     next.set(sessionKey, marker);
     unreadSessionKeysRef.current = next;
     setUnreadSessionKeys(next);
-  }, [markSessionRead, night, turnsFor]);
+  }, [markSessionRead, turnsFor]);
 
   const linkReplyRuns = useCallback((key: string, a: string, b: string) => {
     const turn = turnsFor(key).link(a, b);
@@ -1195,7 +1182,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (!mountedRef.current || refreshId <= refreshLandedRef.current) return;
       if (refreshId === refreshStartedRef.current) retryDiscovery.current = !answer || answer.discoveryFailed;
       if (!answer) {
-        if (refreshId === refreshStartedRef.current) setSessionsFailure({ updatedAt: rowsListedAt.current });
+        if (refreshId === refreshStartedRef.current) setSessionsFailure({ updatedAt: rowsListedAt.current, reason: '' });
         return;
       }
       refreshLandedRef.current = refreshId;
@@ -1221,6 +1208,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       const deletedBefore = deletedBeforeRefreshRef.current;
       const removedAgentsBefore = removedAgentsBeforeRefreshRef.current;
+      const changedBefore = changedBeforeRefreshRef.current;
       // Rows read after an access change are new evidence, even when no listed field moved: hand them
       // out as new objects, so guards voided by the change (useIntervention) see a newer row.
       const accessChanged = accessChangedBeforeRefreshRef.current;
@@ -1231,6 +1219,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const agentId = getSessionAgentId(key);
         return refreshId > (deletedBefore.get(key) ?? 0)
           && refreshId > ((agentId && removedAgentsBefore.get(agentId)) || 0);
+      }).map((session) => {
+        const change = changedBefore.get(getSessionKey(session));
+        return change && refreshId <= change.startedBy ? { ...session, ...change.updates } : session;
       });
       reportSessions?.(newSessions);
       for (const row of newSessions) rosterReadRef.current.set(getSessionKey(row), refreshId);
@@ -1239,6 +1230,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       for (const [agentId, startedBy] of removedAgentsBefore) {
         if (startedBy <= refreshId) removedAgentsBefore.delete(agentId);
+      }
+      for (const [key, { startedBy }] of changedBefore) {
+        if (startedBy <= refreshId) changedBefore.delete(key);
       }
       // Until a chat is open, the one this tab had open before a reload is preferred, if the list has it.
       const preferredSession = currentSessionRef.current || readStoredOpenSession();
@@ -1305,7 +1299,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.debug('[SessionContext] Failed to refresh sessions:', err);
       if (mountedRef.current && refreshId === refreshStartedRef.current) {
-        setSessionsFailure({ updatedAt: rowsListedAt.current });
+        setSessionsFailure({ updatedAt: rowsListedAt.current, reason: err instanceof Error ? err.message : String(err) });
       }
     } finally {
       refreshingRef.current.delete(refreshId);
@@ -1369,6 +1363,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
   }, [refreshAfterEvent]);
 
+  /** A change the operator made and the gateway took. */
+  const updateSession = useCallback((sessionKey: string, updates: Partial<Session>) => {
+    const before = changedBeforeRefreshRef.current.get(sessionKey)?.updates;
+    changedBeforeRefreshRef.current.set(sessionKey, { startedBy: refreshStartedRef.current, updates: { ...before, ...updates } });
+    updateSessionFromEvent(sessionKey, updates);
+  }, [updateSessionFromEvent]);
+
   // Extract session updates (state + token data) from a typed agent event payload
   const extractSessionUpdates = useCallback((state: string | undefined, payload: AgentEventPayload | ChatEventPayload): Partial<Session> => {
     const updates: Partial<Session> = {};
@@ -1431,14 +1432,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // The gateway names one run in its chat events (the client's run id) and in its agent events
       // (its own) and links them in its lifecycle snapshots. That link is the only proof that two
       // completions are one reply.
-      // Recorded in any theme while a tracker exists, so a theme change cannot lose an alias.
       if (evt === 'sessions.changed') {
         const change = msg.payload as { sessionKey?: unknown; runId?: unknown; clientRunId?: unknown } | undefined;
         const key = change?.sessionKey;
         if (typeof key === 'string' && isTopLevelAgentSessionKey(key) && typeof change?.runId === 'string' && change.runId
           && typeof change.clientRunId === 'string' && change.clientRunId && change.runId !== change.clientRunId) {
-          // Published to a marker that outlived a theme change too; no tracker is started outside Night.
-          if (night || replyTurns.current.has(key)) linkReplyRuns(key, change.runId, change.clientRunId);
+          linkReplyRuns(key, change.runId, change.clientRunId);
         }
       }
 
@@ -1504,6 +1503,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
                 toolName: ap.data.name,
                 // The words the open chat's live line uses, so the list, the Desk and the chat agree
                 toolDescription: explainToolUse(ap.data.name, ap.data.args),
+                toolCall: describeToolUse(ap.data.name, ap.data.args ?? {}) ?? undefined,
                 since: Date.now(),
               });
             } else if (ap.data.phase === 'result') {
@@ -1523,9 +1523,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           if (state === 'aborted' || state === 'error') replyTurns.current.get(sk)?.cancel(runId);
           if (state === 'started') {
             setGranularStatus(sk, { status: 'THINKING', since: Date.now() }, true);
-            if (!night && isTopLevelAgentSessionKey(sk)) {
-              markSessionUnread(sk);
-            }
           } else if (state === 'delta' && !noText) {
             setGranularStatus(sk, { status: 'STREAMING', since: Date.now() });
             countStreamedText(sk, cp);
@@ -1585,7 +1582,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       unsub();
     };
-  }, [night, subscribe, setGranularStatus, countStreamedText, markSessionUnread, startReplyTurn, linkReplyRuns, pingSession, updateSessionFromEvent, extractSessionUpdates, scheduleTurnEndRefresh, heartbeatRuns]);
+  }, [subscribe, setGranularStatus, countStreamedText, markSessionUnread, startReplyTurn, linkReplyRuns, pingSession, updateSessionFromEvent, extractSessionUpdates, scheduleTurnEndRefresh, heartbeatRuns]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1816,6 +1813,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // session when it was one of them.
   const forgetDeletedSessions = useCallback((deletedKeys: string[]) => {
     if (deletedKeys.length === 0) return;
+    noteDeletedChats(deletedKeys);
     // A refresh still in flight may hold a snapshot from before these deletes and would bring the rows back.
     for (const key of deletedKeys) deletedBeforeRefreshRef.current.set(key, refreshStartedRef.current);
     const shouldReplaceCurrent = deletedKeys.includes(currentSessionRef.current);
@@ -2040,8 +2038,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const renameSession = useCallback(async (sessionKey: string, label: string) => {
     requireListedSessions();
     await rpc('sessions.patch', { key: sessionKey, label });
-    updateSessionFromEvent(sessionKey, { label });
-  }, [requireListedSessions, rpc, updateSessionFromEvent]);
+    updateSession(sessionKey, { label });
+  }, [requireListedSessions, rpc, updateSession]);
 
   const rosterEvidence = useMemo<RosterEvidence>(() => ({
     started: () => refreshStartedRef.current,
@@ -2059,6 +2057,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     sessionsLoading,
     sessionsReady,
     sessionsError: sessionsFailure ? 'Can’t load agents' : null,
+    sessionsErrorReason: sessionsFailure?.reason ?? null,
     sessionsUpdatedAt: sessionsFailure ? sessionsFailure.updatedAt : staleSince,
     currentSession,
     finishOpeningHistory,
@@ -2067,9 +2066,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     agentStatus,
     streamedTokens,
     unreadSessions,
-    replyMarkers: night ? unreadSessionKeys : undefined,
+    replyMarkers: unreadSessionKeys,
     resetRunsRef,
-    noteReply: night ? markSessionUnread : undefined,
+    noteReply: markSessionUnread,
     markSessionRead,
     refreshSessions,
     deleteSession,
@@ -2077,15 +2076,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     getAgentRemovalInfo,
     spawnSession,
     renameSession,
-    updateSession: updateSessionFromEvent,
+    updateSession,
     agentName,
     identityNames: resolvedIdentityNames,
     defaultSessionKey,
   }), [
     displaySessions, sessionsStale, staleSince, rosterEvidence, sessionsLoading, sessionsReady, sessionsFailure, currentSession, finishOpeningHistory, setCurrentSession, busyState, agentStatus, streamedTokens,
-    unreadSessions, markSessionRead, night, unreadSessionKeys, markSessionUnread,
+    unreadSessions, markSessionRead, unreadSessionKeys, markSessionUnread,
     refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
-    updateSessionFromEvent, agentName, resolvedIdentityNames, defaultSessionKey,
+    updateSession, agentName, resolvedIdentityNames, defaultSessionKey,
   ]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

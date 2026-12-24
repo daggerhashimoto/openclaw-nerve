@@ -1,0 +1,99 @@
+/*
+ * Motion, in one place. src/lib/motion.ts carries the same times for code that needs them.
+ *
+ * Nothing bounces. Five things repeat, all of them signs of work: the mark in the top bar, the
+ * diamond of the current step, the block at the end of arriving text, the lamp strip above the
+ * message box, and the light along the cells of a panel that loads. With reduced motion or in performance mode everything changes at once and nothing
+ * repeats: the rules at the end of this file see to that, so a component never asks for itself.
+ */
+:root {
+  /* Pointer over something, focus, pressing */
+  --motion-touch: 70ms;
+  /* A state changes color, a shadow grows */
+  --motion-state: 120ms;
+  /* A card lands, cards move aside */
+  --motion-settle: 150ms;
+  /* Steps fold, a row leaves */
+  --motion-fold: 160ms;
+  /* Columns change their width */
+  --motion-columns: 180ms;
+  /* A page opens */
+  --motion-page: 200ms;
+  /* The diamond moves from tab to tab */
+  --motion-tab: 220ms;
+  /* One beat of the current step's diamond */
+  --motion-pulse: 1.6s;
+  --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes step-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@keyframes arriving-block {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.2; }
+}
+@keyframes page-in {
+  from { opacity: 0; transform: translateX(calc(12rem / 15)); }
+}
+@keyframes surface-in {
+  from { opacity: 0; }
+}
+
+/* A page slides in by 12 from the right; the list it came from fades back in */
+@utility motion-page-in {
+  animation: page-in var(--motion-page) var(--motion-ease);
+}
+@utility motion-fade-in {
+  animation: surface-in var(--motion-page) var(--motion-ease);
+}
+
+/*
+ * Stillness. The times drop to nothing instead of the animations going away, so code that waits
+ * for the end of a transition still hears it. What repeats is stopped outright and rests on its
+ * lit state.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001s !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+  .animate-spin,
+  .diamond-pulse,
+  .cron-mark,
+  .loading-light,
+  .arriving::after {
+    animation: none !important;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+html[data-performance="on"] *,
+html[data-performance="on"] *::before,
+html[data-performance="on"] *::after {
+  animation-duration: 0.001s !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001s !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}
+html[data-performance="on"] :is(.animate-spin, .diamond-pulse, .cron-mark, .loading-light),
+html[data-performance="on"] .arriving::after {
+  animation: none !important;
+}
+html[data-performance="on"]::view-transition-group(*),
+html[data-performance="on"]::view-transition-old(*),
+html[data-performance="on"]::view-transition-new(*) {
+  animation: none !important;
+}

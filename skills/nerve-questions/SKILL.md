@@ -5,7 +5,7 @@ description: Nerve webchat only. When the user must choose between options, call
 
 # Nerve questions
 
-Nerve is the operator's web chat for OpenClaw agents. It answers OpenClaw's `ask_user` tool with a form docked above the message box: option buttons, a typed answer, Submit and Skip. A question written as a numbered list in your reply is only text; the form never opens for it, and the user has to type an answer back.
+Nerve is the operator's web chat for OpenClaw agents. It answers OpenClaw's `ask_user` tool with a form inside the message box of the chat, on the Desk and on the page of a task: option buttons, a typed answer, Submit and Skip. A question written as a numbered list in your reply is only text; the form never opens for it, and the user has to type an answer back.
 
 ## When
 

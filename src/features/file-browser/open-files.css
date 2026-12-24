@@ -1,0 +1,238 @@
+/* The open files: tabs 40 high above the chat, a bar with the place of the open one, and what changed in it. */
+@layer components {
+  .open-tabs-place {
+    --strip: calc(39 * var(--u));
+
+    position: relative;
+    z-index: 1;
+    flex: none;
+    height: calc(var(--strip) + 1px);
+    border-bottom: 1px solid var(--color-border);
+  }
+  /* It reaches over the rule by half a diamond, because what scrolls also clips */
+  .open-tabs {
+    display: flex;
+    height: calc(var(--strip) + 0.5px + 5 * var(--u));
+    padding: 0 calc(12 * var(--u)) calc(5 * var(--u) + 0.5px);
+    overflow: auto hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-gutter: auto;
+    scrollbar-width: none;
+  }
+  .open-tab {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: stretch;
+    color: var(--color-muted-foreground);
+    transition: color var(--motion-touch) var(--motion-ease);
+  }
+  .open-tab:is(:hover, :focus-within, [data-open]) {
+    color: var(--color-heading);
+  }
+  .open-tab > [role='tab'] {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: calc(7 * var(--u));
+    max-width: min(calc(270 * var(--u)), 66vw);
+    padding-inline: calc(12 * var(--u));
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .open-tab > button:focus-visible {
+    outline-offset: calc(-6 * var(--u));
+  }
+  .open-tab:not(:first-child) > [role='tab'] {
+    padding-right: calc(4 * var(--u));
+  }
+  .open-tab svg {
+    flex: none;
+    width: calc(12 * var(--u));
+    height: calc(12 * var(--u));
+  }
+  .open-tab :is(.open-tab-name, small) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .open-tab small {
+    flex-shrink: 2;
+    font-size: calc(13 * var(--u));
+    color: var(--color-muted-foreground);
+  }
+  .open-tab .open-tab-changed {
+    background-color: var(--color-info);
+  }
+  .open-tab-mark {
+    position: absolute;
+    left: calc(50% - 3.5 * var(--u));
+    bottom: calc(-3.5 * var(--u) - 0.5px);
+  }
+  .open-tab-close {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    align-self: center;
+    width: calc(24 * var(--u));
+    height: calc(28 * var(--u));
+    border-radius: calc(3 * var(--u));
+    color: var(--color-muted-foreground);
+    opacity: 0;
+    cursor: pointer;
+    transition: opacity var(--motion-touch) var(--motion-ease);
+  }
+  .open-tab:is(:hover, :focus-within, [data-open]) > .open-tab-close {
+    opacity: 1;
+  }
+  .open-tab-close:hover {
+    background-color: var(--color-hover);
+    color: var(--color-heading);
+  }
+
+  .open-file-bar {
+    position: relative;
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(4 * var(--u)) calc(16 * var(--u));
+    min-height: calc(44 * var(--u));
+    padding: calc(7 * var(--u)) calc(16 * var(--u)) calc(7 * var(--u)) calc(24 * var(--u));
+    border-bottom: 1px solid var(--color-bar-line);
+  }
+  .open-file-bar > nav {
+    display: flex;
+    flex: 1 1 calc(100 * var(--u));
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .open-file-bar > nav > span {
+    display: flex;
+    flex: 0 2 auto;
+    min-width: 0;
+  }
+  .open-file-folder {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-radius: calc(2 * var(--u));
+    cursor: pointer;
+  }
+  .open-file-folder:is(:hover, :focus-visible) {
+    color: var(--color-heading);
+  }
+  .open-file-folder:focus-visible {
+    outline-offset: calc(-3 * var(--u));
+  }
+  .open-file-bar strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .open-file-bar[data-expanded] > nav {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    max-height: 25vh;
+    overflow-y: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .open-file-tools {
+    display: flex;
+    gap: calc(6 * var(--u));
+    margin-left: auto;
+  }
+
+  /* What changed since the last save. Code is dark in every theme. */
+  .file-changes {
+    height: 100%;
+    overflow: auto;
+    padding-bottom: calc(90 * var(--u));
+    background-color: var(--code-ground);
+    font-family: var(--font-mono);
+    font-size: calc(13 * var(--u));
+    line-height: calc(20 * var(--u));
+    letter-spacing: 0;
+    font-variant-numeric: tabular-nums;
+    color: var(--code-ink);
+  }
+  .file-changes > header {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(3 * var(--u)) calc(16 * var(--u));
+    padding: calc(10 * var(--u)) calc(16 * var(--u));
+    border-bottom: 1px solid var(--code-line);
+    background-color: var(--code-ground);
+    color: var(--code-muted);
+  }
+  .file-changes > p {
+    padding: calc(5 * var(--u)) calc(16 * var(--u));
+    border-block: 1px solid var(--code-line);
+    color: var(--code-muted);
+  }
+  .file-changes [data-change] {
+    display: grid;
+    grid-template-columns: 4.5ch 4.5ch 3ch minmax(0, 1fr);
+  }
+  .file-changes [data-change] > span {
+    text-align: right;
+    color: var(--code-muted);
+    user-select: none;
+  }
+  .file-changes b {
+    text-align: center;
+    color: inherit;
+    user-select: none;
+  }
+  .file-changes code {
+    padding-right: calc(10 * var(--u));
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 2;
+  }
+  .file-changes [data-change='add'] {
+    background-color: var(--code-added-ground);
+    color: var(--code-added);
+  }
+  .file-changes [data-change='remove'] {
+    background-color: var(--code-removed-ground);
+    color: var(--code-removed);
+  }
+  .file-changes > header > span:first-child {
+    color: var(--code-added);
+  }
+  .file-changes > header > span:last-child {
+    color: var(--code-removed);
+  }
+
+  /* What a tab has to say about its file: changed on disk, or not saved */
+  .file-notice {
+    position: absolute;
+    z-index: 20;
+    bottom: calc(20 * var(--u));
+    left: 50%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(8 * var(--u)) calc(12 * var(--u));
+    width: max-content;
+    max-width: calc(100% - 32 * var(--u));
+    padding: calc(8 * var(--u)) calc(8 * var(--u)) calc(9 * var(--u)) calc(16 * var(--u));
+    transform: translateX(-50%);
+  }
+
+  @media (pointer: coarse) {
+    .open-tabs-place {
+      --strip: max(calc(39 * var(--u)), 44px);
+    }
+    .open-tab-close {
+      width: 44px;
+      height: 44px;
+      opacity: 1;
+    }
+  }
+}

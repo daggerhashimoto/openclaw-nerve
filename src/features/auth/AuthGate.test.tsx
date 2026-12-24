@@ -9,7 +9,7 @@ describe('LoginPage focus restoration', () => {
     const props = { onLogin: vi.fn(), error: '' };
     const { rerender } = render(<LoginPage {...props} />);
     expect(screen.queryByText(/gateway token/i)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Sign in' })).toHaveClass('min-h-[44px]');
+    expect(screen.getByRole('button', { name: 'Sign in' })).toHaveClass('btn');
     rerender(<LoginPage {...props} usesGatewayToken />);
     expect(screen.getByLabelText('Gateway token')).toHaveAttribute('type', 'password');
     expect(screen.getByText(/use the gateway token/i)).toBeInTheDocument();
@@ -74,10 +74,10 @@ describe('AuthGate startup', () => {
     const { AuthGate } = await import('./AuthGate');
     render(<AuthGate />);
 
-    expect(await screen.findByText(/Unable to reach the Nerve server/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Nerve does not answer/)).toBeInTheDocument();
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 
     await waitFor(() => {
       expect(screen.getByLabelText('Password')).toBeInTheDocument();

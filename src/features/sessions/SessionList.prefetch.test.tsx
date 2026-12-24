@@ -22,7 +22,7 @@ describe('SessionList: loading a room before it is chosen', () => {
   function renderList() {
     const onPrefetch = vi.fn();
     render(
-      <SessionList sessions={SESSIONS} currentSession="agent:main:main" busyState={{}} onSelect={() => {}} onPrefetch={onPrefetch} onRefresh={() => {}} />,
+      <SessionList sessions={SESSIONS} currentSession="agent:main:main" busyState={{}} onSelect={() => {}} onPrefetch={onPrefetch} />,
     );
     return onPrefetch;
   }

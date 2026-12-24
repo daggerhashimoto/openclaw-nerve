@@ -1,0 +1,168 @@
+/* Calls: the list of missed ones, the sheet of one that rings, and the call itself. */
+@layer components {
+  /* === Missed calls, under their button in the top bar === */
+  .missed-calls {
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + var(--topbar-height, 0px) + 8px);
+    right: max(8px, env(safe-area-inset-right, 0px));
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    width: min(calc(480 * var(--u)), calc(100vw - 16px));
+    max-height: min(calc(480 * var(--u)), 70dvh);
+  }
+  .missed-calls > h2 {
+    flex: none;
+    padding: calc(12 * var(--u)) calc(16 * var(--u)) calc(11 * var(--u));
+    border-bottom: 1px solid var(--color-border);
+  }
+  .missed-calls > ul {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .missed-calls li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: calc(8 * var(--u)) calc(14 * var(--u));
+    padding: calc(12 * var(--u)) calc(10 * var(--u)) calc(14 * var(--u)) calc(16 * var(--u));
+  }
+  .missed-calls li + li {
+    border-top: 1px solid var(--color-border);
+  }
+  .missed-call-acts {
+    display: flex;
+    align-items: center;
+    gap: calc(4 * var(--u));
+  }
+  @media (max-width: 30rem) {
+    .missed-call-acts {
+      grid-column: 2 / -1;
+    }
+  }
+
+  /* === A call that rings: at the foot of a phone, in the corner of a desktop, over everything === */
+  .call-sheet-place {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 1200;
+    display: flex;
+    justify-content: center;
+    padding: 0 8px max(8px, env(safe-area-inset-bottom, 0px));
+    pointer-events: none;
+  }
+  .call-sheet {
+    --surface-shadow: var(--shadow-float);
+
+    width: 100%;
+    max-width: calc(456 * var(--u));
+    padding: calc(16 * var(--u)) calc(16 * var(--u)) calc(18 * var(--u));
+    background-color: var(--color-popover);
+    pointer-events: auto;
+    animation: surface-in var(--motion-state) var(--motion-ease);
+  }
+  .call-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(8 * var(--u));
+  }
+  @media (min-width: 640px) {
+    .call-sheet-place {
+      inset: calc(env(safe-area-inset-top, 0px) + 16px) calc(env(safe-area-inset-right, 0px) + 16px) auto auto;
+      padding: 0;
+    }
+    .call-sheet {
+      width: calc(372 * var(--u));
+    }
+  }
+  /* A thumb finds two large halves */
+  @media (max-width: 639px) {
+    .call-acts > .btn {
+      flex: 1 1 40%;
+      height: max(calc(48 * var(--u)), 44px);
+    }
+  }
+
+  /* === The call === */
+  .call-place {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: color-mix(in srgb, var(--color-background) 80%, transparent);
+  }
+  .call {
+    display: flex;
+    flex-direction: column;
+    container: call / inline-size;
+    width: 100%;
+    height: 100dvh;
+    outline: none;
+    background-color: var(--color-background);
+  }
+  @media (min-width: 640px) {
+    .call {
+      width: calc(520 * var(--u));
+      max-width: calc(100vw - 32px);
+      height: auto;
+      min-height: min(calc(440 * var(--u)), 85vh);
+      max-height: 85vh;
+      border: 1px solid var(--color-plate-line);
+      border-radius: calc(4 * var(--u));
+      background-color: var(--color-popover);
+      box-shadow: var(--shadow-float);
+    }
+  }
+  .call-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: calc(14 * var(--u));
+    padding: calc(14 * var(--u)) calc(14 * var(--u)) calc(14 * var(--u)) calc(20 * var(--u));
+    border-bottom: 1px solid var(--color-border);
+  }
+  .call-note {
+    display: flex;
+    flex: none;
+    align-items: flex-start;
+    gap: calc(12 * var(--u));
+    padding: calc(10 * var(--u)) calc(20 * var(--u));
+    border-bottom: 1px solid var(--color-border);
+  }
+  .call-lines {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: calc(14 * var(--u));
+    min-height: 0;
+    padding: calc(20 * var(--u));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: auto;
+  }
+  /* Who said it stands in a margin beside the words, and above them where there is no room */
+  .call-line {
+    display: grid;
+    grid-template-columns: calc(72 * var(--u)) minmax(0, 1fr);
+    gap: calc(12 * var(--u));
+  }
+  .call-line > :first-child {
+    overflow: hidden;
+    padding-top: calc(3 * var(--u));
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  @container call (width < 22rem) {
+    .call-line {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+  }
+  .call > .call-acts {
+    flex: none;
+    padding: calc(16 * var(--u)) calc(20 * var(--u)) calc(18 * var(--u));
+  }
+}

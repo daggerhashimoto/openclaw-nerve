@@ -1,0 +1,72 @@
+/*
+ * Type: one class per name of the type table in DESIGN.md. Each sets size, line, face, tracking
+ * and color, all at weight 400, so size, face and color carry the order. A color utility beside
+ * the class wins (type-small text-red-text).
+ *
+ * The brief's pixels are at a text size of 15, so 1rem is 15 of them.
+ */
+@source inline("type-{display,heading,question,title,card,reading,text,small,mono}");
+@utility type-display {
+  font-family: var(--font-serif);
+  font-size: calc(32rem / 15);
+  line-height: calc(38rem / 15);
+  letter-spacing: 0;
+  color: var(--color-heading);
+}
+@utility type-heading {
+  font-family: var(--font-serif);
+  font-size: calc(25.6rem / 15);
+  line-height: calc(32rem / 15);
+  letter-spacing: 0;
+  color: var(--color-heading);
+}
+@utility type-question {
+  font-family: var(--font-serif);
+  font-size: calc(21.6rem / 15);
+  line-height: calc(30rem / 15);
+  letter-spacing: 0.005em;
+  color: var(--color-heading);
+}
+@utility type-title {
+  font-family: var(--font-serif);
+  font-size: calc(18.4rem / 15);
+  line-height: calc(24rem / 15);
+  letter-spacing: 0;
+  color: var(--color-heading);
+}
+@utility type-card {
+  font-family: var(--font-serif);
+  font-size: 1rem;
+  line-height: calc(22rem / 15);
+  letter-spacing: 0;
+  color: var(--color-heading);
+}
+@utility type-reading {
+  font-family: var(--font-sans);
+  font-size: calc(16rem / 15);
+  line-height: calc(26rem / 15);
+  letter-spacing: var(--track-reading);
+  color: var(--color-foreground);
+}
+@utility type-text {
+  font-family: var(--font-sans);
+  font-size: calc(14rem / 15);
+  line-height: calc(20rem / 15);
+  letter-spacing: var(--track-text);
+  color: var(--color-foreground);
+}
+@utility type-small {
+  font-family: var(--font-sans);
+  font-size: calc(13rem / 15);
+  line-height: calc(20rem / 15);
+  letter-spacing: var(--track-text);
+  color: var(--color-muted-foreground);
+}
+@utility type-mono {
+  font-family: var(--font-mono);
+  font-size: calc(12rem / 15);
+  line-height: calc(20rem / 15);
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted-foreground);
+}

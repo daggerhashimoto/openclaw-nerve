@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createChart, ColorType, CrosshairMode, LineSeries, AreaSeries, CandlestickSeries } from 'lightweight-charts';
 import type { IChartApi } from 'lightweight-charts';
+import { cn } from '@/lib/utils';
 import type { ChartData } from './extractCharts';
 import { useThemeVersion } from './useThemeVersion';
 
@@ -12,17 +13,17 @@ function getCSSVar(name: string): string {
 function getChartColors() {
   return {
     series: [
-      getCSSVar('--color-chart-1') || '#3D7EFF',
-      getCSSVar('--color-chart-2') || '#FFA567',
-      getCSSVar('--color-chart-3') || '#7FD1C7',
-      getCSSVar('--color-chart-4') || '#B9A7FF',
-      getCSSVar('--color-chart-5') || '#FF5A5A',
+      getCSSVar('--color-chart-1'),
+      getCSSVar('--color-chart-2'),
+      getCSSVar('--color-chart-3'),
+      getCSSVar('--color-chart-4'),
+      getCSSVar('--color-chart-5'),
     ],
-    up: getCSSVar('--color-green') || '#22c55e',
-    down: getCSSVar('--color-red') || '#ef4444',
-    text: getCSSVar('--color-muted-foreground') || '#888',
-    rule: getCSSVar('--color-border') || 'rgba(255,255,255,0.1)',
-    mono: getCSSVar('--font-mono') || 'monospace',
+    up: getCSSVar('--color-green'),
+    down: getCSSVar('--color-red'),
+    text: getCSSVar('--color-muted-foreground'),
+    rule: getCSSVar('--color-border'),
+    mono: getCSSVar('--font-mono'),
   };
 }
 
@@ -215,23 +216,22 @@ export default function LightweightChart({ chart }: { chart: ChartData }) {
   }, [data, type, isSingleSeries, themeVersion]);
 
   if (renderError) {
-    return <div className="mt-2 text-[0.8rem] text-muted-foreground" role="alert">{renderError}</div>;
+    return <p className="type-small" role="alert">{renderError}</p>;
   }
 
   return (
-    <div className="mt-3 w-full">
+    <figure className="chart">
       {chart.title && (
-        <div className="mb-1 flex items-baseline gap-2 text-[0.8rem] font-medium text-muted-foreground">
+        <figcaption className="type-small">
           {chart.title}
           {values.length > 1 && (
-            <span className={`font-mono tabular ${isPositive ? 'text-green' : 'text-red'}`}>
-              {isPositive ? '+' : ''}
-              {pctChange.toFixed(1)}%
+            <span className={cn('type-mono chart-change', isPositive ? 'text-green' : 'text-red-text')}>
+              {isPositive ? '+' : ''}{pctChange.toFixed(1)}%
             </span>
           )}
-        </div>
+        </figcaption>
       )}
-      <div ref={containerRef} style={{ width: '100%', height: 320 }} />
-    </div>
+      <div ref={containerRef} className="chart-body chart-lines" />
+    </figure>
   );
 }

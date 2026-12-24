@@ -109,7 +109,7 @@ function FlowNodeCard({ node }: { node: FlowNodeSpec }) {
   const Icon = node.icon ? FLOW_ICONS[node.icon] : undefined;
 
   return (
-    <div className="flow-card flex h-full w-full min-w-0 flex-col items-center justify-center gap-2 overflow-hidden rounded-[4px] border border-border bg-raised px-2.5 py-3.5 text-center">
+    <div className="flow-card flex h-full w-full min-w-0 flex-col items-center justify-center gap-2 overflow-hidden rounded-[4px] border border-pane-edge bg-card px-2.5 py-3 text-center">
       {Icon && (
         <Icon
           size={20}
@@ -119,11 +119,11 @@ function FlowNodeCard({ node }: { node: FlowNodeSpec }) {
         />
       )}
       <div className="flow-card-text flex min-w-0 flex-col items-center gap-2">
-        <div className="min-w-0 text-[0.867rem] font-semibold leading-tight text-foreground break-words">
+        <div className="min-w-0 text-[0.867rem] leading-tight text-heading break-words">
           {node.label}
         </div>
         {node.detail && (
-          <div className="min-w-0 text-[0.75rem] leading-snug text-muted-foreground break-words">
+          <div className="min-w-0 text-[0.8rem] leading-snug text-muted-foreground break-words">
             {node.detail}
           </div>
         )}
@@ -219,7 +219,7 @@ function FlowConnectors({
             />
             {(hasLabel || hasBranchChip) && (
               <span
-                className={`flow-edge-label absolute -translate-x-1/2 -translate-y-1/2 max-w-[8rem] truncate rounded-[2px] border border-border bg-plate px-1.5 text-[0.65rem] leading-4 text-muted-foreground${
+                className={`flow-edge-label absolute -translate-x-1/2 -translate-y-1/2 max-w-[8rem] truncate rounded-[2px] border border-border bg-background px-1.5 text-[0.7333rem] leading-4 text-muted-foreground${
                   hasLabel ? '' : ' flow-edge-label--branch-only'
                 }`}
                 style={{ left: `${(fromX + toX) / 2}%`, top: lane }}
@@ -264,12 +264,12 @@ function FlowConnectors({
 /** A single return link shown beneath the diagram; folds cycles and feedback. */
 function FlowReturnRow({ edge, labels }: { edge: FlowEdgeSpec; labels: Map<string, string> }) {
   return (
-    <div className="flex min-w-0 items-center gap-1.5 text-[0.7rem] leading-snug text-muted-foreground">
+    <div className="flex min-w-0 items-center gap-1.5 text-[0.8rem] leading-snug text-muted-foreground">
       <CornerDownLeft size={12} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />
       <span className="min-w-0 break-words">
-        <span className="font-medium text-foreground/75">{labels.get(edge.from) ?? edge.from}</span>
+        <span className="text-foreground">{labels.get(edge.from) ?? edge.from}</span>
         {' returns to '}
-        <span className="font-medium text-foreground/75">{labels.get(edge.to) ?? edge.to}</span>
+        <span className="text-foreground">{labels.get(edge.to) ?? edge.to}</span>
         {edge.label ? ` · ${edge.label}` : ''}
       </span>
     </div>
@@ -366,7 +366,7 @@ const FLOW_RESPONSIVE_CSS = `
  * Render a validated flow spec as a theme-aware diagram.
  *
  * Rows are equal-width columns on desktop and stack into full-width cards in a
- * narrow chat column, so no card is ever clipped by the bubble. Parse failures
+ * narrow chat column, so no card is ever clipped by the column. Parse failures
  * are handled by the caller (MarkdownRenderer falls back to a normal code block).
  */
 export function FlowBlock({ spec }: { spec: FlowSpec }) {
@@ -401,7 +401,7 @@ export function FlowBlock({ spec }: { spec: FlowSpec }) {
     <figure
       role="group"
       aria-label={spec.title ?? spec.subtitle ?? 'Flow diagram'}
-      className={`markdown-flow my-3 w-full max-w-full rounded-[4px] border border-border bg-plate p-3 text-left sm:p-4${
+      className={`markdown-flow my-3 w-full max-w-full text-left${
         hasWideFanout ? ' flow-wide-fanout' : ''
       }`}
     >
@@ -409,12 +409,12 @@ export function FlowBlock({ spec }: { spec: FlowSpec }) {
       {(spec.title || spec.subtitle) && (
         <figcaption className="mb-3">
           {spec.title && (
-            <div className="text-[0.72rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+            <div className="text-[0.8667rem] text-muted-foreground">
               {spec.title}
             </div>
           )}
           {spec.subtitle && (
-            <div className="mt-0.5 text-[0.72rem] leading-snug text-muted-foreground">
+            <div className="mt-0.5 text-[0.8rem] leading-snug text-muted-foreground">
               {spec.subtitle}
             </div>
           )}
@@ -452,7 +452,7 @@ export function FlowBlock({ spec }: { spec: FlowSpec }) {
                   key={`group-${levelIndex}-${groupIndex}`}
                   className="flow-group mb-1.5 mt-1 flex items-center gap-2 px-1"
                 >
-                  <span className="flow-group-caption min-w-0 break-words text-[0.65rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                  <span className="flow-group-caption min-w-0 break-words text-[0.8rem] text-muted-foreground">
                     {group.label}
                   </span>
                   <span className="h-px min-w-4 flex-1 bg-border" aria-hidden="true" />

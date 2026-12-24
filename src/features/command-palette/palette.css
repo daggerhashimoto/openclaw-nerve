@@ -1,0 +1,99 @@
+/* The command palette: a window near the top, with the search, what it looks through, and rows. */
+@layer components {
+  .palette-place {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding:
+      max(calc(60 * var(--u)), calc(env(safe-area-inset-top, 0px) + 15vh))
+      max(8px, env(safe-area-inset-right, 0px))
+      max(8px, env(safe-area-inset-bottom, 0px))
+      max(8px, env(safe-area-inset-left, 0px));
+    pointer-events: none;
+  }
+  .palette {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: calc(608 * var(--u));
+    max-height: min(100%, calc(620 * var(--u)));
+    overflow: hidden;
+    outline: none;
+    pointer-events: auto;
+    animation: surface-in var(--motion-state) var(--motion-ease);
+  }
+  .palette-head {
+    display: grid;
+    flex: none;
+    gap: calc(8 * var(--u));
+    padding: calc(16 * var(--u)) calc(16 * var(--u)) calc(12 * var(--u));
+    border-bottom: 1px solid var(--color-border);
+  }
+  .palette-list {
+    flex: 0 1 auto;
+    min-height: min(calc(110 * var(--u)), 32dvh);
+    max-height: calc(400 * var(--u));
+    padding: calc(5 * var(--u));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: auto;
+  }
+  .palette-list .menu-label {
+    padding-inline-start: calc(11 * var(--u));
+  }
+  .palette-list .menu-item {
+    gap: calc(12 * var(--u));
+    padding-inline: calc(11 * var(--u));
+  }
+  .palette-words {
+    display: grid;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .palette-words > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .palette-none {
+    padding: calc(24 * var(--u)) calc(16 * var(--u));
+  }
+  .palette-foot {
+    display: flex;
+    flex: none;
+    gap: calc(20 * var(--u));
+    padding: calc(9 * var(--u)) calc(16 * var(--u)) calc(11 * var(--u));
+    border-top: 1px solid var(--color-border);
+  }
+  .palette-foot > span {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(4 * var(--u));
+  }
+  .palette-foot .keycap:last-of-type {
+    margin-inline-end: calc(3 * var(--u));
+  }
+
+  /* A phone has no keys to name */
+  @media (pointer: coarse) {
+    .palette-foot,
+    .palette .keycap {
+      display: none;
+    }
+  }
+  /* A keyboard on the screen, or a low window: the room goes to the results */
+  @media (max-height: 43rem) {
+    .palette-place {
+      padding-top: max(6px, env(safe-area-inset-top, 0px));
+    }
+    .palette-head {
+      padding-block: calc(8 * var(--u));
+    }
+    .palette-foot {
+      display: none;
+    }
+  }
+}

@@ -1,0 +1,132 @@
+/*
+ * The Tasks panel: the lanes of the board on top of each other, each a part of a page with its name
+ * in the margin. The cards, the hatched mark and a card in the hand are the board's (board.css).
+ */
+@layer components {
+  .task-stack {
+    position: relative;
+    /* The room is what a field needs to stand still (lib/steadyField.ts) */
+    min-height: calc(100% + var(--room-below, 0px));
+    padding-block: var(--room-above, 0px) calc(48 * var(--u) + var(--room-below, 0px));
+  }
+
+  /* A lane never moves or grows as an element while a card is carried, for it can hold that card. Its
+     rule and tint are drawn apart, and go down with its name and its cards (lib/carry.ts). */
+  .task-lane {
+    position: relative;
+    padding-block: calc(10 * var(--u));
+    border-top-color: transparent;
+  }
+  .task-lane::before {
+    content: '';
+    position: absolute;
+    inset: -1px 0 calc(-1 * var(--lane-grown, 0px));
+    border-top: 1px solid var(--color-border);
+    pointer-events: none;
+  }
+  .task-lane[data-over]::before {
+    background-color: var(--color-picked);
+  }
+  .task-lane::before,
+  .task-lane-margin,
+  .task-lane .lane-note {
+    transform: translateY(var(--lane-by, 0px));
+  }
+  .task-stack[data-carrying] .task-lane::before,
+  .task-stack[data-carrying] :is(.task-lane-margin, .lane-note) {
+    transition: transform var(--motion-settle) var(--motion-ease);
+  }
+  .task-lane-margin {
+    position: relative;
+    align-self: start;
+    min-width: 0;
+    padding-top: calc(11 * var(--u));
+  }
+  .task-lane-fold {
+    margin-top: calc(3 * var(--u));
+    font-size: calc(13 * var(--u));
+    line-height: calc(20 * var(--u));
+  }
+  .task-lane-cards {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: calc(8 * var(--u));
+    min-width: 0;
+    min-height: calc(46 * var(--u));
+  }
+  .task-lane .lane-note {
+    position: relative;
+    padding: calc(4 * var(--u)) 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* === In the hand === */
+  .task-stack[data-carrying] {
+    cursor: grabbing;
+  }
+  /* Under a pointer the mark shows the place. By keys the card itself lies on it. */
+  .task-stack[data-carrying="hand"] > .board-slot {
+    display: block;
+  }
+  .task-stack[data-carrying] .card-grip {
+    cursor: grabbing;
+  }
+  .task-stack[data-measuring] :is(.task-lane, .task-card) {
+    transform: none !important;
+    translate: none !important;
+    transition: none !important;
+  }
+
+  .no-task {
+    max-width: calc(400 * var(--u));
+    padding: calc(64 * var(--u)) var(--panel-side);
+  }
+
+  /* The first step, where the first card will be */
+  .first-task {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: calc(8 * var(--u));
+    width: 100%;
+    height: calc(50 * var(--u));
+    padding: 0;
+    border: 1px dashed var(--color-edge);
+    border-radius: calc(4 * var(--u));
+    background: none;
+    color: var(--color-muted-foreground);
+    cursor: pointer;
+    transition:
+      color var(--motion-touch) var(--motion-ease),
+      border-color var(--motion-touch) var(--motion-ease);
+  }
+  .first-task:is(:hover, :focus-visible) {
+    border-color: var(--color-picked-edge);
+    color: var(--color-heading);
+  }
+  .first-task > svg {
+    width: calc(12 * var(--u));
+    height: calc(12 * var(--u));
+  }
+
+  @container panel (width < 34.667rem) {
+    .task-lane-margin {
+      padding-top: calc(6 * var(--u));
+    }
+  }
+  /* On a small phone with large text the icons say it, and the names stay for screen readers */
+  @container panel (width < 22.667rem) {
+    :is(.open-board, .open-new-task) {
+      font-size: 0;
+    }
+  }
+}
+/* Outside the layer, to win over what a type class brings: the lines here are half a pixel lower */
+.task-stack .type-small {
+  line-height: calc(19.5 * var(--u));
+  letter-spacing: calc(-0.35 * var(--u));
+}

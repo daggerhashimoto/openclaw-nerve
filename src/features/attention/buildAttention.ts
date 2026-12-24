@@ -8,12 +8,12 @@ import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import { isFailedCronStatus, isOkCronStatus } from '@/features/workspace/cronStatus';
 import { cronTitle } from '@/features/workspace/cronTitle';
-import { getSessionAgentId, isCronRunSessionKey, isCronSessionKey, isSubagentSessionKey, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
+import { getSessionAgentId, isCronRunSessionKey, isCronSessionKey, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
 import { lastRunEnd, runStart } from '@/lib/paneState';
 import { getSessionKey, type Session } from '@/types';
-import type { CronRunEntry } from './today/buildDay';
 import { cronLatestState, isChatSession, newestNote, prMentions, startOfWorkingDay } from './today/buildDay';
 import type { ExecApproval } from './execApprovals';
+import { cronFailureKey, isoToMs, sessionActivity, sessionFailureKey, wasSeen } from './failureKeys';
 import { sessionDisplayName, taskOfSession } from './sessionNames';
 import { isSessionWorking } from './buildAgents';
 import type {
@@ -58,12 +58,6 @@ function isTaskPriority(value: unknown): value is TaskPriority {
 
 function agentIdOf(actor?: TaskActor | string): string | undefined {
   return actor?.startsWith('agent:') ? actor.slice('agent:'.length) : undefined;
-}
-
-function isoToMs(value?: string): number | undefined {
-  if (!value) return undefined;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : undefined;
 }
 
 /** Pull request links a task's result and notes carry; bare `#123` without a link is left out. */
@@ -156,17 +150,6 @@ function contributes(status: SourceStatus): boolean {
 
 function freshnessOf(status: SourceStatus): AttentionItem['freshness'] {
   return status.state === 'live' ? 'live' : 'stale';
-}
-
-function sessionActivity(session: Session | undefined): number | undefined {
-  if (!session) return undefined;
-  const { updatedAt, lastActivity, lastActivityAt } = session;
-  const times = [
-    typeof updatedAt === 'number' ? updatedAt : undefined,
-    typeof lastActivityAt === 'number' ? lastActivityAt : undefined,
-    typeof lastActivity === 'number' ? lastActivity : typeof lastActivity === 'string' ? isoToMs(lastActivity) : undefined,
-  ].filter((t): t is number => typeof t === 'number' && Number.isFinite(t));
-  return times.length ? Math.max(...times) : undefined;
 }
 
 function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): AttentionItem[] {
@@ -342,15 +325,14 @@ function proposalItem(proposal: KanbanProposal, tasks: KanbanTask[], status: Sou
  * when a failure since the last look was followed by a good run. Good runs are not listed.
  */
 function cronItems(
-  crons: CronJob[],
-  runsByJob: Record<string, CronRunEntry[]> | undefined,
+  input: AttentionInput,
   since: number,
   now: number,
   status: SourceStatus,
 ): AttentionItem[] {
   const items: AttentionItem[] = [];
-  for (const job of crons) {
-    const latest = cronLatestState(job, runsByJob?.[job.id], now);
+  for (const job of input.crons) {
+    const latest = cronLatestState(job, input.cronRuns?.[job.id], now);
     if (!job.enabled && !latest.failing) continue;
     const { newest, runs, fromHistory: newestIsLater } = latest;
     const lastRun = isoToMs(job.lastRun);
@@ -376,7 +358,8 @@ function cronItems(
       const startedAt = newestIsLater && newest?.runAt !== undefined ? newest.runAt : lastRun ?? newest?.at;
       items.push({
         ...base,
-        key: `crons:${job.id}:cron-failed:${startedAt !== undefined ? new Date(startedAt).toISOString() : job.lastRun ?? 'unknown'}`,
+        key: cronFailureKey(job.id, startedAt, job.lastRun),
+        alsoSeenAs: namesInChats(job, input),
         kind: 'cron-failed',
         section: 'blocked',
         updatedAt: latest.at ?? now,
@@ -469,11 +452,30 @@ const JOB_START_SLACK_MS = 60_000;
 function toldByJob(key: string, startedAt: number | undefined, input: AttentionInput): boolean {
   if (startedAt === undefined || !contributes(input.sources.crons)) return false;
   const agentId = getSessionAgentId(key);
-  return input.crons.some((job) => {
-    const ranAt = isoToMs(job.lastRun);
-    return ranAt !== undefined && Math.abs(startedAt - ranAt) < JOB_START_SLACK_MS
-      && job.sessionTarget !== undefined && job.sessionTarget !== 'isolated' && (job.effectiveAgentId ?? job.agentId) === agentId
-      && cronLatestState(job, input.cronRuns?.[job.id], input.now).failing;
+  return input.crons.some((job) => isRunOf(job, agentId, startedAt) && cronLatestState(job, input.cronRuns?.[job.id], input.now).failing);
+}
+
+/** Whether what began then in a chat of the agent was this job's run. */
+function isRunOf(job: CronJob, agentId: string | null | undefined, startedAt: number): boolean {
+  const ranAt = isoToMs(job.lastRun);
+  return ranAt !== undefined && Math.abs(startedAt - ranAt) < JOB_START_SLACK_MS
+    && job.sessionTarget !== undefined && job.sessionTarget !== 'isolated' && (job.effectiveAgentId ?? job.agentId) === agentId;
+}
+
+/** The names a job's failed run has in the chats: its own, and the agent's when it ran there. */
+function namesInChats(job: CronJob, input: AttentionInput): string[] {
+  const ranAt = isoToMs(job.lastRun);
+  return input.sessions.flatMap((session) => {
+    const key = getSessionKey(session);
+    const end = lastRunEnd(session, input.busyState, input.agentStatus);
+    if (!end?.failed) return [];
+    const { startedAt } = end;
+    const [, , type, id] = key.split(':');
+    // The chat of a cron is that cron's alone, also when another one began in the same minute
+    const isIts = type === 'cron'
+      ? id === job.id && (startedAt === undefined || ranAt === undefined || Math.abs(startedAt - ranAt) < JOB_START_SLACK_MS)
+      : startedAt !== undefined && isRunOf(job, getSessionAgentId(key), startedAt);
+    return isIts ? [sessionFailureKey(key, { at: end.at ?? sessionActivity(session), startedAt })] : [];
   });
 }
 
@@ -516,9 +518,7 @@ function sessionItems(input: AttentionInput, linkedKeys: ReadonlySet<string>): A
       }
       items.push({
         ...base,
-        // The run's start names it, so the live error and the listed end are one item. The row of a
-        // subagent keeps its first start when it is sent more work, so there the end names the run.
-        key: `sessions:${key}:session-failed:${(isSubagentSessionKey(key) ? undefined : failure.startedAt) ?? failure.at}`,
+        key: sessionFailureKey(key, failure),
         kind: 'session-failed',
         section: 'blocked',
         updatedAt: failure.at,
@@ -598,7 +598,7 @@ export function buildAttention(input: AttentionInput): AttentionBrief {
         .filter((p) => p.status === 'pending')
         .map((p) => proposalItem(p, input.tasks, sources.proposals))
       : []),
-    ...(contributes(sources.crons) ? cronItems(input.crons, input.cronRuns, since, now, sources.crons) : []),
+    ...(contributes(sources.crons) ? cronItems(input, since, now, sources.crons) : []),
     ...(contributes(sources.approvals) ? approvalItems(input.approvals ?? [], input, sources.approvals) : []),
     ...(contributes(sources.sessions) ? sessionItems(input, linkedKeys) : []),
     ...(contributes(sources.asks) ? input.asks ?? [] : []),
@@ -617,16 +617,16 @@ export function buildAttention(input: AttentionInput): AttentionBrief {
 
   const allLive = sourcesAllLive(sources);
 
-  const blocked = blockedAll.filter((i) => !seen.has(i.key));
+  const blocked = blockedAll.filter((i) => !wasSeen(i, seen));
 
   return {
     decide,
     blocked,
     progress,
-    finished: finishedAll.filter((i) => !seen.has(i.key)),
+    finished: finishedAll.filter((i) => !wasSeen(i, seen)),
     seen: {
-      blocked: blockedAll.filter((i) => seen.has(i.key)),
-      finished: finishedAll.filter((i) => seen.has(i.key)),
+      blocked: blockedAll.filter((i) => wasSeen(i, seen)),
+      finished: finishedAll.filter((i) => wasSeen(i, seen)),
     },
     sources,
     since,

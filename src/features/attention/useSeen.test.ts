@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSeen } from './useSeen';
 
@@ -325,5 +325,43 @@ describe('useSeen fault tolerance', () => {
     expect(result.current.seen.has(racedKey)).toBe(true);
     expect(result.current.seen.size).toBe(500);
     expect(posted).toHaveLength(1);
+  });
+});
+
+describe('several readers on one page', () => {
+  beforeEach(() => { localStorage.clear(); });
+  afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
+
+  it('know at once what one of them marks, and ask the server for it once', () => {
+    const post = vi.fn(async () => makeResponse('{"ok":true}'));
+    vi.stubGlobal('fetch', post);
+    const chat = renderHook(() => useSeen({ active: false }));
+    const list = renderHook(() => useSeen({ active: false }));
+    act(() => { chat.result.current.mark(['sessions:a:session-failed:1']); });
+    expect(list.result.current.seen.has('sessions:a:session-failed:1')).toBe(true);
+    expect(post).toHaveBeenCalledOnce();
+    list.unmount();
+    act(() => { chat.result.current.mark(['sessions:a:session-failed:2']); });
+    expect(chat.result.current.seen.size).toBe(2);
+  });
+
+  it('lose nothing they were told when this browser keeps nothing', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => makeResponse('{"ok":true}')));
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    const chat = renderHook(() => useSeen({ active: false }));
+    const list = renderHook(() => useSeen({ active: false }));
+    act(() => { chat.result.current.mark(['sessions:a:session-failed:1']); });
+    act(() => { list.result.current.mark(['sessions:b:session-failed:2']); });
+    for (const reader of [chat, list]) expect([...reader.result.current.seen]).toEqual(['sessions:a:session-failed:1', 'sessions:b:session-failed:2']);
+    vi.restoreAllMocks();
+  });
+
+  it('hear from the one that asks the server, and ask nothing themselves', async () => {
+    const get = vi.fn(async () => makeResponse('{"seen":["sessions:a:session-failed:1"]}'));
+    vi.stubGlobal('fetch', get);
+    const chat = renderHook(() => useSeen({ active: false }));
+    expect(get).not.toHaveBeenCalled();
+    renderHook(() => useSeen({ active: true }));
+    await waitFor(() => expect(chat.result.current.seen.has('sessions:a:session-failed:1')).toBe(true));
   });
 });

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { goodCheckSince, isFailedCronStatus } from '@/features/workspace/cronStatus';
 import { useCrons, type CronJob } from '@/features/workspace/hooks/useCrons';
 import { getSessionType } from '@/features/sessions/sessionKeys';
+import { cronFailureKey } from '@/features/attention/failureKeys';
 import type { RunFailure } from './needs';
 
 const CRON_ID = /:cron:([^:]+)/;
@@ -26,7 +27,7 @@ export function useCronFailure(sessionKey: string, { active, running, onOpenCron
   onOpenCron?: (id: string) => void;
   /** The cron whose page stands beside the chat: there is no need to lead to it. */
   shown?: string | null;
-}): RunFailure | null {
+}): (RunFailure & { seenAs: string }) | null {
   const type = getSessionType(sessionKey);
   const id = type === 'cron' || type === 'cron-run' ? CRON_ID.exec(sessionKey)?.[1] : undefined;
   const { jobs, runJob, fetchJobs } = useCrons({ active: active && id !== undefined });
@@ -59,6 +60,7 @@ export function useCronFailure(sessionKey: string, { active, running, onOpenCron
     if (!failure || !id) return null;
     return {
       ...failure,
+      seenAs: cronFailureKey(id, failure.at, job.lastRun),
       again: {
         label: 'Run now',
         async press() {

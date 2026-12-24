@@ -20,6 +20,7 @@ import { summaryAwaited } from '../summaryShimmer';
 import type { AttentionItem, SourceStatus } from '../types';
 import { useAttentionSummaries, type ThreadSummary } from '../useAttentionSummaries';
 import { useStableOrder } from '../useStableOrder';
+import { wasSeen } from '../failureKeys';
 import { buildDay, dayFacts, flattenChats, splitDeskChats, type ChatRow, type CronRunEntry, type DayRow, type DaySource } from './buildDay';
 import { doneRows } from './doneRows';
 import { useTodaySections, type TodaySection } from './todaySections';
@@ -101,7 +102,7 @@ export function useToday(input: TodayInput) {
     if (!asks || !sourcesReady || every.some((source) => daySources[source].state === 'loading')) return null;
     // What was marked as seen still stands failed, but it is no news for the sentence
     const seen = new Set(board.brief.seen.blocked.map(({ key }) => key));
-    const failing = new Set(board.failingNow.filter(({ key }) => !seen.has(key)).map(({ detail }) => detail.sessionKey));
+    const failing = new Set(board.failingNow.filter((item) => !wasSeen(item, seen)).map(({ detail }) => detail.sessionKey));
     const settled = (rows: ChatRow[]): ChatRow[] => rows.map((row) => ({
       ...row, failing: row.failing && failing.has(row.key), children: settled(row.children), finished: settled(row.finished),
     }));
@@ -117,7 +118,7 @@ export function useToday(input: TodayInput) {
     const chatsAsked = new Set(questions.flatMap(({ sessionKey }) => (sessionKey ? [sessionKey] : [])));
     const waiting = board.lanes.waiting.filter((item) => !(item.kind === 'ask' && chatsAsked.has(item.detail.sessionKey ?? '')));
     const missing = every.filter((source) => daySources[source].state === 'error').map((source) => FACT_NAMES[source]);
-    const unseen = day.failing.filter((row) => !(row.item && seen.has(row.item.key)));
+    const unseen = day.failing.filter((row) => !(row.item && wasSeen(row.item, seen)));
     return dayFacts({ ...day, failing: unseen, chats: settled(day.chats) }, missing, [...asked, ...waiting], agentNames);
   }, [asks, sourcesReady, daySources, board, day, questions, agentNames]);
   const summary = useDaySummary({ active: asks, facts, signal: `${refreshSignal}|${Math.floor(now / SUMMARY_REASK_MS)}` });

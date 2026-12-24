@@ -651,10 +651,11 @@ vi.mock('@/features/sessions/SessionList', () => ({
 }));
 
 vi.mock('@/features/workspace/WorkspacePanel', () => ({
-  WorkspacePanel: ({ agents, onOpenCronModels }: { agents: ReactNode; onOpenCronModels?: (cronId: string) => void }) => (
+  WorkspacePanel: ({ agents, onOpenCronModels, onOpenPath }: { agents: ReactNode; onOpenCronModels?: (cronId: string) => void; onOpenPath?: (path: string) => void }) => (
     <>
       {agents}
       {onOpenCronModels && <button type="button" onClick={() => onOpenCronModels('c1')}>Model of a cron</button>}
+      <button type="button" onClick={() => onOpenPath?.('notes/plan.md')}>A file in a note</button>
     </>
   ),
 }));
@@ -2332,6 +2333,31 @@ describe('App pages from the top bar', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Open a window' }));
     expect(main()).not.toHaveAttribute('inert');
+  });
+});
+
+describe('a file linked in a panel under the top bar', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+  });
+
+  it.each(['chat', 'attention'])('opens over the chat and not behind the panel, from the %s view', async (view) => {
+    localStorage.setItem('nerve:viewMode', view);
+    mockViewport(true);
+    openFileSpy.mockReset();
+    const before = global.fetch;
+    onTestFinished(() => { global.fetch = before; });
+    // The answer comes after the view has changed, which drops links that were asked for before it
+    global.fetch = vi.fn((input: string | URL | Request) => (String(input).startsWith('/api/files/resolve?path=notes%2Fplan.md')
+      ? new Promise<Response>((resolve) => { setTimeout(() => resolve({ ok: true, json: async () => ({ ok: true, path: 'notes/plan.md', type: 'file', binary: false }) } as Response), 30); })
+      : Promise.resolve({ ok: true, json: async () => ({}) } as Response))) as typeof fetch;
+    render(<App />);
+    fireEvent.click(await within(screen.getByTestId('topbar-workspace-panel')).findByRole('button', { name: 'A file in a note' }));
+    expect(screen.queryByTestId('topbar-workspace-panel')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
+    await waitFor(() => expect(openFileSpy).toHaveBeenCalledWith('notes/plan.md'));
+    expect(openFileSpy).toHaveBeenCalledOnce();
   });
 });
 

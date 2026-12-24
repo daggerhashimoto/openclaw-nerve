@@ -176,7 +176,7 @@ export const MessageBox = memo(function MessageBox({
           />
         ) : <FoldedQuestion control={control} agent={agent} onOpen={openQuestion} />)}
         {state === 'review' && review && <ReviewNeed key={review.id} review={review} />}
-        {state === 'failed' && failure && <FailedNeed key={`${failure.what} ${failure.at}`} failure={failure} />}
+        {state === 'failed' && failure && <FailedNeed key={`${failure.what} ${failure.at}`} failure={failure} onLeave={focusField} />}
         {intervention && <WaitingMessages value={intervention} />}
         <ModelNotes model={model} />
         <InputBar

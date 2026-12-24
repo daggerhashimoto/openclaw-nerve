@@ -184,6 +184,19 @@ describe('what the box is for', () => {
     expect(filled()).toEqual(['Send']);
   });
 
+  it('can be done with a failure, and gives the focus to the field', async () => {
+    const dismiss = vi.fn();
+    const { change } = await show({ needs: { failure: { what: 'The last run', at: Date.now() - 60_000, dismiss } } });
+    // Nothing to add and nothing to press: one line
+    expect(document.querySelector('.ok-foot')).toBeNull();
+    button('Dismiss').focus();
+    fireEvent.click(button('Dismiss'));
+    expect(dismiss).toHaveBeenCalledOnce();
+    change({ needs: {} });
+    expect(screen.queryByRole('heading')).toBeNull();
+    await waitFor(() => expect(field()).toHaveFocus());
+  });
+
   it('has the equalizer only while it works, and lets go of it the moment performance mode is on', async () => {
     const { change } = await show();
     expect(screen.queryByTestId('live-horizon')).toBeNull();

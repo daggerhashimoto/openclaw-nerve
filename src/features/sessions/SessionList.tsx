@@ -584,6 +584,11 @@ export function SessionList({
     const id = getRootAgentId(root.key);
     return id && findOld(id, 'hour').go.length > 0 ? [id] : [];
   }) : []), [onDeleteMany, tree, findOld]);
+  const hideButton = useRef<HTMLButtonElement>(null);
+  const backToHide = useCallback((event: Event) => {
+    event.preventDefault();
+    hideButton.current?.focus();
+  }, []);
   const clearSubagents = useCallback((agentId: string) => {
     noteBeside(`agent:${agentId}:main`);
     setClearing(agentId);
@@ -740,6 +745,7 @@ export function SessionList({
                 <ToolButton icon={ArrowDownToLine} label="Next unread reply" title="Next unread reply (Alt + ↓)" onClick={() => onSelect(nextUnread)} />
               )}
               <ToolButton
+                ref={hideButton}
                 icon={anythingHidden(hidden) ? EyeOff : Eye}
                 label="Hide crons and subagents"
                 title={hiddenCount > 0 ? `${hiddenCount} hidden. Choose what to hide` : 'Hide crons and subagents'}
@@ -759,7 +765,7 @@ export function SessionList({
           nameOf={(session) => rowLabel(session, agentName)}
           onDelete={onDeleteMany}
           onClose={() => setClearing(undefined)}
-          onCloseAutoFocus={clearing === null ? undefined : backToRow}
+          onCloseAutoFocus={clearing === null ? backToHide : backToRow}
         />
       )}
 

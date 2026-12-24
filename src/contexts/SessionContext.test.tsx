@@ -1655,10 +1655,11 @@ describe('SessionContext', () => {
     let stored: Array<Record<string, unknown>>;
     let refuse: (key: string) => string | null;
     let run: ReturnType<typeof useSessionContext>['deleteSessions'];
+    let refresh: () => Promise<void>;
 
     function Probe() {
-      const { sessions, deleteSessions } = useSessionContext();
-      useEffect(() => { run = deleteSessions; });
+      const { sessions, deleteSessions, refreshSessions } = useSessionContext();
+      useLayoutEffect(() => { run = deleteSessions; refresh = refreshSessions; });
       return <div data-testid="listed">{sessions.map(getSessionKey).join(' ')}</div>;
     }
     const deletes = () => rpcMock.mock.calls.filter(([method]) => method === 'sessions.delete').map(([, params]) => params);
@@ -1695,6 +1696,24 @@ describe('SessionContext', () => {
       expect(result).toMatchObject({ deleted: 1, failed: [{ key: CHATS[0], reason: 'Session is still active; try again.' }, { key: CHATS[1], reason: 'It was used again.' }] });
       expect(deletes().map(({ key }) => key)).toEqual([CHATS[0], CHATS[2]]);
       expect(screen.getByTestId('listed')).toHaveTextContent(`${CHATS[0]} ${CHATS[1]}`);
+    });
+
+    it('leaves alone what is used again while it is at work, and does not count what somebody else deleted', async () => {
+      await show();
+      const answer = rpcMock.getMockImplementation()!;
+      rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+        const reply = await answer(method, params);
+        if (method === 'sessions.delete' && params?.key === CHATS[0]) {
+          stored = stored.map((session) => (session.sessionKey === CHATS[1] ? { ...session, updatedAt: 3000 } : session));
+          await act(refresh);
+          return { ok: true, deleted: false };
+        }
+        return reply;
+      });
+      // Not inside act: the list has to be drawn while it goes on
+      const result = await run(CHATS);
+      expect(result).toEqual({ deleted: 1, failed: [{ key: CHATS[1], reason: 'It was used again.' }], isCut: false });
+      expect(deletes().map(({ key }) => key)).toEqual([CHATS[0], CHATS[2]]);
     });
 
     it('keeps a chat when a new one has begun inside it', async () => {

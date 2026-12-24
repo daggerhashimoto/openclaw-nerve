@@ -40,11 +40,13 @@ describe('deleting old subagents together', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('opens from the window that hides rows, for every agent', () => {
+  it('opens from the window that hides rows, for every agent, and gives the focus back to its button', async () => {
     show();
     fireEvent.click(screen.getByRole('button', { name: 'Hide crons and subagents' }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete old ones' }));
     expect(listed().sort()).toEqual(['Count the lines', 'Paint the wall', 'Read the logs']);
+    fireEvent.click(within(window_()).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Hide crons and subagents' })).toHaveFocus());
   });
 
   it('counts while it works, can be stopped, and says what stayed and why', async () => {

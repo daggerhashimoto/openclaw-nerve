@@ -54,8 +54,6 @@ const CHARS_PER_TOKEN = 4;
 
 // Use the full session list for the sidebar so older root chats stay visible.
 const FULL_SESSIONS_LIMIT = 1000;
-/** So many deleted chats leave the list at once. */
-const DELETE_BATCH = 5;
 // Enough recent rows to confirm a common opening room before the full list.
 const RECENT_SESSIONS_LIMIT = 16;
 // Keep discovery moving if the preview is missing. Once a room is confirmed,
@@ -1937,43 +1935,40 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!snapshot || snapshot.discoveryFailed || connection !== roster.current) throw new Error('The gateway did not say what is there now. Nothing was deleted.');
     const rows = new Map(snapshot.rows.map(row => [getSessionKey(row), row]));
 
-    const deleted: string[] = [];
     const failed: DeleteSessionsResult['failed'] = [];
-    let told = 0;
-    const tell = () => {
-      forgetDeletedSessions(deleted.slice(told));
-      told = deleted.length;
-    };
-    try {
-      for (const [at, key] of sessionKeys.entries()) {
-        if (signal?.aborted || connection !== roster.current) break;
-        const row = rows.get(key);
-        const before = seen.get(key);
-        // Somebody else deleted it: the next list says so
-        if (row) {
-          const gone = new Set(deleted);
-          const isChanged = !before || row.sessionId !== before.sessionId || isSessionLive(row) || (lastUsed(row) ?? 0) > (lastUsed(before) ?? 0);
-          const isParent = findDescendantSessionKeys(key, snapshot.rows).some(child => !gone.has(child));
-          if (isChanged || (guarded && !row.sessionId)) failed.push({ key, reason: 'It was used again.' });
-          else if (isParent) failed.push({ key, reason: 'A chat inside it stays.' });
-          else {
-            try {
-              await rpc('sessions.delete', { key, deleteTranscript: true, ...(guarded ? { expectedSessionId: row.sessionId } : {}) });
-              deleted.push(key);
-            } catch (err) {
-              if (connection !== roster.current) break;
-              failed.push({ key, reason: err instanceof Error ? err.message : String(err) });
-            }
+    const gone = new Set<string>();
+    let deleted = 0;
+    /** The list on screen follows the gateway while this goes on, which can take minutes. */
+    const rowNow = (key: string) => sessionsRef.current.find(item => getSessionKey(item) === key);
+    for (const [at, key] of sessionKeys.entries()) {
+      if (signal?.aborted || connection !== roster.current) break;
+      const row = rows.get(key);
+      const before = seen.get(key);
+      // Without a row somebody else deleted it: the next list says so
+      if (row) {
+        const isUsed = [row, rowNow(key)].some(item => item && (item.sessionId !== before?.sessionId
+          || isSessionLive(item, undefined, agentStatusRef.current) || (lastUsed(item) ?? 0) > (before && lastUsed(before) || 0)));
+        const hasInside = [snapshot.rows, sessionsRef.current].some(all => findDescendantSessionKeys(key, all).some(child => !gone.has(child)));
+        if (isUsed || (guarded && !row.sessionId)) failed.push({ key, reason: 'It was used again.' });
+        else if (hasInside) failed.push({ key, reason: 'A chat inside it stays.' });
+        else {
+          try {
+            const reply = await rpc('sessions.delete', { key, deleteTranscript: true, ...(guarded ? { expectedSessionId: row.sessionId } : {}) }) as { deleted?: boolean } | undefined;
+            gone.add(key);
+            // Somebody else was faster
+            if (reply?.deleted !== false) deleted += 1;
+            // A row with another ID is a replacement and stays
+            const shown = rowNow(key);
+            if (connection === roster.current && (!guarded || !shown || shown.sessionId === row.sessionId)) forgetDeletedSessions([key]);
+          } catch (err) {
+            if (connection !== roster.current) break;
+            failed.push({ key, reason: err instanceof Error ? err.message : String(err) });
           }
         }
-        // The rows leave the list as they go, a few at a time
-        if (deleted.length - told >= DELETE_BATCH) tell();
-        onProgress?.(at + 1);
       }
-    } finally {
-      if (connection === roster.current) tell();
+      onProgress?.(at + 1);
     }
-    return { deleted: deleted.length, failed, isCut: connection !== roster.current };
+    return { deleted, failed, isCut: connection !== roster.current };
   }, [connectionEpoch, fetchAuthoritativeSessions, findDescendantSessionKeys, forgetDeletedSessions, interventionAccess?.guarded, requireListedSessions, rpc, sessions]);
 
   const removeAgent = useCallback(async (agentId: string, opts: RemoveAgentOpts) => {

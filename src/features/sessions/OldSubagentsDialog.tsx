@@ -28,7 +28,7 @@ const chats = (count: number) => `${count} ${count === 1 ? 'chat' : 'chats'}`;
 /** Deletes the old subagents of an agent, or of all of them, together. */
 export function OldSubagentsDialog({ agentId, agents, find, nameOf, onDelete, onClose, onCloseAutoFocus }: OldSubagentsDialogProps) {
   const [who, setWho] = useState(agentId ?? EVERYONE);
-  const [age, setAge] = useState<SubagentAge>('day');
+  const [age, setAge] = useState<SubagentAge>(() => (find(agentId, 'day').go.length > 0 ? 'day' : 'hour'));
   const [now] = useState(() => Date.now());
   const [run, setRun] = useState<{ done: number; of: number; stopping?: boolean } | null>(null);
   const [outcome, setOutcome] = useState<{ words: string; failed: { name: string; reason: string }[] } | null>(null);
@@ -120,8 +120,11 @@ export function OldSubagentsDialog({ agentId, agents, find, nameOf, onDelete, on
         {outcome && (
           <div role="alert" className="type-small text-red-text break-words">
             <p>{outcome.words}</p>
-            {outcome.failed.slice(0, 5).map(({ name, reason }) => <p key={name}>{name}: {reason}</p>)}
-            {outcome.failed.length > 5 && <p>and {outcome.failed.length - 5} more</p>}
+            {outcome.failed.length > 0 && (
+              <div tabIndex={0} role="group" aria-label="What stayed" className="max-h-[8rem] overflow-y-auto">
+                {outcome.failed.map(({ name, reason }, index) => <p key={index}>{name}: {reason}</p>)}
+              </div>
+            )}
           </div>
         )}
 

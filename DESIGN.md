@@ -350,7 +350,7 @@ Blue has two meanings, so the form tells them apart. Solid blue with white lette
 | `type-small` | Quattro | 13 on 20 | Muted | Second lines, labels |
 | `type-mono` | Mono | 12 on 20 | Muted | Times, durations, models, paths, commands |
 
-Measures are pixels at the normal text size of 15; the code has them in rem, divided by 15. People set the text size from 10 to 24, and everything grows with it, lamps, diamonds and column widths too. Only lines of 1 and shadows stay in px.
+Measures are pixels at a text size of 15, the size everything is drawn at; the code has them in rem, divided by 15. The default is 13, so what is written here as 15 is 13 on a fresh screen. People set the text size from 10 to 24, and everything grows with it, lamps, diamonds and column widths too. Only lines of 1 and shadows stay in px.
 
 The wordmark, lowercase `nerve` in IBM Plex Mono at 1.333rem and -0.02em, is the same in every theme and on nerve.zone and the docs.
 
@@ -603,7 +603,7 @@ Settings, Notes and the setter of Models come in at the right edge: the page's g
 - **Do** set times, counts, durations, models, paths and commands in mono with tabular figures.
 - **Do** keep lamps dark in lists of finished work (The Dark History Rule).
 - **Do** give a list item's main action an outlined button, and every other action a muted underlined word (The Action Tier Rule).
-- **Do** check a change in all four themes, at text sizes 10, 15 and 24, with the keyboard alone, and with reduced motion.
+- **Do** check a change in all four themes, at text sizes 10, 13, 15 and 24, on a phone too, where what a finger presses stays at 44 while the words get smaller, with the keyboard alone, and with reduced motion.
 
 ### Don't:
 - **Don't** write a color value outside `themes.ts`, or a time outside `motion.css`.

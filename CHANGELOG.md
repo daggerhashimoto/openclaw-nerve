@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Crons:** a day at a glance, a lane for each cron with its runs and what is to come; a page for each with its last 32 runs, how long they took and what happened in them; and a form in sentences ("Weekdays at 08:00"). Times are in your clock, and the server's is named where it differs
 - **Conversation:** a ruler at the right edge leads through a long chat and holds your pins
 - The top bar, the heads of the columns and the status bar have a tone of their own, so they stand apart from the chat
+- The text size is 13 by default, before it was 15. A size you picked in Settings stays
 - Theme, font and text size apply as you pick them, with Undo
 - On a phone, Agents, Memory, Crons, Tasks, Config and Usage open as pages that fill the screen under the top bar. Desk, Chat and Tasks lead back, and so does Android's back button
 - A notice about a new version of the page can wait: Later brings it back in an hour

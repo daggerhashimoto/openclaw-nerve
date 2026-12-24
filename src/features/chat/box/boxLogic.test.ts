@@ -37,6 +37,8 @@ describe('what the box is for', () => {
     expect(columnOf(832, 24)).toBe('narrow');
     expect(columnOf(480, 24)).toBe('slim');
     expect(columnOf(480, 10)).toBe('wide');
+    // On a touch screen the buttons keep their size, whatever the text does
+    expect([columnOf(430, 13, true), columnOf(560, 13, true), columnOf(700, 13, true)]).toEqual(['slim', 'slim', 'wide']);
   });
 });
 

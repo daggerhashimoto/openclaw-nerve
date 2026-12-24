@@ -489,7 +489,7 @@ The Settings drawer has five sections: **Connection**, **Audio**, **Appearance**
 | Performance mode (freezes cosmetic live visuals, slows shell timers) | Appearance | Browser |
 | Theme: Night, Daylight, Workbench Night (default) or Workbench Paper. A pick of theme, font or text size applies at once, with Undo for 6 seconds | Appearance | Browser (`oc-theme`) |
 | Font: Nerve default (iA Writer Quattro), Instrument Sans, Space Grotesk, JetBrains Mono or Atkinson Hyperlegible. It replaces the reading face; titles stay in the serif, and times and code in the mono | Appearance | Browser |
-| Text size, and text size in the editor | Appearance | Browser |
+| Text size, and text size in the editor (13 by default, both) | Appearance | Browser |
 | Every model and effort in the fleet: defaults, each agent, its subagents and crons | Models | The gateway's config, chats and crons |
 | Tasks, Commands in the message box, hidden files | Appearance | Browser |
 | Host in the status bar (`CPU 23% · RAM 61% · Disk 48%`, off by default; a click opens the Host tab) | Appearance | Browser (`nerve:showSystemResources`), synced across tabs |

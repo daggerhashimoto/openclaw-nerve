@@ -108,7 +108,7 @@ describe('AppearanceSettings', () => {
 
     const sizes = openOptions('Text size');
     expect(sizes[0]).toBe('10');
-    expect(sizes).toContain('15, the default');
+    expect(sizes).toContain('13, the default');
     expect(sizes.at(-1)).toBe('24');
     fireEvent.pointerDown(screen.getByRole('option', { name: '24' }));
     expect(applyAppearance).toHaveBeenLastCalledWith(expect.objectContaining({ fontSize: 24 }));

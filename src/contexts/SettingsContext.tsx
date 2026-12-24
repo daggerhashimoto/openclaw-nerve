@@ -4,7 +4,7 @@ import { useTTS, migrateTTSProvider, type TTSProvider } from '@/features/tts/use
 import { normalizeUiSoundVolume, setUiSoundVolume as applyUiSoundVolume } from '@/features/voice/audio-feedback';
 import { getWakeWordSupport } from '@/features/voice/wakeWordSupport';
 import { type ThemeName, applyTheme, loadStoredTheme } from '@/lib/themes';
-import { type FontName, applyFont, fontNames, DEFAULT_FONT } from '@/lib/fonts';
+import { type FontName, applyFont, fontNames, DEFAULT_FONT, DEFAULT_FONT_SIZE } from '@/lib/fonts';
 import { PERFORMANCE_MODE_STORAGE_KEY, isPerformanceModePreferenceEnabled } from '@/lib/performanceMode';
 import { SYSTEM_RESOURCES_STORAGE_KEY, isSystemResourcesPreferenceEnabled } from '@/lib/systemResourcesPreference';
 
@@ -93,7 +93,7 @@ const ALLOWED_FONT_SIZES = new Set([10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 
 const ALLOWED_EDITOR_FONT_SIZES = new Set([10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24]);
 
 function normalizeFontSize(size: number): number {
-  return Number.isFinite(size) && ALLOWED_FONT_SIZES.has(size) ? size : 15;
+  return Number.isFinite(size) && ALLOWED_FONT_SIZES.has(size) ? size : DEFAULT_FONT_SIZE;
 }
 
 function normalizeEditorFontSize(size: number): number {
@@ -398,6 +398,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       for (const [key, value] of entries) {
         const previous = localStorage.getItem(key);
         if (previous === value) continue;
+        // A size nobody picked is not stored as if somebody had: it follows the default
+        if (previous === null && key === 'nerve:font-size' && size === DEFAULT_FONT_SIZE) continue;
         localStorage.setItem(key, value);
         written.push([key, previous]);
         if (localStorage.getItem(key) !== value) throw new Error('Preference was not saved');

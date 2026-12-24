@@ -4779,6 +4779,8 @@ describe('SessionContext', () => {
 
       const { rerender } = render(<SessionProvider><Probe /></SessionProvider>);
       await waitFor(() => expect(screen.getByTestId('line')).toHaveTextContent('agent:hermes:main Gateway Ops'));
+      // The effect that notes a line runs after the line shows
+      await waitFor(() => expect(seen.at(-1)).toBe('agent:hermes:main Gateway Ops'));
       seen.length = 0;
 
       connectionState = 'reconnecting';

@@ -109,3 +109,6 @@ export function applyFont(fontName: FontName): void {
 export function loadPlexFonts(): void {
   loadGoogleFont(PLEX_FONTS_URL);
 }
+
+/** The text size until somebody picks one. Everything is drawn at 15 (`--u`, and the widths in rem) and grows and shrinks with it. */
+export const DEFAULT_FONT_SIZE = 13;

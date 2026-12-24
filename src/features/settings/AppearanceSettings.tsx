@@ -3,13 +3,13 @@ import { InlineSelect } from '@/components/ui/InlineSelect';
 import { useSettings, type Appearance } from '@/contexts/SettingsContext';
 import type { ToastMessage } from '@/hooks/useToast';
 import { themes } from '@/lib/themes';
-import { fonts, fontNames, type FontName } from '@/lib/fonts';
+import { DEFAULT_FONT_SIZE, fonts, fontNames, type FontName } from '@/lib/fonts';
 import { SettingNote, SettingRow, SettingsPart, SwitchRow } from './parts';
 import { ThemePicker } from './ThemePicker';
 
 const SIZES = [10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24];
 const sizeOptions = (usual: number) => SIZES.map((size) => ({ value: String(size), label: size === usual ? `${size}, the default` : String(size) }));
-const TEXT_SIZES = sizeOptions(15);
+const TEXT_SIZES = sizeOptions(DEFAULT_FONT_SIZE);
 const EDITOR_SIZES = sizeOptions(13);
 
 interface AppearanceSettingsProps {

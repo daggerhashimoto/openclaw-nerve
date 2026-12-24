@@ -602,7 +602,8 @@
       min-width: 0;
     }
   }
-  @container chat (width <= 29.3333rem) {
+  /* Also in pixels: small text makes a phone no wider for a finger */
+  @container chat (width <= 29.3333rem) or (width <= 480px) {
     .chat-foot {
       padding-inline: calc(12 * var(--u));
       padding-bottom: calc(12 * var(--u));
@@ -642,6 +643,11 @@
   }
   /* No pointer rests anywhere, and a finger needs room */
   @media (pointer: coarse) {
+    @container chat (width < 430px) {
+      .box-clock {
+        display: none;
+      }
+    }
     .box-fold {
       opacity: 1;
     }

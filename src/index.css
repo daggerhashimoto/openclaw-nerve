@@ -29,7 +29,7 @@
   --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
   /* One weight, 400: there are no classes for others */
   --font-weight-*: initial;
-  --font-size-base: 15px;
+  --font-size-base: 13px;
 }
 
 @layer base {

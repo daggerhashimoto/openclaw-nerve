@@ -1,5 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ToolButton } from '@/components/ui/ToolButton';
+import { useLeave } from '@/hooks/useLeave';
 import { failureNote, failureTitle } from './failureWords';
 import { NeedFrame } from './NeedFrame';
 import type { Press, RunFailure, TaskReview } from './needs';
@@ -30,23 +33,36 @@ function useMinute(): number {
   return now;
 }
 
-/** The last run failed: which and when, what happens next, and another try. */
-export function FailedNeed({ failure }: { failure: RunFailure }) {
+/** The last run failed: which and when, what happens next, another try, and a way to be done with it. */
+export function FailedNeed({ failure, onLeave }: { failure: RunFailure; onLeave: () => void }) {
   const now = useMinute();
   const { busy, refused, go } = usePress(failure.again?.press);
   const title = failureTitle(failure, now);
+  const note = failureNote(failure, now);
+  const root = useRef<HTMLElement>(null);
+  useLeave(root, onLeave);
   return (
-    <NeedFrame state="error" title={title} aria-label={title} data-stands={`failed ${failure.what} ${failure.at}`} className="is-short">
-      <div className="ok-foot">
-        <div className="ok-facts">
-          <p title={failure.reason}>{failureNote(failure, now)}</p>
-          {refused && <p role="alert" className="type-small text-red-text">{refused}</p>}
+    <NeedFrame
+      ref={root}
+      state="error"
+      title={title}
+      aria-label={title}
+      data-stands={`failed ${failure.what} ${failure.at}`}
+      className="is-short"
+      beside={failure.dismiss && <ToolButton icon={X} label="Dismiss" title="Dismiss: this failure was seen" onClick={failure.dismiss} />}
+    >
+      {(note || refused || failure.see || failure.again) && (
+        <div className="ok-foot">
+          <div className="ok-facts">
+            {note && <p title={failure.reason}>{note}</p>}
+            {refused && <p role="alert" className="type-small text-red-text">{refused}</p>}
+          </div>
+          <div className="ok-buttons">
+            {failure.see && <Button onClick={failure.see.press}>{failure.see.label}</Button>}
+            {failure.again && <Button variant="main" busy={busy} onClick={go}>{failure.again.label}</Button>}
+          </div>
         </div>
-        <div className="ok-buttons">
-          {failure.see && <Button onClick={failure.see.press}>{failure.see.label}</Button>}
-          {failure.again && <Button variant="main" busy={busy} onClick={go}>{failure.again.label}</Button>}
-        </div>
-      </div>
+      )}
     </NeedFrame>
   );
 }

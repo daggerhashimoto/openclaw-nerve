@@ -21,6 +21,8 @@ export interface RunFailure {
   again?: { label: 'Run now' | 'Try again'; press: Press };
   /** A page that says more, such as the cron's own. */
   see?: { label: string; press: () => void };
+  /** It was seen: it leaves the box, the list of agents and the Desk, here and on every other device. */
+  dismiss?: () => void;
 }
 
 /** The chat did a task, and its result waits for the operator. */

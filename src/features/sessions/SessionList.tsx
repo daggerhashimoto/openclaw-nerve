@@ -19,6 +19,8 @@ import { useKept } from '@/features/workspace/panel/useKept';
 import { showEverything, useSidePanelState } from '@/features/workspace/sidePanelState';
 import { buildAgentSidebarTree, buildSessionTree, defaultSessionExpanded, flattenTree, getSessionType, type TreeNode } from './sessionTree';
 import { isSessionLive, lastRunEnd, runStart } from '@/lib/paneState';
+import { sessionActivity, sessionFailureKey } from '@/features/attention/failureKeys';
+import { useSeen } from '@/features/attention/useSeen';
 import { getAgentDisplayName, getRootAgentId, getSessionDisplayLabel, isTopLevelAgentSessionKey } from './sessionKeys';
 import type { ReplyMarker } from './replyMarkers';
 import { fleetRows, type FleetRows } from './fleetRows';
@@ -435,6 +437,7 @@ export function SessionList({
 
   // What each chat has to say. Without a connection every note stands as it was when the line went.
   const signals = usePanelSignals();
+  const { seen } = useSeen({ active: false });
   const listed = useMemo(() => new Set(sessions.map(getSessionKey)), [sessions]);
   const reviews = useMemo(() => chatsInReview(signals, (key) => listed.has(key)), [signals, listed]);
   const approvals = useMemo(() => (signals.approvals ? new Set(signals.approvals) : NO_KEYS), [signals.approvals]);
@@ -449,7 +452,8 @@ export function SessionList({
       const grows = type === 'subagent' && growingSessions[key] && !status?.[key];
       const works = isSessionLive(session, busyState, status) || (grows && !unreadSessions?.[key]);
       const end = works ? null : lastRunEnd(session, busyState, status);
-      const failed = Boolean(end?.failed);
+      // What was seen, on the Desk or in the chat, is no news here either
+      const failed = Boolean(end?.failed) && !seen.has(sessionFailureKey(key, { at: end?.at ?? sessionActivity(session), startedAt: end?.startedAt }));
       if (works) working.add(key);
       notes.set(key, rowNote({
         failed: failed ? { at: end?.at } : null,
@@ -461,7 +465,7 @@ export function SessionList({
       }, now));
     }
     return { notes, working };
-  }, [sessions, agentStatus, busyState, unreadSessions, awaitingSessions, approvals, reviews, growingSessions, currentSession, currentRunStartedAt]);
+  }, [sessions, agentStatus, busyState, unreadSessions, awaitingSessions, approvals, reviews, growingSessions, currentSession, currentRunStartedAt, seen]);
   const { notes, working } = useKept(live, cut);
 
   // The things the count counts, all of them and nothing else. Until the board was read the top bar

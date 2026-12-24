@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, renderHook } from '@testing-library/react';
 import { PanelContext, type PanelValue } from '@/features/workspace/panel/panelContext';
 import { publishSignals, resetSignals } from '@/features/workspace/panel/signals';
 import type { GranularAgentState, Session } from '@/types';
+import { useSeen } from '@/features/attention/useSeen';
 import { SessionList } from './SessionList';
 
 const MAIN: Session = { sessionKey: 'agent:main:main', label: 'Studio' };
@@ -39,6 +40,20 @@ describe('SessionList live rows', () => {
     resetSignals();
   });
   afterEach(() => { vi.useRealTimers(); });
+
+  it('is quiet about a failure that was seen on the Desk or in the chat, and tells the next one', () => {
+    localStorage.clear();
+    const ended = Date.now() - 60_000;
+    const fails = (startedAt: number) => ({ sessions: [{ ...MAIN, status: 'failed', startedAt, endedAt: ended }] });
+    const { container, update } = renderList(fails(ended - 5_000));
+    expect(container).toHaveTextContent('failed');
+    const chat = renderHook(() => useSeen({ active: false }));
+    act(() => { chat.result.current.mark([`sessions:${KEY}:session-failed:${ended - 5_000}`]); });
+    expect(container).not.toHaveTextContent('failed');
+    update(fails(ended - 1_000));
+    expect(container).toHaveTextContent('failed');
+    localStorage.clear();
+  });
 
   it('says that a row waits for its model, with the time left', () => {
     const retry = { message: 'Provider temporarily unavailable. Retrying in 90s (6/8).', retryAt: Date.now() + 30_000 };

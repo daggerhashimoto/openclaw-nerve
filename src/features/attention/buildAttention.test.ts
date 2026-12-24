@@ -9,6 +9,7 @@ import {
   FAILURE_WINDOW_MS,
   GONE_QUIET_MS,
 } from './buildAttention';
+import { seenNames } from './failureKeys';
 import type { AttentionInput, AttentionItem, AttentionSource, SourceStatus } from './types';
 import type { CronRunEntry } from './today/buildDay';
 
@@ -407,6 +408,22 @@ describe('buildAttention', () => {
       // Another run in that chat, and another agent's chat, are failures of their own.
       expect(kinds(failed(MAIN, NOW - 60_000)).sort()).toEqual(['cron-failed', 'session-failed']);
       expect(kinds(failed('agent:ops:main', ranAt + 90_000, { startedAt: ranAt + 2_000 })).sort()).toEqual(['cron-failed', 'session-failed']);
+    });
+
+    it('of a job is seen under any of its names: the job, its own chat, and the chat of the agent it ran in', () => {
+      const ranAt = NOW - HOUR;
+      const job = normalizeCronJob({
+        id: 'c1', name: 'Morning', enabled: true, agentId: 'kim', sessionTarget: 'main', schedule: { kind: 'cron', expr: '0 9 * * *' },
+        payload: { kind: 'systemEvent', text: 'Good morning.' }, state: { lastRunAtMs: ranAt, lastRunStatus: 'error', lastError: 'Out of credits' },
+      });
+      const sessions = [failed(MAIN, ranAt + 90_000, { startedAt: ranAt + 2_000 }), ...['c1', 'c2'].map((id) => failed(`agent:kim:cron:${id}`, ranAt + 90_000, { startedAt: ranAt + 1_000 }))];
+      const names = [`crons:c1:cron-failed:${new Date(ranAt).toISOString()}`, `sessions:${MAIN}:session-failed:${ranAt + 2_000}`, `sessions:agent:kim:cron:c1:session-failed:${ranAt + 1_000}`];
+      const item = buildAttention(input({ crons: [job], sessions })).blocked.find(({ kind }) => kind === 'cron-failed')!;
+      expect(seenNames(item)).toEqual(names);
+      const seenBy = (name: string) => buildAttention(input({ crons: [job], sessions, seen: new Set([name]) })).seen.blocked.map(({ kind }) => kind);
+      for (const name of names) expect(seenBy(name)).toEqual(['cron-failed']);
+      // An earlier failure in the same chat was another one
+      expect(seenBy(`sessions:${MAIN}:session-failed:${ranAt - HOUR}`)).toEqual([]);
     });
 
     it('a message turned down before its run began is a new failure, not the one already seen', () => {

@@ -9,6 +9,9 @@
  * ever added: what this browser marked before the server kept any, or while it could not be
  * reached, is sent up on the next answer instead of lost. When the list cannot be read, this
  * browser's own marks stand and `status` reports the degraded state until recovery.
+ *
+ * The Desk, the chat and the agents list each read it here. What one of them learns, all of them know at
+ * once, so a reader with `active: false` asks the server for nothing and is still up to date.
  */
 
 import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -54,6 +57,13 @@ async function postSeen(keys: string[]): Promise<void> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }
 
+/** The other readers of the list on this page. */
+const readers = new Set<(keys: readonly string[]) => void>();
+
+function tellOthers(own: (keys: readonly string[]) => void, keys: readonly string[]): void {
+  for (const take of readers) if (take !== own) take(keys);
+}
+
 export interface SeenList {
   seen: ReadonlySet<string>;
   status: SourceStatus;
@@ -74,6 +84,17 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
     statusRef.current = status;
   });
   const askRef = useRef<((force?: boolean) => void) | null>(null);
+  /** Another reader knows these. It has stored them and told the server already. */
+  const take = useCallback((keys: readonly string[]) => {
+    if (keys.every((key) => seenRef.current.has(key))) return;
+    const next = new Set([...[...seenRef.current].filter((key) => !keys.includes(key)), ...keys].slice(-SEEN_CAP));
+    seenRef.current = next;
+    setSeen(next);
+  }, []);
+  useEffect(() => {
+    readers.add(take);
+    return () => { readers.delete(take); };
+  }, [take]);
   const lastVisibilityResumeAt = useRef<number | null>(null);
   const prevSignalRef = useRef(signal);
 
@@ -204,6 +225,7 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
           };
           if (isInitial) startTransition(commit);
           else commit();
+          if (nextSeen) tellOthers(take, cappedMergedList);
         }
         if (unsent.length > 0) {
           postSeen(unsent)
@@ -290,7 +312,7 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
       window.removeEventListener('focus', onFocus);
       unsubscribeOnline();
     };
-  }, [active]);
+  }, [active, take]);
 
   useEffect(() => {
     const signalChanged = signal !== prevSignalRef.current;
@@ -324,6 +346,7 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
       const next = addSeen(clean);
       seenRef.current = next;
       setSeen(next);
+      tellOthers(take, clean);
     }
     // If this fails the keys stay in the pending queue, and the next answer sends them up.
     postSeen(clean)
@@ -332,7 +355,7 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
         removePendingSeen(clean);
       })
       .catch(() => {});
-  }, []);
+  }, [take]);
 
   return { seen, status, mark };
 }

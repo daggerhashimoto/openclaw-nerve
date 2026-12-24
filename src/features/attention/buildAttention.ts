@@ -8,12 +8,13 @@ import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import { isFailedCronStatus, isOkCronStatus } from '@/features/workspace/cronStatus';
 import { cronTitle } from '@/features/workspace/cronTitle';
-import { getSessionAgentId, isCronRunSessionKey, isCronSessionKey, isSubagentSessionKey, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
+import { getSessionAgentId, isCronRunSessionKey, isCronSessionKey, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
 import { lastRunEnd, runStart } from '@/lib/paneState';
 import { getSessionKey, type Session } from '@/types';
 import type { CronRunEntry } from './today/buildDay';
 import { cronLatestState, isChatSession, newestNote, prMentions, startOfWorkingDay } from './today/buildDay';
 import type { ExecApproval } from './execApprovals';
+import { cronFailureKey, isoToMs, sessionActivity, sessionFailureKey } from './failureKeys';
 import { sessionDisplayName, taskOfSession } from './sessionNames';
 import { isSessionWorking } from './buildAgents';
 import type {
@@ -58,12 +59,6 @@ function isTaskPriority(value: unknown): value is TaskPriority {
 
 function agentIdOf(actor?: TaskActor | string): string | undefined {
   return actor?.startsWith('agent:') ? actor.slice('agent:'.length) : undefined;
-}
-
-function isoToMs(value?: string): number | undefined {
-  if (!value) return undefined;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : undefined;
 }
 
 /** Pull request links a task's result and notes carry; bare `#123` without a link is left out. */
@@ -156,17 +151,6 @@ function contributes(status: SourceStatus): boolean {
 
 function freshnessOf(status: SourceStatus): AttentionItem['freshness'] {
   return status.state === 'live' ? 'live' : 'stale';
-}
-
-function sessionActivity(session: Session | undefined): number | undefined {
-  if (!session) return undefined;
-  const { updatedAt, lastActivity, lastActivityAt } = session;
-  const times = [
-    typeof updatedAt === 'number' ? updatedAt : undefined,
-    typeof lastActivityAt === 'number' ? lastActivityAt : undefined,
-    typeof lastActivity === 'number' ? lastActivity : typeof lastActivity === 'string' ? isoToMs(lastActivity) : undefined,
-  ].filter((t): t is number => typeof t === 'number' && Number.isFinite(t));
-  return times.length ? Math.max(...times) : undefined;
 }
 
 function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): AttentionItem[] {
@@ -376,7 +360,7 @@ function cronItems(
       const startedAt = newestIsLater && newest?.runAt !== undefined ? newest.runAt : lastRun ?? newest?.at;
       items.push({
         ...base,
-        key: `crons:${job.id}:cron-failed:${startedAt !== undefined ? new Date(startedAt).toISOString() : job.lastRun ?? 'unknown'}`,
+        key: cronFailureKey(job.id, startedAt, job.lastRun),
         kind: 'cron-failed',
         section: 'blocked',
         updatedAt: latest.at ?? now,
@@ -516,9 +500,7 @@ function sessionItems(input: AttentionInput, linkedKeys: ReadonlySet<string>): A
       }
       items.push({
         ...base,
-        // The run's start names it, so the live error and the listed end are one item. The row of a
-        // subagent keeps its first start when it is sent more work, so there the end names the run.
-        key: `sessions:${key}:session-failed:${(isSubagentSessionKey(key) ? undefined : failure.startedAt) ?? failure.at}`,
+        key: sessionFailureKey(key, failure),
         kind: 'session-failed',
         section: 'blocked',
         updatedAt: failure.at,

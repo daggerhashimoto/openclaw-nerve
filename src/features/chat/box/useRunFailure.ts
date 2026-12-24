@@ -1,13 +1,15 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { lastRunEnd } from '@/lib/paneState';
 import { getSessionType } from '@/features/sessions/sessionKeys';
 import { getSessionKey } from '@/types';
+import { sessionActivity, sessionFailureKey } from '@/features/attention/failureKeys';
+import { useSeen } from '@/features/attention/useSeen';
 import type { FailedTurn } from '../components/RetryTurn';
 import type { RunFailure } from './needs';
 import { useCronFailure } from './useCronFailure';
 
-/** The last run of a chat failed: which, when, and how to try it again. */
+/** The last run of a chat failed: which, when, and how to try it again. Nothing once it was seen, here or on the Desk. */
 export function useRunFailure(sessionKey: string, { active, running, failedTurn, onOpenCron, cronShown }: {
   active: boolean;
   /** A reply is on its way, so nothing before it counts. */
@@ -22,12 +24,15 @@ export function useRunFailure(sessionKey: string, { active, running, failedTurn,
   const cron = useCronFailure(sessionKey, { active, running, onOpenCron, shown: cronShown });
   const type = getSessionType(sessionKey);
   const ofCron = type === 'cron' || type === 'cron-run';
-  const session = ofCron ? undefined : sessions.find((row) => getSessionKey(row) === sessionKey);
+  const session = sessions.find((row) => getSessionKey(row) === sessionKey);
   const end = session && lastRunEnd(session, busyState, agentStatus);
   const failedAt = end?.failed ? end.at ?? 0 : null;
-  const own = useMemo((): RunFailure | null => (failedAt === null ? null : {
+  const ownKey = session && end?.failed ? sessionFailureKey(sessionKey, { at: end.at ?? sessionActivity(session), startedAt: end.startedAt }) : null;
+  const reason = session?.lastRunError;
+  const own = useMemo((): RunFailure | null => (failedAt === null || ofCron ? null : {
     what: 'The last run',
     at: failedAt || undefined,
+    reason,
     again: failedTurn ? {
       label: 'Try again',
       async press() {
@@ -36,7 +41,14 @@ export function useRunFailure(sessionKey: string, { active, running, failedTurn,
         return 'missing' in sent ? `Nothing was sent: ${sent.missing.join(', ')} ${sent.missing.length === 1 ? 'is' : 'are'} no longer available.` : `Not sent: ${sent.error}`;
       },
     } : undefined,
-  }), [failedAt, failedTurn]);
-  if (running) return null;
-  return ofCron ? cron : own;
+  }), [failedAt, ofCron, reason, failedTurn]);
+
+  const { seen, mark } = useSeen({ active: false });
+  // A cron's failure is the Desk's by the cron, and the row of its chat in the list by the run
+  const seenAs = ofCron ? cron?.seenAs ?? null : ownKey;
+  const dismiss = useCallback(() => {
+    mark([seenAs, ownKey].filter((key) => key !== null));
+  }, [mark, seenAs, ownKey]);
+  const failure = running || seenAs === null || seen.has(seenAs) ? null : ofCron ? cron : own;
+  return useMemo(() => failure && { ...failure, dismiss }, [failure, dismiss]);
 }

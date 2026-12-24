@@ -129,7 +129,7 @@ export function PartsBox() {
           <ReviewNeed review={{ id: 't', words: 'Two files changed, and the backup runs in a minute.', approve: nothing, sendBack: async () => true }} />
         </Plate>
         <Plate name="failed" lamp="error">
-          <FailedNeed failure={{ what: 'Backup', reason: 'The disk is full', again: { label: 'Run now', press: async () => 'The run did not start. Nothing was changed.' }, see: { label: 'See the cron', press: nothing } }} />
+          <FailedNeed onLeave={nothing} failure={{ what: 'Backup', reason: 'The disk is full', again: { label: 'Run now', press: async () => 'The run did not start. Nothing was changed.' }, see: { label: 'See the cron', press: nothing }, dismiss: nothing }} />
         </Plate>
       </div>
     </section>

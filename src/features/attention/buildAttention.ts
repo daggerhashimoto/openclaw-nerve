@@ -471,8 +471,9 @@ function namesInChats(job: CronJob, input: AttentionInput): string[] {
     if (!end?.failed) return [];
     const { startedAt } = end;
     const [, , type, id] = key.split(':');
-    const isIts = type === 'cron' && id === job.id
-      ? startedAt === undefined || ranAt === undefined || Math.abs(startedAt - ranAt) < JOB_START_SLACK_MS
+    // The chat of a cron is that cron's alone, also when another one began in the same minute
+    const isIts = type === 'cron'
+      ? id === job.id && (startedAt === undefined || ranAt === undefined || Math.abs(startedAt - ranAt) < JOB_START_SLACK_MS)
       : startedAt !== undefined && isRunOf(job, getSessionAgentId(key), startedAt);
     return isIts ? [sessionFailureKey(key, { at: end.at ?? sessionActivity(session), startedAt })] : [];
   });

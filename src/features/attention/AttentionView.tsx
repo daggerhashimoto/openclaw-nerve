@@ -76,6 +76,7 @@ import { useKeptScroll } from './useKeptScroll';
 import { useLater } from './useLater';
 import { POLLED, useBoardClock, useLook, useLostSince, type Polled } from './useLook';
 import { useNativeApprovals } from './useNativeApprovals';
+import { seenNames } from './failureKeys';
 import { useSeen } from './useSeen';
 import { createCommittedCell, useStableOrder } from './useStableOrder';
 
@@ -447,7 +448,9 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
     }
     if (action === 'mark-seen') {
       // All that are marked together go up in one request
-      if (seenTogether.current.push(item.key) === 1) queueMicrotask(() => markSeenKeys(seenTogether.current.splice(0)));
+      const isFirst = seenTogether.current.length === 0;
+      seenTogether.current.push(...seenNames(item));
+      if (isFirst) queueMicrotask(() => markSeenKeys(seenTogether.current.splice(0)));
       return;
     }
     if (action === 'skip-question' || action === 'answer-question') {
@@ -1136,7 +1139,7 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
     sinceOpen, setSinceOpen,
     markFinishedSeen: (items) => {
       setSinceDone(true);
-      markSeenKeys(items.map(({ key }) => key));
+      markSeenKeys(items.flatMap(seenNames));
     },
     handled: deferred.handled(),
     today, crons, cronsKnown: polled.crons.state === 'live' || crons.length > 0, cronsOff: polled.crons.state === 'off',

@@ -58,10 +58,11 @@ async function postSeen(keys: string[]): Promise<void> {
 }
 
 /** The other readers of the list on this page. */
-const readers = new Set<(keys: readonly string[]) => void>();
+type Take = (keys: readonly string[], areMarks?: boolean) => void;
+const readers = new Set<Take>();
 
-function tellOthers(own: (keys: readonly string[]) => void, keys: readonly string[]): void {
-  for (const take of readers) if (take !== own) take(keys);
+function tellOthers(own: Take, keys: readonly string[], areMarks = false): void {
+  for (const take of readers) if (take !== own) take(keys, areMarks);
 }
 
 export interface SeenList {
@@ -85,7 +86,12 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
   });
   const askRef = useRef<((force?: boolean) => void) | null>(null);
   /** Another reader knows these. It has stored them and told the server already. */
-  const take = useCallback((keys: readonly string[]) => {
+  const take = useCallback<Take>((keys, areMarks = false) => {
+    if (areMarks) {
+      // An answer that is on its way here was given before them, and must not count as the newer word
+      const epoch = ++markEpochRef.current;
+      for (const key of keys) markedAtEpochRef.current.set(key, epoch);
+    }
     if (keys.every((key) => seenRef.current.has(key))) return;
     const next = new Set([...[...seenRef.current].filter((key) => !keys.includes(key)), ...keys].slice(-SEEN_CAP));
     seenRef.current = next;
@@ -343,10 +349,12 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
     }
     addPendingSeen(clean);
     if (clean.some((key) => !seenRef.current.has(key))) {
-      const next = addSeen(clean);
+      // Joined to what is known here: where nothing can be stored, the stored list lacks what others said
+      const stored = addSeen(clean);
+      const next = new Set([...[...seenRef.current].filter((key) => !stored.has(key)), ...stored].slice(-SEEN_CAP));
       seenRef.current = next;
       setSeen(next);
-      tellOthers(take, clean);
+      tellOthers(take, clean, true);
     }
     // If this fails the keys stay in the pending queue, and the next answer sends them up.
     postSeen(clean)

@@ -101,6 +101,8 @@ export interface AttentionItemDetail {
 export interface AttentionItem {
   /** `${source}:${sourceId}:${kind}`, plus a run discriminator for failures and finishes. */
   key: string;
+  /** The names the same failure has in the chats it happened in. Seen under one of them, it was seen. */
+  alsoSeenAs?: readonly string[];
   source: AttentionSource;
   sourceId: string;
   kind: AttentionKind;

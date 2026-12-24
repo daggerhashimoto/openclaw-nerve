@@ -36,6 +36,17 @@ describe('a failed run, in its chat', () => {
     expect(result.current).toMatchObject({ at: AT + 3_660_000 });
   });
 
+  it('stays away when the list learns of the same failure later and names it by its start', () => {
+    // The page heard of the end first: the row has no start of this run yet
+    world.sessions = [{ ...failed(CHAT, AT), startedAt: undefined }];
+    const { result, rerender } = show(CHAT);
+    act(() => { result.current?.dismiss?.(); });
+    world.sessions = [{ ...failed(CHAT, AT), endedAt: AT + 60_400 }];
+    rerender();
+    expect(result.current).toBeNull();
+    expect(sent().at(-1)).toEqual({ keys: [`sessions:${CHAT}:session-failed:${AT}`] });
+  });
+
   it('is not told again when it was seen on the Desk', () => {
     world.sessions = [failed(CHAT, AT)];
     writeSeen([`sessions:${CHAT}:session-failed:${AT}`]);

@@ -11,10 +11,9 @@ import { cronTitle } from '@/features/workspace/cronTitle';
 import { getSessionAgentId, isCronRunSessionKey, isCronSessionKey, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
 import { lastRunEnd, runStart } from '@/lib/paneState';
 import { getSessionKey, type Session } from '@/types';
-import type { CronRunEntry } from './today/buildDay';
 import { cronLatestState, isChatSession, newestNote, prMentions, startOfWorkingDay } from './today/buildDay';
 import type { ExecApproval } from './execApprovals';
-import { cronFailureKey, isoToMs, sessionActivity, sessionFailureKey } from './failureKeys';
+import { cronFailureKey, isoToMs, sessionActivity, sessionFailureKey, wasSeen } from './failureKeys';
 import { sessionDisplayName, taskOfSession } from './sessionNames';
 import { isSessionWorking } from './buildAgents';
 import type {
@@ -326,15 +325,14 @@ function proposalItem(proposal: KanbanProposal, tasks: KanbanTask[], status: Sou
  * when a failure since the last look was followed by a good run. Good runs are not listed.
  */
 function cronItems(
-  crons: CronJob[],
-  runsByJob: Record<string, CronRunEntry[]> | undefined,
+  input: AttentionInput,
   since: number,
   now: number,
   status: SourceStatus,
 ): AttentionItem[] {
   const items: AttentionItem[] = [];
-  for (const job of crons) {
-    const latest = cronLatestState(job, runsByJob?.[job.id], now);
+  for (const job of input.crons) {
+    const latest = cronLatestState(job, input.cronRuns?.[job.id], now);
     if (!job.enabled && !latest.failing) continue;
     const { newest, runs, fromHistory: newestIsLater } = latest;
     const lastRun = isoToMs(job.lastRun);
@@ -361,6 +359,7 @@ function cronItems(
       items.push({
         ...base,
         key: cronFailureKey(job.id, startedAt, job.lastRun),
+        alsoSeenAs: namesInChats(job, input),
         kind: 'cron-failed',
         section: 'blocked',
         updatedAt: latest.at ?? now,
@@ -453,11 +452,29 @@ const JOB_START_SLACK_MS = 60_000;
 function toldByJob(key: string, startedAt: number | undefined, input: AttentionInput): boolean {
   if (startedAt === undefined || !contributes(input.sources.crons)) return false;
   const agentId = getSessionAgentId(key);
-  return input.crons.some((job) => {
-    const ranAt = isoToMs(job.lastRun);
-    return ranAt !== undefined && Math.abs(startedAt - ranAt) < JOB_START_SLACK_MS
-      && job.sessionTarget !== undefined && job.sessionTarget !== 'isolated' && (job.effectiveAgentId ?? job.agentId) === agentId
-      && cronLatestState(job, input.cronRuns?.[job.id], input.now).failing;
+  return input.crons.some((job) => isRunOf(job, agentId, startedAt) && cronLatestState(job, input.cronRuns?.[job.id], input.now).failing);
+}
+
+/** Whether what began then in a chat of the agent was this job's run. */
+function isRunOf(job: CronJob, agentId: string | null | undefined, startedAt: number): boolean {
+  const ranAt = isoToMs(job.lastRun);
+  return ranAt !== undefined && Math.abs(startedAt - ranAt) < JOB_START_SLACK_MS
+    && job.sessionTarget !== undefined && job.sessionTarget !== 'isolated' && (job.effectiveAgentId ?? job.agentId) === agentId;
+}
+
+/** The names a job's failed run has in the chats: its own, and the agent's when it ran there. */
+function namesInChats(job: CronJob, input: AttentionInput): string[] {
+  const ranAt = isoToMs(job.lastRun);
+  return input.sessions.flatMap((session) => {
+    const key = getSessionKey(session);
+    const end = lastRunEnd(session, input.busyState, input.agentStatus);
+    if (!end?.failed) return [];
+    const { startedAt } = end;
+    const [, , type, id] = key.split(':');
+    const isIts = type === 'cron' && id === job.id
+      ? startedAt === undefined || ranAt === undefined || Math.abs(startedAt - ranAt) < JOB_START_SLACK_MS
+      : startedAt !== undefined && isRunOf(job, getSessionAgentId(key), startedAt);
+    return isIts ? [sessionFailureKey(key, { at: end.at ?? sessionActivity(session), startedAt })] : [];
   });
 }
 
@@ -580,7 +597,7 @@ export function buildAttention(input: AttentionInput): AttentionBrief {
         .filter((p) => p.status === 'pending')
         .map((p) => proposalItem(p, input.tasks, sources.proposals))
       : []),
-    ...(contributes(sources.crons) ? cronItems(input.crons, input.cronRuns, since, now, sources.crons) : []),
+    ...(contributes(sources.crons) ? cronItems(input, since, now, sources.crons) : []),
     ...(contributes(sources.approvals) ? approvalItems(input.approvals ?? [], input, sources.approvals) : []),
     ...(contributes(sources.sessions) ? sessionItems(input, linkedKeys) : []),
     ...(contributes(sources.asks) ? input.asks ?? [] : []),
@@ -599,16 +616,16 @@ export function buildAttention(input: AttentionInput): AttentionBrief {
 
   const allLive = sourcesAllLive(sources);
 
-  const blocked = blockedAll.filter((i) => !seen.has(i.key));
+  const blocked = blockedAll.filter((i) => !wasSeen(i, seen));
 
   return {
     decide,
     blocked,
     progress,
-    finished: finishedAll.filter((i) => !seen.has(i.key)),
+    finished: finishedAll.filter((i) => !wasSeen(i, seen)),
     seen: {
-      blocked: blockedAll.filter((i) => seen.has(i.key)),
-      finished: finishedAll.filter((i) => seen.has(i.key)),
+      blocked: blockedAll.filter((i) => wasSeen(i, seen)),
+      finished: finishedAll.filter((i) => wasSeen(i, seen)),
     },
     sources,
     since,

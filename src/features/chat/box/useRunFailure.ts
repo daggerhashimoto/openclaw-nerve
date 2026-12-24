@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { lastRunEnd } from '@/lib/paneState';
 import { getSessionType } from '@/features/sessions/sessionKeys';
@@ -8,6 +8,9 @@ import { useSeen } from '@/features/attention/useSeen';
 import type { FailedTurn } from '../components/RetryTurn';
 import type { RunFailure } from './needs';
 import { useCronFailure } from './useCronFailure';
+
+/** Two reports of one failure are at most so far apart. */
+const SAME_MS = 10_000;
 
 /** The last run of a chat failed: which, when, and how to try it again. Nothing once it was seen, here or on the Desk. */
 export function useRunFailure(sessionKey: string, { active, running, failedTurn, onOpenCron, cronShown }: {
@@ -46,9 +49,18 @@ export function useRunFailure(sessionKey: string, { active, running, failedTurn,
   const { seen, mark } = useSeen({ active: false });
   // A cron's failure is the Desk's by the cron, and the row of its chat in the list by the run
   const seenAs = ofCron ? cron?.seenAs ?? null : ownKey;
-  const dismiss = useCallback(() => {
-    mark([seenAs, ownKey].filter((key) => key !== null));
-  }, [mark, seenAs, ownKey]);
   const failure = running || seenAs === null || seen.has(seenAs) ? null : ofCron ? cron : own;
-  return useMemo(() => failure && { ...failure, dismiss }, [failure, dismiss]);
+  // The page can hear of a failure before the list has it, and the list then gives it its proper name. It
+  // is the same one as long as nothing ran in between.
+  const [dismissed, setDismissed] = useState<{ chat: string; at?: number } | null>(null);
+  if (dismissed && (running || dismissed.chat !== sessionKey)) setDismissed(null);
+  const isSame = failure !== null && dismissed !== null && dismissed.chat === sessionKey && Math.abs((failure.at ?? 0) - (dismissed.at ?? 0)) < SAME_MS;
+  const names = useMemo(() => [seenAs, ownKey].filter((key) => key !== null), [seenAs, ownKey]);
+  useEffect(() => { if (isSame) mark(names); }, [isSame, mark, names]);
+  const at = failure?.at;
+  const dismiss = useCallback(() => {
+    setDismissed({ chat: sessionKey, at });
+    mark(names);
+  }, [mark, names, sessionKey, at]);
+  return useMemo(() => (failure && !isSame ? { ...failure, dismiss } : null), [failure, isSame, dismiss]);
 }

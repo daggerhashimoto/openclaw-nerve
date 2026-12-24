@@ -34,3 +34,12 @@ export function sessionFailureKey(sessionKey: string, { at, startedAt }: { at?: 
 export function cronFailureKey(jobId: string, startedAt: number | undefined, lastRun?: string): string {
   return `crons:${jobId}:cron-failed:${startedAt !== undefined ? new Date(startedAt).toISOString() : lastRun ?? 'unknown'}`;
 }
+
+/** Every name a thing on the Desk is marked seen by, so that its chat and the list of agents know it too. */
+export function seenNames({ key, alsoSeenAs = [] }: { key: string; alsoSeenAs?: readonly string[] }): string[] {
+  return [key, ...alsoSeenAs];
+}
+
+export function wasSeen(item: { key: string; alsoSeenAs?: readonly string[] }, seen: ReadonlySet<string>): boolean {
+  return seenNames(item).some((name) => seen.has(name));
+}

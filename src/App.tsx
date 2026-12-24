@@ -1007,6 +1007,13 @@ export default function App({ onLogout }: AppProps) {
       await openFile(data.path);
     }
   }, [filesStepAside, openFile, setFilesShown, workspaceAgentId]);
+  // Changing the view drops a link that is still being looked up, so one that needs the chat waits until it is there
+  const [pathForChat, setPathForChat] = useState<{ path: string; basePath?: string } | null>(null);
+  useEffect(() => {
+    if (!pathForChat || viewMode !== 'chat') return;
+    setPathForChat(null);
+    void openWorkspacePath(pathForChat.path, pathForChat.basePath);
+  }, [pathForChat, viewMode, openWorkspacePath]);
 
   const toggleMobileTopBar = useCallback(() => {
     setIsMobileTopBarHidden((prev) => !prev);
@@ -1801,7 +1808,13 @@ export default function App({ onLogout }: AppProps) {
           focusRequest={workspaceFocusRequest}
           fileChanges={fileChanges}
           fileResync={fileTreeResyncRequest}
-          onOpenPath={openWorkspacePath}
+          onOpenPath={compact ? (path, basePath) => {
+            // A file opens as a tab over the chat. The panel covers that, and it can stand over the Desk or Tasks
+            compact.close();
+            if (viewMode === 'chat') return openWorkspacePath(path, basePath);
+            setPathForChat({ path, basePath });
+            setViewMode('chat');
+          } : openWorkspacePath}
         />
       </Suspense>
     </PanelErrorBoundary>

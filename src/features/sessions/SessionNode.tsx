@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useId, useRef, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, EllipsisVertical, MailCheck, PenLine, Pin, PinOff, SlidersHorizontal, Square, Trash2, type LucideIcon } from 'lucide-react';
+import { ChevronDown, ChevronRight, EllipsisVertical, ListX, MailCheck, PenLine, Pin, PinOff, SlidersHorizontal, Square, Trash2, type LucideIcon } from 'lucide-react';
 import type { GranularAgentState } from '@/types';
 import type { TreeNode } from './sessionTree';
 import { AgentKey } from '@/components/ui/AgentKey';
@@ -60,6 +60,8 @@ interface SessionNodeProps {
   onTogglePin?: (key: string) => void;
   /** Opens the agent's models and efforts. */
   onOpenModels?: (agentId: string) => void;
+  /** Only on an agent that has old subagents: the window that deletes them together. */
+  onClearSubagents?: (agentId: string) => void;
   onAbort?: (key: string) => void;
   onRenameChange: (value: string) => void;
   onRenameCommit: () => void;
@@ -104,6 +106,7 @@ function arePropsEqual(prev: SessionNodeProps, next: SessionNodeProps): boolean 
     Boolean(prev.onStartRename) === Boolean(next.onStartRename) &&
     Boolean(prev.onTogglePin) === Boolean(next.onTogglePin) &&
     Boolean(prev.onOpenModels) === Boolean(next.onOpenModels) &&
+    Boolean(prev.onClearSubagents) === Boolean(next.onClearSubagents) &&
     Boolean(prev.onDelete) === Boolean(next.onDelete) &&
     Boolean(prev.onAbort) === Boolean(next.onAbort) &&
     // The renamed row commits what is typed now
@@ -126,7 +129,7 @@ interface RowAction {
 export const SessionNode = memo(function SessionNode({
   node, isActive, note, noteIsFolded = false, running, label, agent, isExpanded, childCount, isUnread, isPinned = false,
   isRenaming, renameValue, renameError, renameInputRef, granularStatus, preview, activityTokens,
-  onSelect, onPrefetch, onToggleExpand, onMarkRead, onDelete, deleteLabel = 'Delete', onStartRename, onTogglePin, onOpenModels, onAbort,
+  onSelect, onPrefetch, onToggleExpand, onMarkRead, onDelete, deleteLabel = 'Delete', onStartRename, onTogglePin, onOpenModels, onClearSubagents, onAbort,
   onRenameChange, onRenameCommit, onRenameBlur, onRenameCancel, menu = false,
 }: SessionNodeProps) {
   const { session, key: sessionKey, depth } = node;
@@ -159,6 +162,7 @@ export const SessionNode = memo(function SessionNode({
   // Reading and pinning are kept in this browser, so they need no connection
   if (isUnread && onMarkRead) actions.push({ id: 'read', icon: MailCheck, label: 'Mark as read', run: () => onMarkRead(sessionKey) });
   if (agent && onOpenModels) actions.push({ id: 'models', icon: SlidersHorizontal, label: 'Model and effort', run: () => onOpenModels(agent.id) });
+  if (agent && onClearSubagents) actions.push({ id: 'clear', icon: ListX, label: 'Delete old subagents', run: () => onClearSubagents(agent.id), changes: true });
   if (onTogglePin) actions.push({ id: 'pin', icon: isPinned ? PinOff : Pin, label: isPinned ? 'Unpin' : 'Pin', run: () => onTogglePin(sessionKey) });
   // sessions.patch accepts a label on any session the gateway lists, so every row can be renamed.
   if (onStartRename && !isRenaming) actions.push({ id: 'rename', icon: PenLine, label: 'Rename', run: () => onStartRename(sessionKey, label), changes: true });

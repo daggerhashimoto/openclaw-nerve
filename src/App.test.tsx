@@ -2345,11 +2345,19 @@ describe('a file linked in a panel under the top bar', () => {
   it.each(['chat', 'attention'])('opens over the chat and not behind the panel, from the %s view', async (view) => {
     localStorage.setItem('nerve:viewMode', view);
     mockViewport(true);
+    openFileSpy.mockReset();
+    const before = global.fetch;
+    onTestFinished(() => { global.fetch = before; });
+    // The answer comes after the view has changed, which drops links that were asked for before it
+    global.fetch = vi.fn((input: string | URL | Request) => (String(input).startsWith('/api/files/resolve?path=notes%2Fplan.md')
+      ? new Promise<Response>((resolve) => { setTimeout(() => resolve({ ok: true, json: async () => ({ ok: true, path: 'notes/plan.md', type: 'file', binary: false }) } as Response), 30); })
+      : Promise.resolve({ ok: true, json: async () => ({}) } as Response))) as typeof fetch;
     render(<App />);
     fireEvent.click(await within(screen.getByTestId('topbar-workspace-panel')).findByRole('button', { name: 'A file in a note' }));
     expect(screen.queryByTestId('topbar-workspace-panel')).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
-    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith('/api/files/resolve?path=notes%2Fplan.md'))).toBe(true));
+    await waitFor(() => expect(openFileSpy).toHaveBeenCalledWith('notes/plan.md'));
+    expect(openFileSpy).toHaveBeenCalledOnce();
   });
 });
 

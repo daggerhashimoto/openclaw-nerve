@@ -651,10 +651,11 @@ vi.mock('@/features/sessions/SessionList', () => ({
 }));
 
 vi.mock('@/features/workspace/WorkspacePanel', () => ({
-  WorkspacePanel: ({ agents, onOpenCronModels }: { agents: ReactNode; onOpenCronModels?: (cronId: string) => void }) => (
+  WorkspacePanel: ({ agents, onOpenCronModels, onOpenPath }: { agents: ReactNode; onOpenCronModels?: (cronId: string) => void; onOpenPath?: (path: string) => void }) => (
     <>
       {agents}
       {onOpenCronModels && <button type="button" onClick={() => onOpenCronModels('c1')}>Model of a cron</button>}
+      <button type="button" onClick={() => onOpenPath?.('notes/plan.md')}>A file in a note</button>
     </>
   ),
 }));
@@ -2332,6 +2333,23 @@ describe('App pages from the top bar', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Open a window' }));
     expect(main()).not.toHaveAttribute('inert');
+  });
+});
+
+describe('a file linked in a panel under the top bar', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+  });
+
+  it.each(['chat', 'attention'])('opens over the chat and not behind the panel, from the %s view', async (view) => {
+    localStorage.setItem('nerve:viewMode', view);
+    mockViewport(true);
+    render(<App />);
+    fireEvent.click(await within(screen.getByTestId('topbar-workspace-panel')).findByRole('button', { name: 'A file in a note' }));
+    expect(screen.queryByTestId('topbar-workspace-panel')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith('/api/files/resolve?path=notes%2Fplan.md'))).toBe(true));
   });
 });
 

@@ -1801,7 +1801,12 @@ export default function App({ onLogout }: AppProps) {
           focusRequest={workspaceFocusRequest}
           fileChanges={fileChanges}
           fileResync={fileTreeResyncRequest}
-          onOpenPath={openWorkspacePath}
+          onOpenPath={compact ? (path, basePath) => {
+            // A file opens as a tab over the chat. The panel covers that, and it can stand over the Desk or Tasks
+            compact.close();
+            if (viewMode !== 'chat') setViewMode('chat');
+            return openWorkspacePath(path, basePath);
+          } : openWorkspacePath}
         />
       </Suspense>
     </PanelErrorBoundary>

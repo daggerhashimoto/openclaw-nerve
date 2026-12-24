@@ -3,6 +3,8 @@ name: Nerve
 description: An operator console for an OpenClaw agent fleet. One sheet with thin rules, where color only says who has to act.
 colors:
   background: "#111318"
+  bar: "#1B1F27"
+  bar-line: "#323945"
   card: "#171A20"
   plate: "#1C2028"
   plate-line: "#343A46"
@@ -78,6 +80,8 @@ colors:
   editor-selection: "rgba(110, 150, 255, 0.35)"
   editor-changed: "rgba(120, 200, 140, 0.17)"
   paper-background: "#F4F4F2"
+  paper-bar: "#EAECEE"
+  paper-bar-line: "#CDD2D9"
   paper-card: "#FBFBFA"
   paper-plate: "#FFFFFF"
   paper-plate-line: "#CFD3DA"
@@ -310,7 +314,7 @@ Blue has two meanings, so the form tells them apart. Solid blue with white lette
 
 ### Roles
 
-- **Ground and surfaces:** `background` is the sheet everything lies on. `plate` is a card or the message box, `plate-line` its line, `plate-rest` a finished card, `written` the message box while the operator writes in it. `popover` is what floats: toasts, menus, windows, a card in the hand. `card` is a page that stands beside the board. `sheet` is the faint fill of keys, chips and fields, `sheet-soft` the fainter one behind answers to a question.
+- **Ground and surfaces:** `background` is the sheet everything lies on. `bar` is the tone of what leads somewhere: the top bar, the head of every column and view, the tabs of Settings and the status bar, with `bar-line` for the rule under them. It is a small step from the sheet, 1.07 to 1.2 to 1, so the bars read as the frame and never compete with what is on the sheet. `plate` is a card or the message box, `plate-line` its line, `plate-rest` a finished card, `written` the message box while the operator writes in it. `popover` is what floats: toasts, menus, windows, a card in the hand. `card` is a page that stands beside the board. `sheet` is the faint fill of keys, chips and fields, `sheet-soft` the fainter one behind answers to a question.
 - **Rows:** `hover` under the pointer, `picked` for the open or picked row, `picked-edge` for the outline of a place to drop.
 - **Words:** `foreground` is ink, `heading` is for titles, names and what is picked, `muted-foreground` for second lines, labels and times. `live-text`, `operator-text` and `red-text` are words about a state. `info` is for links and blue words that are not a state, and for the line of a field in use; `info-line` is the line under a link.
 - **Lines:** `border` for rules, `input` for fields and the message box, `edge` for diamonds, list marks and lines of steps, `edge-soft` for outlined buttons, keys and chips. `pane-off` and `pane-edge` fill and outline hollow lamps, diamonds and nodes.
@@ -469,7 +473,7 @@ How the screens use the parts. An entry describes its screen as it is built, and
 
 ### The frame
 
-One sheet from edge to edge: the top bar, Files, the chat or the open view, the side panel, and the status bar. The heads of all columns are 60 high, so one rule runs across the window, with a node wherever a column's rule meets it.
+One sheet from edge to edge: the top bar, Files, the chat or the open view, the side panel, and the status bar. The bars and heads have a tone of their own (`bar`), and everything between them, the lists as well as the chat, stays on the sheet. The heads of all columns are 60 high, so one rule runs across the window, with a node wherever a column's rule meets it.
 
 - **Top bar:** 57 with its rule. The mark and the name, then Desk, Chat and Tasks, with a diamond on the rule under the open one, which slides to the next. Then the only counts in the app, each a lamp and words: "3 waiting on you" opens the Desk, "1 failed" and "3 working" open Agents with only those. With nothing waiting the first says so with a hollow lamp, and the other two are left out at zero. After a short rule come Notes, Usage and Settings, and missed calls while there are any. The bar goes by its own width: first the words of the tools go, then the name, then the words of the counts, so the numbers always stay. Without a column for it, the side panel opens from the bar as well: a window under the bar on a tablet, and on a phone a page, as Usage is there. A page has everything under the bar, down to the edge of the screen; no view is marked while it is open, and Desk, Chat, Tasks or the same button lead back.
 - **Files:** 248 at first, 160 to 400 by dragging. The head has the word Files, Search, Refresh and Hide. Rows are 30: a name starts at 42 and moves in by 18 per level, with an arrow before a folder. The open file is tinted, and a blue lamp at the right end marks what the running agent changed last. Files step aside below 1240 wide, and below 1600 while a wide tab of the panel is open. One press brings them back, over the chat's edge where it would have less than 480 beside them. On a compact layout they are a drawer that a swipe from the left edge opens too.
@@ -535,7 +539,7 @@ The controls for a question (`questions/QuestionControls`) and an OK (`approvals
 
 One card and one page, on the board, in the side panel, on the Desk and in the chat (`src/features/kanban`).
 
-- **Tasks board:** a strip of 84 on the wash (the title, search 240 wide, the priority filter, Proposals, New task), then lanes side by side on graph paper: equal, each at least 236 wide, scrolling together in one place, with heads of 48 that stay in view and a node where a lane's rule meets the rule under the heads. Cards stand 10 apart and 10 from the lane's edge. A configured column title is shown exactly as typed.
+- **Tasks board:** a strip of 84 in the tone of the bars (the title, search 240 wide, the priority filter, Proposals, New task), then lanes side by side on graph paper: equal, each at least 236 wide, scrolling together in one place, with heads of 48 that stay in view and a node where a lane's rule meets the rule under the heads. Cards stand 10 apart and 10 from the lane's edge. A configured column title is shown exactly as typed.
 - **Task card (`KanbanCard`):** one component in two forms. *Tall*, on the board: labels in mono and the priority when it is not normal, the title in serif 15 on 22, two lines at 13, the steps of the run as diamonds, then the key of 22, the name, and a note, a clock or a button. *Low*, in lists: the key of 28, the title with one line under it, then the same at the right. The lower edge and the key carry the state: blue while its agent works, orange while it asks or waits in Review, red after a failure, nothing otherwise. A question or a reason stands in place of the text, and in Review the start of the result. There is one button at most: Answer, Approve, Try again, or Read it again (Open, where a command waits for an OK in the chat). A finished card is flat and dark.
 - **A card in the hand:** picked up by mouse anywhere but on a button, by touch only at its grip, by keyboard with Space on the grip. It leans 1.4°, and up to 5° more with speed, prints 14 right and 16 down, and stays under the pointer; the others make room in 150 ms and a hatched mark holds its place. A label under it says what the drop does ("Dropping here starts Ada"), and the card lights up or goes dark with it. Moved by keys it floats beside its place, and every step is read out.
 - **A task's page (`TaskPage`):** over the right 578 of the board on the panel's surface with a tint at its edge, and in the side panel. It is a panel page: a bar, the title with one sentence on where the task stands, then parts with their names in the margin, each there only while it applies. Title and text are changed where they stand; Column, Assigned to, Priority and Labels are underlined words. While it is open its button is the only blue one.

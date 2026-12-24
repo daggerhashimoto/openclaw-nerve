@@ -50,6 +50,9 @@ export const themes: Record<ThemeName, Theme> = {
     colors: {
       // The sheet and what lies on it
       '--color-background': '#06080E',
+      // The top bar, the heads of columns and the status bar, and the rule under them
+      '--color-bar': '#0F141E',
+      '--color-bar-line': '#273145',
       '--color-card': '#0D121C',
       '--color-plate': '#121926',
       '--color-plate-line': '#2A3448',
@@ -143,6 +146,9 @@ export const themes: Record<ThemeName, Theme> = {
     colors: {
       // The sheet and what lies on it
       '--color-background': '#F3F5F9',
+      // The top bar, the heads of columns and the status bar, and the rule under them
+      '--color-bar': '#E8ECF3',
+      '--color-bar-line': '#C9D2E0',
       '--color-card': '#FBFCFE',
       '--color-plate': '#FFFFFF',
       '--color-plate-line': '#C9D1DE',
@@ -236,6 +242,9 @@ export const themes: Record<ThemeName, Theme> = {
     colors: {
       // The sheet and what lies on it
       '--color-background': '#111318',
+      // The top bar, the heads of columns and the status bar, and the rule under them
+      '--color-bar': '#1B1F27',
+      '--color-bar-line': '#323945',
       '--color-card': '#171A20',
       '--color-plate': '#1C2028',
       '--color-plate-line': '#343A46',
@@ -329,6 +338,9 @@ export const themes: Record<ThemeName, Theme> = {
     colors: {
       // The sheet and what lies on it
       '--color-background': '#F4F4F2',
+      // The top bar, the heads of columns and the status bar, and the rule under them
+      '--color-bar': '#EAECEE',
+      '--color-bar-line': '#CDD2D9',
       '--color-card': '#FBFBFA',
       '--color-plate': '#FFFFFF',
       '--color-plate-line': '#CFD3DA',
@@ -488,7 +500,7 @@ export function applyTheme(themeName: ThemeName): void {
     bar.name = 'theme-color';
     document.head.appendChild(bar);
   }
-  bar.content = theme.colors['--color-background'];
+  bar.content = theme.colors['--color-bar'];
 
   // Apply highlight.js theme (vendored locally to avoid CDN dependency)
   const existingLink = document.getElementById('hljs-theme') as HTMLLinkElement | null;

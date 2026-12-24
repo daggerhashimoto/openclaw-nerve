@@ -49,7 +49,7 @@
     flex: none;
     height: calc(44 * var(--u));
     padding-inline: calc(12 * var(--u));
-    border-bottom: 1px solid var(--color-border);
+    border-bottom: 1px solid var(--color-bar-line);
   }
   .settings-body {
     position: relative;

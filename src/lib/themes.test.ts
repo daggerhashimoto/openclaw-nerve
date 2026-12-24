@@ -179,10 +179,10 @@ describe('applyTheme', () => {
 
   it("colors the browser and installed-app bar with the theme's ground, keeping one tag", () => {
     applyTheme('workbench-night');
-    expect(themeColor()).toBe(themes['workbench-night'].colors['--color-background']);
+    expect(themeColor()).toBe(themes['workbench-night'].colors['--color-bar']);
 
     applyTheme('workbench-paper');
-    expect(themeColor()).toBe(themes['workbench-paper'].colors['--color-background']);
+    expect(themeColor()).toBe(themes['workbench-paper'].colors['--color-bar']);
     expect(document.querySelectorAll('meta[name="theme-color"]')).toHaveLength(1);
   });
 

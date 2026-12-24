@@ -826,6 +826,8 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   --radius-3xl: var(--r-3xl);
   --radius-4xl: var(--r-4xl);
   --color-background: var(--background);
+  --color-bar: var(--bar);
+  --color-bar-line: var(--bar-line);
   --color-card: var(--card);
   --color-plate: var(--plate);
   --color-plate-line: var(--plate-line);

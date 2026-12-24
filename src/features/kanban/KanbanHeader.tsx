@@ -68,7 +68,7 @@ export const KanbanHeader = memo(function KanbanHeader({
   const picked = PRIORITIES.filter((priority) => filters.priority.includes(priority)).map((priority) => getTaskPriorityLabel(priority));
 
   return (
-    <header className="board-strip paper-wash" data-column-head>
+    <header className="board-strip" data-column-head>
       <h1 className="type-heading flex-1">Tasks</h1>
       <div className="board-tools" inert={covered || undefined}>
         <Input

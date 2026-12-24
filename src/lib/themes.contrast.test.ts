@@ -82,6 +82,12 @@ describe.each(themeNames)('%s', (name) => {
     }
   });
 
+  it('writes on the bars, which stand apart from the ground without shouting', () => {
+    for (const word of WORDS) expect(contrast(color(word), color('bar')), word).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(color('bar'), color('background'))).toBeGreaterThanOrEqual(1.07);
+    expect(contrast(color('bar'), color('background'))).toBeLessThanOrEqual(1.2);
+  });
+
   it('keeps your own words readable while you write them, and the words on Send', () => {
     expect(contrast(color('heading'), color('written'))).toBeGreaterThanOrEqual(7);
     expect(contrast(color('foreground'), color('written'))).toBeGreaterThanOrEqual(7);

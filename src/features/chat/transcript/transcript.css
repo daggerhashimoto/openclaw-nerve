@@ -42,7 +42,7 @@
     align-items: center;
     gap: calc(12 * var(--u));
     padding: calc(8 * var(--u)) calc(16 * var(--u)) calc(8 * var(--u)) calc(24 * var(--u));
-    border-bottom: 1px solid var(--color-border);
+    border-bottom: 1px solid var(--color-bar-line);
   }
   .chat-search-count {
     flex: none;
@@ -829,7 +829,6 @@
       right: calc(8 * var(--u));
       bottom: 0;
       flex-direction: row;
-      background-color: var(--color-background);
     }
   }
   /* A finger needs 44: the lines of the work stand that far apart, and what opens takes the whole height of its line */
@@ -843,6 +842,13 @@
     /* A name inside the line is too small to hit. The line opens, and in there the file has the room */
     .work-line .step-file {
       pointer-events: none;
+    }
+  }
+  /* On a phone a turn's two tools stand under it, so it leaves them their height and they never cover its last line */
+  @media (pointer: coarse) and (width < 48rem) {
+    .turn:has(> .turn-tools),
+    .transcript.is-pane .turn:has(> .turn-tools) {
+      padding-bottom: max(44px, calc(26 * var(--u)));
     }
   }
   /* No pointer rests anywhere: what it would bring stands there */

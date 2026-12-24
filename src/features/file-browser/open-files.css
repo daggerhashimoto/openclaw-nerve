@@ -99,7 +99,7 @@
     gap: calc(4 * var(--u)) calc(16 * var(--u));
     min-height: calc(44 * var(--u));
     padding: calc(7 * var(--u)) calc(16 * var(--u)) calc(7 * var(--u)) calc(24 * var(--u));
-    border-bottom: 1px solid var(--color-border);
+    border-bottom: 1px solid var(--color-bar-line);
   }
   .open-file-bar > nav {
     display: flex;

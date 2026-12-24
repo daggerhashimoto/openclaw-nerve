@@ -25,6 +25,39 @@
     height: calc(22 * var(--u));
   }
 
+  /* === The bars: what leads somewhere stands on a tone of its own, apart from what is read ===
+     The top bar, the head of every column and view, and the status bar. The board's strip and the heads of
+     panels are here too, so that one tone runs across the window. */
+  .top-bar,
+  .status-place,
+  .column-head,
+  .panel-head,
+  .chat-search,
+  .open-file-bar,
+  .board-strip,
+  .lane-names,
+  .settings-head,
+  .settings-tabs {
+    background-color: var(--color-bar);
+  }
+  /* Around a notch and above the home bar the tone goes on to the edge of the screen */
+  .nerve-shell::before,
+  .status-place::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    background-color: var(--color-bar);
+    pointer-events: none;
+  }
+  .nerve-shell::before {
+    top: 0;
+    height: env(safe-area-inset-top, 0px);
+  }
+  .status-place::after {
+    top: 100%;
+    height: env(safe-area-inset-bottom, 0px);
+  }
+
   /* === Top bar: 57 with the rule under it === */
   .top-bar {
     container: top-bar / inline-size;
@@ -272,7 +305,7 @@
     display: flex;
     flex: 1 1 auto;
     min-height: 0;
-    border-top: 1px solid var(--color-border);
+    border-top: 1px solid var(--color-bar-line);
     outline: none;
   }
   /* Every column begins with a header of 60, so one line runs across all of them */
@@ -281,7 +314,7 @@
     flex: none;
     align-items: center;
     height: calc(59 * var(--u) + 1px);
-    border-bottom: 1px solid var(--color-border);
+    border-bottom: 1px solid var(--color-bar-line);
   }
   .files-column {
     --files-reach: calc(var(--files-width) * var(--u) + 1px);
@@ -446,6 +479,7 @@
   /* === Status bar: 33 with the rule above it === */
   .status-place {
     container: status-bar / inline-size;
+    position: relative;
     flex: none;
   }
   .status-bar {
@@ -455,7 +489,7 @@
     gap: calc(24 * var(--u));
     height: calc(32 * var(--u) + 1px);
     padding-inline: calc(24 * var(--u));
-    border-top: 1px solid var(--color-border);
+    border-top: 1px solid var(--color-bar-line);
     overflow: hidden;
     font-size: calc(13 * var(--u));
     line-height: calc(19.5 * var(--u));

@@ -243,7 +243,7 @@
     gap: calc(12 * var(--u)) calc(8 * var(--u));
     min-height: calc(84 * var(--u));
     padding: calc(16 * var(--u)) calc(24 * var(--u));
-    border-bottom: 1px solid var(--color-border);
+    border-bottom: 1px solid var(--color-bar-line);
   }
   .board-scroll {
     display: flex;
@@ -469,7 +469,7 @@
       display: flex;
       flex: none;
       overflow-x: auto;
-      border-bottom: 1px solid var(--color-border);
+      border-bottom: 1px solid var(--color-bar-line);
       scrollbar-gutter: auto;
       scrollbar-width: none;
     }

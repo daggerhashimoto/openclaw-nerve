@@ -1649,6 +1649,75 @@ describe('SessionContext', () => {
     });
   });
 
+  describe('deleteSessions', () => {
+    const CHATS = ['a', 'b', 'c'].map((id) => `agent:ops:subagent:${id}`);
+    const row = (sessionKey: string, more: Record<string, unknown> = {}) => ({ sessionKey, sessionId: `id-${sessionKey}`, updatedAt: 1000, ...more });
+    let stored: Array<Record<string, unknown>>;
+    let refuse: (key: string) => string | null;
+    let run: ReturnType<typeof useSessionContext>['deleteSessions'];
+
+    function Probe() {
+      const { sessions, deleteSessions } = useSessionContext();
+      useEffect(() => { run = deleteSessions; });
+      return <div data-testid="listed">{sessions.map(getSessionKey).join(' ')}</div>;
+    }
+    const deletes = () => rpcMock.mock.calls.filter(([method]) => method === 'sessions.delete').map(([, params]) => params);
+    async function show() {
+      stored = [row('agent:ops:main'), ...CHATS.map((key) => row(key))];
+      refuse = () => null;
+      rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+        if (method === 'sessions.list') return { sessions: stored };
+        if (method !== 'sessions.delete') return {};
+        const why = refuse(String(params?.key));
+        if (why) throw new Error(why);
+        stored = stored.filter(({ sessionKey }) => sessionKey !== params?.key);
+        return { ok: true };
+      });
+      render(<SessionProvider><Probe /></SessionProvider>);
+      await waitFor(() => expect(screen.getByTestId('listed')).toHaveTextContent(CHATS[2]));
+    }
+
+    it('deletes them in order, each only as the conversation it was, and takes them off the list', async () => {
+      await show();
+      const onProgress = vi.fn();
+      const result = await act(() => run(CHATS, { onProgress }));
+      expect(result).toEqual({ deleted: 3, failed: [], isCut: false });
+      expect(deletes()).toEqual(CHATS.map((key) => ({ key, deleteTranscript: true, expectedSessionId: `id-${key}` })));
+      expect(onProgress.mock.calls).toEqual([[1], [2], [3]]);
+      expect(screen.getByTestId('listed')).toHaveTextContent(/^agent:ops:main$/);
+    });
+
+    it('goes on after a refusal, and leaves alone what was used again since it was listed', async () => {
+      await show();
+      refuse = (key) => (key === CHATS[0] ? 'Session is still active; try again.' : null);
+      stored = stored.map((session) => (session.sessionKey === CHATS[1] ? { ...session, updatedAt: 2000 } : session));
+      const result = await act(() => run(CHATS));
+      expect(result).toMatchObject({ deleted: 1, failed: [{ key: CHATS[0], reason: 'Session is still active; try again.' }, { key: CHATS[1], reason: 'It was used again.' }] });
+      expect(deletes().map(({ key }) => key)).toEqual([CHATS[0], CHATS[2]]);
+      expect(screen.getByTestId('listed')).toHaveTextContent(`${CHATS[0]} ${CHATS[1]}`);
+    });
+
+    it('keeps a chat when a new one has begun inside it', async () => {
+      await show();
+      stored = [...stored, row('agent:ops:subagent:new', { parentId: CHATS[0], spawnedBy: CHATS[0] })];
+      expect(await act(() => run([CHATS[0]]))).toMatchObject({ deleted: 0, failed: [{ key: CHATS[0], reason: 'A chat inside it stays.' }] });
+      expect(deletes()).toEqual([]);
+    });
+
+    it('stops when it is told to, after the one it is at', async () => {
+      await show();
+      const stop = new AbortController();
+      expect(await act(() => run(CHATS, { signal: stop.signal, onProgress: () => stop.abort() }))).toMatchObject({ deleted: 1, failed: [] });
+      expect(deletes()).toHaveLength(1);
+    });
+
+    it('never tries an agent itself', async () => {
+      await show();
+      await act(async () => { await expect(run([...CHATS, 'agent:ops:main'])).rejects.toThrow('Nothing was deleted'); });
+      expect(deletes()).toEqual([]);
+    });
+  });
+
   describe('getAgentRemovalInfo', () => {
     function WorkspaceProbe({ agentId, onResult }: { agentId: string; onResult: (result: unknown) => void }) {
       const { getAgentRemovalInfo } = useSessionContext();

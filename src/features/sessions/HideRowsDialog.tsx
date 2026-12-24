@@ -29,6 +29,8 @@ interface HideRowsDialogProps {
   crons: readonly CronRowOption[];
   hidden: HiddenRows;
   onChange: (next: HiddenRows) => void;
+  /** Opens the window that deletes old subagents, for those who want them gone and not only out of sight. */
+  onDeleteOld?: () => void;
 }
 
 const CHANNEL_NAMES: Record<string, string> = {
@@ -97,7 +99,7 @@ function HideRow({ label, hint, checked, disabled = false, indent = false, onChe
 }
 
 /** Choose which subagents and crons the agents column leaves out. Changes apply as they are made. */
-export function HideRowsDialog({ open, onOpenChange, channels, crons, hidden, onChange }: HideRowsDialogProps) {
+export function HideRowsDialog({ open, onOpenChange, channels, crons, hidden, onChange, onDeleteOld }: HideRowsDialogProps) {
   const jobNames = useCronJobNames(open);
 
   const setCron = (key: string, hide: boolean) => {
@@ -127,6 +129,15 @@ export function HideRowsDialog({ open, onOpenChange, channels, crons, hidden, on
             checked={hidden.subagents}
             onCheckedChange={(checked) => onChange({ ...hidden, subagents: checked })}
           />
+          {onDeleteOld && (
+            <div className="flex items-center gap-3 py-2.5">
+              <span className="min-w-0 flex-1">
+                <span className="type-text block text-heading">Old subagents</span>
+                <span className="type-small block">Delete them together instead of hiding them</span>
+              </span>
+              <Button size="small" type="button" onClick={onDeleteOld}>Delete old ones</Button>
+            </div>
+          )}
           {channels.map((channel) => (
             <HideRow
               key={channel}

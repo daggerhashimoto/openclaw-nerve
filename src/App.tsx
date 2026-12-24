@@ -239,7 +239,7 @@ export default function App({ onLogout }: AppProps) {
   // Session state
   const {
     sessions, sessionsReady, sessionsError, sessionsErrorReason, sessionsStale, currentSession, setCurrentSession,
-    busyState, agentStatus, streamedTokens, unreadSessions, markSessionRead, replyMarkers, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
+    busyState, agentStatus, streamedTokens, unreadSessions, markSessionRead, replyMarkers, refreshSessions, deleteSession, deleteSessions, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
     agentName, identityNames, defaultSessionKey,
   } = useSessionContext();
 
@@ -1751,6 +1751,7 @@ export default function App({ onLogout }: AppProps) {
       onPrefetch={prefetchHistory}
       onRetry={refreshSessions}
       onDelete={deleteSession}
+      onDeleteMany={deleteSessions}
       onRemoveAgent={handleRemoveAgent}
       getAgentRemovalInfo={getAgentRemovalInfo}
       onSpawn={handleSpawnSession}

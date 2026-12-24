@@ -14,6 +14,7 @@ import { ReplyTurns, type ReplyMarker, type ReplySource, type ReplyTiming } from
 const sameIds = (a: readonly string[] | undefined, b: readonly string[]) =>
   a?.length === b.length && a.every(id => b.includes(id));
 import { buildSessionTree } from '@/features/sessions/sessionTree';
+import { lastUsed } from '@/features/sessions/oldSubagents';
 import { getSessionDeleteRefusal, noteDeletedChats } from '@/features/sessions/sessionDeletion';
 import { SESSIONS_STALE_MESSAGE, withoutViewerFields } from '@/features/sessions/staleSessions';
 import { unpinSessions, unpinSessionsMatching } from '@/features/sessions/pinnedSessions';
@@ -53,6 +54,8 @@ const CHARS_PER_TOKEN = 4;
 
 // Use the full session list for the sidebar so older root chats stay visible.
 const FULL_SESSIONS_LIMIT = 1000;
+/** So many deleted chats leave the list at once. */
+const DELETE_BATCH = 5;
 // Enough recent rows to confirm a common opening room before the full list.
 const RECENT_SESSIONS_LIMIT = 16;
 // Keep discovery moving if the preview is missing. Once a room is confirmed,
@@ -152,6 +155,21 @@ export interface SpawnSessionOpts {
 }
 
 /** How an agent leaves OpenClaw: with its files kept on disk, or with them moved to the Trash. */
+export interface DeleteSessionsOpts {
+  /** How many have been dealt with, deleted or not. */
+  onProgress?: (done: number) => void;
+  /** Aborted, it ends after the chat it is at. */
+  signal?: AbortSignal;
+}
+
+export interface DeleteSessionsResult {
+  deleted: number;
+  /** What stayed, and why. */
+  failed: { key: string; reason: string }[];
+  /** The connection was lost on the way, so the rest was not tried. */
+  isCut: boolean;
+}
+
 export interface RemoveAgentOpts {
   deleteFiles: boolean;
 }
@@ -275,6 +293,11 @@ interface SessionContextValue {
   noteReply?: (key: string, runId?: string, preview?: string, replyAt?: number) => void;
   refreshSessions: () => Promise<void>;
   deleteSession: (sessionKey: string) => Promise<void>;
+  /**
+   * Deletes many chats, one after the other, in the given order. One that was used again since it was listed, or
+   * that the gateway refuses, stays and is named with the reason; the others go on. Rejects when nothing was tried.
+   */
+  deleteSessions: (sessionKeys: readonly string[], opts?: DeleteSessionsOpts) => Promise<DeleteSessionsResult>;
   /** Removes a top-level agent through agents.delete; rejects with the gateway's refusal and changes nothing then. */
   removeAgent: (agentId: string, opts: RemoveAgentOpts) => Promise<void>;
   /** The agent's workspace from agents.list, or null when the gateway does not answer with it. */
@@ -1901,6 +1924,58 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [findDescendantSessionKeys, forgetDeletedSessions, listAuthoritativeSessions, fetchAuthoritativeSessions,
     interventionAccess?.guarded, sessions, rpc, connectionEpoch, requireListedSessions]);
 
+  const deleteSessions = useCallback(async (sessionKeys: readonly string[], { onProgress, signal }: DeleteSessionsOpts = {}): Promise<DeleteSessionsResult> => {
+    requireListedSessions();
+    const connection = roster.current;
+    if (currentEpoch.current !== connectionEpoch) throw new Error('Connection changed. Confirm deletion again.');
+    const refusal = getSessionDeleteRefusal(sessionKeys);
+    if (refusal) throw new Error(refusal);
+    const guarded = (interventionAccess?.guarded ?? sessions.some(row => Boolean(row.sessionId))) ||
+      sessions.some(row => Array.isArray(row.activeRunIds));
+    const seen = new Map(sessions.map(row => [getSessionKey(row), row]));
+    const snapshot = await fetchAuthoritativeSessions();
+    if (!snapshot || snapshot.discoveryFailed || connection !== roster.current) throw new Error('The gateway did not say what is there now. Nothing was deleted.');
+    const rows = new Map(snapshot.rows.map(row => [getSessionKey(row), row]));
+
+    const deleted: string[] = [];
+    const failed: DeleteSessionsResult['failed'] = [];
+    let told = 0;
+    const tell = () => {
+      forgetDeletedSessions(deleted.slice(told));
+      told = deleted.length;
+    };
+    try {
+      for (const [at, key] of sessionKeys.entries()) {
+        if (signal?.aborted || connection !== roster.current) break;
+        const row = rows.get(key);
+        const before = seen.get(key);
+        // Somebody else deleted it: the next list says so
+        if (row) {
+          const gone = new Set(deleted);
+          const isChanged = !before || row.sessionId !== before.sessionId || isSessionLive(row) || (lastUsed(row) ?? 0) > (lastUsed(before) ?? 0);
+          const isParent = findDescendantSessionKeys(key, snapshot.rows).some(child => !gone.has(child));
+          if (isChanged || (guarded && !row.sessionId)) failed.push({ key, reason: 'It was used again.' });
+          else if (isParent) failed.push({ key, reason: 'A chat inside it stays.' });
+          else {
+            try {
+              await rpc('sessions.delete', { key, deleteTranscript: true, ...(guarded ? { expectedSessionId: row.sessionId } : {}) });
+              deleted.push(key);
+            } catch (err) {
+              if (connection !== roster.current) break;
+              failed.push({ key, reason: err instanceof Error ? err.message : String(err) });
+            }
+          }
+        }
+        // The rows leave the list as they go, a few at a time
+        if (deleted.length - told >= DELETE_BATCH) tell();
+        onProgress?.(at + 1);
+      }
+    } finally {
+      if (connection === roster.current) tell();
+    }
+    return { deleted: deleted.length, failed, isCut: connection !== roster.current };
+  }, [connectionEpoch, fetchAuthoritativeSessions, findDescendantSessionKeys, forgetDeletedSessions, interventionAccess?.guarded, requireListedSessions, rpc, sessions]);
+
   const removeAgent = useCallback(async (agentId: string, opts: RemoveAgentOpts) => {
     requireListedSessions();
     // agents.delete takes the agent's sessions, crons and (with deleteFiles) its files with it.
@@ -2072,6 +2147,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     markSessionRead,
     refreshSessions,
     deleteSession,
+    deleteSessions,
     removeAgent,
     getAgentRemovalInfo,
     spawnSession,
@@ -2083,7 +2159,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }), [
     displaySessions, sessionsStale, staleSince, rosterEvidence, sessionsLoading, sessionsReady, sessionsFailure, currentSession, finishOpeningHistory, setCurrentSession, busyState, agentStatus, streamedTokens,
     unreadSessions, markSessionRead, unreadSessionKeys, markSessionUnread,
-    refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
+    refreshSessions, deleteSession, deleteSessions, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
     updateSession, agentName, resolvedIdentityNames, defaultSessionKey,
   ]);
 

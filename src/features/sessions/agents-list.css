@@ -247,6 +247,29 @@
     color: var(--color-red-text);
   }
 
+  /* === What goes when old subagents are deleted: names to read before it is too late === */
+  .old-subagents {
+    max-height: calc(170 * var(--u));
+    overflow-y: auto;
+    border: 1px solid var(--color-border);
+    border-radius: calc(4 * var(--u));
+    overscroll-behavior: contain;
+  }
+  .old-subagents > li {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: calc(12 * var(--u));
+    padding: calc(5 * var(--u)) calc(10 * var(--u));
+    font-size: calc(14 * var(--u));
+  }
+  .old-subagents > li + li {
+    border-top: 1px solid var(--color-border);
+  }
+  .old-subagents .type-small {
+    flex: none;
+  }
+
   /* === New agent, and what the list leaves out === */
   .agents-foot {
     display: flex;

@@ -47,6 +47,8 @@ import { SpawnAgentDialog } from './SpawnAgentDialog';
 import { isUndeletableSessionKey } from './sessionDeletion';
 import { usePinnedSessions } from './pinnedSessions';
 import { anythingHidden, chatChannelOf, pruneHiddenRows, useHiddenRows } from './hiddenRows';
+import { OldSubagentsDialog, type OldSubagentsDialogProps } from './OldSubagentsDialog';
+import { oldSubagents, type SubagentAge } from './oldSubagents';
 import { HideRowsDialog, type CronRowOption } from './HideRowsDialog';
 
 interface SessionListProps {
@@ -70,6 +72,8 @@ interface SessionListProps {
   /** Reads the list again after a read failed. The list follows the gateway's events by itself. */
   onRetry?: () => void;
   onDelete?: (sessionKey: string) => Promise<void>;
+  /** Deletes many chats together (see SessionContext.deleteSessions). */
+  onDeleteMany?: OldSubagentsDialogProps['onDelete'];
   /** Removes a top-level agent through agents.delete; offered on top-level agent rows when given. */
   onRemoveAgent?: (agentId: string, opts: RemoveAgentOpts) => Promise<void>;
   /** Looks up the agent's workspace for the remove dialog, which shows it and what Trash will do with it. */
@@ -193,7 +197,7 @@ function findAncestorKeys(nodes: TreeNode[], targetKey: string): string[] {
  */
 export function SessionList({
   sessions, currentSession, busyState, agentStatus, currentRunStartedAt, streamedTokens, unreadSessions, replyMarkers, onMarkRead, nextUnread, awaitingSessions,
-  onSelect, onPrefetch, onRetry, onDelete: onDeleteProp, onRemoveAgent: onRemoveAgentProp, getAgentRemovalInfo, onSpawn: onSpawnProp, onRename: onRenameProp,
+  onSelect, onPrefetch, onRetry, onDelete: onDeleteProp, onDeleteMany: onDeleteManyProp, onRemoveAgent: onRemoveAgentProp, getAgentRemovalInfo, onSpawn: onSpawnProp, onRename: onRenameProp,
   onAbort, onOpenModels, onOpenCron, onOpenTask, isReady = true, loadError, isStale = false, agentName = 'Agent', compact = false,
 }: SessionListProps) {
   const { lost } = usePanel();
@@ -213,6 +217,7 @@ export function SessionList({
   const spawnAbsent = createAgentAbsent && subagentAbsent;
   const onDelete = deleteAbsent ? undefined : onDeleteProp;
   const onRemoveAgent = removeAbsent ? undefined : onRemoveAgentProp;
+  const onDeleteMany = deleteAbsent ? undefined : onDeleteManyProp;
   const onRename = renameAbsent ? undefined : onRenameProp;
   const onSpawn = spawnAbsent ? undefined : onSpawnProp;
   const [deleteTarget, setDeleteTarget] = useState<{ key: string; remove: NonNullable<SessionListProps['onDelete']>; label: string; descendantCount: number; isRootAgent: boolean; error?: string } | null>(null);
@@ -224,6 +229,8 @@ export function SessionList({
   const removingRef = useRef(false);
   const [spawnOpen, setSpawnOpen] = useState(false);
   const [hideOpen, setHideOpen] = useState(false);
+  /** Whose old subagents are to be deleted: null for everybody's, undefined while nobody asked. */
+  const [clearing, setClearing] = useState<string | null | undefined>(undefined);
   const [hidden, setHidden] = useHiddenRows();
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -490,10 +497,11 @@ export function SessionList({
   const asked = useKept(quick, cut);
 
   // Letters come from every agent in the list, so none changes its letters when others are hidden
-  const letters = useMemo(() => agentKeyLetters(tree.flatMap((root) => {
+  const agentNames = useMemo(() => tree.flatMap((root) => {
     const id = getRootAgentId(root.key);
     return id ? [{ id, name: rowLabel(root.session, agentName) }] : [];
-  })), [tree, agentName]);
+  }), [tree, agentName]);
+  const letters = useMemo(() => agentKeyLetters(agentNames), [agentNames]);
 
   const cronOptions = useMemo<CronRowOption[]>(() => {
     const options: CronRowOption[] = [];
@@ -561,6 +569,24 @@ export function SessionList({
       // The dialog may have closed, or opened for another agent, while the lookup ran.
       setRemoveTarget((target) => (target && target.agentId === agentId ? { ...target, info } : target));
     });
+  }, [noteBeside]);
+
+  // What asks, waits for an OK or is to be reviewed must not go
+  const waitingKeys = useMemo(
+    () => new Set([...Object.keys(awaitingSessions ?? {}).filter((key) => awaitingSessions?.[key]), ...approvals, ...reviews]),
+    [awaitingSessions, approvals, reviews],
+  );
+  const findOld = useCallback((agentId: string | null, age: SubagentAge) => oldSubagents(tree, {
+    agentId, age, now: Date.now(), open: currentSession, pinned: pinnedKeys, working, waiting: waitingKeys,
+  }), [tree, currentSession, pinnedKeys, working, waitingKeys]);
+  /** The agents with a subagent old enough to go. */
+  const withOld = useMemo(() => new Set(onDeleteMany ? tree.flatMap((root) => {
+    const id = getRootAgentId(root.key);
+    return id && findOld(id, 'hour').go.length > 0 ? [id] : [];
+  }) : []), [onDeleteMany, tree, findOld]);
+  const clearSubagents = useCallback((agentId: string) => {
+    noteBeside(`agent:${agentId}:main`);
+    setClearing(agentId);
   }, [noteBeside]);
 
   const handleAbortSession = useCallback((key: string) => {
@@ -672,6 +698,7 @@ export function SessionList({
                 onStartRename={onRename ? startRename : undefined}
                 onTogglePin={togglePin}
                 onOpenModels={onOpenModels}
+                onClearSubagents={isRootAgent && agentId && withOld.has(agentId) ? clearSubagents : undefined}
                 onAbort={isActive && onAbort ? handleAbortSession : undefined}
                 onRenameChange={handleRenameChange}
                 onRenameCommit={commitRename}
@@ -723,6 +750,18 @@ export function SessionList({
           </>
         )}
       </PanelScroll>
+
+      {clearing !== undefined && onDeleteMany && (
+        <OldSubagentsDialog
+          agentId={clearing}
+          agents={agentNames}
+          find={findOld}
+          nameOf={(session) => rowLabel(session, agentName)}
+          onDelete={onDeleteMany}
+          onClose={() => setClearing(undefined)}
+          onCloseAutoFocus={clearing === null ? undefined : backToRow}
+        />
+      )}
 
       {/* Delete confirmation dialog */}
       <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && !deleting && setDeleteTarget(null)}>
@@ -836,6 +875,7 @@ export function SessionList({
         crons={cronOptions}
         hidden={hidden}
         onChange={setHidden}
+        onDeleteOld={withOld.size > 0 ? () => { setHideOpen(false); setClearing(null); } : undefined}
       />
 
       {onSpawn && (

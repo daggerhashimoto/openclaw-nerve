@@ -123,7 +123,7 @@ html:has(.parts-page) {
   width: calc(54 * var(--u));
   height: calc(36 * var(--u));
   border: 1px solid var(--color-border);
-  border-radius: calc(4 * var(--u));
+  border-radius: var(--r-md);
 }
 .parts-more {
   width: calc(900 * var(--u));

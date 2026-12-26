@@ -1,0 +1,16 @@
+{
+  "name": "nerve-desktop",
+  "productName": "Nerve",
+  "version": "1.0.1",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "package": "node package.mjs",
+    "install:mac": "node package.mjs --install",
+    "test": "node --test origin.test.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "@electron/packager": "20.3.1"
+  }
+}

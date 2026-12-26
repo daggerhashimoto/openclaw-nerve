@@ -1,0 +1,22 @@
+:root {
+  color-scheme: light dark;
+  --ink: light-dark(#393d45, #c3c8d1);
+  --muted: light-dark(#5c636f, #8f96a3);
+  --line: light-dark(#cdd2d9, #343a46);
+  --plate: light-dark(#fff, #1c2028);
+  --focus: light-dark(#1348dc, #8ea9ff);
+  font: 15px/1.5 -apple-system, system-ui, sans-serif;
+  background: light-dark(#f4f4f2, #111318);
+  color: var(--ink);
+}
+body { display: grid; place-items: center; min-height: 100vh; margin: 0; }
+main { width: min(26rem, 90vw); padding: 2rem 0; }
+h1 { font-size: 1.5rem; letter-spacing: -0.02em; margin: 1rem 0 0; }
+p { color: var(--muted); margin: 0.4rem 0 1.5rem; }
+label { font-weight: 600; }
+input, button { font: inherit; padding: 0.6rem 0.9rem; border-radius: 8px; }
+input { box-sizing: border-box; width: 100%; margin-top: 0.4rem; background: var(--plate); border: 1px solid var(--line); color: inherit; }
+#help { font-size: 0.875rem; }
+button { background: #1d4fe3; color: #fff; border: none; font-weight: 600; cursor: pointer; }
+button:hover { background: #1348dc; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

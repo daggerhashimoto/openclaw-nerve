@@ -978,6 +978,25 @@
     min-width: 0;
     max-width: 100%;
   }
+  .desk-thinking {
+    display: inline-flex;
+    vertical-align: middle;
+    gap: calc(3 * var(--u));
+    margin-inline-start: calc(6 * var(--u));
+  }
+  .desk-thinking > span {
+    width: calc(4 * var(--u));
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background-color: var(--color-live);
+    animation: step-pulse var(--motion-pulse) ease-in-out infinite;
+  }
+  .desk-thinking > span:first-child {
+    animation-delay: calc(var(--motion-pulse) / -3);
+  }
+  .desk-thinking > span:last-child {
+    animation-delay: calc(var(--motion-pulse) / 3);
+  }
   .desk-run-body {
     position: relative;
     display: flex;

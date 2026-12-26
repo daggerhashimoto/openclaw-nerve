@@ -1,10 +1,9 @@
 /*
  * Motion, in one place. src/lib/motion.ts carries the same times for code that needs them.
  *
- * Nothing bounces. Five things repeat, all of them signs of work: the mark in the top bar, the
- * diamond of the current step, the block at the end of arriving text, the lamp strip above the
- * message box, and the light along the cells of a panel that loads. With reduced motion or in performance mode everything changes at once and nothing
- * repeats: the rules at the end of this file see to that, so a component never asks for itself.
+ * Nothing bounces. Only signs of work repeat. With reduced motion or in performance mode
+ * everything changes at once and nothing repeats: the rules at the end of this file see to that,
+ * so a component never asks for itself.
  */
 :root {
   /* Pointer over something, focus, pressing */
@@ -67,6 +66,7 @@
   }
   .animate-spin,
   .diamond-pulse,
+  .desk-thinking > span,
   .cron-mark,
   .loading-light,
   .arriving::after {
@@ -89,6 +89,7 @@ html[data-performance="on"] *::after {
   scroll-behavior: auto !important;
 }
 html[data-performance="on"] :is(.animate-spin, .diamond-pulse, .cron-mark, .loading-light),
+html[data-performance="on"] .desk-thinking > span,
 html[data-performance="on"] .arriving::after {
   animation: none !important;
 }

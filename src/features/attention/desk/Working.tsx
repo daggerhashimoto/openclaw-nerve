@@ -109,6 +109,7 @@ const RunArticle = memo(function RunArticle({ run, open, onToggle, now, status, 
   // While the line is down nobody knows what it does: what was known would go on looking alive
   const lost = actions.connected === false;
   const doing = lost ? undefined : quiet ? undefined : doingWords(status);
+  const thinking = doing && status?.status === 'THINKING' && !status.toolName;
   const words = lost ? 'Not connected. This is what was last known.' : doing ?? (quiet ? 'No new output from its session.' : slot.gist);
   const retry = !lost && status?.retry;
   const openWord = slot.open && slot.open.type !== 'session' && (
@@ -139,7 +140,10 @@ const RunArticle = memo(function RunArticle({ run, open, onToggle, now, status, 
         {({ card, stale, reload }) => {
           const steps = card ? stepsOfPlan(card, quiet) : [];
           const said = retry ? <RunRetryText retry={retry} className="type-small text-operator-text" /> : words && (
-            <span className={cn(doing ? 'type-mono' : 'type-small', !open && 'truncate')} data-testid="run-doing">{words}</span>
+            <span className={cn(doing ? 'type-mono' : 'type-small', !open && 'truncate')} data-testid="run-doing">
+              {words}
+              {thinking && <span className="desk-thinking" aria-hidden="true"><span /><span /><span /></span>}
+            </span>
           );
           if (!open) {
             return (steps.length > 0 || said) && (

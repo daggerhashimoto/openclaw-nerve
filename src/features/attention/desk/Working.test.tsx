@@ -68,6 +68,20 @@ describe('the work under way', () => {
     expect(runs()).toHaveLength(6);
   });
 
+  it('shows thinking activity in open and closed runs, but not during tool use or disconnection', () => {
+    const work = board([group('forge', 'Forge', [slot('Audit', 20), slot('Notes', 5)])]);
+    const thinking = { status: 'THINKING' as const, since: NOW };
+    const props = { board: work, statusOf: () => thinking };
+    const { rerender } = render(view(props));
+    for (const run of runs()) {
+      expect(within(run).getByText('thinking').querySelector('.desk-thinking')).toHaveAttribute('aria-hidden', 'true');
+    }
+    rerender(view({ board: work, statusOf: () => ({ ...thinking, toolName: 'exec', toolCall: 'npm test' }) }));
+    expect(document.querySelector('.desk-thinking')).toBeNull();
+    rerender(view(props, testEnv({ actions: { kanbanEnabled: true, onDone: vi.fn(), connected: false } })));
+    expect(document.querySelector('.desk-thinking')).toBeNull();
+  });
+
   it('says what a run does now, and nothing once the line is down', () => {
     const one = board([group('forge', 'Forge', [slot('Audit', 20, { gist: 'Reads the signups.' })])]);
     const status = () => ({ status: 'THINKING' as const, toolName: 'exec', toolCall: 'npm test', since: NOW });

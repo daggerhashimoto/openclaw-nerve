@@ -200,6 +200,7 @@ export function InputBar({
       focusInput();
     },
   });
+  const { reset: resetMention, sync: syncMention } = mention;
 
   const scheduleDeferredResize = useCallback(() => {
     if (deferredResizeFrameRef.current !== null) cancelAnimationFrame(deferredResizeFrameRef.current);
@@ -229,9 +230,9 @@ export function InputBar({
     setDismissedSlashQuery(null);
     setOfflineSendBlocked(false);
     resetTabCompletion();
-    mention.reset();
+    resetMention();
     if (inputHistory.isNavigating()) inputHistory.reset();
-  }, [visit, question, inputHistory, resetTabCompletion, mention]);
+  }, [visit, question, inputHistory, resetTabCompletion, resetMention]);
 
   useLayoutEffect(() => {
     const input = inputRef.current;
@@ -244,11 +245,11 @@ export function InputBar({
       resetTabCompletion();
       setSlashCommandQuery(null);
       setDismissedSlashQuery(null);
-      mention.reset();
+      resetMention();
       input.value = shown;
     }
     resizeInput();
-  }, [draft, shown, resizeInput, isNavigating, resetHistory, resetTabCompletion, mention]);
+  }, [draft, shown, resizeInput, isNavigating, resetHistory, resetTabCompletion, resetMention]);
 
   // The masked field is another element. Whoever was writing goes on in it, and back again.
   const masked = Boolean(answer?.secret);
@@ -263,8 +264,8 @@ export function InputBar({
     setSlashCommandQuery(nextQuery);
     if (nextQuery === null) setDismissedSlashQuery(null);
     setSelectedSlashIndex(0);
-    mention.sync(input.value, input.selectionStart ?? input.value.length);
-  }, [mention]);
+    syncMention(input.value, input.selectionStart ?? input.value.length);
+  }, [syncMention]);
 
   const injectComposerText = useCallback((text: string, mode: 'replace' | 'append' = 'append') => {
     const input = inputRef.current;
@@ -456,7 +457,7 @@ export function InputBar({
         setSlashCommandQuery(null);
         setDismissedSlashQuery(null);
         setSelectedSlashIndex(0);
-        mention.reset();
+        resetMention();
       }
 
       dispatched = true;
@@ -486,7 +487,7 @@ export function InputBar({
     isRecording, question, asMessage, inTheWay, answer, leftOver, refuse,
     isStagingAttachments, stagedAttachments, attachmentPolicy, inputHistory, online,
     buildFileReferenceDescriptor, onSend, clearVoiceError, draft, visit,
-    setAttachmentError, setStagedAttachments, resetTabCompletion, mention,
+    setAttachmentError, setStagedAttachments, resetTabCompletion, resetMention,
   ]);
 
   // ─── Keys ─────────────────────────────────────────────────────────────────
@@ -506,8 +507,8 @@ export function InputBar({
     setSlashCommandQuery(null);
     setDismissedSlashQuery(null);
     setSelectedSlashIndex(0);
-    mention.reset();
-  }, [setFieldText, resizeInput, resetTabCompletion, mention]);
+    resetMention();
+  }, [setFieldText, resizeInput, resetTabCompletion, resetMention]);
 
   /** Shows words from the history, or the draft from before it. */
   const showRecalled = (text: string) => {

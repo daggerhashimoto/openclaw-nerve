@@ -126,7 +126,7 @@ describe('useModelEffort', () => {
       expect(result.current.modelOptions.map((option) => option.value)).toContain('openrouter/xiaomi/mimo-v2-pro');
     });
 
-    expect(result.current.modelOptions).toEqual([
+    expect(result.current.modelOptions).toMatchObject([
       { value: 'primary', label: 'Zai - glm-4.7 (primary)' },
       { value: 'zai/glm-4.7', label: 'Zai - glm-4.7' },
       { value: 'ollama/qwen2.5:7b-instruct-q5_K_M', label: 'Ollama - qwen-local' },
@@ -690,9 +690,10 @@ describe('useModelEffort', () => {
       });
 
       expect(result.current.selectedModelLabel).toBe('Openai Codex - gpt-6-luna');
-      expect(result.current.modelOptions[0]).toEqual({ value: 'primary', label: 'Openai Codex - gpt-6-luna (primary)' });
+      expect(result.current.selectedModelProvider).toBe(LUNA.provider);
+      expect(result.current.modelOptions[0]).toMatchObject({ value: 'primary', label: 'Openai Codex - gpt-6-luna (primary)', source: LUNA });
       // The configured entry for the same model stays beside it, under its own name.
-      expect(result.current.modelOptions).toContainEqual({ value: LUNA.id, label: 'Openai Codex - gpt-6-luna' });
+      expect(result.current.modelOptions).toContainEqual({ value: LUNA.id, label: 'Openai Codex - gpt-6-luna', source: LUNA });
       expectNoBarePrimary(result);
     });
 
@@ -702,7 +703,7 @@ describe('useModelEffort', () => {
       const { result } = renderHook(() => useModelEffort());
 
       await waitFor(() => {
-        expect(result.current.modelOptions).toContainEqual({ value: QWEN.id, label: 'Ollama - qwen-local' });
+        expect(result.current.modelOptions).toContainEqual({ value: QWEN.id, label: 'Ollama - qwen-local', source: QWEN });
       });
 
       expect(result.current.modelOptions[0]).toEqual({ value: 'primary', label: 'Primary' });
@@ -1698,7 +1699,7 @@ describe('useModelEffort harness labels', () => {
   it('reads every option as <Harness> - <Model>, keeping aliases as a hint', async () => {
     const { result } = await loadedHook(SONNET.id);
 
-    expect(result.current.modelOptions).toEqual([
+    expect(result.current.modelOptions).toMatchObject([
       { value: 'primary', label: 'Claude Code - Claude Opus 5.5 (primary)' },
       { value: OPUS.id, label: 'Claude Code - Claude Opus 5.5 (opus)' },
       { value: SONNET.id, label: 'Claude Code - Claude Sonnet 5.5 (sonnet)' },
@@ -1730,7 +1731,7 @@ describe('useModelEffort harness labels', () => {
     await waitFor(() => {
       expect(result.current.modelOptions).toHaveLength(3);
     });
-    expect(result.current.modelOptions).toEqual([
+    expect(result.current.modelOptions).toMatchObject([
       { value: 'primary', label: 'OpenCode Go - GLM 5 (primary)' },
       { value: primary.id, label: 'OpenCode Go - GLM 5' },
       { value: lookalike.id, label: 'OpenCode Go - GLM 5 (primary) [opencode-go/glm-5-eu]' },
@@ -1979,7 +1980,7 @@ describe('useModelEffort harness labels', () => {
     await waitFor(() => {
       expect(result.current.selectedModel).toBe('openrouter/xiaomi/mimo-v2-pro');
     });
-    expect(result.current.modelOptions.at(-1)).toEqual({
+    expect(result.current.modelOptions.at(-1)).toMatchObject({
       value: 'openrouter/xiaomi/mimo-v2-pro',
       label: 'Openrouter - xiaomi/mimo-v2-pro',
     });

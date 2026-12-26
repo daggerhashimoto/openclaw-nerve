@@ -12,11 +12,13 @@
 import { getContextLimit } from '@/lib/constants';
 import { contextPercent } from '@/lib/formatting';
 import {
+  getExplicitParentCandidates,
   getSessionAgentId,
   getTopLevelAgentSessions,
   isCronRunSessionKey,
   isCronSessionKey,
   isPlaceholderIdentityName,
+  isSubagentSessionKey,
 } from '@/features/sessions/sessionKeys';
 import { isSessionLive, runStart } from '@/lib/paneState';
 import { getSessionKey, type GranularAgentState, type Session } from '@/types';
@@ -108,14 +110,20 @@ function resolveOwnerAgentId(item: AttentionItem, byKey: ReadonlyMap<string, Ses
   return undefined;
 }
 
-function classifySessionSlotKind(key: string, session: Session | undefined): SlotKind {
-  if (isCronSessionKey(key) || isCronRunSessionKey(key)) return 'cron';
-  if (session?.spawnedBy || session?.parentSessionKey || session?.parentId || key.includes(':sub:')) {
-    return 'subagent';
+function sessionSlot(item: AttentionItem, session: Session | undefined, agent: string): Pick<WorkingSlot, 'kind' | 'title' | 'rank'> {
+  const key = item.detail.sessionKey;
+  const { title } = item;
+  if (key && (isCronSessionKey(key) || isCronRunSessionKey(key))) return { kind: 'cron', title, rank: 2 };
+
+  // Channel-less sessions (including Paperclip issues) can run independently.
+  const spawnedBy = session?.spawnedBy?.trim();
+  if ((spawnedBy && spawnedBy !== key) || getExplicitParentCandidates(session).some((parent) => parent !== key)
+    || (key && (isSubagentSessionKey(key) || /^agent:[^:]+:sub:.+/.test(key)))) {
+    return { kind: 'subagent', title, rank: 2 };
   }
-  const ch = session ? channelOf(session) : undefined;
-  if (ch) return 'chat';
-  return 'subagent';
+
+  const channel = session && !session.label?.trim() && !session.displayName?.trim() ? channelOf(session) : undefined;
+  return { kind: 'chat', title: channel ? `Replying on ${channelName(channel)}` : title === agent ? 'Session' : title, rank: 3 };
 }
 
 function slotGist(sessionKey: string | undefined, summaries: Record<string, ThreadSummary> | undefined): string | undefined {
@@ -185,20 +193,15 @@ export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
           rank: isQuiet ? 0 : 1,
         });
       } else {
-        const ch = session ? channelOf(session) : undefined;
-        const kind = sKey ? classifySessionSlotKind(sKey, session) : 'subagent';
-        const isChannelChat = ch && !session?.spawnedBy && !session?.parentSessionKey;
         slots.push({
           key: item.key,
           agentId,
-          kind,
+          ...sessionSlot(item, session, name),
           state: 'live',
-          title: isChannelChat ? `Replying on ${channelName(ch)}` : item.title,
           since: item.detail.startUnknown ? undefined : item.updatedAt,
           open: item.open ?? (sKey ? { type: 'session', key: sKey } : roomOpen),
           sessionKey: sKey,
           gist: slotGist(sKey, summaries),
-          rank: kind === 'chat' ? 3 : 2,
         });
       }
     }
@@ -263,20 +266,16 @@ export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
         const session = sKey ? byKey.get(sKey) : undefined;
         const isTask = item.kind === 'task-running' || item.kind === 'gone-quiet';
         const isQuiet = item.kind === 'gone-quiet';
-        const kind: SlotKind = isTask ? 'task' : sKey ? classifySessionSlotKind(sKey, session) : 'subagent';
         return {
           key: item.key,
           agentId,
-          kind,
+          ...(isTask ? { kind: 'task' as const, title: item.title, rank: isQuiet ? 0 : 1, stopItem: item } : sessionSlot(item, session, name)),
           state: isQuiet ? 'quiet' : 'live',
-          title: item.title,
           since: item.detail.startUnknown ? undefined : item.updatedAt,
           quietSince: isQuiet ? item.detail.quietSince ?? item.updatedAt : undefined,
           open: item.open ?? (sKey ? { type: 'session', key: sKey } : null),
           sessionKey: sKey,
           gist: slotGist(sKey, summaries),
-          ...(isTask ? { stopItem: item } : {}),
-          rank: isQuiet ? 0 : isTask ? 1 : 2,
         };
       });
       slots.sort(compareSlots);

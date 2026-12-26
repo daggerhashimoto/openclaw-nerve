@@ -288,7 +288,18 @@ export function CronsTab({ crons, onOpenSession, onOpenModels }: CronsTabProps) 
           ? <PanelLead load={load} title="Nothing runs by itself yet" note="A cron gives an agent a task on a schedule, or posts a reminder." />
           : items.length === 0
             ? <PanelLead load={load} title="No cron matches" note="Try the name of a cron, an agent or a day." />
-            : <PanelLead load={load} title={lead?.title} note={lead?.note} />}
+            : <PanelLead
+                load={load}
+                title={lead?.running ? <span className="cron-running-count type-small text-live-text">{lead.title}</span> : lead?.title}
+                note={lead?.running ? (
+                  <>
+                    <span role="list" aria-label="Running crons" className="cron-running-list">
+                      {lead.running.map((job) => <span role="listitem" key={job.id}>{cronTitle(job)}</span>)}
+                    </span>
+                    {lead.note}
+                  </>
+                ) : lead?.note}
+              />}
         {load.readable && nothing && canAdd && load.state === 'ready' && (
           <PanelPart name="Start with">
             <div className="cron-starters">

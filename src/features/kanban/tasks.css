@@ -96,7 +96,7 @@
     height: calc(50 * var(--u));
     padding: 0;
     border: 1px dashed var(--color-edge);
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     background: none;
     color: var(--color-muted-foreground);
     cursor: pointer;

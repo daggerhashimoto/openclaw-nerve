@@ -243,7 +243,8 @@ async function fetchGatewaySessionInfo(sessionKey?: string): Promise<{ model?: s
 }
 
 export interface UseModelEffortReturn {
-  modelOptions: { value: string; label: string }[];
+  modelOptions: { value: string; label: string; source?: ModelLabelSource }[];
+  selectedModelProvider?: string;
   effortOptions: { value: string; label: string }[];
   selectedModel: string;
   /**
@@ -1104,9 +1105,9 @@ export function useModelEffort(): UseModelEffortReturn {
   // `provider/model` id, and the matching above still goes by the catalog's `label`.
   const modelOptions = useMemo(() => {
     const labels = modelOptionLabels(modelOptionsList, [inheritedModel.option]);
-    const configured = modelOptionsList.map((m) => ({ value: m.id, label: labels.get(m.id) ?? m.label }));
-    return [{ value: INHERITED_MODEL_VALUE, label: inheritedModel.option }, ...configured];
-  }, [modelOptionsList, inheritedModel]);
+    const configured = modelOptionsList.map((m) => ({ value: m.id, label: labels.get(m.id) ?? m.label, source: m }));
+    return [{ value: INHERITED_MODEL_VALUE, label: inheritedModel.option, source: primaryModel ?? undefined }, ...configured];
+  }, [modelOptionsList, inheritedModel, primaryModel]);
 
   // A value no option matches (before the session's model is known) reads as the first option,
   // the inherited one, as the select itself does.
@@ -1125,8 +1126,7 @@ export function useModelEffort(): UseModelEffortReturn {
     }),
     [selectedModelDisplay, inheritedModel],
   );
-  const selectedModelTitle = modelOptions.find((option) => option.value === selectedModel)?.label
-    ?? modelOptions[0].label;
+  const selectedOption = modelOptions.find((option) => option.value === selectedModel) ?? modelOptions[0];
 
   const effortOptions = useMemo(
     () => (effortUnavailableReason
@@ -1149,7 +1149,8 @@ export function useModelEffort(): UseModelEffortReturn {
     selectedModel,
     selectedModelLabel,
     selectedModelParts,
-    selectedModelTitle,
+    selectedModelTitle: selectedOption.label,
+    selectedModelProvider: selectedOption.source?.provider,
     // The kept selection comes back with a model that has levels; until then the control shows its
     // one value.
     selectedEffort: effortUnavailableReason ? NATIVE_EFFORT_VALUE : selectedEffort,

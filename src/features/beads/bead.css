@@ -24,7 +24,7 @@
     width: calc(100% + 20 * var(--u));
     margin-inline: calc(-10 * var(--u));
     padding: calc(8 * var(--u)) calc(10 * var(--u));
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     text-align: start;
     cursor: pointer;
     transition: background-color var(--motion-touch) var(--motion-ease);

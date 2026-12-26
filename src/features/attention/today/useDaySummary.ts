@@ -10,16 +10,18 @@
  * bounded recovery cadence until the server recovers.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { fetchGatewayRoute } from '@/lib/gatewayMethods';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import type { ThreadSummary } from '../useAttentionSummaries';
 
 export const DAY_SUMMARY_URL = '/api/attention/day-summary';
-/** Waits between polls while the text is being written; the last one repeats. */
+/** Waits between polls while the text is being written. */
 export const DAY_SUMMARY_POLL_DELAYS_MS = [2_000, 4_000, 8_000, 15_000, 30_000];
-export const DAY_SUMMARY_MAX_POLLS = 12;
+export const DAY_SUMMARY_MAX_POLLS = DAY_SUMMARY_POLL_DELAYS_MS.length;
+/** Changing facts or a refresh must not restart the wait for the first sentence. */
+const MAX_WAIT_MS = 60_000;
 /** Per-request timeout so a hung /api/attention/day-summary never stalls forever. */
 export const DAY_SUMMARY_TIMEOUT_MS = 15_000;
 /** Bounded recovery waits when stale, errored, or slow past fast polls; the last one repeats. */
@@ -63,47 +65,58 @@ export async function fetchDaySummary(facts: unknown, signal?: AbortSignal): Pro
 interface Options {
   active: boolean;
   /** Null while the day is still loading: nothing is asked for a half-read day. */
-  facts: unknown;
+  facts: { day: string; [key: string]: unknown } | null;
   signal: string;
 }
 
 export function useDaySummary({ active, facts, signal }: Options): DaySummaryState | undefined {
   const [state, setState] = useState<{ day?: string; summary?: DaySummaryState }>({});
   const factsId = active && facts ? JSON.stringify(facts) : '';
-  const day = active && facts ? (facts as { day?: string }).day : undefined;
+  const day = active ? facts?.day : undefined;
+  // A zero deadline means the error stays visible during background recovery.
+  const pending = useRef<{ day?: string; deadline: number } | null>(null);
 
   useEffect(() => {
     if (!active || !factsId) return;
-    const body = JSON.parse(factsId) as { day?: string };
-    const controller = new AbortController();
+    const body: unknown = JSON.parse(factsId);
+    let request: AbortController | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let polls = 0;
     let recoveryPolls = 0;
     let held = false;
-
-    const clearTimer = () => {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-    };
 
     const isPaused = () => (
       (typeof document !== 'undefined' && document.visibilityState === 'hidden')
       || !readOnlineStatus()
     );
 
-    const scheduleRecovery = () => {
+    const schedule = (delay: number) => {
       if (isPaused()) {
         held = true;
         return;
       }
-      const delay = DAY_SUMMARY_RECOVERY_DELAYS_MS[Math.min(recoveryPolls, DAY_SUMMARY_RECOVERY_DELAYS_MS.length - 1)];
-      recoveryPolls += 1;
-      timer = setTimeout(() => {
-        timer = undefined;
-        void run();
-      }, delay);
+      timer = setTimeout(() => void run(), delay);
+    };
+
+    const recover = () => {
+      const index = Math.min(recoveryPolls++, DAY_SUMMARY_RECOVERY_DELAYS_MS.length - 1);
+      schedule(DAY_SUMMARY_RECOVERY_DELAYS_MS[index]);
+    };
+
+    const fail = (error: string, next?: DaySummaryState) => {
+      pending.current = { day, deadline: 0 };
+      setState((prev) => {
+        // A pending response may deliberately omit unsafe text after an urgent change.
+        const kept = next ?? (prev.day === day ? prev.summary : undefined);
+        return {
+          day,
+          summary: {
+            status: 'error', error,
+            ...(kept?.text ? { text: kept.text, updatedAt: kept.updatedAt, stale: true } : {}),
+          },
+        };
+      });
+      recover();
     };
 
     const run = async () => {
@@ -111,88 +124,60 @@ export function useDaySummary({ active, facts, signal }: Options): DaySummarySta
         held = true;
         return;
       }
-      const reqController = new AbortController();
-      let timedOut = false;
-      const onParentAbort = () => reqController.abort();
-      controller.signal.addEventListener('abort', onParentAbort, { once: true });
-      const timeoutId = setTimeout(() => {
-        timedOut = true;
-        reqController.abort();
-      }, DAY_SUMMARY_TIMEOUT_MS);
+      if (!pending.current || pending.current.day !== day) pending.current = { day, deadline: Date.now() + MAX_WAIT_MS };
+      const { deadline } = pending.current;
+      const remaining = deadline ? deadline - Date.now() : DAY_SUMMARY_TIMEOUT_MS;
+      if (remaining <= 0) {
+        fail('Timed out');
+        return;
+      }
 
+      request = new AbortController();
+      const { signal: requestSignal } = request;
+      // Settle here, not in catch: neither the transport nor response.json() has to honor abort.
+      timer = setTimeout(() => {
+        request?.abort();
+        fail('Timed out');
+      }, Math.min(remaining, DAY_SUMMARY_TIMEOUT_MS));
+
+      let next: DaySummaryState;
       try {
-        const next = await fetchDaySummary(body, reqController.signal);
-        if (controller.signal.aborted) return;
-
-        if (next.status === 'pending') {
-          if (polls < DAY_SUMMARY_MAX_POLLS) {
-            setState({ day: body.day, summary: next });
-            if (isPaused()) {
-              held = true;
-              return;
-            }
-            const delay = DAY_SUMMARY_POLL_DELAYS_MS[Math.min(polls, DAY_SUMMARY_POLL_DELAYS_MS.length - 1)];
-            polls += 1;
-            timer = setTimeout(() => {
-              timer = undefined;
-              void run();
-            }, delay);
-          } else {
-            // Fast polls exhausted: stop infinite shimmer while continuing bounded recovery polling.
-            setState((prev) => {
-              const keptText = next.text ?? (prev.day === body.day ? prev.summary?.text : undefined);
-              const keptAt = next.updatedAt ?? (prev.day === body.day ? prev.summary?.updatedAt : undefined);
-              return {
-                day: body.day,
-                summary: {
-                  status: 'error',
-                  error: 'Timed out',
-                  ...(keptText ? { text: keptText, stale: true } : {}),
-                  ...(keptAt !== undefined ? { updatedAt: keptAt } : {}),
-                },
-              };
-            });
-            scheduleRecovery();
-          }
-          return;
-        }
-
-        polls = 0;
-        setState({ day: body.day, summary: next });
-        if (next.stale || next.status === 'error') {
-          scheduleRecovery();
-        } else {
-          recoveryPolls = 0;
-        }
+        next = await fetchDaySummary(body, requestSignal);
       } catch (err) {
-        if (controller.signal.aborted) return;
+        if (requestSignal.aborted) return;
+        clearTimeout(timer);
         if (!readOnlineStatus()) {
           held = true;
           return;
         }
-        const reason = timedOut
-          ? 'Timed out'
-          : err instanceof Error && err.message.trim()
-            ? err.message.trim()
-            : 'Request failed';
-        setState((prev) => (
-          prev.day === body.day && prev.summary?.text
-            ? { day: body.day, summary: { ...prev.summary, status: 'error', stale: true, error: reason } }
-            : { day: body.day, summary: { status: 'error', error: reason } }
-        ));
-        scheduleRecovery();
-      } finally {
-        clearTimeout(timeoutId);
-        controller.signal.removeEventListener('abort', onParentAbort);
+        fail(err instanceof Error && err.message.trim() ? err.message.trim() : 'Request failed');
+        return;
       }
+      if (requestSignal.aborted) return;
+      clearTimeout(timer);
+
+      if (next.status === 'pending') {
+        const left = deadline - Date.now();
+        if (left <= 0 || polls >= DAY_SUMMARY_MAX_POLLS) {
+          fail('Timed out', next);
+          return;
+        }
+        setState({ day, summary: next });
+        schedule(Math.min(left, DAY_SUMMARY_POLL_DELAYS_MS[polls++]));
+        return;
+      }
+
+      polls = 0;
+      pending.current = next.status === 'error' ? { day, deadline: 0 } : null;
+      setState({ day, summary: next });
+      if (next.stale || next.status === 'error') recover();
+      else recoveryPolls = 0;
     };
     void run();
 
     const resumeIfHeld = () => {
       if (!held || isPaused()) return;
       held = false;
-      clearTimer();
-      polls = 0;
       void run();
     };
 
@@ -211,14 +196,14 @@ export function useDaySummary({ active, facts, signal }: Options): DaySummarySta
     }
 
     return () => {
-      controller.abort();
-      clearTimer();
+      request?.abort();
+      clearTimeout(timer);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibility);
       }
       unsubscribeOnline();
     };
-  }, [active, factsId, signal]);
+  }, [active, day, factsId, signal]);
 
   // Yesterday's text never stands for today.
   return state.day === day ? state.summary : undefined;

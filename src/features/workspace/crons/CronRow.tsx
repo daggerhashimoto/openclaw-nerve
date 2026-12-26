@@ -114,7 +114,7 @@ export const CronRow = memo(function CronRow({
       {standing.trouble && (
         <div className="cron-trouble">
           <p className="type-text text-red-text">{standing.trouble}{gap && <span className="type-small block">{gap}</span>}</p>
-          <Button {...changes} size="row" busy={starting} onClick={() => onRun(job.id)}>Run now</Button>
+          <Button {...changes} size="row" aria-label="Run now" busy={starting} onClick={() => onRun(job.id)}>Run</Button>
         </div>
       )}
       {!standing.trouble && gap && <div className="cron-trouble"><p className="type-small">{gap}</p></div>}

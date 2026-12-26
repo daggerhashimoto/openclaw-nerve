@@ -111,7 +111,7 @@
       min-height: min(calc(440 * var(--u)), 85vh);
       max-height: 85vh;
       border: 1px solid var(--color-plate-line);
-      border-radius: calc(4 * var(--u));
+      border-radius: var(--r-md);
       background-color: var(--color-popover);
       box-shadow: var(--shadow-float);
     }

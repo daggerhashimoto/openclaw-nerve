@@ -29,7 +29,7 @@
     background-color: var(--pad-ground);
   }
   .scratchpad-dock[data-placement='over'] .scratchpad-panel {
-    box-shadow: -6px 0 0 0 var(--color-lift-shadow);
+    box-shadow: -16px 0 32px -12px var(--color-lift-shadow);
     animation: page-in var(--motion-page) var(--motion-ease);
   }
   .scratchpad-dock[data-placement='beside'] .scratchpad-panel {

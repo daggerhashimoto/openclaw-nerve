@@ -59,7 +59,7 @@ export default defineConfig({
       // unless this is set; the limit below must only skip the file.
       showMaximumFileSizeToCacheInBytesWarning: true,
       injectManifest: {
-        globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest,woff2}', 'themes/*.json'],
         // The page that shows the design's parts (/parts) is for people who build Nerve
         globIgnores: ['**/node_modules/**/*', '**/PartsPage-*'],
         // A single large file must not fail the build; it is skipped with a warning.

@@ -283,7 +283,7 @@ export function WorkspacePanel({
         {show('agents', 'Agents', agents)}
         {show('memory', 'Memory', workspaceAgentId && <MemoryTab agentId={workspaceAgentId} onOpenPath={onOpenPath} />)}
         {show('crons', 'Crons', <CronsTab crons={crons} onOpenSession={onOpenSession} onOpenModels={onOpenCronModels} />)}
-        {kanbanVisible && show('tasks', 'Tasks', <TasksTab onOpenBoard={onOpenBoard} onOpenSession={onOpenSession} />)}
+        {kanbanVisible && show('tasks', 'Tasks', <TasksTab inView={inView} onOpenBoard={onOpenBoard} onOpenSession={onOpenSession} />)}
         {show('config', 'Config', workspaceAgentId && (
           <ConfigTab agentId={workspaceAgentId} fileChanges={fileChanges} resync={fileResync} onOpenPath={onOpenPath} />
         ))}

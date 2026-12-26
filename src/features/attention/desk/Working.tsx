@@ -10,6 +10,7 @@ import type { ProgressCard } from '@/features/progress/cardModel';
 import { ProgressReadError } from '@/features/progress/ProgressReadError';
 import { useProgressCard } from '@/features/progress/useProgressCard';
 import { RunRetryText } from '@/features/sessions/RunRetryText';
+import { paneActivity } from '@/lib/paneState';
 import { durationInWords } from '@/lib/timeWords';
 import { cn } from '@/lib/utils';
 import type { GranularAgentState } from '@/types';
@@ -21,7 +22,7 @@ import { createCommittedCell } from '../useStableOrder';
 import type { AttentionItem } from '../types';
 import { useItemActions, type ItemActionsState } from '../useAttentionActions';
 import { useDeskEnv } from './deskEnv';
-import { useHeldHeights, useHeldRows } from './heldRows';
+import { holdRows, useHeldHeights, type HeldRow } from './heldRows';
 import { ActionButton, ActionError, StopConfirm } from './ItemButtons';
 import { LineRow, RowKey } from './RowFrame';
 import { contextWords, doingWords, placeInPlan, runsOf, stepsOfPlan, whoWords, type DeskRun } from './runWords';
@@ -91,9 +92,10 @@ const RunArticle = memo(function RunArticle({ run, open, onToggle, now, status, 
   const hints = useHints(navKey);
   const own = useItemActions(slot.stopItem ?? NO_TASK, slot.stopItem ? actions : undefined);
   const state: ItemActionsState = { ...own, itemKey: navKey };
-  const agent = person(slot.agentId) ?? { name: group.name, letters: group.name.slice(0, 1) };
+  const agent = person(slot.agentId) ?? { id: slot.agentId, name: group.name, letters: group.name.slice(0, 1) };
   const quiet = slot.state === 'quiet';
   const context = contextWords(run);
+  const title = slot.kind === 'chat' ? group.name : slot.title;
 
   useItemCommands(navKey, (command) => {
     if (command === 'stop') return Boolean(slot.stopItem) && runItemCommand('stop', { state, open: true });
@@ -108,9 +110,12 @@ const RunArticle = memo(function RunArticle({ run, open, onToggle, now, status, 
 
   // While the line is down nobody knows what it does: what was known would go on looking alive
   const lost = actions.connected === false;
-  const doing = lost ? undefined : quiet ? undefined : doingWords(status);
-  const words = lost ? 'Not connected. This is what was last known.' : doing ?? (quiet ? 'No new output from its session.' : slot.gist);
   const retry = !lost && status?.retry;
+  const liveStatus = lost || quiet || retry ? undefined : status;
+  const doing = doingWords(liveStatus);
+  // A terminal frame can still carry the previous tool's name.
+  const active = liveStatus && liveStatus.status !== 'IDLE' && liveStatus.status !== 'DONE' && paneActivity(liveStatus);
+  const words = doing ?? (quiet ? 'No new output from its session.' : slot.gist);
   const openWord = slot.open && slot.open.type !== 'session' && (
     <WordButton onClick={() => onOpen(slot.open!)}>{slot.open.type === 'cron' ? 'Open cron' : 'Open task'}<KeyHint show={hints} k="o" /></WordButton>
   );
@@ -128,18 +133,21 @@ const RunArticle = memo(function RunArticle({ run, open, onToggle, now, status, 
       className="desk-run"
     >
       <button type="button" data-nav-head="" aria-expanded={open} className="desk-run-head" onClick={() => onToggle(run.key)}>
-        <RowKey person={agent} state={quiet ? 'operator' : 'live'} />
+        <RowKey person={agent} state={lost ? 'off' : quiet ? 'operator' : 'live'} />
         <span className="desk-run-words">
-          <span className="type-title desk-run-title" title={slot.title}>{slot.title}</span>
+          <span className="type-title desk-run-title" title={title}>{title}</span>
           <span className="type-small" title={context}>{whoWords(run)}{context && <span className="sr-only">, {context.toLowerCase()}</span>}</span>
         </span>
-        <span className="desk-run-clock"><RunClockText slot={slot} now={now} /></span>
+        {!lost && <span className="desk-run-clock"><RunClockText slot={slot} now={now} /></span>}
       </button>
       <RunPlan slot={slot}>
         {({ card, stale, reload }) => {
-          const steps = card ? stepsOfPlan(card, quiet) : [];
+          const steps = card ? stepsOfPlan(card, quiet || lost) : [];
           const said = retry ? <RunRetryText retry={retry} className="type-small text-operator-text" /> : words && (
-            <span className={cn(doing ? 'type-mono' : 'type-small', !open && 'truncate')} data-testid="run-doing">{words}</span>
+            <span className={cn('desk-run-doing', doing ? 'type-mono' : 'type-small')} data-testid="run-doing">
+              <span className={open ? undefined : 'truncate'}>{words}</span>
+              {active && <span className="desk-run-dots" aria-hidden="true"><span /><span /><span /></span>}
+            </span>
           );
           if (!open) {
             return (steps.length > 0 || said) && (
@@ -170,7 +178,7 @@ const RunArticle = memo(function RunArticle({ run, open, onToggle, now, status, 
                   <span className={compact ? 'desk-buttons' : 'desk-quiet'}>
                     {openWord}
                     {compact ? <ShowChat sessionKey={slot.sessionKey} size="row" /> : slot.sessionKey && (
-                      <WordButton data-stands="" data-show-chat={slot.sessionKey} onClick={() => showChat(slot.sessionKey!)}>Show the chat<KeyHint show={hints} k="v" /></WordButton>
+                      <WordButton data-stands="" data-show-chat={slot.sessionKey} aria-label="Show the chat" onClick={() => showChat(slot.sessionKey!)}>Show<KeyHint show={hints} k="v" /></WordButton>
                     )}
                   </span>
                 </div>
@@ -222,7 +230,7 @@ function IdleRow({ agent, onSteer, words }: IdleNameProps & { words: string }) {
     <div className="desk-item">
       <div className="desk-row">
         <button type="button" className="desk-row-head" onClick={() => agent.open.type === 'session' && showChat(agent.open.key)}>
-          <RowKey person={person(agent.agentId) ?? { name: agent.name, letters: agent.name.slice(0, 1) }} state="off" />
+          <RowKey person={person(agent.agentId) ?? { id: agent.agentId, name: agent.name, letters: agent.name.slice(0, 1) }} state="off" />
           <span className="desk-row-words"><span className="type-card">{agent.name}</span><span className="type-small">{words}</span></span>
         </button>
         {onSteer && (
@@ -236,9 +244,9 @@ function IdleRow({ agent, onSteer, words }: IdleNameProps & { words: string }) {
 export interface WorkingProps {
   board: WorkingSlotsBoard;
   now: number;
-  /** The pointer is over the column: nothing in it may move. */
+  /** The pointer is over the column: don't open a different run automatically. */
   held: boolean;
-  /** The pointer or the focus is in it: what stands there keeps its height. */
+  /** Keep surviving runs in order while the pointer or focus is in the column. */
   still: boolean;
   /** Changes when the list may take a new order. */
   fresh: unknown;
@@ -253,41 +261,58 @@ export interface WorkingProps {
 
 /** The work under way: every run under a rule, the first one open, and who is at rest at the end. */
 export const Working = memo(function Working({ board, now, held, still, fresh, unknown, statusOf, onSteer, canSteer, lastActive }: WorkingProps) {
-  const { compact, person, actions: { deferred } } = useDeskEnv();
+  const { compact, person, actions: { deferred, connected } } = useDeskEnv();
   useSyncExternalStore(deferred?.subscribe ?? noSubscribe, () => deferred?.version() ?? 0);
   const [picked, setPicked] = useState<string | null | undefined>(undefined);
   const [all, setAll] = useState(false);
   const runs = useMemo(() => runsOf(board), [board]);
-  const rows = useHeldRows(runs, held, fresh);
+  // Only a press in flight needs the old target positions. A mouse parked over the
+  // column must not keep ended runs (or their expanded heights) on the board.
+  const [pressing, setPressing] = useState(false);
+  useLayoutEffect(() => {
+    if (!pressing) return;
+    const release = () => setPressing(false);
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('pointerup', release, true);
+      window.removeEventListener('pointercancel', release, true);
+      window.removeEventListener('blur', release);
+    };
+  }, [pressing]);
   const list = useRef<HTMLDivElement>(null);
-  const heightOf = useHeldHeights(list, still);
-  const live = rows.filter(({ gone }) => !gone);
-  // The first one is open until somebody opens another, or closes it. Under the pointer no other one opens by itself
-  const [openCell] = useState(() => createCommittedCell<{ fresh: unknown; key?: string }>({ fresh }));
+  const heightOf = useHeldHeights(list, pressing);
+  const [openCell] = useState(() => createCommittedCell<{ fresh: unknown; key?: string; rows: HeldRow<DeskRun>[] }>({ fresh, rows: [] }));
   const last = openCell.read();
+  const keepOrder = (still || pressing) && last.fresh === fresh;
+  const ordered = holdRows(keepOrder ? last.rows : [], runs, true);
+  const rows = pressing || ordered.length === runs.length ? ordered : ordered.filter(({ gone }) => !gone);
   const before = last.fresh === fresh ? last.key : undefined;
-  const byItself = picked === undefined || (picked !== null && !live.some(({ key }) => key === picked));
-  const open = !byItself ? picked : held && before !== undefined ? before : live[0]?.key;
-  useLayoutEffect(() => { openCell.commit({ fresh, key: open ?? undefined }); });
+  const byItself = picked === undefined || (picked !== null && !runs.some(({ key }) => key === picked));
+  const open = !byItself ? picked : (held || pressing) && before !== undefined ? before : rows[0]?.key;
+  useLayoutEffect(() => { openCell.commit({ fresh, key: open ?? undefined, rows }); });
   const toggle = useCallback((key: string) => setPicked(openCell.read().key === key ? null : key), [openCell]);
   const shown = all || rows.length <= SHOWN + 1 ? rows : rows.slice(0, SHOWN);
   const steerFor = (agentId: string | undefined) => (agentId && canSteer(agentId) ? onSteer : undefined);
   const empty = board.slotCount === 0 && !unknown;
   const nobody = board.idle.length === 0 && board.waiting === 0;
   return (
-    <section id="attention-slots" aria-labelledby="attention-slots-title" data-testid="attention-slots" className="desk-working">
-      <h2 id="attention-slots-title" tabIndex={-1} className="type-card desk-column-title">Working</h2>
+    <section id="attention-slots" aria-labelledby="attention-slots-title" data-testid="attention-slots" className="desk-working" onPointerDownCapture={() => setPressing(true)}>
+      <div className="desk-column-title">
+        <h2 id="attention-slots-title" tabIndex={-1} className="type-card">Working</h2>
+        {connected === false && board.slotCount > 0 && <span className="type-small" role="status">Not connected. Showing last known work.</span>}
+      </div>
       <span data-testid="attention-slots-count" className="sr-only">{board.slotCount}</span>
       <div ref={list}>
         {shown.map(({ key, row, gone }) => {
           const stop = row.slot.stopItem?.key;
-          // A run that was stopped or has ended leaves a line, as high as the run stood
-          const line = gone || Boolean(stop && deferred?.pendingOf(stop));
-          const stopped = stop !== undefined && deferred?.sentOf(stop)?.action === 'stop';
+          const line = pressing && (gone || Boolean(stop && deferred?.pendingOf(stop)));
+          const stopped = gone && stop !== undefined && deferred?.sentOf(stop)?.action === 'stop';
           return (
-            <div key={key} data-held-key={key} data-line={line || undefined} className="desk-slot" style={line ? { minHeight: (gone && !held ? 0 : heightOf(key)) ?? 0 } : undefined}>
+            <div key={key} data-held-key={key} data-line={line || undefined} className="desk-slot" style={line ? { minHeight: heightOf(key) } : undefined}>
               {gone
-                ? <LineRow data-leaving={!held || undefined} mark={<RowKey person={person(row.slot.agentId)} name={row.group.name} state="off" />} said={{ strong: stopped ? 'Stopped.' : 'Ended.', rest: row.slot.title }} />
+                ? <LineRow mark={<RowKey person={person(row.slot.agentId)} name={row.group.name} state="off" />} said={{ strong: row.group.name, rest: stopped ? 'Stopped.' : 'Ended.' }} />
                 : <RunArticle run={row} open={key === open} onToggle={toggle} now={now} status={row.slot.sessionKey ? statusOf(row.slot.sessionKey) : undefined} onSteer={steerFor(row.slot.agentId)} />}
             </div>
           );
@@ -321,7 +346,7 @@ export function WorkingBar({ board, onClose }: { board: WorkingSlotsBoard; onClo
       {runs.length === 0 && <span className="type-small">Nothing is running.</span>}
       {runs.slice(0, SHOWN).map(({ key, slot, group }) => (
         <span key={key} className="desk-working-one">
-          <AgentKey size={22} decorative name={group.name} letters={person(slot.agentId)?.letters} state={slot.state === 'quiet' ? 'operator' : 'live'} />
+          <AgentKey size={22} decorative name={group.name} letters={person(slot.agentId)?.letters} agentId={slot.agentId} state={slot.state === 'quiet' ? 'operator' : 'live'} />
           <span className="type-mono">{group.name}{slot.since !== undefined && slot.state !== 'quiet' && <> <RunTime startedAt={slot.since} /></>}</span>
         </span>
       ))}

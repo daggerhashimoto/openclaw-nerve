@@ -13,7 +13,7 @@ interface RowKeyProps {
 }
 
 export function RowKey({ person, name = 'Agent', state }: RowKeyProps) {
-  return <AgentKey name={person?.name ?? name} letters={person?.letters} state={state} />;
+  return <AgentKey name={person?.name ?? name} letters={person?.letters} agentId={person?.id} state={state} />;
 }
 
 interface RowFrameProps extends Omit<ComponentProps<'div'>, 'title'> {

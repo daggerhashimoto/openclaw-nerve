@@ -305,6 +305,26 @@ describe('AttentionView', () => {
     expect(within(screen.getByTestId('attention-lead')).getByText('This may be out of date.')).toBeInTheDocument();
   });
 
+  it('heads independent runs with the agent and puts the session name underneath', () => {
+    const key = 'agent:linus:paperclip:issue:123';
+    sessionMock.mockReturnValue({
+      sessions: [
+        { key: 'agent:linus:main', identityName: 'Linus', updatedAt: NOW - HOUR },
+        { key, label: 'paperclip:issue:123', updatedAt: NOW - MINUTE },
+      ],
+      sessionsLoading: false,
+      agentStatus: {},
+      busyState: { [key]: true },
+    } as never);
+    setSources();
+    renderView();
+
+    const run = screen.getByTestId('working-slot');
+    expect(run.querySelector('.desk-run-title')).toHaveTextContent(/^Linus$/);
+    expect(run.querySelector('.desk-run-words .type-small')).toHaveTextContent('paperclip:issue:123');
+    expect(run).not.toHaveTextContent('subagent');
+  });
+
   it('names a running subagent in words, under its agent in Working slots', () => {
     sessionMock.mockReturnValue({
       sessions: [
@@ -320,7 +340,9 @@ describe('AttentionView', () => {
 
     const group = screen.getByRole('region', { name: 'Working' });
     expect(group).toHaveTextContent('Linus');
-    expect(within(group).getByTestId('working-slot')).toHaveTextContent('Research worker');
+    const run = within(group).getByTestId('working-slot');
+    expect(run.querySelector('.desk-run-title')).toHaveTextContent('Research worker');
+    expect(run).toHaveTextContent('Linus, subagent');
     expect(screen.queryByText(/pick something you like/)).not.toBeInTheDocument();
     expect(screen.queryByText(/agent:linus/)).toBeNull();
   });
@@ -708,7 +730,7 @@ const { onOpen } = renderView();
     const start = screen.getByTestId('attention-lead');
     expect(mainButtons()).toEqual([within(start).getByRole('button', { name: 'Approve' })]);
     expect(within(start).getAllByRole('button').map((button) => button.textContent)).toEqual([
-      'Details', 'Approve', 'Send back', 'Open', 'Later', 'Dismiss', 'Reply', 'Show the chat',
+      'Details', 'Approve', 'Send back', 'Open', 'Later', 'Dismiss', 'Reply', 'Show',
     ]);
     expect(within(start).queryByTestId('attention-evidence')).toBeNull();
     fireEvent.click(within(start).getByRole('button', { name: 'Details' }));
@@ -1405,11 +1427,11 @@ const { onOpen } = renderView();
 
       const start = screen.getByTestId('attention-lead');
       // Later and Dismiss are the board's, not the item's: they stay with the tasks turned off.
-      expect(within(start).getAllByRole('button').map((button) => button.textContent)).toEqual(['Open', 'Later', 'Dismiss', 'Reply', 'Show the chat']);
+      expect(within(start).getAllByRole('button').map((button) => button.textContent)).toEqual(['Open', 'Later', 'Dismiss', 'Reply', 'Show']);
       for (const name of ['Approve', 'Reject', 'Send back', 'Retry', 'Stop']) {
         expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
       }
-      expect(screen.getByRole('button', { name: 'Run now' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Run now' })).toHaveTextContent(/^Run$/);
     });
 
     it('session failures have no actions, only Open', () => {
@@ -1426,7 +1448,7 @@ const { onOpen } = renderView();
       expect(lead).toHaveTextContent('Research worker');
       const buttons = within(lead).getAllByRole('button').map((button) => button.textContent);
       // Reply, Later and Mark seen are the board's, not the item's; the session itself has nothing to act on.
-      expect(buttons).toEqual(['Open', 'Mark seen', 'Later', 'Reply', 'Show the chat']);
+      expect(buttons).toEqual(['Open', 'Mark seen', 'Later', 'Reply', 'Show']);
     });
   });
 

@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentKeys } from './AgentKeys';
+import { moveAgent, PanelSessions, recentAgents } from './agentOrder';
 import { keysThatFit } from './keysThatFit';
 import { PanelBar, PanelSearch } from './PanelParts';
 
@@ -21,6 +22,24 @@ describe('keysThatFit', () => {
 });
 
 const AGENTS = ['Atlas', 'Forge', 'Scout', 'Mira', 'Kai'].map((name) => ({ id: name.toLowerCase(), name, letters: name[0] }));
+
+describe('agent activity', () => {
+  it('takes the newest timestamp across chats, breaking ties in roster order and ignoring invalid dates', () => {
+    const ordered = recentAgents(AGENTS, [
+      { key: 'agent:atlas:main', updatedAt: 10 },
+      { key: 'agent:forge:main', lastActivityAt: 20 },
+      { key: 'agent:atlas:subagent:child', endedAt: 20 },
+      { key: 'agent:scout:main', updatedAt: Infinity },
+      { key: 'agent:kai:other:chat', lastActivityAt: 30 },
+      { key: 'agent:kai:main', updatedAt: 1 },
+    ]);
+    expect(ordered.map(agent => agent.id)).toEqual(['kai', 'atlas', 'forge', 'scout', 'mira']);
+  });
+
+  it('preserves the place of an absent agent on a filtered tab', () => {
+    expect(moveAgent(['forge', 'mira', 'atlas'], AGENTS.slice(0, 3), 2, 0)).toEqual(['scout', 'mira', 'atlas', 'forge']);
+  });
+});
 
 function renderBar(width: number, props: Partial<React.ComponentProps<typeof AgentKeys>> = {}) {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
@@ -62,6 +81,41 @@ describe('AgentKeys', () => {
     await user.click(screen.getByRole('button', { name: 'More agents' }));
     await user.click(screen.getByRole('menuitemradio', { name: 'Kai' }));
     expect(onPick).toHaveBeenCalledWith('kai');
+  });
+
+  it('moves a hidden agent to the front without picking it, then restores recent activity', async () => {
+    const user = userEvent.setup();
+    const { onPick } = renderBar(360);
+    await user.click(screen.getByRole('button', { name: 'More agents' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Move to front…' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Kai' }));
+    expect(names()).toEqual(['All agents', 'Kai', 'Atlas', 'Forge', 'More agents']);
+    expect(onPick).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'More agents' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Recent activity' }));
+    expect(names()).toEqual(['All agents', 'Atlas', 'Forge', 'Scout', 'More agents']);
+  });
+
+  it('keeps keyboard order across remounts and appends new agents by activity until reset', async () => {
+    const user = userEvent.setup();
+    const { unmount, onPick } = renderBar(600, { agents: AGENTS.slice(0, 2) });
+    screen.getByRole('button', { name: 'Forge' }).focus();
+    await user.keyboard('{Alt>}{ArrowLeft}{/Alt}');
+    expect(onPick).not.toHaveBeenCalled();
+    expect(names()).toEqual(['All agents', 'Forge', 'Atlas', 'More agents']);
+    unmount();
+    render(
+      <PanelSessions.Provider value={[{ key: 'agent:kai:main', updatedAt: 30 }, { key: 'agent:mira:main', updatedAt: 20 }]}>
+        <PanelBar style={{ paddingLeft: 0, paddingRight: 0 }}>
+          <AgentKeys agents={AGENTS} picked="forge" label="Whose files to show" onPick={onPick} />
+        </PanelBar>
+      </PanelSessions.Provider>,
+    );
+    expect(names()).toEqual(['Forge', 'Atlas', 'Kai', 'Mira', 'Scout', 'More agents']);
+    await user.click(screen.getByRole('button', { name: 'More agents' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Recent activity' }));
+    expect(names()).toEqual(['Kai', 'Mira', 'Atlas', 'Forge', 'Scout']);
+    expect(screen.getByRole('button', { name: 'Forge' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('shows who is picked even when that key did not fit', () => {

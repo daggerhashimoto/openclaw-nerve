@@ -24,6 +24,7 @@ export function HandedChat({ sessionKey, title, agentId, onOpen }: HandedWorkPro
   const steps = card?.steps.map(({ status }) => (state === 'live' || status !== 'in_progress' ? STEP[status] : 'stopped')) ?? [];
   return (
     <HandedCard
+      agentId={owner}
       agentName={name}
       title={title ?? (session ? getSessionDisplayLabel(session, name) : 'A task')}
       state={state}

@@ -840,11 +840,11 @@ const AttentionViewInner = memo(function AttentionViewInner({ active, compact, k
   }, [chatMoved]);
 
   const agents = useAgents();
-  const people = useMemo(() => new Map(agents.map(({ id, name, letters }) => [id, { name, letters }])), [agents]);
+  const people = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents]);
   const person = useCallback((agentId: string | undefined) => {
     if (!agentId) return undefined;
     const known = people.get(agentId);
-    return known && !isPlaceholderIdentityName(known.name) ? known : { name: agentNames.get(agentId) ?? agentId, letters: known?.letters ?? agentId.slice(0, 1).toUpperCase() };
+    return known && !isPlaceholderIdentityName(known.name) ? known : { id: agentId, name: agentNames.get(agentId) ?? agentId, letters: known?.letters ?? agentId.slice(0, 1).toUpperCase() };
   }, [people, agentNames]);
   const names = useRef({ sessions, mainAgentName, identityNames });
   useLayoutEffect(() => { names.current = { sessions, mainAgentName, identityNames }; });

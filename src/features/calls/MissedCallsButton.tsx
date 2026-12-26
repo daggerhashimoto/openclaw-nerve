@@ -119,7 +119,7 @@ export function MissedCallsButton({
               const { name, letters } = describeAgent(request);
               return (
                 <li key={request.id}>
-                  <AgentKey name={name} letters={letters} decorative />
+                  <AgentKey name={name} letters={letters} agentId={request.agentId} decorative />
                   <div className="min-w-0">
                     <p className="type-card truncate">{name}</p>
                     <p className="type-small">

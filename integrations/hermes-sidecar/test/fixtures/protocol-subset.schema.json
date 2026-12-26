@@ -184,6 +184,10 @@
    "since": "2026.11",
    "scope": "operator.write"
   },
+  "chat.predict": {
+   "since": "2026.10",
+   "scope": "operator.write"
+  },
   "openclaw.approval.list": {
    "since": "<=2026.7",
    "scope": "operator.approvals"

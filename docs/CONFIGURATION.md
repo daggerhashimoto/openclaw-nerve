@@ -487,11 +487,13 @@ The Settings drawer has five sections: **Connection**, **Audio**, **Appearance**
 | Wake word, who writes the final text, live preview | Audio | Browser |
 | Who transcribes (**Transcribed by**) and the Whisper model | Audio | Server, `STT_PROVIDER` and `WHISPER_MODEL` in `.env`. One choice for every browser; each browser shows the server's choice when it loads |
 | Performance mode (freezes cosmetic live visuals, slows shell timers) | Appearance | Browser |
-| Theme: Night, Daylight, Workbench Night (default) or Workbench Paper. A pick of theme, font or text size applies at once, with Undo for 6 seconds | Appearance | Browser (`oc-theme`) |
-| Font: Nerve default (iA Writer Quattro), Instrument Sans, Space Grotesk, JetBrains Mono or Atkinson Hyperlegible. It replaces the reading face; titles stay in the serif, and times and code in the mono | Appearance | Browser |
+| 18 built-in themes: Workbench Night (default), Workbench Paper, Night, Daylight, Nord, Dracula, Catppuccin Mocha, Tokyo Night, GitHub Light, Solarized Light, Ayu Dark, Ayu Mirage, Ayu Light, Aura, Gruvbox Dark, Gruvbox Light, Rosé Pine and One Dark. A pick of theme, font or text size applies at once, with Undo for 6 seconds | Appearance | Browser (`oc-theme`) |
+| Search the gallery to add a theme or download it as VS Code JSON. Import VS Code theme JSON or tweakcn registry JSON with `cssVars.light` or `cssVars.dark`. No extensions run. Remove added themes in Appearance | Appearance | Browser |
+| Font: System default, Instrument Sans, Space Grotesk, Atkinson Hyperlegible, Inter, DM Sans, IBM Plex Sans, Source Sans 3, Lora, Source Serif 4, JetBrains Mono, Fira Code or IBM Plex Mono. A pick changes interface text and headings; times and code keep their monospace face. Saved named font choices stay unchanged | Appearance | Browser |
 | Text size, and text size in the editor (13 by default, both) | Appearance | Browser |
 | Every model and effort in the fleet: defaults, each agent, its subagents and crons | Models | The gateway's config, chats and crons |
 | Tasks, Commands in the message box, hidden files | Appearance | Browser |
+| Next-message suggestions: on gateways that support `chat.predict`, set `gateway.controlUi.experimental.composerPredictions.enabled` to `true` to opt in. Nerve requests a suggestion after the agent replies, not on each keystroke. Suggestions may use additional model tokens and are never sent automatically | Gateway | Gateway config |
 | Host in the status bar (`CPU 23% · RAM 61% · Disk 48%`, off by default; a click opens the Host tab) | Appearance | Browser (`nerve:showSystemResources`), synced across tabs |
 | Install app (where the browser offers it) | App | Browser |
 | Notifications on this device, and a test notification | App | Browser push subscription, plus the server's `push/subscriptions.json` |
@@ -523,7 +525,9 @@ With the OpenClaw `better-prompt` plugin installed and enabled, the chat compose
 
 ## Kanban
 
-Kanban board configuration lives in the runtime data file `${NERVE_DATA_DIR:-~/.nerve}/kanban/tasks.json`, not in `.env`. Manage it with the REST API:
+Both the full Tasks view and the side panel open **Workboard** by default when available. This view reads tasks directly from Workboard. Pick a board and turn on **Done** to include finished tasks. The settings below apply only to the separate, editable **Nerve** board, not to Workboard.
+
+Local board configuration lives in the runtime data file `${NERVE_DATA_DIR:-~/.nerve}/kanban/tasks.json`, not in `.env`. Manage it with the REST API:
 
 ```bash
 # Read the current config

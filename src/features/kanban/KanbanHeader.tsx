@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ListFilter, Plus, Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,6 +17,7 @@ const PRIORITIES: readonly TaskPriority[] = ['critical', 'high', 'normal', 'low'
 const SEARCH_PAUSE_MS = 300;
 
 interface KanbanHeaderProps {
+  source?: ReactNode;
   filters: KanbanFilters;
   onFiltersChange: (filters: KanbanFilters) => void;
   onCreateTask: () => void;
@@ -38,7 +39,7 @@ interface KanbanHeaderProps {
 
 /** The strip above the lanes: search, the priority filter, what agents propose, and New task. */
 export const KanbanHeader = memo(function KanbanHeader({
-  filters, onFiltersChange, onCreateTask, covered = false, creating = false,
+  source, filters, onFiltersChange, onCreateTask, covered = false, creating = false,
   proposals = [], proposalError, proposalsLoading, onRetryProposals, onApproveProposal, onRejectProposal,
   taskTitles, highlightProposalId,
 }: KanbanHeaderProps) {
@@ -71,6 +72,7 @@ export const KanbanHeader = memo(function KanbanHeader({
     <header className="board-strip" data-column-head>
       <h1 className="type-heading flex-1">Tasks</h1>
       <div className="board-tools" inert={covered || undefined}>
+        {source}
         <Input
           type="search"
           size={36}

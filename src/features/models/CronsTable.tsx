@@ -74,7 +74,7 @@ export const CronsTable = memo(function CronsTable({ shows, finding }: { shows: 
                 title={`Select ${nameOf(id)}’s ${kind}s`}
                 onClick={() => pick(family, { who: nameOf(id), what: `${family.length} ${kind}${family.length === 1 ? '' : 's'}`, agentId: id })}
               >
-                <AgentKey name={nameOf(id)} letters={lettersOf(id)} decorative />
+                <AgentKey name={nameOf(id)} letters={lettersOf(id)} agentId={id} decorative />
                 <span className="type-card truncate">{nameOf(id)}</span>
               </button>
             ) : <span className="models-who" />}

@@ -1,5 +1,5 @@
 /*
- * Settings: a page that comes in at the right edge, over the app. Parts with a serif name, a rule
+ * Settings: a page that comes in at the right edge, over the app. Parts with a heading-face name, a rule
  * between them, and rows of words with a control at their right. It asks for its own width, in a
  * container named settings, so a large text has the same steps as a narrow screen.
  */
@@ -18,7 +18,7 @@
     border-inline-start: 1px solid var(--color-border);
     outline: none;
     background-color: var(--color-card);
-    box-shadow: -6px 0 0 0 var(--color-lift-shadow);
+    box-shadow: -16px 0 32px -12px var(--color-lift-shadow);
     animation: settings-in var(--motion-page) var(--motion-ease);
   }
   .settings-head {
@@ -136,16 +136,54 @@
   }
 
   /* === The themes, each drawn in its own colors === */
+  .theme-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: calc(8 * var(--u));
+    padding-block: calc(6 * var(--u));
+  }
+  .theme-tools input::-webkit-search-cancel-button {
+    display: none;
+  }
+  .theme-tools ~ .setting-note,
+  .theme-empty {
+    padding-block: calc(8 * var(--u)) 0;
+    overflow-wrap: anywhere;
+  }
   .theme-picks {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: calc(10 * var(--u));
-    padding-top: calc(8 * var(--u));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.5rem), 1fr));
+    gap: calc(8 * var(--u));
+    padding-top: calc(10 * var(--u));
+  }
+  .theme-tile {
+    position: relative;
+    display: grid;
+    min-width: 0;
+  }
+  .theme-tile > .theme-remove {
+    position: absolute;
+    inset-inline-end: 1px;
+    bottom: 1px;
+  }
+  .theme-tile:has(.theme-remove) .theme-pick-name {
+    min-height: max(32px, calc(32 * var(--u)));
+    padding-inline-end: max(34px, calc(34 * var(--u)));
+  }
+  @media (hover: none) {
+    .theme-tile:has(.theme-remove) .theme-pick-name {
+      min-height: 44px;
+      padding-inline-end: 46px;
+    }
   }
   .theme-pick {
+    display: flex;
+    flex-direction: column;
     min-width: 0;
+    min-height: 44px;
     border: 1px solid var(--color-edge-soft);
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     background-color: var(--color-sheet);
     text-align: start;
     cursor: pointer;
@@ -158,51 +196,72 @@
     border-color: var(--color-live);
   }
   .theme-pick-name {
-    display: block;
-    padding: calc(6 * var(--u)) calc(11 * var(--u)) calc(7 * var(--u));
+    display: flex;
+    align-items: center;
+    gap: calc(4 * var(--u));
+    flex: 1;
+    overflow-wrap: anywhere;
+    padding: calc(5 * var(--u)) calc(8 * var(--u));
     border-radius: 0 0 calc(3 * var(--u)) calc(3 * var(--u));
     color: var(--color-foreground);
   }
+  .theme-pick-name > svg {
+    flex: none;
+    color: var(--color-live-text);
+  }
   .theme-pick[aria-checked='true'] > .theme-pick-name {
     background-color: var(--color-picked);
-    box-shadow: inset 0 -2px 0 0 var(--color-live);
     color: var(--color-heading);
   }
   .theme-sample {
     display: grid;
-    grid-template-columns: auto 1fr;
+    grid-template-columns: auto 1fr auto;
     align-items: center;
-    gap: calc(8 * var(--u)) calc(9 * var(--u));
-    padding: calc(12 * var(--u)) calc(11 * var(--u));
+    gap: calc(7 * var(--u));
+    padding: calc(5 * var(--u)) calc(8 * var(--u));
     border-bottom: 1px solid var(--color-border);
-    border-radius: calc(3 * var(--u)) calc(3 * var(--u)) 0 0;
-    background-color: var(--color-background);
+    border-radius: var(--r-sm) var(--r-sm) 0 0;
+  }
+  .theme-sample > .type-card {
+    color: inherit;
   }
   .theme-sample-lines {
     display: grid;
-    gap: calc(5 * var(--u));
+    gap: calc(4 * var(--u));
   }
   .theme-sample-lines > i {
     height: calc(3 * var(--u));
-    background-color: var(--color-foreground);
+    border-radius: var(--r-sm);
+    background-color: currentColor;
   }
   .theme-sample-lines > i + i {
     width: 62%;
-    background-color: var(--color-muted-foreground);
   }
-  .theme-sample-foot {
-    display: flex;
-    grid-column: 1 / -1;
+  .theme-gallery {
+    display: grid;
+    gap: calc(6 * var(--u));
+    margin-top: calc(12 * var(--u));
+  }
+  .theme-gallery-row {
+    display: grid;
+    grid-template-columns: 4.75rem minmax(0, 1fr) auto auto;
     align-items: center;
-    gap: calc(5 * var(--u));
+    gap: calc(6 * var(--u));
+    padding-block: calc(5 * var(--u));
+    border-top: 1px solid var(--color-border);
+    overflow-wrap: anywhere;
   }
-  .theme-sample-foot > b {
-    width: calc(30 * var(--u));
-    height: calc(12 * var(--u));
-    margin-inline-start: auto;
-    border-radius: calc(2 * var(--u));
-    background-color: var(--color-primary);
-    box-shadow: inset 0 -2px 0 0 var(--color-primary-edge);
+  .theme-gallery-row .theme-sample {
+    border: 1px solid var(--color-edge-soft);
+    border-radius: var(--r-sm);
+  }
+  @container settings (width < 26rem) {
+    .theme-gallery-row {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+    .theme-gallery-row .btn {
+      justify-self: start;
+    }
   }
 
   /* === Host === */
@@ -232,7 +291,6 @@
   }
   .host-vital[aria-selected='true'] {
     background-color: var(--color-picked);
-    box-shadow: inset 0 -2px 0 0 var(--color-live);
   }
   .host-vital-graph {
     display: flex;

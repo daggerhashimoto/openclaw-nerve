@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { forwardRef } from 'react';
+import { AgentIdentityProvider } from '@/features/identity/agentIdentity';
 import { MarkdownRenderer } from '@/features/markdown/MarkdownRenderer';
 import type { ChatMessage, Session } from '@/types';
 import { describeAgentParty } from './agentMessages';
@@ -31,6 +32,8 @@ beforeAll(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 });
 
+const forgeAvatar = '/api/agent-avatar?path=%2Favatar%2Fforge';
+const icons = { forge: { avatarUrl: forgeAvatar }, mint: { emoji: '🌿' } };
 const LONG = 'The whole report. ' + 'Detail. '.repeat(80);
 const at = Date.UTC(2026, 11, 22, 3, 46);
 const received = (sender: string, content: string, summary?: string): ChatMessage => ({
@@ -71,20 +74,35 @@ describe('messages between agents', () => {
     render(panel([received(forge.key!, 'It is live.'), { role: 'assistant', content: 'Good.', timestamp: at + 1000 }]));
     expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(1);
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('It is live.');
-    expect(screen.getByRole('button', { name: 'From Forge' })).toBeInTheDocument();
+    const from = screen.getByRole('button', { name: 'From Forge' });
+    expect(within(from).getByText('F')).toHaveAttribute('aria-hidden', 'true');
     expect(screen.queryByRole('button', { name: /^Show/ })).toBeNull();
     expect(await screen.findByText('Good.')).toBeInTheDocument();
   });
 
   it('starts a long message folded to the sender’s summary and opens it', async () => {
-    render(panel([received(forge.key!, LONG, 'The fix is live')]));
+    render(<AgentIdentityProvider value={icons}>{panel([received(forge.key!, LONG, 'The fix is live')])}</AgentIdentityProvider>);
+    const avatar = () => within(screen.getByRole('button', { name: 'From Forge' })).getByAltText('');
+    expect(avatar()).toHaveAttribute('src', forgeAvatar);
     expect(screen.getByText('The fix is live')).toBeInTheDocument();
     expect(screen.queryByText(/The whole report/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Show message' }));
     expect(await screen.findByText(/The whole report/)).toBeInTheDocument();
+    expect(avatar()).toHaveAttribute('src', forgeAvatar);
     expect(screen.queryByText('The fix is live')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Show less' }));
     expect(screen.getByText('The fix is live')).toBeInTheDocument();
+  });
+
+  it('distinguishes senders even when one chat is unlisted and the text names a different agent', () => {
+    render(
+      <AgentIdentityProvider value={icons}>
+        {panel([received(forge.key!, 'Ask Mint.'), received('agent:mint:main', 'See agent:forge:main.')])}
+      </AgentIdentityProvider>,
+    );
+    expect(within(screen.getByRole('button', { name: 'From Forge' })).getByAltText('')).toHaveAttribute('src', forgeAvatar);
+    expect(within(screen.getByText('From Mint')).getByText(icons.mint.emoji)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'From Mint' })).toBeNull();
   });
 
   it('keeps a search match in the summary in view when it opens the message', async () => {
@@ -154,7 +172,8 @@ describe('messages between agents', () => {
     { ...ref, status: 'pending', message: 'Held until this turn ends.' },
   ])('reports no problem for %o', result => {
     render(panel([sent(result)]));
-    expect(sentStep()).toHaveTextContent(/^Sent a message to Forge Please ship it$/);
+    expect(within(sentStep()).getByRole('button', { name: 'Sent a message to Forge' })).toBeInTheDocument();
+    expect(within(sentStep()).getByText('Please ship it')).toBeInTheDocument();
   });
 
   it.each([false, true])('reads a result the gateway keeps as an entry of its own (marked failed %s)', isError => {
@@ -185,9 +204,15 @@ describe('messages between agents', () => {
   });
 
   it('shows an answer that came back with the call', () => {
-    render(panel([sent({ status: 'ok', reply: 'On it.', sessionKey: forge.key })]));
-    openSent();
-    expect(screen.getByText('Forge answered')).toBeInTheDocument();
+    render(
+      <AgentIdentityProvider value={icons}>
+        {panel([sent({ status: 'ok', reply: 'On it.', sessionKey: forge.key })])}
+      </AgentIdentityProvider>,
+    );
+    const sentLabel = within(sentStep()).getByRole('button', { name: 'Sent a message to Forge' });
+    expect(within(sentLabel).getByAltText('')).toHaveAttribute('src', forgeAvatar);
+    fireEvent.click(sentLabel);
+    expect(within(screen.getByText('Forge answered')).getByAltText('')).toHaveAttribute('src', forgeAvatar);
     expect(screen.getByText('On it.')).toBeInTheDocument();
   });
 

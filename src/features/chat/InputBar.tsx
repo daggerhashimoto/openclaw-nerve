@@ -2,7 +2,7 @@ import {
   useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref,
 } from 'react';
-import { ArrowUp, Command, Mic, Paperclip, Sparkles, X } from 'lucide-react';
+import { ArrowUp, Command, Mic, Paperclip, Reply, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Keycap } from '@/components/ui/Keycap';
 import { Lamp } from '@/components/ui/Lamp';
@@ -21,6 +21,7 @@ import { BetterCard } from './better/BetterCard';
 import { useBetterPrompt } from './better/useBetterPrompt';
 import { AttachedFiles } from './box/AttachedFiles';
 import { BoxRow } from './box/BoxRow';
+import { ComposerPrediction } from './box/ComposerPrediction';
 import { fieldWords, type BoxState } from './box/boxState';
 import { sendFailureText, type FieldQuestion, type SendMessage } from './box/field';
 import { MentionMenu } from './box/MentionMenu';
@@ -34,12 +35,15 @@ import type { Column } from './box/useColumn';
 import { useVoiceDraft } from './box/useVoiceDraft';
 import { clearComposerDrafts, composerDraftFor, type StagedAttachment } from './composerDrafts';
 import { fileMimeType } from './gatewayAttachments';
+import { appendQuote, type MessageAction } from './messageActions';
 import { UNKNOWN_DELIVERY, type GatewayUploadFile, type OutgoingUploadPayload, type SendResult, type UploadAttachmentDescriptor } from './types';
 
 export interface InputBarProps {
   ref?: Ref<InputBarHandle>;
   /** The open question, while the field writes its answer. */
   question?: FieldQuestion;
+  /** A folded question, approval or waiting message still takes precedence over a suggestion. */
+  predictionsDisabled?: boolean;
   /** Sends the message. A result that says it was not sent keeps the text and the files in the composer. */
   onSend: SendMessage;
   /** What the box is for right now. It says so in the empty field and on the main button. */
@@ -66,6 +70,7 @@ export interface InputBarProps {
 export interface InputBarHandle {
   focus: () => void;
   injectText: (text: string, mode?: 'replace' | 'append') => void;
+  compose?: (action: MessageAction, room?: string) => void;
   addWorkspacePath: (path: string, kind: 'file' | 'directory', agentId?: string) => Promise<void>;
 }
 
@@ -79,7 +84,7 @@ const NOT_YET = 'Not sent';
 /** The field of the message box with its bar, and the lines above it that belong to the draft. */
 export function InputBar({
   ref, onSend, question, state = 'rest', quietMain = false, running, prompts, menus, column = 'wide',
-  onWakeWordState, agentName = 'Agent', onOpenCommandPalette, backEnabled = true,
+  onWakeWordState, agentName = 'Agent', onOpenCommandPalette, backEnabled = true, predictionsDisabled = false,
 }: InputBarProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const secretRef = useRef<HTMLInputElement>(null);
@@ -93,7 +98,7 @@ export function InputBar({
   const questionRef = useRef(question);
   const draft = useMemo(() => composerDraftFor(currentSession ?? ''), [currentSession]);
   const {
-    text: draftText, stagedAttachments, attachmentError, answering, recordings, unknown,
+    text: draftText, stagedAttachments, attachmentError, answering, recordings, unknown, reply,
     sending: isPreparingInline, staging: stagingUploadCount,
   } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const { setAttachments: setStagedAttachments, setError: setAttachmentError } = draft;
@@ -312,9 +317,23 @@ export function InputBar({
     question.write('');
   }, [stagedAttachments, question, draft]);
 
+  // Transcript actions belong to the ordinary message only, never a question, command or recording.
+  const canCompose = !question && state !== 'asks' && state !== 'review' && !leftOver && !draftText.trimStart().startsWith('/')
+    && !isRecording && !voice.isStarting && !isPreparingInline && !(unknown && !unknown.checked);
   useImperativeHandle(ref, () => ({
     focus: focusInput,
     injectText: injectComposerText,
+    compose: canCompose ? (action: MessageAction, room?: string) => {
+      const input = inputRef.current;
+      if (!input || input.readOnly || draft.disposed || (room !== undefined && room !== currentSession)) return;
+      if (action.kind === 'reply') {
+        draft.update({ reply: action.reply });
+        focusInput();
+      } else {
+        if (isNavigating()) resetHistory();
+        injectComposerText(appendQuote(input.value, action.text), 'replace');
+      }
+    } : undefined,
     addWorkspacePath: async (path: string, kind: 'file' | 'directory', agentId?: string) => {
       if (kind === 'directory') {
         injectComposerText(formatWorkspacePathAddToChat({ source: 'Workspace', kind, path }), 'append');
@@ -322,7 +341,7 @@ export function InputBar({
       }
       await stageWorkspaceFileReference(path, agentId);
     },
-  }), [focusInput, injectComposerText, stageWorkspaceFileReference]);
+  }), [focusInput, injectComposerText, stageWorkspaceFileReference, canCompose, currentSession, draft, isNavigating, resetHistory]);
 
   // ─── Better ───────────────────────────────────────────────────────────────
   // The button exists only when this Gateway listed the optional plugin's method at connect. The run
@@ -406,12 +425,16 @@ export function InputBar({
     }
     setOfflineSendBlocked(false);
 
+    // The reply is separate from editable text and command history. Only an ordinary send consumes it.
+    const context = !text.startsWith('/') && state !== 'review' ? draft.read().reply : undefined;
+    const message = context ? `> Replying to ${context.sender}: ${context.excerpt}\n\n${text}`.trimEnd() : text;
+
     // A file the Gateway would refuse stays marked in the composer; nothing is sent until it is removed.
     // A mark that says the message is too large was made beside the text of that moment, so each file
     // is marked again for the message that is about to go out: text deleted since leaves it unmarked.
     let marked = stagedAttachments;
     if (attachmentPolicy && stagedAttachments.some((item) => item.mode === 'gateway_attachment')) {
-      marked = markGatewayFiles(stagedAttachments, new TextEncoder().encode(text).length, attachmentPolicy);
+      marked = markGatewayFiles(stagedAttachments, new TextEncoder().encode(message).length, attachmentPolicy);
       const errors = new Map(marked.map((item) => [item.id, item.error]));
       setStagedAttachments((prev) => prev.map((item) => (
         item.mode === 'gateway_attachment' && errors.has(item.id) && errors.get(item.id) !== item.error
@@ -433,7 +456,8 @@ export function InputBar({
       draft.update({
         text: [text, typed.trim() ? typed : ''].filter(Boolean).join('\n\n'),
         attachmentError: reason,
-        ...(sent?.unconfirmed ? { unknown: { sendKey: sent.sendKey ?? '', text, sentIds, voice: false } } : {}),
+        ...(context ? { reply: context } : {}),
+        ...(sent?.unconfirmed ? { unknown: { sendKey: sent.sendKey ?? '', text, reply: context, sentIds, voice: false } } : {}),
       });
     };
     try {
@@ -443,7 +467,8 @@ export function InputBar({
       // Reading the files took a moment. Words written on meanwhile stay, and so does a message beside a
       // question that came up. When only another chat was opened, it goes out to its own chat all the same.
       const here = currentVisitRef.current === visit;
-      if (draft.disposed || draft.read().text !== written || (here && questionRef.current?.id !== question?.id)) return;
+      if (draft.disposed || draft.read().text !== written || (context && draft.read().reply !== context)
+        || (here && questionRef.current?.id !== question?.id)) return;
       if (text) inputHistory.addToHistory(text);
 
       const input = inputRef.current;
@@ -451,18 +476,21 @@ export function InputBar({
         input.value = '';
         input.style.height = 'auto';
       }
-      draft.update({ text: '', answering: undefined, outgoing: { text, hadFiles: sentIds.size > 0 } });
+      draft.update({
+        text: '', answering: undefined, ...(context ? { reply: undefined } : {}),
+        outgoing: { text, reply: context, hadFiles: sentIds.size > 0 },
+      });
       if (here) {
         resetTabCompletion();
+        resetMention();
         setSlashCommandQuery(null);
         setDismissedSlashQuery(null);
         setSelectedSlashIndex(0);
-        resetMention();
       }
 
       dispatched = true;
       if (delivery) draft.update({ unknown: undefined });
-      const sent = await onSend(text, undefined, uploadPayload);
+      const sent = await onSend(message, undefined, uploadPayload);
       if (draft.disposed) return;
       if (sent && sent.ok === false) {
         recover(sent.unconfirmed ? null : sendFailureText(sent), sent);
@@ -484,7 +512,7 @@ export function InputBar({
       draft.update({ sending: false, outgoing: undefined });
     }
   }, [
-    isRecording, question, asMessage, inTheWay, answer, leftOver, refuse,
+    isRecording, question, asMessage, inTheWay, answer, leftOver, refuse, state,
     isStagingAttachments, stagedAttachments, attachmentPolicy, inputHistory, online,
     buildFileReferenceDescriptor, onSend, clearVoiceError, draft, visit,
     setAttachmentError, setStagedAttachments, resetTabCompletion, resetMention,
@@ -735,7 +763,7 @@ export function InputBar({
                   disabled={question.busy}
                   onClick={() => {
                     question.write(draftText);
-                    draft.update({ text: '', answering: undefined, attachmentError: null });
+                    draft.update({ text: '', answering: undefined, reply: undefined, attachmentError: null });
                     focusInput();
                   }}
                 >
@@ -749,6 +777,18 @@ export function InputBar({
           )}
         >
           The question changed. Your draft is still here.
+        </BoxRow>
+      )}
+
+      {reply && !answer && !command && state !== 'review' && (
+        <BoxRow
+          role="status"
+          mark={<Reply aria-hidden="true" />}
+          actions={<ToolButton icon={X} label="Cancel reply" onClick={() => { draft.update({ reply: undefined }); focusInput(); }} />}
+        >
+          <span className="truncate" title={reply.excerpt}>
+            <strong>Replying to {reply.sender}</strong>: {reply.excerpt}
+          </span>
         </BoxRow>
       )}
 
@@ -768,6 +808,17 @@ export function InputBar({
           }
         }}
       />
+      {!predictionsDisabled && backEnabled && online && (state === 'rest' || state === 'working') &&
+        !question && !reply && !recorded && !unknown && !answering && !showSlashMenu && !better.run &&
+        !voice.callActive && !voice.isStarting && voiceState === 'idle' && !isDragging && !isStagingAttachments &&
+        draftText === '' && stagedAttachments.length === 0 && (
+          <ComposerPrediction
+            inputRef={inputRef}
+            draft={draft}
+            idle={state === 'rest' && !isPreparingInline}
+            onAccept={injectComposerText}
+          />
+        )}
       <div className="box-field">
         {masked && answer ? (
           <SecretField

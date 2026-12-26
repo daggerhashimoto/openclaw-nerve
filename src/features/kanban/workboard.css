@@ -1,0 +1,130 @@
+@layer components {
+  .workboard-list {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+  }
+  .workboard-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(8 * var(--u));
+    padding: calc(12 * var(--u)) var(--panel-side, calc(24 * var(--u))) calc(4 * var(--u));
+  }
+  .workboard-tools h1 {
+    margin-inline-end: auto;
+  }
+  .workboard-source {
+    max-width: min(100%, calc(240 * var(--u)));
+    text-overflow: ellipsis;
+  }
+  .workboard-tools .panel-search {
+    flex: 1 1 calc(144 * var(--u));
+    max-width: calc(260 * var(--u));
+  }
+  .workboard-summary {
+    padding: 0 var(--panel-side, calc(24 * var(--u))) calc(8 * var(--u));
+    border-bottom: 1px solid var(--color-bar-line);
+  }
+  .workboard .board-note {
+    overflow-wrap: anywhere;
+  }
+  .workboard .lane-head {
+    height: calc(38 * var(--u));
+    padding-inline: calc(14 * var(--u));
+  }
+  .workboard .lane-cards {
+    gap: calc(8 * var(--u));
+    padding: calc(8 * var(--u)) calc(10 * var(--u));
+  }
+  .workboard-card {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: calc(10 * var(--u));
+    width: 100%;
+    padding: calc(10 * var(--u)) calc(12 * var(--u));
+    text-align: start;
+    cursor: pointer;
+  }
+  .workboard-card:is(:hover, :focus-visible) {
+    border-color: var(--color-picked-edge);
+  }
+  .workboard-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    margin-bottom: calc(3 * var(--u));
+  }
+  .workboard-details {
+    padding: var(--panel-side);
+    overflow-wrap: anywhere;
+  }
+  .workboard-details dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    gap: calc(8 * var(--u)) calc(16 * var(--u));
+    margin-block: calc(18 * var(--u));
+  }
+  .workboard-details dt {
+    color: var(--color-muted-foreground);
+  }
+  .workboard-details .agent-key {
+    vertical-align: middle;
+  }
+  .workboard-details h3 {
+    margin-bottom: calc(6 * var(--u));
+  }
+
+  .workboard[data-stacked] .board-scroll,
+  .workboard[data-stacked] .board-lanes {
+    display: block;
+    width: 100%;
+  }
+  .workboard[data-stacked] .board-lane {
+    border-inline-start: none;
+  }
+  .workboard[data-stacked] .lane-head {
+    padding-inline: var(--panel-side);
+  }
+  .workboard[data-stacked] .lane-cards {
+    padding-inline: var(--panel-side);
+  }
+  .workboard[data-stacked] .workboard-source {
+    flex: 1 1 calc(120 * var(--u));
+  }
+  /* Keep the source and board link together, then search and its two controls. */
+  @container panel (width < 34.667rem) {
+    .workboard-tools {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+    }
+    .workboard-tools .open-board {
+      grid-column: 2 / -1;
+      justify-self: end;
+    }
+    .workboard-tools .panel-search {
+      grid-column: 1;
+      max-width: none;
+    }
+  }
+  @media (max-width: 639px) {
+    .workboard:not([data-stacked]) {
+      --panel-side: calc(16 * var(--u));
+    }
+    .workboard:not([data-stacked]) .workboard-tools {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+    }
+    .workboard:not([data-stacked]) .workboard-source {
+      grid-column: 2 / -1;
+      max-width: min(52vw, calc(240 * var(--u)));
+    }
+  }
+}

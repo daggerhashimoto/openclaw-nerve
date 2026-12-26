@@ -14,6 +14,7 @@ import { ImageLightbox } from '../ImageLightbox';
 import { RunTime } from '../components/RunClock';
 import { SearchHighlight } from '../components/SearchHighlight';
 import { ShowMoreButton } from '../components/ShowMoreButton';
+import { PartyIcon } from './AgentAttribution';
 import { Charts } from './Charts';
 import { agentNameFrom, useTranscriptEnv } from './env';
 import { Reading } from './Reading';
@@ -221,7 +222,7 @@ function SentStep({ step, search, onOpened }: StepRowProps) {
   return (
     <Openable step={step} state={step.failed ? 'failed' : 'done'} reveal={search?.reveal ?? null} onOpened={onOpened}
       time={timeTaken(step)}
-      words={<>Sent a message to {where}</>}
+      words={<><PartyIcon party={party} />Sent a message to {where}</>}
       on={outcome
         ? <span className={cn('type-small', outcome.tone)}>{outcome.words}</span>
         : <span className="type-small"><SearchHighlight text={agentMessageGist(row)} query={query} /></span>}
@@ -233,7 +234,7 @@ function SentStep({ step, search, onOpened }: StepRowProps) {
           {message.problem && <p className="type-small"><SearchHighlight text={message.problem.reason} query={query} /></p>}
           {message.reply && (
             <div>
-              <p className="type-small">{name} answered</p>
+              <p className="type-small"><PartyIcon party={party} />{name} answered</p>
               <p className="whitespace-pre-wrap"><SearchHighlight text={message.reply} query={query} /></p>
             </div>
           )}

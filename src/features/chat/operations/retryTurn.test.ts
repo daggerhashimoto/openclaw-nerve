@@ -22,6 +22,15 @@ describe('canSendAgain', () => {
     expect(canSendAgain([row('user', 'from a group chat', { idempotencyKey: 'x:user' }), notice], sent)).toBe(false);
   });
 
+  it('will not match an unrelated error, a stopped or ambiguous send, or a later delivery', () => {
+    const terminal = row('assistant', 'Error', { terminalRunId: 'k1', terminalError: true });
+    expect(canSendAgain([mine, terminal], undefined)).toBe(false);
+    expect(canSendAgain([mine, { ...terminal, terminalRunId: 'other' }], { ...sent, failed: undefined })).toBe(false);
+    expect(canSendAgain([{ ...mine, unconfirmed: true }, terminal], sent)).toBe(false);
+    expect(canSendAgain([mine, terminal, { ...notice, stopped: 'you' }], sent)).toBe(false);
+    expect(canSendAgain([mine, terminal, row('assistant', 'Job result', { delivery: { from: 'cron' } })], sent)).toBe(false);
+  });
+
   it('is over when its run did not fail, or the chat has gone on', () => {
     expect(canSendAgain([mine, notice], { ...sent, failed: undefined })).toBe(false);
     expect(canSendAgain([mine, notice, row('user', 'Never mind', { tempId: 'k2' })], sent)).toBe(false);

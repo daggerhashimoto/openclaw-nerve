@@ -10,9 +10,9 @@ describe('applyFont', () => {
     document.documentElement.removeAttribute('style');
   });
 
-  it('labels the default option as the Nerve default and keeps its stored id', () => {
+  it('labels the default option as the system face and keeps its stored id', () => {
     expect(DEFAULT_FONT).toBe('atkinson-hyperlegible');
-    expect(fonts[DEFAULT_FONT].label).toBe('Nerve default');
+    expect(fonts[DEFAULT_FONT].label).toBe('System default');
   });
 
   it('leaves the faces to CSS for the default', () => {
@@ -26,12 +26,13 @@ describe('applyFont', () => {
     expect(root.style.getPropertyValue('--font-mono')).toBe('');
   });
 
-  it('sets an explicit pick inline and leaves monospace to CSS', () => {
+  it('sets an explicit pick inline for text and headings, and leaves monospace to CSS', () => {
     const root = document.documentElement;
 
     applyFont('space-grotesk');
 
     expect(root.style.getPropertyValue('--font-sans')).toBe(fonts['space-grotesk'].family);
+    expect(root.style.getPropertyValue('--font-heading')).toBe(fonts['space-grotesk'].family);
     expect(root.style.getPropertyValue('--font-mono')).toBe('');
     expect(stylesheetHrefs().some((href) => href.includes('family=Space+Grotesk'))).toBe(true);
   });
@@ -43,9 +44,10 @@ describe('applyFont', () => {
     applyFont('atkinson-hyperlegible');
 
     expect(root.style.getPropertyValue('--font-sans')).toBe('');
+    expect(root.style.getPropertyValue('--font-heading')).toBe('');
   });
 
-  it("takes Quattro's tight tracking away from a face of somebody's own, and brings it back", () => {
+  it("takes the system tracking away from a face of somebody's own, and brings it back", () => {
     const root = document.documentElement;
 
     applyFont('atkinson-next');
@@ -59,12 +61,13 @@ describe('applyFont', () => {
 });
 
 describe('one weight', () => {
-  it('loads the two Plex faces once, at weight 400 only', () => {
+  it('loads Plex Mono once, at weight 400 only', () => {
     loadPlexFonts();
     loadPlexFonts();
     const plex = stylesheetHrefs().filter((href) => href.includes('IBM+Plex'));
     expect(plex).toHaveLength(1);
-    expect(plex[0]).toMatch(/IBM\+Plex\+Mono.*IBM\+Plex\+Serif/);
+    expect(plex[0]).toMatch(/IBM\+Plex\+Mono/);
+    expect(plex[0]).not.toMatch(/Serif/);
   });
 
   it('asks Google for no other weight of any face', () => {

@@ -16,7 +16,7 @@ import { LIVE_SOURCES, NOW } from './testDay';
 import { testEnv } from './testEnv';
 
 const NAMES = new Map([['main', 'Atlas'], ['forge', 'Forge'], ['scout', 'Scout']]);
-const PEOPLE = Object.fromEntries([...NAMES].map(([id, name]) => [id, { name, letters: name[0] }]));
+const PEOPLE = Object.fromEntries([...NAMES].map(([id, name]) => [id, { id, name, letters: name[0] }]));
 
 export interface DayProps {
   rpc?: (method: string, params: Record<string, unknown>) => Promise<unknown>;

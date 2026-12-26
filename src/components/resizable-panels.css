@@ -5,7 +5,7 @@
     min-width: 0;
     min-height: 0;
   }
-  /* It clips nothing: the nodes where its rules meet the one at its left stand half outside */
+  /* Keep transcript nodes and floating controls outside the content's clipping boundary. */
   .columns-left {
     position: relative;
     flex: 1 1 0;
@@ -21,7 +21,7 @@
     flex: none;
     width: calc(var(--column-reach) + 1px);
     min-height: 0;
-    border-left: 1px solid var(--color-border);
+    border-left: 1px solid var(--color-edge-soft);
   }
   .columns-right-content {
     position: relative;
@@ -45,7 +45,7 @@
     border-left: 0;
   }
 
-  /* The edge between two columns: a rule that turns blue under the pointer and shows its handle */
+  /* Keep the full resize hit region while the separator stays visually quiet. */
   .column-edge {
     position: absolute;
     z-index: 4;
@@ -69,17 +69,20 @@
   .column-edge::after {
     content: '';
     position: absolute;
-    top: calc(50% - 18 * var(--u));
-    left: 1px;
-    width: 7px;
-    height: calc(36 * var(--u));
-    border: 1px solid var(--color-info);
-    border-radius: calc(3 * var(--u));
-    background-color: var(--color-popover);
+    top: calc(50% - 14 * var(--u));
+    left: 2px;
+    width: 5px;
+    height: calc(28 * var(--u));
+    border-radius: var(--r-sm);
+    background-color: var(--color-edge);
     opacity: 0;
     transition: opacity var(--motion-state) var(--motion-ease);
   }
-  .column-edge:is(:hover, :focus-visible, [data-dragging])::before {
+  .column-edge:hover::before {
+    background-color: var(--color-edge);
+  }
+  .column-edge:is(:focus-visible, [data-dragging])::before,
+  .column-edge:is(:focus-visible, [data-dragging])::after {
     background-color: var(--color-info);
   }
   .column-edge:is(:hover, :focus-visible, [data-dragging])::after {

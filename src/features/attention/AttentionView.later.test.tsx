@@ -945,7 +945,7 @@ describe('phone swipe', () => {
     fireEvent.pointerCancel(proposalRow, { pointerId: 1 });
     const cronRow = swipeRow('location-watch');
     drag(cronRow, [[10, 100], [30, 100], [100, 100]], false);
-    expect(within(cronRow).getByTestId('swipe-reveal')).toHaveTextContent(/^Run now$/);
+    expect(within(cronRow).getByTestId('swipe-reveal')).toHaveTextContent(/^Run$/);
   });
 
   it('on an agent question, swipe right opens the Reply field instead of sending', async () => {

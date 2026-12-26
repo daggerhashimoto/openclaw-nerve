@@ -78,7 +78,7 @@ function Content({ source, agents }: { source: PanelSource; agents: { id: string
             <PanelTitle
               agentKey={<AgentKey size={36} name="Ada" letters="A" decorative />}
               title={id}
-              action={<Button variant="main" {...changes}>Run now</Button>}
+              action={<Button variant="main" {...changes} aria-label="Run now">Run</Button>}
             >
               One sentence on where it stands, and on what comes next.
             </PanelTitle>

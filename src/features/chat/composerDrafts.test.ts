@@ -61,6 +61,24 @@ describe('composer recovery', () => {
     after.clearComposerDrafts();
   });
 
+  it('restores staged replies and removes only the acknowledged reply after a reload', async () => {
+    const reply = { sender: 'Ada', excerpt: 'Original message' };
+    composerDraftFor('room').update({ reply });
+    const sending = composerDraftFor('other');
+    sending.update({ sending: true, outgoing: { text: 'response', reply, hadFiles: false } });
+    noteSendKey('other', 'sent');
+    sending.update({ text: 'next draft' });
+    // A fresh module reads tab storage instead of the live drafts, just like a reload.
+    vi.resetModules();
+    const after = await import('./composerDrafts');
+    const restored = after.composerDraftFor('other');
+    expect(restored.read()).toMatchObject({ reply, text: 'response\n\nnext draft' });
+    after.reconcileComposerDelivery('other', [row('sent:user')]);
+    expect(restored.read()).toMatchObject({ text: 'next draft', reply: undefined });
+    expect(after.composerDraftFor('room').read()).toMatchObject({ reply, text: '' });
+    after.clearComposerDrafts();
+  });
+
   it('brings a message back as an ordinary draft when it had not gone out yet, or was refused', async () => {
     const waits = composerDraftFor('agent:a:main');
     waits.update({ text: '', sending: true, outgoing: { text: 'behind a Deny', hadFiles: true } });

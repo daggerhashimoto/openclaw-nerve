@@ -1,6 +1,8 @@
 // Write the part of @openclaw/gateway-protocol's protocol.schema.json the sidecar's frame tests
 // validate against: the frame union, the definitions those tests name, everything they reference,
-// and the `methods` entries (with their scopes) of the methods in src/manifest.ts.
+// and the core `methods` entries (with their scopes) of the methods in src/manifest.ts.
+// Plugin registrations (for example Workboard) have a separate generated contract; never
+// insert them into a subset of the published core schema.
 //
 // The full schema is 5.5 MB in a 10 MB package; vendoring the subset keeps it out of Nerve's
 // dependencies (install.sh runs a full `npm ci` for every user).

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { InlineSelect } from '@/components/ui/InlineSelect';
 import { useSettings, type Appearance } from '@/contexts/SettingsContext';
 import type { ToastMessage } from '@/hooks/useToast';
-import { themes } from '@/lib/themes';
+import { resolveThemeName } from '@/lib/themes';
 import { DEFAULT_FONT_SIZE, fonts, fontNames, type FontName } from '@/lib/fonts';
 import { SettingNote, SettingRow, SettingsPart, SwitchRow } from './parts';
 import { ThemePicker } from './ThemePicker';
@@ -49,6 +49,7 @@ export function AppearanceSettings({ tell }: AppearanceSettingsProps) {
     tell?.({
       text: words,
       undo: () => {
+        if (resolveThemeName(before.theme) !== before.theme) return;
         put(before);
         requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(control)?.focus());
       },
@@ -58,7 +59,12 @@ export function AppearanceSettings({ tell }: AppearanceSettingsProps) {
   return (
     <div ref={root}>
       <SettingsPart name="Theme">
-        <ThemePicker value={theme} onChange={(name) => pick({ theme: name }, '[role="radio"][aria-checked="true"]', `The theme is ${themes[name].label}.`)} />
+        <ThemePicker
+          value={theme}
+          onChange={({ name, label }) => pick({ theme: name }, '[role="radio"][aria-checked="true"]', `The theme is ${label}.`)}
+          setTheme={setTheme}
+          tell={tell}
+        />
         {notKept && (
           <div className="pt-[0.8rem]">
             <SettingNote state="error" role="alert">
@@ -69,7 +75,7 @@ export function AppearanceSettings({ tell }: AppearanceSettingsProps) {
       </SettingsPart>
 
       <SettingsPart name="Type">
-        <SettingRow label="Font" hint="For text and buttons. Titles, times and code keep their own.">
+        <SettingRow label="Font" hint="For text, headings and buttons. Times and code keep their own.">
           <InlineSelect
             value={font}
             onChange={(name) => pick({ font: name as FontName }, 'button[aria-label="Font"]', `The font is ${fonts[name as FontName].label}.`)}

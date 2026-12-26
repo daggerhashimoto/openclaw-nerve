@@ -39,6 +39,28 @@ describe('buildWorkingSlots', () => {
     expect(board.groups[0].contextPct).toBe(percent);
   });
 
+  it.each([true, false])('uses explicit lineage rather than the absence of a channel (main listed: %s)', (listed) => {
+    const main = 'agent:linus:main';
+    const runs = [
+      { key: 'agent:linus:issue:123', label: 'Independent' },
+      { key: 'agent:linus:issue:456', channel: 'discord', parentId: main, label: 'Child' },
+      { key: 'agent:linus:issue:789', spawnedBy: main, label: 'Spawned' },
+      { key: 'agent:linus:issue:555', parentSessionKey: main, label: 'Nested' },
+      { key: 'agent:linus:discord:sub:thread', channel: 'discord', label: 'Discussion' },
+    ];
+    const progress = runs.map(({ key, label }) => makeItem({
+      key, source: 'sessions', kind: 'session-running', title: label, ownerId: 'linus', detail: { sessionKey: key },
+    }));
+    const board = buildWorkingSlots({
+      brief: { progress, blocked: [], seen: { blocked: [], finished: [] } },
+      sessions: listed ? [{ key: main }, ...runs] : runs,
+      agentStatus: {}, busyState: {}, agentNames: new Map(),
+    });
+    expect(Object.fromEntries(board.groups[0].slots.map(({ title, kind }) => [title, kind]))).toEqual({
+      Independent: 'chat', Child: 'subagent', Spawned: 'subagent', Nested: 'subagent', Discussion: 'chat',
+    });
+  });
+
   it('shows no age for a cron run whose start is not known, and the age it has otherwise', () => {
     const cronItem = (detail: AttentionItem['detail']) => makeItem({
       key: 'sessions:agent:linus:cron:job-1:session-running',

@@ -25,8 +25,6 @@ export function runsOf(board: WorkingSlotsBoard): DeskRun[] {
     .flatMap((group) => group.slots.map((slot) => ({ key: slot.key, slot, group })));
 }
 
-const KIND: Record<WorkingSlot['kind'], string | null> = { task: 'task', subagent: 'subagent', cron: 'cron', chat: null };
-
 /** Close to its end a chat's memory is worth a word: the agent will soon have to start over. */
 const CONTEXT_FROM = 85;
 
@@ -35,12 +33,12 @@ export function contextWords({ group: { contextPct } }: DeskRun): string | undef
   return contextPct === null || contextPct >= CONTEXT_FROM ? undefined : `Main chat ${contextPct}% full`;
 }
 
-/** "Forge, task", and how full its main chat is once that matters. */
+/** The session under its agent, or the agent and kind under a named task, cron or child. */
 export function whoWords({ slot, group }: DeskRun): string {
-  return [
-    [group.name, KIND[slot.kind]].filter(Boolean).join(', '),
-    group.contextPct !== null && group.contextPct >= CONTEXT_FROM ? `main chat ${group.contextPct}% full` : null,
-  ].filter(Boolean).join(' · ');
+  const subtitle = slot.kind === 'chat' ? slot.title : `${group.name}, ${slot.kind}`;
+  return group.contextPct !== null && group.contextPct >= CONTEXT_FROM
+    ? `${subtitle} · main chat ${group.contextPct}% full`
+    : subtitle;
 }
 
 const DOES: Record<string, string> = { THINKING: 'thinking', STREAMING: 'writing', WORKING: 'working' };

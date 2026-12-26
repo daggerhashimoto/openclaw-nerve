@@ -133,6 +133,7 @@ describe('the day', () => {
     await settle();
     expect(rowOf('Well again')).not.toHaveTextContent('Failed');
     expect(rowOf('Still failing')).toHaveTextContent('Failed at 07:00. check timed out.');
+    expect(within(rowOf('Still failing')).getByRole('button', { name: 'Run now' })).toHaveTextContent(/^Run$/);
   });
 
   it('goes seven days back and seven ahead, and back to today on a press of the day', async () => {
@@ -261,10 +262,21 @@ describe('Run now', () => {
     expect(refreshSessions).not.toHaveBeenCalled();
   });
 
+  it('lists every running cron by its full name, without including idle jobs', async () => {
+    const names = ['Market watch', 'Weekly goals, reviews and planning', 'Repair reconciliation', 'Inbox sweep'];
+    const running = names.map((name) => cron(name, {}, { runningAtMs: at('23T10:25') }));
+    render(draw(cronsWith([brief, ...running])));
+    expect(screen.getByRole('heading', { name: '4 running' })).toBeVisible();
+    const list = screen.getByRole('list', { name: 'Running crons' });
+    expect(within(list).getAllByRole('listitem').map((row) => row.textContent)).toEqual(names);
+    await settle();
+  });
+
   it('shows a run that began elsewhere, and says started by you only for one of this window', async () => {
     const live = cron('Brief', {}, { runningAtMs: at('23T10:26') });
     const { rerender } = render(draw(cronsWith([live])));
-    expect(screen.getByRole('heading', { name: 'Brief is running' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: '1 running' })).toBeVisible();
+    expect(within(screen.getByRole('list', { name: 'Running crons' })).getByRole('listitem')).toHaveTextContent('Brief');
     expect(screen.getByText('It started at 10:26.')).toBeVisible();
     rerender(draw(cronsWith([live], { started: { Brief: { at: at('23T10:26') } } })));
     expect(screen.getByText('You started it at 10:26.')).toBeVisible();

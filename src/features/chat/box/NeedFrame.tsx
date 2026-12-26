@@ -17,7 +17,7 @@ interface NeedFrameProps extends Omit<ComponentProps<'section'>, 'title'> {
   beside?: ReactNode;
 }
 
-/** What the agent needs, at the top of the box: a title in serif, and what to do about it. */
+/** What the agent needs, at the top of the box: a title in the heading face, and what to do about it. */
 export function NeedFrame({ state, title, aside, beside, className, children, ...props }: NeedFrameProps) {
   return (
     <section className={cn('box-need', className)} data-tone={state} {...props}>

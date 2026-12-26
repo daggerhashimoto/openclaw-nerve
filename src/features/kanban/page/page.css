@@ -54,7 +54,7 @@
   }
   .task-asked {
     flex: 1 1 calc(200 * var(--u));
-    font-family: var(--font-serif);
+    font-family: var(--font-heading);
     font-size: calc(18.4 * var(--u));
     line-height: calc(28 * var(--u));
     letter-spacing: 0;
@@ -117,7 +117,7 @@
     content: '';
     position: absolute;
     inset: calc(-4 * var(--u)) calc(-12 * var(--u));
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     pointer-events: none;
     transition: background-color var(--motion-touch) var(--motion-ease);
   }
@@ -141,7 +141,7 @@
     height: calc(28 * var(--u));
     padding: 0;
     border: 0;
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     background: none;
     color: var(--color-muted-foreground);
     cursor: pointer;
@@ -167,11 +167,10 @@
     margin: calc(-5 * var(--u)) calc(-13 * var(--u)) 0;
     padding: calc(8 * var(--u)) calc(12 * var(--u)) 0;
     border: 1px solid var(--color-info);
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     background-color: var(--color-plate);
     box-shadow:
-      inset 0 1px 0 0 var(--color-plate-glint),
-      inset 0 -2px 0 0 var(--color-live),
+      inset 0 -1px 0 0 var(--color-live),
       var(--shadow-box);
   }
   .asked-box {
@@ -234,7 +233,7 @@
     min-height: calc(40 * var(--u));
     padding: 0;
     border: 0;
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     background: none;
     color: var(--color-foreground);
     text-align: start;
@@ -252,7 +251,7 @@
     margin-bottom: calc(12 * var(--u));
     overflow: hidden;
     border: 1px solid var(--color-input);
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     background-color: var(--color-plate);
   }
   .task-find:focus-within {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UseModelEffortReturn } from '../components/useModelEffort';
 import { ModelMenus, ModelNotes } from './ModelMenus';
@@ -51,7 +51,7 @@ describe('the model and effort menus', () => {
     const handleModelChange = vi.fn();
     show({ handleModelChange });
     open(/^Model/);
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'GPT-3.5' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'GPT-3.5' }));
     expect(handleModelChange).toHaveBeenCalledWith('gpt-3.5');
   });
 
@@ -109,7 +109,7 @@ describe('the model and effort menus', () => {
     });
     expect(button(/^Model/)).toHaveTextContent(/^gpt-6-luna$/);
     open(/^Model/);
-    expect(await screen.findByRole('menuitemradio', { name: 'gpt-6-luna (primary)' })).toBeChecked();
+    expect(await screen.findByRole('option', { name: 'gpt-6-luna (primary)', selected: true })).toBeVisible();
   });
 
   it('reads "Primary" when the primary model is not known', () => {
@@ -121,30 +121,105 @@ describe('the model and effort menus', () => {
     const labelled = {
       selectedModel: 'opencode-go/gpt-6-luna',
       selectedModelLabel: 'OpenCode Go - GPT-6 Luna',
+      selectedModelProvider: 'opencode-go',
       selectedModelParts: { harness: 'OpenCode Go', name: 'GPT-6 Luna' },
       selectedModelTitle: 'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)',
       modelOptions: [
-        { value: 'primary', label: 'Claude Code - Claude Opus 5.5 (primary)' },
-        { value: 'openai/gpt-6-luna', label: 'Codex - GPT-6 Luna' },
-        { value: 'opencode-go/gpt-6-luna', label: 'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)' },
-        { value: 'acp-antigravity/gemini-4-neon', label: 'Antigravity - Gemini 4 Neon' },
+        { value: 'primary', label: 'Claude Code - Claude Opus 5.5 (primary)', source: { id: 'anthropic/opus', provider: 'anthropic', providerName: 'Claude Code', label: 'Claude Opus 5.5' } },
+        { value: 'openai/gpt-6-luna', label: 'Codex - GPT-6 Luna', source: { id: 'openai/gpt-6-luna', provider: 'openai', providerName: 'Codex', label: 'GPT-6 Luna' } },
+        { value: 'opencode-go/gpt-6-luna', label: 'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)', source: { id: 'opencode-go/gpt-6-luna', provider: 'opencode-go', providerName: 'OpenCode Go', label: 'GPT-6 Luna', alias: 'go-gpt-6-luna' } },
+        { value: 'acp-antigravity/gemini-4-neon', label: 'Antigravity - Gemini 4 Neon', source: { id: 'acp-antigravity/gemini-4-neon', provider: 'acp-antigravity', providerName: 'Antigravity', label: 'Gemini 4 Neon' } },
       ],
     };
 
     it('lists every model with its harness and keeps both twins', async () => {
       show(labelled);
       open(/^Model/);
-      const options = await screen.findAllByRole('menuitemradio', { name: /GPT-6 Luna|Gemini 4 Neon/ });
-      expect(options.map((option) => option.textContent)).toEqual([
-        'Codex - GPT-6 Luna',
-        'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)',
-        'Antigravity - Gemini 4 Neon',
-      ]);
+      const options = await screen.findAllByRole('option', { name: /GPT-6 Luna|Gemini 4 Neon/ });
+      expect(options[0]).toHaveAccessibleName('Codex - GPT-6 Luna');
+      expect(options[1]).toHaveAccessibleName('OpenCode Go - GPT-6 Luna (go-gpt-6-luna)');
+      expect(options[1]).toHaveAttribute('aria-selected', 'true');
+      expect(options[2]).toHaveAccessibleName('Antigravity - Gemini 4 Neon');
+      expect(options[1]).toHaveTextContent(/GPT-6 Luna \(go-gpt-6-luna\).*OpenCode Go/);
+      expect(screen.getByRole('option', { name: /Claude Code/ })).toHaveTextContent(/Claude Opus 5.5 \(primary\).*Claude Code/);
+    });
+
+    it('filters names, providers and raw ids, including the primary, and clears without picking', async () => {
+      const handleModelChange = vi.fn();
+      show({ ...labelled, handleModelChange });
+      open(/^Model/);
+      const search = await screen.findByRole('combobox', { name: 'Search models' });
+      expect(search).toHaveFocus();
+      fireEvent.change(search, { target: { value: '  LuNA ' } });
+      expect(screen.getAllByRole('option')).toHaveLength(2);
+      expect(screen.getByRole('option', { selected: true })).toHaveAccessibleName(/OpenCode Go/);
+      fireEvent.change(search, { target: { value: 'AcP-ANti' } });
+      expect(screen.getByRole('option')).toHaveAccessibleName(/Gemini 4 Neon/);
+      fireEvent.change(search, { target: { value: 'anthropic/OPUS' } });
+      expect(screen.getByRole('option')).toHaveAccessibleName(/primary/);
+      fireEvent.change(search, { target: { value: 'nothing matches' } });
+      expect(screen.getByRole('status')).toHaveTextContent('No matching models');
+      expect(search).not.toHaveAttribute('aria-activedescendant');
+      fireEvent.keyDown(search, { key: 'Enter' });
+      fireEvent.click(button(/Clear model search/));
+      expect(search).toHaveFocus();
+      expect(screen.getAllByRole('option')).toHaveLength(4);
+      expect(handleModelChange).not.toHaveBeenCalled();
+    });
+
+    it('moves among filtered twins without changing the selection until Enter', async () => {
+      const handleModelChange = vi.fn();
+      show({ ...labelled, handleModelChange });
+      open(/^Model/);
+      const search = await screen.findByRole('combobox');
+      fireEvent.change(search, { target: { value: 'Luna' } });
+      const [first, second] = screen.getAllByRole('option');
+      expect(search).toHaveAttribute('aria-activedescendant', first.id);
+      fireEvent.keyDown(search, { key: 'ArrowDown' });
+      expect(search).toHaveAttribute('aria-activedescendant', second.id);
+      fireEvent.keyDown(search, { key: 'ArrowUp' });
+      expect(search).toHaveAttribute('aria-activedescendant', first.id);
+      fireEvent.keyDown(search, { key: 'Enter', isComposing: true });
+      fireEvent.keyDown(search, { key: 'Enter', repeat: true });
+      expect(handleModelChange).not.toHaveBeenCalled();
+      fireEvent.keyDown(search, { key: 'Enter' });
+      expect(handleModelChange).toHaveBeenCalledExactlyOnceWith('openai/gpt-6-luna');
+      expect(screen.queryByRole('combobox')).toBeNull();
+    });
+
+    it('closes on Escape, returns focus to the opener, and forgets the filter', async () => {
+      const handleModelChange = vi.fn();
+      show({ ...labelled, handleModelChange }, { column: 'narrow' });
+      const trigger = button(/^Model/);
+      fireEvent.keyDown(trigger, { key: 'c' });
+      const search = await screen.findByRole('combobox');
+      expect(search).toHaveValue('c');
+      fireEvent.keyDown(search, { key: 'Escape' });
+      await waitFor(() => expect(trigger).toHaveFocus());
+      expect(handleModelChange).not.toHaveBeenCalled();
+      open(/^Model/);
+      expect(await screen.findByRole('combobox')).toHaveValue('');
+    });
+
+    it('keeps the distinguishing ids visible and selects the right twin on a phone', async () => {
+      const handleModelChange = vi.fn();
+      const modelOptions = ['first', 'second'].map((provider) => {
+        const id = `${provider}/same`;
+        return { value: id, label: `Runtime - Twin [${id}]`, source: { id, provider, providerName: 'Runtime', label: 'Twin' } };
+      });
+      show({ ...labelled, handleModelChange, modelOptions }, { column: 'slim' });
+      open(/^More/);
+      fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'second/' } });
+      const twin = screen.getByRole('option', { name: 'Runtime - Twin [second/same]' });
+      expect(twin).toHaveTextContent('Twin [second/same]');
+      fireEvent.click(twin);
+      expect(handleModelChange).toHaveBeenCalledWith('second/same');
     });
 
     it('shows only the model when closed, with the harness in the tooltip', () => {
       show(labelled);
-      expect(button(/^Model/)).toHaveTextContent(/^GPT-6 Luna$/);
+      expect(button(/^Model/)).toHaveAccessibleName('Model, GPT-6 Luna');
+      expect(button(/^Model/)).toHaveTextContent('GPT-6 Luna');
       expect(button(/^Model/)).toHaveAttribute('title', 'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)');
     });
 
@@ -175,12 +250,26 @@ describe('the model and effort menus', () => {
       expect(handleEffortChange).toHaveBeenCalledWith('fast');
     });
 
+    it('keeps commands and effort available alongside model search on a phone', async () => {
+      const handleEffortChange = vi.fn();
+      const onCommands = vi.fn();
+      show({ handleEffortChange }, { column: 'slim', onCommands });
+      open(/^More/);
+      expect(await screen.findByRole('combobox')).toHaveFocus();
+      expect(screen.getByRole('radio', { name: 'Balanced' })).toBeChecked();
+      fireEvent.click(screen.getByRole('radio', { name: 'Fast' }));
+      expect(handleEffortChange).toHaveBeenCalledWith('fast');
+      open(/^More/);
+      fireEvent.click(await screen.findByRole('button', { name: 'Commands' }));
+      expect(onCommands).toHaveBeenCalledOnce();
+    });
+
     it('takes the model along on a phone', async () => {
       const handleModelChange = vi.fn();
       show({ handleModelChange }, { column: 'slim' });
       expect(screen.queryByRole('button', { name: /^Model/ })).toBeNull();
       open(/^More/);
-      fireEvent.click(await screen.findByRole('menuitemradio', { name: 'GPT-3.5' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'GPT-3.5' }));
       expect(handleModelChange).toHaveBeenCalledWith('gpt-3.5');
     });
   });

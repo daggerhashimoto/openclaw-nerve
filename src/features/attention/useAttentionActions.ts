@@ -45,7 +45,7 @@ export const ACTION_COPY: Record<ActionId, ActionCopy> = {
   'reject-proposal': { label: 'Reject', pending: 'Rejecting', done: 'Rejected', verb: 'reject' },
   retry: { label: 'Retry', pending: 'Retrying', done: 'Started', verb: 'retry' },
   stop: { label: 'Stop', pending: 'Stopping', done: 'Stopped', verb: 'stop' },
-  'run-cron': { label: 'Run now', pending: 'Starting', done: 'Started', verb: 'run' },
+  'run-cron': { label: 'Run', pending: 'Starting', done: 'Started', verb: 'run' },
   'pause-cron': { label: 'Pause', pending: 'Pausing', done: 'Paused', verb: 'pause' },
   'allow-once': { label: 'Allow once', pending: 'Allowing', done: 'Allowed', verb: 'allow' },
   'allow-always': { label: 'Always allow', pending: 'Allowing', done: 'Always allowed', verb: 'always allow' },

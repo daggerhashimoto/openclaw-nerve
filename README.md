@@ -16,12 +16,22 @@
 
 </div>
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/install.sh | bash
-```
-> *Run the installer, live in 60 seconds*
+**Let your AI agent set it up.** Paste this prompt into an agent with terminal access on macOS or Linux.
 
-Using Hermes Agent instead? Follow the [sidecar setup and compatibility guide](docs/HERMES.md) (preview).
+```text
+Use this guide to install Nerve here. Keep it on localhost.
+Verify the OpenClaw connection and give me the local URL.
+
+https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/INSTALL.md
+```
+
+**Or run this in your terminal.**
+
+```bash
+curl -fsSL https://nerve.zone/i | bash
+```
+
+[What the agent does](docs/AI_SETUP.md) · [Setup requirements](#get-started) · [Hermes Agent preview](docs/HERMES.md)
 
 <div align="center">
 
@@ -139,28 +149,23 @@ Charts, diffs, previews, syntax-highlighted code, structured tool rendering, and
 
 ## Get started
 
+### Let an agent do it
+
+Give your agent the [setup prompt](docs/AI_SETUP.md#copy-paste-prompt). It installs Nerve, pairs it with your local OpenClaw gateway and restarts the gateway. It checks the connection before giving you the local URL.
+
+The agent asks before installing OpenClaw, replacing an existing install or making Nerve accessible from other devices. See [example prompts for remote gateways, Tailscale and repairs](docs/AI_SETUP.md#example-prompts).
+
 ### One command
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/install.sh | bash
+curl -fsSL https://nerve.zone/i | bash
 ```
 
-> *The installer handles dependencies, clone, build, and then usually hands off straight into the setup wizard. Guided access modes include localhost, LAN, Tailscale tailnet IP, and Tailscale Serve.*
+The installer looks up the latest GitHub release. If that lookup fails, it warns you and builds `master`, which can include unreleased changes.
+
+On a fresh install, the wizard lets you choose localhost, LAN, a Tailscale tailnet IP or Tailscale Serve. If you already have a `.env` file, press Enter to keep your settings or type `y` to run the wizard again.
 
 **Requires:** Node.js 22+ (OpenClaw itself needs 24.16+, so use Node.js 24 where both run), git and the `openclaw` CLI on this machine, plus an [OpenClaw](https://github.com/openclaw/openclaw) gateway, on macOS or Linux. If this machine has no `openclaw` CLI, for example because the gateway runs elsewhere, use the manual install below.
-
-### Let an agent do it
-
-Paste this into an agent that can run shell commands on the target machine:
-
-```text
-Install, configure, and validate Nerve on this machine.
-
-Fetch and follow instructions from:
-https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/INSTALL.md
-```
-
-It runs every step without prompts, keeps Nerve on localhost and asks before exposing it. Example prompts for a remote gateway, Tailscale and repairs are in [AI agent setup](docs/AI_SETUP.md).
 
 ### Pick your setup
 

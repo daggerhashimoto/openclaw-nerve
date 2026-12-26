@@ -158,10 +158,10 @@ describe('createCommands appearance', () => {
     expect(ids.some((id) => id.startsWith('style-'))).toBe(false);
   });
 
-  it('names the default font after Nerve', () => {
+  it('names the default font after the system face', () => {
     const labels = createCommands(noopActions()).map((c) => c.label);
 
-    expect(labels).toContain('Font: Nerve default');
+    expect(labels).toContain('Font: System default');
   });
 });
 

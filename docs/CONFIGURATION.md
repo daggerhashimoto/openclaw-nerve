@@ -488,7 +488,7 @@ The Settings drawer has five sections: **Connection**, **Audio**, **Appearance**
 | Who transcribes (**Transcribed by**) and the Whisper model | Audio | Server, `STT_PROVIDER` and `WHISPER_MODEL` in `.env`. One choice for every browser; each browser shows the server's choice when it loads |
 | Performance mode (freezes cosmetic live visuals, slows shell timers) | Appearance | Browser |
 | Theme: Night, Daylight, Workbench Night (default) or Workbench Paper. A pick of theme, font or text size applies at once, with Undo for 6 seconds | Appearance | Browser (`oc-theme`) |
-| Font: Nerve default (iA Writer Quattro), Instrument Sans, Space Grotesk, JetBrains Mono or Atkinson Hyperlegible. It replaces the reading face; titles stay in the serif, and times and code in the mono | Appearance | Browser |
+| Font: System default, Instrument Sans, Space Grotesk, JetBrains Mono or Atkinson Hyperlegible. A pick changes interface text and headings; times and code keep their monospace face. Saved named font choices stay unchanged | Appearance | Browser |
 | Text size, and text size in the editor (13 by default, both) | Appearance | Browser |
 | Every model and effort in the fleet: defaults, each agent, its subagents and crons | Models | The gateway's config, chats and crons |
 | Tasks, Commands in the message box, hidden files | Appearance | Browser |

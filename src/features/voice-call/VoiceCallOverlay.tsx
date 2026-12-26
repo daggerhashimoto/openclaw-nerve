@@ -184,7 +184,7 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
     <div className="call-place" role="dialog" aria-modal="true" aria-label={`Voice call with ${name}`} data-testid="voice-call-overlay">
       <div ref={sheetRef} tabIndex={-1} className="call pt-safe pr-safe pb-safe pl-safe">
         <div className="call-head">
-          <AgentKey name={name} letters={target.agentLetters} state={state.phase === 'error' ? 'error' : active ? 'live' : 'off'} size={36} decorative />
+          <AgentKey name={name} letters={target.agentLetters} agentId={target.agentId} state={state.phase === 'error' ? 'error' : active ? 'live' : 'off'} size={36} decorative />
           <div className="min-w-0 flex-1">
             <h2 className="type-title truncate">{name}</h2>
             <p className="type-small" data-testid="voice-call-status">

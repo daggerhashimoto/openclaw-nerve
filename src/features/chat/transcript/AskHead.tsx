@@ -25,7 +25,7 @@ interface AskProps {
   reveal: string | null;
 }
 
-/** What heads a turn: the prompt in serif, who asked, and what came with it. */
+/** What heads a turn: the prompt in the heading face, who asked, and what came with it. */
 export const AskHead = memo(function AskHead({ row, searchQuery, reveal }: AskProps) {
   if (row.questionSummary) return <AnsweredHead prompt={row.questionSummary} searchQuery={searchQuery} />;
   return <PromptHead row={row} searchQuery={searchQuery} reveal={reveal} />;

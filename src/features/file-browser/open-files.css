@@ -76,7 +76,7 @@
     align-self: center;
     width: calc(24 * var(--u));
     height: calc(28 * var(--u));
-    border-radius: calc(3 * var(--u));
+    border-radius: var(--r-sm);
     color: var(--color-muted-foreground);
     opacity: 0;
     cursor: pointer;

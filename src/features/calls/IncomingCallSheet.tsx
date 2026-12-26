@@ -34,6 +34,8 @@ export interface IncomingCallSheetProps {
   agentName: string;
   /** What stands on the agent's key. */
   agentLetters?: string;
+  /** The agent the call is from, for its identity icon. */
+  agentId?: string;
   onAnswer: () => void;
   onDecline: () => void;
 }
@@ -42,7 +44,7 @@ function insideModalDialog(node: EventTarget | null): boolean {
   return node instanceof Element && node.closest(MODAL_DIALOG_SELECTOR) !== null;
 }
 
-export function IncomingCallSheet({ view, agentName, agentLetters, onAnswer, onDecline }: IncomingCallSheetProps) {
+export function IncomingCallSheet({ view, agentName, agentLetters, agentId, onAnswer, onDecline }: IncomingCallSheetProps) {
   const { request, pending, notice } = view;
   const [silencedId, setSilencedId] = useState<string | null>(null);
   const [expiredId, setExpiredId] = useState<string | null>(null);
@@ -161,7 +163,7 @@ export function IncomingCallSheet({ view, agentName, agentLetters, onAnswer, onD
         data-edge={isRinging ? 'operator' : undefined}
       >
         <div className="flex items-start gap-[0.9333rem]">
-          <AgentKey name={agentName} letters={agentLetters} state={isRinging ? 'operator' : 'off'} size={36} decorative />
+          <AgentKey name={agentName} letters={agentLetters} agentId={agentId} state={isRinging ? 'operator' : 'off'} size={36} decorative />
           <div className="min-w-0 flex-1">
             <h2 id={titleId} className="type-title truncate">{agentName}</h2>
             <p className={`type-small ${isRinging ? 'text-operator-text' : ''}`} data-testid="incoming-call-status">

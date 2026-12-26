@@ -23,12 +23,10 @@
 
 /* Static (non-themeable) tokens */
 @theme {
-  /* Quattro reads and runs the controls, Plex Serif names and asks, Plex Mono measures. */
-  --font-sans: 'iA Writer Quattro S', 'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif;
-  --font-serif: 'IBM Plex Serif', Georgia, serif;
+  /* The system's own face runs the UI and the headings; Plex Mono measures. */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-heading: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
-  /* One weight, 400: there are no classes for others */
-  --font-weight-*: initial;
   --font-size-base: 13px;
 }
 
@@ -54,17 +52,20 @@
     line-height: calc(20 * var(--u));
     letter-spacing: var(--track-text);
     font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
-    /* No face is loaded above 400, and none may be faked */
+    /* The one webfont (Plex Mono) is loaded at 400 only, and its weight is never faked */
     font-synthesis-weight: none;
     caret-color: var(--color-info);
   }
-  /* Bold and strong words take the heading color in place of a heavier face */
+  /* Bold and strong words take the heading color and the system face's own emphasis */
   :is(b, strong) {
-    font-weight: 400;
+    font-weight: 600;
     color: var(--color-heading);
   }
-  :is(h1, h2, h3, h4, h5, h6, th) {
-    font-weight: 400;
+  :is(h1, h2, h3, h4, h5, h6) {
+    font-weight: 600;
+  }
+  th {
+    font-weight: 500;
   }
   body,
   button,
@@ -85,7 +86,7 @@
     min-height: 100dvh;
     isolation: isolate;
   }
-  /* Serif and mono are not tracked */
+  /* Headings and mono are not tracked */
   :is(code, pre, kbd, samp, .font-mono, .code-lang, .cm-editor) {
     letter-spacing: 0;
   }
@@ -113,7 +114,7 @@
 ::-webkit-scrollbar-thumb {
   background: var(--color-scrollbar);
   border: 3px solid transparent;
-  border-radius: 2px;
+  border-radius: 5px;
   background-clip: padding-box;
   min-height: 32px;
 }
@@ -126,9 +127,10 @@
   --row-unit: 1.867rem;
   /* Reading measure for agent prose: the whole column on most screens, capped at about 140 characters on very wide ones. */
   --reading-measure: 72em;
-  /* Quattro's tracking. A face picked in Settings brings its own, so lib/fonts.ts sets these to 0 for it. */
-  --track-text: -0.025em;
-  --track-reading: -0.012em;
+  /* The system face needs no tracking of ours. A face picked in Settings keeps these at 0 too,
+     so lib/fonts.ts sets them to 0 for it. */
+  --track-text: 0em;
+  --track-reading: 0em;
 }
 
 /* Safe areas. Zero in a browser tab that does not use viewport-fit=cover; the notch and
@@ -322,7 +324,7 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
 .msg-body h1,
 .msg-body h2,
 .msg-body h3 {
-  font-family: var(--font-serif);
+  font-family: var(--font-heading);
   line-height: 1.3;
   letter-spacing: 0;
   margin: 1.2em 0 0.45em;
@@ -348,7 +350,7 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   overflow-x: auto;
   max-width: 100%;
   border: 1px solid var(--code-line);
-  border-radius: calc(4 * var(--u));
+  border-radius: var(--r-md);
 }
 .msg-body pre code {
   background: none;
@@ -365,7 +367,7 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
 .msg-body pre.hljs {
   background: var(--code-ground);
   border: 1px solid var(--code-line);
-  border-radius: calc(4 * var(--u));
+  border-radius: var(--r-md);
   position: relative;
   padding: 2.133rem 12px 10px;
   margin: 10px 0;
@@ -757,7 +759,7 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
 .markdown-content h1, .markdown-content h2, .markdown-content h3 {
   @apply mt-4 mb-2;
 
-  font-family: var(--font-serif);
+  font-family: var(--font-heading);
   letter-spacing: 0;
   color: var(--color-heading);
 }
@@ -863,11 +865,9 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   --color-ring: var(--ring);
   --color-picked: var(--picked);
   --color-picked-edge: var(--picked-edge);
-  --color-plate-glint: var(--plate-glint);
   --color-plate-edge: var(--plate-edge);
   --color-plate-shadow: var(--plate-shadow);
   --color-lift-shadow: var(--lift-shadow);
-  --color-control-edge: var(--control-edge);
   --color-frame-shadow: var(--frame-shadow);
   --color-cell-off: var(--cell-off);
   --color-hatch: var(--hatch);
@@ -904,12 +904,12 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   --color-editor-changed: var(--editor-changed);
 }
 
-/* Corners: 1 for lamps, 2 for tables, 3 for small keys, 4 for everything else. The larger steps
+  /* Corners: 2px for lamps, 4 for small keys, 8 for everything else. The larger steps
    clamp, so no class can round a panel again. */
 :root {
-  --radius: calc(4 * var(--u));
-  --r-xs: 1px;
-  --r-sm: 2px;
+  --radius: calc(8 * var(--u));
+  --r-xs: 2px;
+  --r-sm: calc(3 * var(--u));
   --r-md: var(--radius);
   --r-lg: var(--radius);
   --r-xl: var(--radius);
@@ -924,23 +924,6 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
 ::view-transition-new(root) {
   animation-duration: var(--motion-fold);
   animation-timing-function: var(--motion-ease);
-}
-
-/* iA Writer Quattro S, self-hosted (SIL Open Font License, public/fonts/ia-writer-quattro/LICENSE.md),
-   upright and italic at the one weight there is. */
-@font-face {
-  font-family: 'iA Writer Quattro S';
-  src: url('/fonts/ia-writer-quattro/iAWriterQuattroS-Regular.woff2') format('woff2');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'iA Writer Quattro S';
-  src: url('/fonts/ia-writer-quattro/iAWriterQuattroS-Italic.woff2') format('woff2');
-  font-weight: 400;
-  font-style: italic;
-  font-display: swap;
 }
 
 /* The window's ground carries the faint grain; what lies on it does not */

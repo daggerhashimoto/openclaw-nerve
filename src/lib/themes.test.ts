@@ -258,7 +258,7 @@ describe('theme contrast, shadows, hljs, and performance mode', () => {
   });
 });
 
-describe('one place for colors and one weight', () => {
+describe('central theme colors', () => {
   const root = path.join(process.cwd(), 'src');
   const files = (fs.readdirSync(root, { recursive: true }) as string[])
     .filter((file) => /\.(css|tsx?)$/.test(file) && !/\.test\.|^test\//.test(file))
@@ -270,7 +270,4 @@ describe('one place for colors and one weight', () => {
       .toEqual(['components/NerveLogo.tsx', 'features/markdown/barsSample.ts', 'lib/themes.ts']);
   });
 
-  it('asks nowhere for a heavier weight', () => {
-    expect(those(/\bfont-(?:medium|semibold|bold|extrabold|black)\b|font-weight:\s*[5-9]00/)).toEqual([]);
-  });
 });

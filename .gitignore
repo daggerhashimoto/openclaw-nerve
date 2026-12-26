@@ -1,6 +1,9 @@
 node_modules/
 dist/
 
+# The parts gallery is application source, not generated output.
+!/src/parts/
+
 # OS
 .DS_Store
 Thumbs.db

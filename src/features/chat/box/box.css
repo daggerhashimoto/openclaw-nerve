@@ -22,9 +22,9 @@
     flex-direction: column;
     min-height: 0;
     border: 1px solid var(--color-plate-line);
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     background-color: var(--color-plate);
-    box-shadow: inset 0 1px 0 0 var(--color-plate-glint), var(--shadow-box);
+    box-shadow: var(--shadow-box);
     transition: border-color var(--motion-state) var(--motion-ease);
   }
   .box > * {
@@ -103,7 +103,7 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     border-bottom: 1px solid var(--color-border);
-    border-radius: calc(3 * var(--u)) calc(3 * var(--u)) 0 0;
+    border-radius: var(--r-sm) calc(3 * var(--u)) 0 0;
     /* It waits for you, so it carries your light along its upper edge */
     box-shadow: inset 0 1px 0 0 color-mix(in srgb, var(--color-operator) 55%, transparent);
     outline: none;
@@ -316,9 +316,9 @@
     min-height: calc(40 * var(--u));
     padding: calc(3 * var(--u)) calc(3 * var(--u)) calc(3 * var(--u)) calc(5 * var(--u));
     border: 1px solid var(--color-edge-soft);
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     background-color: var(--color-sheet);
-    box-shadow: inset 0 -2px 0 0 var(--color-control-edge);
+
   }
   .file-chip[data-attachment-state='error'] {
     border-color: var(--color-red);
@@ -374,7 +374,7 @@
     transition: background-color var(--motion-state) var(--motion-ease);
   }
   .box > .box-lamp + .box-write {
-    border-radius: calc(3 * var(--u));
+    border-radius: var(--r-sm);
   }
   /* While you are in it, it is warm: what you write is yours */
   .box-write:is(:focus-within, :has(.box-text:not(:placeholder-shown))) {
@@ -389,7 +389,7 @@
     align-items: center;
     justify-content: center;
     border: 1px dashed var(--color-picked-edge);
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     background-color: var(--color-plate);
     color: var(--color-live-text);
     pointer-events: none;
@@ -484,7 +484,6 @@
   .btn.box-main[data-variant='main'] {
     border-color: var(--color-operator);
     background-color: var(--color-operator);
-    box-shadow: inset 0 -2px 0 0 color-mix(in srgb, var(--color-operator) 68%, black);
     color: var(--color-send-ink);
   }
   .btn.box-main[data-variant='main']:hover:not([aria-disabled='true']) {
@@ -544,7 +543,7 @@
     gap: calc(14 * var(--u));
     padding: 0 calc(9 * var(--u));
     border: 0;
-    border-radius: calc(3 * var(--u));
+    border-radius: var(--r-sm);
     background: transparent;
     text-align: left;
     cursor: pointer;

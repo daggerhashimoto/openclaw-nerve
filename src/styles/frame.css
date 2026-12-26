@@ -76,7 +76,7 @@
     display: inline-flex;
     flex: none;
     align-items: center;
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     cursor: pointer;
   }
   /* The mark is 22 high and wide. A finger finds it over the room around it, too. */
@@ -345,7 +345,7 @@
     inset-block: 0;
     left: 0;
     background-color: var(--color-background);
-    box-shadow: 6px 0 0 0 var(--color-frame-shadow);
+    box-shadow: 16px 0 32px -12px var(--color-frame-shadow);
   }
 
   /* === Files === */
@@ -410,7 +410,7 @@
     margin-left: calc(-7 * var(--u));
     padding-inline: calc(6 * var(--u));
     border: 1px solid var(--color-info);
-    border-radius: calc(3 * var(--u));
+    border-radius: var(--r-sm);
     background-color: var(--color-background);
     color: var(--color-heading);
     outline: none;
@@ -459,7 +459,7 @@
     height: 100%;
     border-right: 1px solid var(--color-border);
     background-color: var(--color-background);
-    box-shadow: 6px 0 0 0 var(--color-lift-shadow);
+    box-shadow: 16px 0 32px -12px var(--color-lift-shadow);
     animation: files-drawer-in var(--motion-columns) var(--motion-ease);
   }
 

@@ -1,0 +1,36 @@
+/* Agent identity icons: an avatar picture or an emoji standing on an agent key.
+   Separate from the theme and key styles so keys keep their own shape and state. */
+
+.agent-key .agent-key-avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+  display: block;
+}
+
+.agent-key .agent-key-emoji {
+  line-height: 1;
+  display: block;
+}
+
+.agent-key[data-size='22'] .agent-key-emoji {
+  font-size: calc(14 * var(--u));
+}
+
+.agent-key[data-size='28'] .agent-key-emoji {
+  font-size: calc(17 * var(--u));
+}
+
+.agent-key[data-size='36'] .agent-key-emoji {
+  font-size: calc(22 * var(--u));
+}
+
+/* Opaque artwork keeps the active state's full-contrast border visible. */
+.agent-key[data-icon='image'] {
+  overflow: hidden;
+}
+
+.agent-key[data-icon='image']:not([data-state='off']) {
+  border-color: currentColor;
+}

@@ -31,6 +31,7 @@ Nerve exposes a REST + SSE API served by [Hono](https://hono.dev/) on the config
 - [File browser](#file-browser)
 - [File serving](#file-serving)
 - [Chat media](#chat-media)
+- [Agent avatars](#agent-avatars)
 - [Uploads](#uploads)
 - [Codex limits](#codex-limits)
 - [Claude Code limits](#claude-code-limits)
@@ -3095,6 +3096,24 @@ GET /api/chat-media?path=%2Fapi%2Fchat%2Fmedia%2Foutgoing%2Fagent%253Amain%253Am
 | 503 | `{ "ok": false, "error": "Gateway token is not configured" }` | Nerve has no gateway token |
 
 Checks run in this order: path shape (400), gateway token (503), trusted client (403), then the gateway request.
+
+---
+
+## Agent avatars
+
+### `GET /api/agent-avatar?path=<gateway avatar path>`
+
+Serves an agent image from OpenClaw without exposing the gateway token. Agent keys read `identity.emoji`, `identity.textAvatar`, `identity.avatar` and `identity.avatarUrl` from the existing `agents.list` refresh. A failed or unsupported image falls back to the configured emoji, then to letters; status colors and accessible names remain independent of the artwork.
+
+**Rate limit:** General (60/min).
+
+**Accepted paths:** `/avatar/<agentId>`, optionally prefixed by slash-separated control-UI base-path segments containing letters, numbers, `_` or `-`, and optionally followed by `?v=<revision>`. Agent ids follow OpenClaw's 64-character ASCII rule. Other queries, external URLs, encoded paths, traversal and fragments are refused. Nested prefixes follow OpenClaw's [resource URL builder](https://github.com/openclaw/openclaw/blob/main/src/gateway/control-ui-resource-routes.ts) and [base-path normalization](https://github.com/openclaw/openclaw/blob/main/src/gateway/control-ui-shared.ts).
+
+**Trust:** The same trusted-client check as chat media applies. Nerve forwards the gateway token only to its configured gateway HTTP origin, never follows redirects, and bounds the initial fetch to 30 seconds and the body read to 10 seconds. Actual image bytes are capped at OpenClaw's 2 MiB limit, including responses with a missing or dishonest `Content-Length`.
+
+**Response:** 200 with `image/png`, `image/jpeg`, `image/gif`, `image/webp` or `image/avif` bytes, `X-Content-Type-Options: nosniff`, a sandbox CSP and no-cache semantics. SVG and remote third-party avatar URLs are not rendered. Raster data URLs use the same 2 MiB decoded-byte limit and do not need the proxy.
+
+**Errors:** 400 for an invalid path, 403 for an untrusted client, 404 for a missing avatar, 502 for an unreachable gateway, redirect, unsupported type, oversized or incomplete body, and 503 when no gateway token is configured.
 
 ---
 

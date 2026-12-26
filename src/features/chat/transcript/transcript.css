@@ -1,4 +1,4 @@
-/* The conversation: a ruled transcript. What was asked heads each turn in serif, the work behind the
+/* The conversation: a ruled transcript. What was asked heads each turn in the heading face, the work behind the
    answer is one line that opens, the answer is plain text. --u is one design pixel. */
 @layer components {
   /* === The column === */
@@ -234,7 +234,7 @@
   .turn-ask {
     position: relative;
     min-width: 0;
-    font-family: var(--font-serif);
+    font-family: var(--font-heading);
     font-size: calc(21.6 * var(--u));
     line-height: calc(30 * var(--u));
     letter-spacing: 0.005em;
@@ -283,14 +283,14 @@
     align-self: flex-start;
     width: fit-content;
     max-width: 100%;
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     cursor: pointer;
   }
   .picture {
     max-width: min(100%, calc(512 * var(--u)));
     max-height: calc(512 * var(--u));
     border: 1px solid var(--color-border);
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     object-fit: contain;
   }
   .picture-gone {
@@ -309,7 +309,7 @@
   .picture-large > img {
     max-width: 90vw;
     max-height: 85dvh;
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     box-shadow: var(--shadow-float);
     object-fit: contain;
   }
@@ -333,7 +333,7 @@
     max-width: 100%;
     height: calc(96 * var(--u));
     border: 1px solid var(--color-border);
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     object-fit: contain;
     cursor: pointer;
   }
@@ -398,7 +398,7 @@
   .work-press {
     position: absolute;
     inset: 0;
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
   }
   .work-line > :not(.work-press) {
     position: relative;
@@ -726,10 +726,10 @@
     max-width: calc(300 * var(--u));
     padding: calc(7 * var(--u)) calc(12 * var(--u)) calc(9 * var(--u));
     border: 1px solid var(--color-plate-line);
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     background-color: var(--color-popover);
     box-shadow: var(--shadow-float);
-    font-family: var(--font-serif);
+    font-family: var(--font-heading);
     font-size: calc(15 * var(--u));
     line-height: calc(21 * var(--u));
     letter-spacing: 0;
@@ -952,7 +952,7 @@
   color: var(--color-heading);
 }
 .turn-body :is(h1, h2, h3, h4, h5, h6) {
-  font-family: var(--font-serif);
+  font-family: var(--font-heading);
   font-weight: 400;
   letter-spacing: 0;
   text-wrap: balance;
@@ -1110,7 +1110,7 @@
   padding: calc(12 * var(--u)) calc(16 * var(--u));
   overflow-x: auto;
   border: 1px solid var(--code-line);
-  border-radius: calc(4 * var(--u));
+  border-radius: var(--r-md);
   background-color: var(--code-ground);
   font-family: var(--font-mono);
   font-size: calc(12 * var(--u));

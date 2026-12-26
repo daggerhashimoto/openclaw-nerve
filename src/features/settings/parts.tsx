@@ -12,7 +12,7 @@ interface SettingsPartProps {
   children: ReactNode;
 }
 
-/** A part of a tab: its name in serif, its rows below. */
+/** A part of a tab: its name in the heading face, its rows below. */
 export function SettingsPart({ name, side, children }: SettingsPartProps) {
   const id = useId();
   return (

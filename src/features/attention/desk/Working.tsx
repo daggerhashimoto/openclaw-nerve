@@ -91,7 +91,7 @@ const RunArticle = memo(function RunArticle({ run, open, onToggle, now, status, 
   const hints = useHints(navKey);
   const own = useItemActions(slot.stopItem ?? NO_TASK, slot.stopItem ? actions : undefined);
   const state: ItemActionsState = { ...own, itemKey: navKey };
-  const agent = person(slot.agentId) ?? { name: group.name, letters: group.name.slice(0, 1) };
+  const agent = person(slot.agentId) ?? { id: slot.agentId, name: group.name, letters: group.name.slice(0, 1) };
   const quiet = slot.state === 'quiet';
   const context = contextWords(run);
 
@@ -222,7 +222,7 @@ function IdleRow({ agent, onSteer, words }: IdleNameProps & { words: string }) {
     <div className="desk-item">
       <div className="desk-row">
         <button type="button" className="desk-row-head" onClick={() => agent.open.type === 'session' && showChat(agent.open.key)}>
-          <RowKey person={person(agent.agentId) ?? { name: agent.name, letters: agent.name.slice(0, 1) }} state="off" />
+          <RowKey person={person(agent.agentId) ?? { id: agent.agentId, name: agent.name, letters: agent.name.slice(0, 1) }} state="off" />
           <span className="desk-row-words"><span className="type-card">{agent.name}</span><span className="type-small">{words}</span></span>
         </button>
         {onSteer && (
@@ -321,7 +321,7 @@ export function WorkingBar({ board, onClose }: { board: WorkingSlotsBoard; onClo
       {runs.length === 0 && <span className="type-small">Nothing is running.</span>}
       {runs.slice(0, SHOWN).map(({ key, slot, group }) => (
         <span key={key} className="desk-working-one">
-          <AgentKey size={22} decorative name={group.name} letters={person(slot.agentId)?.letters} state={slot.state === 'quiet' ? 'operator' : 'live'} />
+          <AgentKey size={22} decorative name={group.name} letters={person(slot.agentId)?.letters} agentId={slot.agentId} state={slot.state === 'quiet' ? 'operator' : 'live'} />
           <span className="type-mono">{group.name}{slot.since !== undefined && slot.state !== 'quiet' && <> <RunTime startedAt={slot.since} /></>}</span>
         </span>
       ))}

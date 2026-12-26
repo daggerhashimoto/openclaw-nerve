@@ -556,7 +556,7 @@
     max-height: calc(128 * var(--u));
     padding: calc(7 * var(--u)) calc(10 * var(--u));
     border: 1px solid var(--color-input);
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     background-color: var(--color-sheet);
     color: var(--color-heading);
     outline: none;
@@ -701,7 +701,7 @@
     content: "";
     position: absolute;
     inset: 0 calc(-10 * var(--u));
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     transition: background-color var(--motion-touch) var(--motion-ease);
   }
   button.desk-line:hover::before {

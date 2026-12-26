@@ -69,7 +69,7 @@ export function AppearanceSettings({ tell }: AppearanceSettingsProps) {
       </SettingsPart>
 
       <SettingsPart name="Type">
-        <SettingRow label="Font" hint="For text and buttons. Titles, times and code keep their own.">
+        <SettingRow label="Font" hint="For text, headings and buttons. Times and code keep their own.">
           <InlineSelect
             value={font}
             onChange={(name) => pick({ font: name as FontName }, 'button[aria-label="Font"]', `The font is ${fonts[name as FontName].label}.`)}

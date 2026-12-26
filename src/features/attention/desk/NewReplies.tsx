@@ -55,7 +55,7 @@ export function NewReplies({ now, prompts, decisions, answered }: NewRepliesProp
           return (
             <li key={key} className="desk-reply-row">
               <button type="button" className="desk-reply-open" onClick={() => showChat(key)}>
-                <AgentKey size={22} decorative name={name} letters={agent?.letters} state="off" />
+                <AgentKey size={22} decorative name={name} letters={agent?.letters} agentId={agent?.id} state="off" />
                 <span className="type-card">{name}</span>
                 <span className="truncate">{marker.preview || 'Open the latest reply'}</span>
                 <time className="type-mono" dateTime={new Date(marker.received).toISOString()}>{formatDayClock(marker.received, now)}</time>

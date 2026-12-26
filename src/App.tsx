@@ -2343,6 +2343,7 @@ export default function App({ onLogout }: AppProps) {
           view={incomingCall}
           agentName={incomingCaller.name}
           agentLetters={incomingCaller.letters}
+          agentId={incomingCall.request.agentId}
           onAnswer={() => { void incomingCalls.answer(incomingCall.request.id); }}
           onDecline={() => { void incomingCalls.decline(incomingCall.request.id); }}
         />

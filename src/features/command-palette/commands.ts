@@ -33,7 +33,7 @@ export interface CommandActions {
 }
 
 const FONT_LABELS: Record<FontName, string> = {
-  'atkinson-hyperlegible': 'Nerve default',
+  'atkinson-hyperlegible': 'System default',
   'instrument-sans': 'Instrument Sans',
   'space-grotesk': 'Space Grotesk',
   'jetbrains-mono': 'JetBrains Mono',

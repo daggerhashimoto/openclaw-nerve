@@ -1,8 +1,10 @@
-import type { ComponentProps, CSSProperties, ReactNode } from 'react';
+import { useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
 import { User } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { agentKeyColor } from '@/lib/agentKeys';
+import { useAgentIdentityIcon, type AgentIdentityIcon } from '@/features/identity/agentIdentity';
 import type { PaneState } from '@/lib/paneState';
+import '@/styles/agent-icons.css';
 
 export type AgentKeySize = 22 | 28 | 36;
 
@@ -22,17 +24,60 @@ interface KeyLook {
   state?: PaneState;
   size?: AgentKeySize;
   agentId?: string;
+  /** The agent's emoji or avatar, when it is already known. Without it, the key looks it up by its id. */
+  icon?: AgentIdentityIcon;
 }
 
-function lookOf({ name, letters, state = 'off', size = 28, agentId }: KeyLook) {
-  const shown = letters || Array.from(name.trim())[0]?.toUpperCase() || '?';
+type IconFace =
+  | { kind: 'image'; url: string; onFail: () => void }
+  | { kind: 'text'; emoji: string }
+  | { kind: 'letters'; shown: string };
+
+/**
+ * What a key shows of its agent: the gateway's avatar image, or its emoji, or the letters. A picture
+ * that does not load falls back the same way, and shows the letters again when its source moves.
+ */
+function useIconFace(shown: string, icon: AgentIdentityIcon | undefined): IconFace {
+  // What failed is remembered by its source: another source starts clean, with no effect to reset it.
+  const [failedOf, setFailedOf] = useState<string | null>(null);
+  const imageFailed = icon?.avatarUrl !== undefined && failedOf === icon.avatarUrl;
+  if (icon?.avatarUrl && !imageFailed) return { kind: 'image', url: icon.avatarUrl, onFail: () => setFailedOf(icon.avatarUrl!) };
+  if (icon?.emoji) return { kind: 'text', emoji: icon.emoji };
+  return { kind: 'letters', shown };
+}
+
+function KeyFace({ face }: { face: IconFace }) {
+  if (face.kind === 'image') {
+    return (
+      <img
+        key={face.url}
+        className="agent-key-avatar"
+        src={face.url}
+        alt=""
+        draggable={false}
+        onError={face.onFail}
+      />
+    );
+  }
+  if (face.kind === 'text') {
+    return <span className="agent-key-emoji" aria-hidden="true">{face.emoji}</span>;
+  }
+  return <>{face.shown}</>;
+}
+
+/** What stands on a key when no picture does: the letters, or the first letter of the name. */
+function shownOf({ name, letters }: KeyLook): string {
+  return letters || Array.from(name.trim())[0]?.toUpperCase() || '?';
+}
+
+function lookOf({ shown, state = 'off', size = 28, agentId, face }: KeyLook & { shown: string; face: IconFace }) {
   const color = agentKeyColor(agentId);
   return {
-    shown,
     attributes: {
       'data-state': state,
       'data-size': size,
       'data-letters': shown.length > 1 ? '2' : undefined,
+      'data-icon': face.kind === 'text' ? 'text' : face.kind === 'image' ? 'image' : undefined,
       style: color && state === 'off' ? ({ color } as CSSProperties) : undefined,
     },
   };
@@ -46,9 +91,12 @@ interface AgentKeyProps extends KeyLook {
   className?: string;
 }
 
-/** An agent, by its first letter; what it does, by the color. */
+/** An agent, by its picture or its first letter; what it does, by the color. */
 export function AgentKey({ picked, decorative = false, className, ...look }: AgentKeyProps) {
-  const { shown, attributes } = lookOf(look);
+  const lookedUp = useAgentIdentityIcon(look.agentId);
+  const shown = shownOf(look);
+  const face = useIconFace(shown, look.icon ?? lookedUp);
+  const { attributes } = lookOf({ ...look, shown, face });
   return (
     <span
       className={cn('agent-key', className)}
@@ -58,7 +106,7 @@ export function AgentKey({ picked, decorative = false, className, ...look }: Age
         ? { 'aria-hidden': true }
         : { role: 'img', 'aria-label': `${look.name}${DOES[look.state ?? 'off']}`, title: look.name })}
     >
-      {shown}
+      <KeyFace face={face} />
     </span>
   );
 }
@@ -93,13 +141,16 @@ interface AgentKeyButtonProps extends KeyLook, Omit<ComponentProps<'button'>, 'n
   picked?: boolean;
   /** One of a radio group instead of a filter that is pressed. */
   radio?: boolean;
-  /** What stands in place of the letters under the pointer and the focus, for a key that acts: a play mark. With the class key-acts around it, a whole row does. */
+  /** What stands in place of the face under the pointer and the focus, for a key that acts: a play mark. With the class key-acts around it, a whole row does. */
   act?: ReactNode;
 }
 
 /** An agent key that is pressed: a filter in a panel's bar, or a way to that agent. Keys stand 4 apart. */
-export function AgentKeyButton({ picked, radio = false, act, className, type, name, letters, state, size, agentId, title, ...props }: AgentKeyButtonProps) {
-  const { shown, attributes } = lookOf({ name, letters, state, size, agentId });
+export function AgentKeyButton({ picked, radio = false, act, className, type, name, letters, state, size, agentId, icon, title, ...props }: AgentKeyButtonProps) {
+  const lookedUp = useAgentIdentityIcon(agentId);
+  const shown = shownOf({ name, letters });
+  const face = useIconFace(shown, icon ?? lookedUp);
+  const { attributes } = lookOf({ name, letters, state, size, agentId, shown, face });
   return (
     <button
       type={type ?? 'button'}
@@ -112,10 +163,12 @@ export function AgentKeyButton({ picked, radio = false, act, className, type, na
     >
       {act ? (
         <>
-          <span className="agent-key-letters">{shown}</span>
+          <span className="agent-key-letters"><KeyFace face={face} /></span>
           <span className="agent-key-act" aria-hidden="true">{act}</span>
         </>
-      ) : shown}
+      ) : (
+        <KeyFace face={face} />
+      )}
     </button>
   );
 }

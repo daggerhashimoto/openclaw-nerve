@@ -153,10 +153,10 @@ describe('AppearanceSettings', () => {
     expect(screen.getByRole('switch', { name: 'Host in the status bar' })).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('offers the Nerve default as the first font', () => {
+  it('offers the system face as the first font', () => {
     render(<AppearanceSettings />);
 
-    expect(screen.getByRole('button', { name: 'Font' })).toHaveTextContent('Nerve default');
-    expect(openOptions('Font')[0]).toBe('Nerve default');
+    expect(screen.getByRole('button', { name: 'Font' })).toHaveTextContent('System default');
+    expect(openOptions('Font')[0]).toBe('System default');
   });
 });

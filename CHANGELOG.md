@@ -8,12 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Highlights
 
-**One look for all of Nerve.** Every screen is drawn anew on one sheet with thin rules. Color only says who has to act: blue works or is picked, orange waits for you, red failed. The main button is blue, an agent is a letter on a key, and the words are plain. Night, Daylight, Workbench Night and Workbench Paper now have the same layout, each in its own colors.
+**One look for all of Nerve.** Night, Daylight, Workbench Night and Workbench Paper share native-style typography, calm surfaces, softer controls and a consistent layout. Color still says who has to act: blue works or is picked, orange waits for you, red failed. Saved theme, font and text-size choices stay yours.
 
 **Act where you are.** Questions and commands open inside the message box, on the Desk and on a task's page. Notes, cron schedules, task titles and agent files are changed where you read them, and most actions show Undo for 6 seconds.
 
 ### Added
 
+- Agent keys show the icon or emoji configured in OpenClaw, with letters when none is available. Identity artwork stays separate from the agent's working, waiting or failed status
 - The top bar counts for the whole fleet: how many wait on you, failed and work. The first opens the Desk, the others the agents they count. No other place repeats these numbers
 - **Desk:** what waits longest and matters most stands large, with everything needed to decide; the rest are rows with one button each. Three or more of a kind from one agent are one row with one button for all. An action takes effect at once, is sent after 6 seconds and can be undone until then. Later sets something aside for an hour, until this evening, until tomorrow or until it changes. What arrives while you read waits behind "2 new". `v` opens a chat beside the list, `h` is Later and `e` is Dismiss
 - **Tasks board:** cards can be picked up by mouse, touch or keyboard, and a label says what a drop does before you let go, such as starting the agent. A move can be undone. Each task has a page beside the board, where title, text, column, agent, priority and labels are changed in place, and where you answer its question or its command
@@ -35,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The default interface uses the platform's system font, with softer borders and elevation instead of hard printed shadows. Named font choices, the four theme identities and the blue/orange/red status meanings are preserved
 - **Conversation:** what you asked is the heading of a turn and the answer is plain text under it. The work behind an answer is one line, such as "Read signup.ts, changed 2 files", that opens to its steps, and each step to its result. A running turn shows its steps, or the agent's plan, with the tool in use beside the current one. An unfinished plan stays with its turn as one line, marked Paused; the card above the chat is gone
 - **Message box:** whatever the agent needs opens inside it, one thing at a time: a question with its options, a command to allow, a task to review, a failed run. Allow once waits until you have seen the end of the command. The box is as wide as the transcript, with the field on top and one row of tools under it, now with model and effort. Stop stands beside Send, which keeps its place. The equalizer that runs while an agent works fills the whole width of the chat behind it. A failed run can be dismissed there, and one you marked as seen on the Desk is not told again in the chat or the list of agents
 - **A press counts only for what stood there.** When the next command, question or button comes up under your pointer, the first 0.8 seconds, the second press of a double-click and a held key decide nothing

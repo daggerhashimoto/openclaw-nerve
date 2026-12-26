@@ -7,10 +7,10 @@
  */
 (function () {
   var themes = {
-    'nerve-dark': ['dark', 'night-light', '#06080E'],
-    'nerve-light': ['light', 'night-light', '#F3F5F9'],
+    'nerve-dark': ['dark', 'night-light', '#0B0E14'],
+    'nerve-light': ['light', 'night-light', '#F2F4F8'],
     'workbench-night': ['dark', 'workbench', '#111318'],
-    'workbench-paper': ['light', 'workbench', '#F4F4F2'],
+    'workbench-paper': ['light', 'workbench', '#F4F4F3'],
   };
   var fallback = 'workbench-night';
   var name = null;

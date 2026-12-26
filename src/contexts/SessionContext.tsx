@@ -23,6 +23,13 @@ import { nextGranularState } from '@/features/sessions/statusUtils';
 import { seededRunStatus } from '@/features/sessions/runStatusSeed';
 import { QUIET_RUN_POLL_MS } from '@/features/chat/operations/inFlightRun';
 import { isGranularLive, isSessionLive } from '@/lib/paneState';
+import {
+  AgentIdentityProvider,
+  readAgentIdentityIcons,
+  sameIdentityIcons,
+  type AgentIdentityIcon,
+  type AgentIdentityIcons,
+} from '@/features/identity/agentIdentity';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 import { carriesNoText, readRunRetry } from '@/lib/runRetry';
@@ -306,6 +313,8 @@ interface SessionContextValue {
   agentName: string;
   /** The names agents go by, by agent id, for a chat the list has no row for. */
   identityNames?: Readonly<Record<string, string>>;
+  /** The emoji and avatars agents go by, by agent id, from the same agents.list answer. */
+  identityIcons: AgentIdentityIcons;
   /** From agents.list, never inferred from the active chat. */
   defaultSessionKey: string | null | undefined;
 }
@@ -381,6 +390,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [rootIdentityMisses, setRootIdentityMisses] = useState<Record<string, true>>({});
   // What agents.list reports, by agent id: the gateway's own view outranks a workspace file.
   const [gatewayIdentityNames, setGatewayIdentityNames] = useState<Record<string, string>>({});
+  const [gatewayIdentityIcons, setGatewayIdentityIcons] = useState<Record<string, AgentIdentityIcon>>({});
   const identityAttemptedAtRef = useRef<Record<string, number>>({});
   const identityRetryAfter = useRef(0);
   const [rosterReady, setRosterReady] = useState<number | null>(null);
@@ -637,6 +647,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // Gateway-scoped identity and default-room state must not leak from one gateway into the next.
   const resetIdentities = useCallback((defaultKey: null | undefined) => {
     setDefaultSessionKey(defaultKey);
+    setGatewayIdentityIcons({});
     setGatewayIdentityNames({});
     setRootIdentityNames({});
     setRootIdentityMisses({});
@@ -666,6 +677,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       try {
         const answer = await rpc('agents.list', {});
         const names = readAgentIdentityNames(answer);
+        const icons = readAgentIdentityIcons(answer);
         if (!cancelled) {
           if (identityEpochRef.current !== connectionEpoch) {
             identityEpochRef.current = connectionEpoch;
@@ -675,6 +687,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           }
           setDefaultSessionKey(readDefaultSessionKey(answer));
           setGatewayIdentityNames((prev) => (sameIdentityNames(prev, names) ? prev : names));
+          setGatewayIdentityIcons((prev) => (sameIdentityIcons(prev, icons) ? prev : icons));
         }
       } catch (err) {
         // Only the gateway's own refusal says these names are not its own. A line that dropped again
@@ -2150,15 +2163,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     updateSession,
     agentName,
     identityNames: resolvedIdentityNames,
+    identityIcons: gatewayIdentityIcons,
     defaultSessionKey,
   }), [
     displaySessions, sessionsStale, staleSince, rosterEvidence, sessionsLoading, sessionsReady, sessionsFailure, currentSession, finishOpeningHistory, setCurrentSession, busyState, agentStatus, streamedTokens,
     unreadSessions, markSessionRead, unreadSessionKeys, markSessionUnread,
     refreshSessions, deleteSession, deleteSessions, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
-    updateSession, agentName, resolvedIdentityNames, defaultSessionKey,
+    updateSession, agentName, resolvedIdentityNames, gatewayIdentityIcons, defaultSessionKey,
   ]);
 
-  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+  return (
+    <AgentIdentityProvider value={gatewayIdentityIcons}>
+      <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
+    </AgentIdentityProvider>
+  );
 }
 
 export function useSessionContext() {

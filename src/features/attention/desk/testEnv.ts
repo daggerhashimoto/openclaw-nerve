@@ -4,8 +4,8 @@ import { createInlineReplies } from '../useInlineReplies';
 import type { DeskEnv, DeskPerson } from './deskEnv';
 
 const PEOPLE: Record<string, DeskPerson> = {
-  scout: { name: 'Scout', letters: 'S' },
-  forge: { name: 'Forge', letters: 'F' },
+  scout: { id: 'scout', name: 'Scout', letters: 'S' },
+  forge: { id: 'forge', name: 'Forge', letters: 'F' },
 };
 
 export function testEnv(overrides: Partial<DeskEnv> = {}): DeskEnv {

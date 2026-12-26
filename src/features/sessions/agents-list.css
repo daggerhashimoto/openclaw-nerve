@@ -110,7 +110,7 @@
     height: 100%;
     padding: 0;
     border: 0;
-    border-radius: calc(3 * var(--u));
+    border-radius: var(--r-sm);
     background: none;
     color: var(--color-muted-foreground);
     cursor: pointer;
@@ -144,7 +144,7 @@
     height: calc(28 * var(--u));
     padding: 0;
     border: 0;
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     background: none;
     color: var(--color-muted-foreground);
     cursor: pointer;
@@ -198,7 +198,7 @@
   .quick-question {
     margin: calc(4 * var(--u)) calc(20 * var(--u)) calc(10 * var(--u)) calc((60 + 16 * var(--row-level)) * var(--u));
     border: 1px solid var(--color-border);
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     background-color: var(--color-sheet);
     overflow: hidden;
   }
@@ -234,7 +234,6 @@
   .quick-answer:hover:not(:disabled, [aria-disabled="true"]) .number-key {
     border-color: var(--color-live);
     background-color: var(--color-live);
-    box-shadow: inset 0 -2px 0 0 var(--color-primary-edge);
     color: var(--color-primary-foreground);
   }
   .quick-answer:disabled {
@@ -252,7 +251,7 @@
     max-height: calc(170 * var(--u));
     overflow-y: auto;
     border: 1px solid var(--color-border);
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     overscroll-behavior: contain;
   }
   .old-subagents > li {

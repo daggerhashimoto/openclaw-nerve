@@ -79,7 +79,7 @@ export const AskBox = memo(function AskBox({
 
   const key = target && (
     <>
-      <AgentKey size={22} decorative name={name ?? 'Agent'} letters={person(target.agentId)?.letters} />
+      <AgentKey size={22} decorative name={name ?? 'Agent'} letters={person(target.agentId)?.letters} agentId={target.agentId} />
       <span className="type-card">{name ?? 'Agent'}</span>
     </>
   );

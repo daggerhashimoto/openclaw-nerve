@@ -68,29 +68,60 @@ describe('the work under way', () => {
     expect(runs()).toHaveLength(6);
   });
 
-  it('shows thinking activity in open and closed runs, but not during tool use or disconnection', () => {
+  it.each([
+    [{ status: 'THINKING' }, 'thinking'],
+    [{ status: 'STREAMING' }, 'writing'],
+    [{ status: 'THINKING', toolName: 'exec', toolDescription: 'running command' }, 'running command'],
+    [{ status: 'THINKING', toolName: 'read', toolCall: 'reading notes' }, 'reading notes'],
+  ] as const)('shows activity beside %s in open and closed runs', (status, words) => {
     const work = board([group('forge', 'Forge', [slot('Audit', 20), slot('Notes', 5)])]);
-    const thinking = { status: 'THINKING' as const, since: NOW };
-    const props = { board: work, statusOf: () => thinking };
-    const { rerender } = render(view(props));
+    render(view({ board: work, statusOf: () => ({ ...status, since: NOW }) }));
     for (const run of runs()) {
-      expect(within(run).getByText('thinking').querySelector('.desk-thinking')).toHaveAttribute('aria-hidden', 'true');
+      const line = within(run).getByTestId('run-doing');
+      expect(line).toHaveTextContent(words);
+      expect(line.querySelector('.desk-run-dots')).toHaveAttribute('aria-hidden', 'true');
     }
-    rerender(view({ board: work, statusOf: () => ({ ...thinking, toolName: 'exec', toolCall: 'npm test' }) }));
-    expect(document.querySelector('.desk-thinking')).toBeNull();
-    rerender(view(props, testEnv({ actions: { kanbanEnabled: true, onDone: vi.fn(), connected: false } })));
-    expect(document.querySelector('.desk-thinking')).toBeNull();
+  });
+
+  it('keeps the dots outside a long command’s ellipsis and reveals the whole command when opened', () => {
+    const command = `npm test ${'very-long-path/'.repeat(30)}spec.ts`;
+    const work = board([group('forge', 'Forge', [slot('Audit', 20), slot('Notes', 5)])]);
+    render(view({ board: work, statusOf: () => ({ status: 'THINKING', toolName: 'exec', toolCall: command, since: NOW }) }));
+    const closed = within(runs()[1]);
+    expect(closed.getByText(command)).toHaveClass('truncate');
+    expect(closed.getByText(command).nextElementSibling).toHaveClass('desk-run-dots');
+    fireEvent.click(closed.getByRole('button', { name: /Notes/ }));
+    expect(closed.getByText(command)).not.toHaveClass('truncate');
+    expect(closed.getByText(command).nextElementSibling).toHaveClass('desk-run-dots');
+  });
+
+  it('stops signaling activity on a retry, a terminal frame with stale tool data, or a quiet run', () => {
+    const work = board([group('forge', 'Forge', [slot('Audit', 20)])]);
+    const tool = { status: 'THINKING' as const, since: NOW, toolName: 'exec', toolDescription: 'running command' };
+    const { rerender } = render(view({ board: work, statusOf: () => tool }));
+    expect(document.querySelector('.desk-run-dots')).toBeInTheDocument();
+    rerender(view({ board: work, statusOf: () => ({ ...tool, retry: { message: 'Waiting to retry' } }) }));
+    expect(document.querySelector('.desk-run-dots')).toBeNull();
+    for (const status of ['IDLE', 'DONE', 'ERROR'] as const) {
+      rerender(view({ board: work, statusOf: () => ({ ...tool, status }) }));
+      expect(document.querySelector('.desk-run-dots')).toBeNull();
+    }
+    const quiet = board([group('forge', 'Forge', [slot('Audit', 20, { state: 'quiet' })])]);
+    rerender(view({ board: quiet, statusOf: () => tool }));
+    expect(document.querySelector('.desk-run-dots')).toBeNull();
   });
 
   it('says what a run does now, and nothing once the line is down', () => {
-    const one = board([group('forge', 'Forge', [slot('Audit', 20, { gist: 'Reads the signups.' })])]);
+    const one = board([group('forge', 'Forge', [slot('Audit', 20, { gist: 'running command' })])]);
     const status = () => ({ status: 'THINKING' as const, toolName: 'exec', toolCall: 'npm test', since: NOW });
     const { rerender } = render(view({ board: one, statusOf: status }));
     expect(screen.getByTestId('run-doing')).toHaveTextContent('npm test');
     rerender(view({ board: one }));
-    expect(screen.getByTestId('run-doing')).toHaveTextContent('Reads the signups.');
+    expect(screen.getByTestId('run-doing')).toHaveTextContent('running command');
+    expect(document.querySelector('.desk-run-dots')).toBeNull();
     rerender(view({ board: one, statusOf: status }, testEnv({ actions: { kanbanEnabled: true, onDone: vi.fn(), connected: false } })));
     expect(screen.getByTestId('run-doing')).toHaveTextContent('Not connected. This is what was last known.');
+    expect(document.querySelector('.desk-run-dots')).toBeNull();
   });
 
   it('steers its agent, shows its chat, and opens where it lives', () => {

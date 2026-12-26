@@ -10,6 +10,7 @@ import type { ProgressCard } from '@/features/progress/cardModel';
 import { ProgressReadError } from '@/features/progress/ProgressReadError';
 import { useProgressCard } from '@/features/progress/useProgressCard';
 import { RunRetryText } from '@/features/sessions/RunRetryText';
+import { paneActivity } from '@/lib/paneState';
 import { durationInWords } from '@/lib/timeWords';
 import { cn } from '@/lib/utils';
 import type { GranularAgentState } from '@/types';
@@ -109,10 +110,12 @@ const RunArticle = memo(function RunArticle({ run, open, onToggle, now, status, 
 
   // While the line is down nobody knows what it does: what was known would go on looking alive
   const lost = actions.connected === false;
-  const doing = lost ? undefined : quiet ? undefined : doingWords(status);
-  const thinking = doing && status?.status === 'THINKING' && !status.toolName;
-  const words = lost ? 'Not connected. This is what was last known.' : doing ?? (quiet ? 'No new output from its session.' : slot.gist);
   const retry = !lost && status?.retry;
+  const liveStatus = lost || quiet || retry ? undefined : status;
+  const doing = doingWords(liveStatus);
+  // A terminal frame can still carry the previous tool's name.
+  const active = liveStatus && liveStatus.status !== 'IDLE' && liveStatus.status !== 'DONE' && paneActivity(liveStatus);
+  const words = lost ? 'Not connected. This is what was last known.' : doing ?? (quiet ? 'No new output from its session.' : slot.gist);
   const openWord = slot.open && slot.open.type !== 'session' && (
     <WordButton onClick={() => onOpen(slot.open!)}>{slot.open.type === 'cron' ? 'Open cron' : 'Open task'}<KeyHint show={hints} k="o" /></WordButton>
   );
@@ -141,9 +144,9 @@ const RunArticle = memo(function RunArticle({ run, open, onToggle, now, status, 
         {({ card, stale, reload }) => {
           const steps = card ? stepsOfPlan(card, quiet) : [];
           const said = retry ? <RunRetryText retry={retry} className="type-small text-operator-text" /> : words && (
-            <span className={cn(doing ? 'type-mono' : 'type-small', !open && 'truncate')} data-testid="run-doing">
-              {words}
-              {thinking && <span className="desk-thinking" aria-hidden="true"><span /><span /><span /></span>}
+            <span className={cn('desk-run-doing', doing ? 'type-mono' : 'type-small')} data-testid="run-doing">
+              <span className={open ? undefined : 'truncate'}>{words}</span>
+              {active && <span className="desk-run-dots" aria-hidden="true"><span /><span /><span /></span>}
             </span>
           );
           if (!open) {

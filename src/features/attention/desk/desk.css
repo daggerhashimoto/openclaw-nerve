@@ -989,23 +989,31 @@
     min-width: 0;
     max-width: 100%;
   }
-  .desk-thinking {
+  .desk-run-doing {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .desk-run-line > .desk-run-doing {
+    flex: 1 1 calc(100 * var(--u));
+  }
+  .desk-run-dots {
     display: inline-flex;
-    vertical-align: middle;
+    flex: none;
     gap: calc(3 * var(--u));
     margin-inline-start: calc(6 * var(--u));
   }
-  .desk-thinking > span {
+  .desk-run-dots > span {
     width: calc(4 * var(--u));
     aspect-ratio: 1;
     border-radius: 50%;
     background-color: var(--color-live);
     animation: step-pulse var(--motion-pulse) ease-in-out infinite;
   }
-  .desk-thinking > span:first-child {
+  .desk-run-dots > span:first-child {
     animation-delay: calc(var(--motion-pulse) / -3);
   }
-  .desk-thinking > span:last-child {
+  .desk-run-dots > span:last-child {
     animation-delay: calc(var(--motion-pulse) / 3);
   }
   .desk-run-body {

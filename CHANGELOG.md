@@ -39,7 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The Desk and chat share matte layered surfaces, compact 48px chrome, inset rounded navigation selections and a rounded two-row composer. Workbench Night and the system font remain the defaults
 - **Appearance:** six more themes (Nord, Dracula, Catppuccin Mocha, Tokyo Night, GitHub Light and Solarized Light) and eight more fonts (Inter, DM Sans, IBM Plex Sans, Source Sans 3, Lora, Source Serif 4, Fira Code and IBM Plex Mono)
-- **Desk:** a flat background, tighter spacing and compact cards. Working cards show an independent agent's name first, then the session title. Only child agents are labeled “subagent”. Three dots pulse beside “thinking” while an agent is active
+- **Desk:** a flat background, tighter spacing and compact cards. Working cards show an independent agent's name first, then the session title. Only child agents are labeled “subagent”. Three dots pulse while an agent thinks, writes, runs a command or uses another tool. They show activity, not a completion estimate
 - Questions take less space on the Desk. The daily summary shimmers only while a request is pending. If it takes more than a minute, you can retry
 - **Explorer:** Nerd Fonts icons distinguish file types and folders
 - **Chat:** messages between agents show the sender's avatar. The recipient menu shows each agent's identity icon beside their name. Use Reply or Quote on a message to start a response in the composer

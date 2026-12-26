@@ -296,6 +296,79 @@
     max-width: calc(100vw - 16px);
   }
 
+  /* The model takes the room it needs; long names and twin ids wrap rather than disappearing. */
+  .menu.box-model-menu {
+    display: flex;
+    flex-direction: column;
+    gap: calc(5 * var(--u));
+    width: calc(540 * var(--u));
+    /* The popup opens upward. Keep search in place as matches disappear; .menu caps it at the available height. */
+    height: calc(360 * var(--u));
+    min-width: 0;
+    max-width: min(calc(100vw - 16px), var(--radix-popover-content-available-width, 100vw));
+    overflow: hidden;
+  }
+  .box-model-extras {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(6 * var(--u));
+    max-height: 50%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .box-model-extras .choice {
+    flex-wrap: wrap;
+  }
+  .box-model-extras .choice-part {
+    flex: auto;
+    padding-inline: calc(8 * var(--u));
+  }
+  .box-model-choice {
+    min-height: calc(36 * var(--u));
+  }
+  .box-model-line {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: calc(10 * var(--u));
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-weight: 500;
+  }
+  .box-model-line .box-model-icon,
+  .tool .box-model-icon {
+    flex: none;
+    width: calc(16 * var(--u));
+    height: calc(16 * var(--u));
+  }
+  .box-model-choice .menu-item-side {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex: none;
+    max-width: 36%;
+    padding-inline-start: 0;
+    gap: calc(8 * var(--u));
+    text-align: end;
+    overflow-wrap: anywhere;
+  }
+  .box-model-choice .menu-item-side,
+  .box-model-hint {
+    color: color-mix(in srgb, var(--color-muted-foreground) 75%, var(--color-foreground));
+    font-size: calc(12.5 * var(--u));
+    font-weight: 400;
+    line-height: calc(17 * var(--u));
+  }
+  .box-model-choice .box-model-check {
+    visibility: hidden;
+    color: var(--color-info);
+  }
+  .box-model-choice[aria-selected='true'] .box-model-check {
+    visibility: visible;
+  }
+
   /* === Files === */
   .box-files {
     display: flex;

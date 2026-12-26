@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Composer:** the model chooser puts the model name first in each row and shows the provider's icon. Search the recipient menu by agent name or ID. Each agent's identity icon appears beside their name
 - **Composer references:** type `@` to find an agent by name or ID, or `/` for a command. Known agent references and commands appear as editable pills. Picking one does not send the message; mentions stay as text in the current conversation and do not notify or route to another agent
 - The top bar counts for the whole fleet: how many wait on you, failed and work. The first opens the Desk, the others the agents they count. No other place repeats these numbers
 - **Desk:** what waits longest and matters most stands large, with everything needed to decide; the rest are rows with one button each. Three or more of a kind from one agent are one row with one button for all. An action takes effect at once, is sent after 6 seconds and can be undone until then. Later sets something aside for an hour, until this evening, until tomorrow or until it changes. What arrives while you read waits behind "2 new". `v` opens a chat beside the list, `h` is Later and `e` is Dismiss

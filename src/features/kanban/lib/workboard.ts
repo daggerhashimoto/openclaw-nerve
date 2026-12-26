@@ -88,12 +88,15 @@ export function currentBoard(snapshot: BoardSnapshot | undefined, board: Summary
 /** Atlas pages 100 at a time. The plugin has no status, archive, limit or projection parameter. */
 export async function readCards(
   rpc: WorkboardRead, board: Summary, previous: BoardSnapshot | undefined, signal: AbortSignal,
+  onPage?: (read: number, cards: ReadonlyMap<string, WorkboardCard>, hasOpen: boolean) => void,
 ): Promise<BoardSnapshot> {
   if (!board.active) return { board, cards: [] };
   const cards = new Map<string, WorkboardCard>();
   const cursors = new Set<string>();
   let after: Row | undefined;
   let revision: Row | undefined;
+  let read = 0;
+  let hasOpen = false;
   do {
     signal.throwIfAborted();
     const query: Row = { boardId: board.id };
@@ -107,7 +110,9 @@ export async function readCards(
     if (!after && record(page.revision)) revision = page.revision;
     for (const row of page.cards) {
       const card = cardOf(row, board.id);
-      if (card) cards.set(card.id, card);
+      if (!card) continue;
+      cards.set(card.id, card);
+      if (card.status !== 'done') hasOpen = true;
     }
     const cursor = page.nextCursor;
     if (cursor == null) break;
@@ -117,6 +122,8 @@ export async function readCards(
     }
     cursors.add(cursor.id);
     after = { id: cursor.id, position: cursor.position, createdAt: cursor.createdAt };
+    read += page.cards.length;
+    onPage?.(read, cards, hasOpen);
   } while (after);
   if (cards.size !== board.active) throw new Error('Workboard changed during pagination');
   return { board, cards: [...cards.values()], revision };

@@ -20,6 +20,8 @@ export interface Workboard {
   scopeKey: string;
   available: boolean;
   loading: boolean;
+  /** Rows scanned, including archived cards. Only present while building the first snapshot. */
+  progress?: { read: number; total: number };
   refreshing: boolean;
   error: string | null;
   boards: WorkboardBoard[];
@@ -37,6 +39,7 @@ interface View {
   showDone: boolean;
   boards: WorkboardBoard[];
   cards: WorkboardCard[] | null;
+  preview?: { cards: WorkboardCard[]; progress: { read: number; total: number } };
   refreshing: boolean;
   error: string | null;
   refusedOn?: number;
@@ -57,6 +60,7 @@ class WorkboardStore {
   private stop?: () => void;
   private request?: AbortController;
   private scheduled?: number;
+  private previewTimer?: number;
   private lastConnection?: number;
   private pending = false;
 
@@ -93,7 +97,8 @@ class WorkboardStore {
     this.pending = false;
     this.request?.abort();
     this.request = undefined;
-    if (this.view.refreshing) this.publish({ refreshing: false });
+    clearTimeout(this.previewTimer);
+    if (this.view.refreshing) this.publish({ refreshing: false, preview: undefined });
   }
 
   /** One trailing read even if an update arrives on every page of a large board. */
@@ -110,6 +115,27 @@ class WorkboardStore {
   };
 
   refresh = () => { void this.load(true); };
+
+  /** Never put a partial board into the complete snapshot cache. Only copy references to the
+   * projected cards when publishing, not a copy per page or any of the raw gateway history. */
+  private previews(completed: WorkboardCard[], total: number) {
+    let nextAt = 0;
+    let shownOpen = false;
+    this.publish({ preview: { cards: EMPTY, progress: { read: 0, total } } });
+    return (read: number, page: ReadonlyMap<string, WorkboardCard> | undefined, hasOpen: boolean) => {
+      clearTimeout(this.previewTimer);
+      const show = () => {
+        const cards = completed.slice();
+        if (page) for (const card of page.values()) cards.push(card);
+        shownOpen ||= hasOpen;
+        nextAt = Date.now() + 500;
+        this.publish({ preview: { cards, progress: { read: Math.min(read, total), total } } });
+      };
+      const delay = nextAt - Date.now();
+      if (delay <= 0 || (hasOpen && !shownOpen)) show();
+      else this.previewTimer = window.setTimeout(show, delay);
+    };
+  }
 
   private async load(force = false) {
     const connection = this.connection;
@@ -140,29 +166,40 @@ class WorkboardStore {
         (boardId === null || boardId === board.id) && !currentBoard(this.snapshots.get(board.id), board));
       if (!force && !reconnect && !changed) return;
       const cards: WorkboardCard[] = [];
-      for (const board of boards) {
-        if (boardId !== null && board.id !== boardId) continue;
+      const scope = boardId === null ? boards : boards.filter(board => board.id === boardId);
+      const preview = this.view.cards === null
+        ? this.previews(cards, scope.reduce((sum, board) => sum + board.total, 0))
+        : undefined;
+      let completed = 0;
+      for (const board of scope) {
         let snapshot = this.snapshots.get(board.id);
         if (force || reconnect || !snapshot || !currentBoard(snapshot, board)) {
-          snapshot = await readCards(rpc, board, snapshot, signal);
+          snapshot = await readCards(rpc, board, snapshot, signal, preview
+            ? (read, rows, hasOpen) => preview(completed + read, rows, hasOpen)
+            : undefined);
           if (signal.aborted) return;
           this.snapshots.set(board.id, snapshot);
         }
         for (const card of snapshot.cards) cards.push(card);
+        completed += board.total;
+        if (preview && board !== scope.at(-1)) {
+          preview(completed, undefined, snapshot.cards.some(card => card.status !== 'done'));
+        }
       }
       this.lastConnection = connection.connectionEpoch;
-      this.publish({ cards });
+      this.publish({ cards, preview: undefined });
     } catch (error) {
       if (signal.aborted) return;
       if (isGatewayRefusal(error) && (error.code === 'FORBIDDEN' || error.code === 'UNAUTHORIZED'
         || error.code === 'INVALID_REQUEST' && /unknown method|missing scope|permission denied/i.test(error.message))) {
         this.snapshots.clear();
-        this.publish({ refusedOn: connection.connectionEpoch, boards: [], cards: null });
+        this.publish({ refusedOn: connection.connectionEpoch, boards: [], cards: null, preview: undefined });
       } else {
-        this.publish({ error: 'Could not load Workboard. Try refreshing.' });
+        this.publish({ error: 'Could not load Workboard. Try refreshing.', preview: undefined });
       }
     } finally {
       if (!signal.aborted) {
+        clearTimeout(this.previewTimer);
         this.request = undefined;
         this.publish({ refreshing: false });
         if (this.pending) {
@@ -245,15 +282,15 @@ export function useWorkboard(active = true): Workboard {
     return store.activate({ rpc, subscribe, connectionEpoch, isPollDeferred });
   }, [active, connected, store, rpc, subscribe, connectionEpoch, isPollDeferred]);
 
+  const all = view.cards ?? view.preview?.cards ?? EMPTY;
   const { cards, unfinishedCount, doneCount } = useMemo(() => {
-    const all = view.cards ?? EMPTY;
     const unfinished = all.filter(card => card.status !== 'done');
     return { cards: view.showDone ? all : unfinished, unfinishedCount: unfinished.length, doneCount: all.length - unfinished.length };
-  }, [view.cards, view.showDone]);
+  }, [all, view.showDone]);
   const loading = available && active && view.boardId !== NERVE_BOARD && view.cards === null && !view.error;
   return {
     scopeKey: store.scopeKey, available, loading, refreshing: available && active && !loading && view.refreshing,
-    error: view.error, boards: view.boards, cards, unfinishedCount, doneCount,
+    error: view.error, boards: view.boards, cards, unfinishedCount, doneCount, progress: view.preview?.progress,
     boardId: view.boardId, setBoardId: store.setBoardId,
     showDone: view.showDone, setShowDone: store.setShowDone, refresh: store.refresh,
   };

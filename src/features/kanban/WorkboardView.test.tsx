@@ -24,7 +24,7 @@ let cards: WorkboardCard[];
 const gateway = {
   viewerEpoch: 0, connectionEpoch: 1, connectionState: 'connected', methods: new Set([LIST_BOARDS, LIST_CARDS]),
   subscribe: () => () => {},
-  rpc: vi.fn(async (method: string, params: { boardId?: string }) => {
+  rpc: vi.fn(async (method: string, params: { boardId?: string }): Promise<unknown> => {
     if (method === LIST_BOARDS) {
       const boards = [{ id: 'default', name: 'Inbox' }, { id: 'nerve', name: 'Release' }].map((board) => {
         const active = cards.filter((item) => item.boardId === board.id).length;
@@ -53,6 +53,18 @@ afterEach(() => {
 
 const source = () => screen.getByRole('combobox', { name: 'Task source' });
 
+function holdLastPage(first: WorkboardCard) {
+  const page = Promise.withResolvers<unknown>();
+  gateway.rpc
+    .mockResolvedValueOnce({ boards: [{ id: 'default', name: 'Inbox', active: 2, total: 3 }] })
+    .mockResolvedValueOnce({
+      cards: [first, { ...card('old'), metadata: { archivedAt: 1 } }],
+      nextCursor: { id: 'old', position: 2, createdAt: 1 },
+    })
+    .mockReturnValueOnce(page.promise);
+  return page;
+}
+
 describe('OpenClaw Workboard', () => {
   it('keeps duplicate IDs on separate boards distinct, uses the agent avatar and returns keyboard focus without touching Nerve', async () => {
     const user = userEvent.setup();
@@ -74,6 +86,37 @@ describe('OpenClaw Workboard', () => {
     await user.click(screen.getByRole('button', { name: 'Show completed' }));
     expect(screen.getByRole('region', { name: 'Done' })).toHaveTextContent('Inspect three');
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps filters usable and counts provisional until the last page arrives', async () => {
+    const user = userEvent.setup();
+    const { resolve } = holdLastPage(card('closed', { status: 'done' }));
+    render(<KanbanPanel />);
+    expect(await screen.findByText(/Read 2 of 3/)).toHaveTextContent('0 open so far');
+    expect(screen.queryByText(/All tasks are done|No tasks on this board/)).toBeNull();
+    expect(source()).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Show completed' }));
+    expect(screen.getByText('Inspect closed')).toBeVisible();
+    const search = screen.getByRole('searchbox');
+    await user.type(search, 'later');
+    expect(screen.queryByText('No matching tasks.')).toBeNull();
+    await act(async () => resolve({ cards: [card('later')] }));
+    expect(await screen.findByText('Inspect later')).toBeVisible();
+    expect(search).toHaveFocus();
+    expect(screen.getByRole('status')).toHaveTextContent('1 open');
+    expect(screen.queryByText(/so far/)).toBeNull();
+  });
+
+  it('reveals Retry if a later page fails while a partial card is open', async () => {
+    const { reject } = holdLastPage(card('first'));
+    render(<KanbanPanel />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: /Inspect first/ }));
+    expect(screen.getByRole('complementary')).toBeVisible();
+    await act(async () => reject(new Error('Page failed')));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load Workboard');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    expect(screen.queryByRole('complementary')).toBeNull();
+    expect(screen.queryByText(/so far/)).toBeNull();
   });
 
   it('searches past the drawn page, and a new query starts at the first page', async () => {

@@ -91,7 +91,7 @@ interface RemoteBoardProps {
 }
 
 function RemoteBoard({ active, board, stacked, onOpenBoard }: RemoteBoardProps) {
-  const { boards, cards, boardId, showDone, setShowDone, doneCount, unfinishedCount, loading, refreshing, error, refresh } = board;
+  const { boards, cards, boardId, showDone, setShowDone, doneCount, unfinishedCount, loading, progress, refreshing, error, refresh } = board;
   const agents = useAgents();
   const list = useMemo(() => ({ names: new Map(boards.map(({ id, name }) => [id, name])), people: new People(agents) }), [boards, agents]);
   const [search, setSearch] = useState('');
@@ -112,6 +112,8 @@ function RemoteBoard({ active, board, stacked, onOpenBoard }: RemoteBoardProps) 
 
   const [selection, setSelection] = useState<Pick<WorkboardCard, 'boardId' | 'id'> | null>(null);
   const selected = selection && cards.find((card) => card.id === selection.id && card.boardId === selection.boardId);
+  // A failed first read withdraws its partial cards. Reveal the error and Retry, not a missing-task page.
+  if (error && selection && !selected) setSelection(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const open = useCallback(({ id, boardId }: WorkboardCard, button: HTMLButtonElement) => {
@@ -131,6 +133,7 @@ function RemoteBoard({ active, board, stacked, onOpenBoard }: RemoteBoardProps) 
 
   const scroller = useRef<HTMLDivElement>(null);
   const pageKey = JSON.stringify([boardId, query]);
+  const done = progress ? `${doneCount}+` : loading ? '…' : doneCount;
   return (
     <div ref={root} className="task-board workboard" data-stacked={stacked ? '' : undefined}>
       <div className="workboard-list" inert={selection ? true : undefined}>
@@ -139,15 +142,22 @@ function RemoteBoard({ active, board, stacked, onOpenBoard }: RemoteBoardProps) 
           <SourcePicker board={board} />
           {onOpenBoard && <ToolButton icon={SquareKanban} label="Open board" word className="open-board" onClick={onOpenBoard} />}
           <PanelSearch label="Search tasks" value={search} onChange={setSearch} />
-          <ToolButton pressed={showDone} label="Show completed" word={`Done ${doneCount}`} onClick={() => setShowDone(!showDone)} />
+          <ToolButton pressed={showDone} label="Show completed" onClick={() => setShowDone(!showDone)}
+            word={<>Done <span className="min-w-[5ch] tabular-nums">{done}</span></>} />
           <ToolButton icon={RefreshCw} label="Refresh Workboard" disabled={refreshing || loading} onClick={refresh} />
         </header>
-        <p className="workboard-summary type-small">OpenClaw Workboard · Read-only{!loading && !error && ` · ${unfinishedCount} open`}</p>
+        <p className="workboard-summary type-small">
+          OpenClaw Workboard · Read-only
+          {!error && <span role="status" className="tabular-nums">
+            {progress ? ` · Read ${progress.read} of ${progress.total} · ${unfinishedCount} open so far`
+              : loading ? ' · Loading…' : ` · ${unfinishedCount} open`}
+          </span>}
+        </p>
         {error && <p role="alert" className="board-note type-small">{cards.length > 0 && 'Showing the last available tasks. '}{error}{' '}
           <WordButton disabled={refreshing} onClick={refresh}>Retry</WordButton></p>}
-        {lanes.length === 0 && !error && (
+        {lanes.length === 0 && !loading && !progress && !error && (
           <p role="status" className="board-note type-text">
-            {loading ? 'Loading Workboard…' : query ? 'No matching tasks.' : !showDone && doneCount ? 'All tasks are done.' : 'No tasks on this board.'}
+            {query ? 'No matching tasks.' : !showDone && doneCount ? 'All tasks are done.' : 'No tasks on this board.'}
           </p>
         )}
         {!stacked && lanes.length > 1 && <LaneNames lanes={lanes} scroller={scroller} />}

@@ -48,6 +48,117 @@ afterEach(() => {
 });
 
 describe('OpenClaw Tasks', () => {
+  it('shows scanned rows through a Done-only page, the first open card immediately, then coalesces until completion', async () => {
+    const second = Promise.withResolvers<unknown>();
+    const fourth = Promise.withResolvers<unknown>();
+    gateway = connect(async (method, query) => {
+      if (method === LIST_BOARDS) return { boards: [{ ...board('default', 4), total: 5, archived: 1 }] };
+      const after = query.after as typeof cursor | undefined;
+      if (!after) return { cards: [card('finished', 'done'), { ...card('old'), metadata: { archivedAt: 10 } }], nextCursor: cursor };
+      if (after.id === cursor.id) return second.promise;
+      if (after.id === 'open') return { cards: [card('more')], nextCursor: { ...cursor, id: 'more' } };
+      return fourth.promise;
+    });
+    const { result } = renderHook(() => useWorkboard());
+    await advance();
+    expect(result.current).toMatchObject({ loading: true, cards: [], doneCount: 1, progress: { read: 2, total: 5 } });
+    second.resolve({ cards: [card('open', 'running')], nextCursor: { ...cursor, id: 'open' } });
+    await advance();
+    expect(result.current).toMatchObject({ loading: true, cards: [{ id: 'open' }], progress: { read: 3, total: 5 } });
+    await advance(500);
+    expect(result.current).toMatchObject({ unfinishedCount: 2, progress: { read: 4, total: 5 } });
+    fourth.resolve({ cards: [card('final')] });
+    await advance();
+    expect(result.current).toMatchObject({ loading: false, unfinishedCount: 3, doneCount: 1 });
+    expect(result.current.progress).toBeUndefined();
+  });
+
+  it('discards a count-drift preview and keeps the last complete result atomic if a later refresh fails', async () => {
+    const firstEnd = Promise.withResolvers<unknown>();
+    const nextEnd = Promise.withResolvers<unknown>();
+    let pass = 0;
+    gateway = connect(async (method, query) => {
+      if (method === LIST_BOARDS) return { boards: [board('default', 2, ++pass)] };
+      if (pass === 2) return { cards: [card('first'), card('second')] };
+      if (!query.after) return { cards: [card('partial')], nextCursor: cursor };
+      return pass === 1 ? firstEnd.promise : nextEnd.promise;
+    });
+    const { result } = renderHook(() => useWorkboard());
+    await advance();
+    expect(result.current.cards[0].id).toBe('partial');
+    firstEnd.resolve({ cards: [] });
+    await advance();
+    expect(result.current).toMatchObject({ loading: false, cards: [] });
+    expect(result.current.progress).toBeUndefined();
+    expect(result.current.error).toBeTruthy();
+    act(() => result.current.refresh());
+    await advance();
+    const complete = result.current.cards;
+    expect(complete.map(c => c.id)).toEqual(['first', 'second']);
+    act(() => result.current.refresh());
+    await advance(600);
+    expect(result.current.refreshing).toBe(true);
+    expect(result.current.progress).toBeUndefined();
+    expect(result.current.cards).toBe(complete);
+    nextEnd.reject(new Error('Timeout'));
+    await advance();
+    expect(result.current.cards).toBe(complete);
+    expect(result.current.error).toBeTruthy();
+    expect(result.current.refreshing).toBe(false);
+  });
+
+  it.each(['hidden', 'inactive', 'local'])('cancels pending preview publication when %s', async reason => {
+    const last = Promise.withResolvers<unknown>();
+    gateway = connect(async (method, query) => {
+      if (method === LIST_BOARDS) return { boards: [board('default', 3)] };
+      const after = query.after as typeof cursor | undefined;
+      if (!after) return { cards: [card('first')], nextCursor: cursor };
+      if (after.id === cursor.id) return { cards: [card('queued')], nextCursor: { ...cursor, id: 'queued' } };
+      return last.promise;
+    });
+    const { result, rerender } = renderHook((active: boolean) => useWorkboard(active), { initialProps: true });
+    await advance();
+    expect(result.current.cards.map(c => c.id)).toEqual(['first']);
+    if (reason === 'hidden') {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    } else if (reason === 'inactive') rerender(false);
+    else act(() => result.current.setBoardId(NERVE_BOARD));
+    await advance(600);
+    expect(result.current.cards).toEqual([]);
+    expect(result.current.progress).toBeUndefined();
+    last.resolve({ cards: [card('stale')] });
+    await advance();
+    expect(result.current.cards).toEqual([]);
+    expect(result.current.refreshing).toBe(false);
+  });
+
+  it('counts only the selected board and never mixes late pages into the new source', async () => {
+    const tail = Promise.withResolvers<unknown>();
+    const selectedTail = Promise.withResolvers<unknown>();
+    gateway = connect(async (method, query) => {
+      if (method === LIST_BOARDS) return { boards: [board('default', 2), board('other', 2)] };
+      if (query.boardId === 'other') return query.after
+        ? selectedTail.promise
+        : { cards: [card('other-first', 'running', 'other')], nextCursor: cursor };
+      if (query.after) return tail.promise;
+      return { cards: [card('old')], nextCursor: cursor };
+    });
+    const { result } = renderHook(() => useWorkboard());
+    await advance();
+    expect(result.current.progress).toEqual({ read: 1, total: 4 });
+    act(() => result.current.setBoardId('other'));
+    await advance();
+    tail.resolve({ cards: [card('late')] });
+    await advance();
+    expect(result.current.progress).toEqual({ read: 1, total: 2 });
+    expect(result.current.cards.map(c => c.id)).toEqual(['other-first']);
+    selectedTail.resolve({ cards: [card('other-last', 'review', 'other')] });
+    await advance();
+    expect(result.current.cards.map(c => c.id)).toEqual(['other-first', 'other-last']);
+    expect(result.current.progress).toBeUndefined();
+  });
+
   it('reads all pages, filters archives and session boards, and shares the source and Done selection across views', async () => {
     gateway = connect(async (method, query) => {
       if (method === LIST_BOARDS) return { boards: [

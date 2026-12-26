@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Menu, MenuChoice, MenuChoices, MenuContent, MenuTrigger } from '@/components/ui/Menu';
 import { WordButton } from '@/components/ui/WordButton';
 import { SecretField } from '@/features/questions/SecretField';
+import { useAgents } from '@/features/sessions/useAgents';
 import { isComposing } from '@/lib/isComposing';
 import { useMentionMenu } from '@/hooks/useMentionMenu';
 import { useBackHandler } from '@/hooks/useBackHandler';
@@ -54,10 +55,9 @@ export const AskBox = memo(function AskBox({
 }: AskBoxProps) {
   const { replies: config, person, compact } = useDeskEnv();
   const sessionKey = ownerMissing ? undefined : target?.sessionKey;
-  const mentionAgents = useMemo(() => targets.flatMap((one) => (
-    one.agentId ? [{ id: one.agentId, name: one.name ?? one.agentId }] : []
-  )), [targets]);
-  const mentionIds = useMemo(() => new Set(mentionAgents.map((agent) => agent.id.toLowerCase())), [mentionAgents]);
+  // Mentions are references: every agent the app knows may be named, not only the ones a send reaches
+  const agents = useAgents();
+  const mentionIds = useMemo(() => new Set(agents.map((agent) => agent.id.toLowerCase())), [agents]);
   const blocked = ownerMissing || questionChanged || privateDraft || questionBusy;
   const busy = useReplyBusy(config.store, sessionKey);
   const reply = useInlineReply(config.store, sessionKey, 'board');
@@ -68,7 +68,7 @@ export const AskBox = memo(function AskBox({
   }, { draft: heldDraft, setDraft: onDraftChange, read: readDraft });
   const pendingCaret = useRef<number | null>(null);
   const mention = useMentionMenu({
-    agents: mentionAgents,
+    agents,
     read: () => ({
       text: readDraft(),
       caret: input.current?.selectionStart ?? readDraft().length,

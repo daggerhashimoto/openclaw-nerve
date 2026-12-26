@@ -19,9 +19,13 @@ export function PillText({ text, agentIds, source, className }: PillTextProps) {
     const field = source.current;
     const background = mirror.current;
     if (!field || !background) return;
+    // clientWidth is the space inside the border, and the mirror draws its own: add them back
+    const style = getComputedStyle(background);
+    const borderX = (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
+    const borderY = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
     const follow = () => {
-      background.style.width = `${field.clientWidth}px`;
-      background.style.height = `${field.clientHeight}px`;
+      background.style.width = `${field.clientWidth + borderX}px`;
+      background.style.height = `${field.clientHeight + borderY}px`;
       background.scrollTop = field.scrollTop;
       background.scrollLeft = field.scrollLeft;
     };

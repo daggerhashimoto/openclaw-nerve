@@ -11,6 +11,7 @@ describe('composer references', () => {
   it.each([
     'person@ada', 'é@ada', 'https://example.test/@ada', '@@ada', '\\@ada',
     '`@ada`', '``some ` @ada``', '```ts\n@ada\n```', '~~~text\n@ada\n~~~',
+    'next:\n\n    @ada', '\t@ada',
   ])('leaves literal references alone in %s', (text) => {
     const caret = text.indexOf('@ada') + '@ada'.length;
     expect(getMentionQuery(text, caret)).toBeNull();

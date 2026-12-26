@@ -15,11 +15,36 @@ interface MentionToken {
 
 const MENTION_BODY = /[A-Za-z0-9_-]/;
 
+const INDENTED_LINE = /^(?: {4}|\t)/;
+
+/** Four spaces or a tab after a blank line open Markdown code, which stays literal; a plain line closes it. */
+function indentedCodeRanges(text: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  const lines = text.split('\n');
+  let start = -1;
+  let offset = 0;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const indented = INDENTED_LINE.test(line);
+    if (start < 0) {
+      if (indented && (index === 0 || lines[index - 1].trim() === '')) start = offset;
+    } else if (!indented && line.trim() !== '') {
+      ranges.push({ start, end: offset });
+      start = -1;
+    }
+    offset += line.length + 1;
+  }
+  if (start >= 0) ranges.push({ start, end: text.length });
+  return ranges;
+}
+
 /** Scan native text once, leaving Markdown code and embedded email/URL markers alone. */
 export function* mentionTokens(text: string): Generator<MentionToken> {
   let code = '';
   let fenced = false;
   let lineStart = 0;
+  const indented = indentedCodeRanges(text);
+  let indentedAt = 0;
   for (let at = 0; at < text.length;) {
     const char = text[at];
     if (char === '\n') {
@@ -52,6 +77,12 @@ export function* mentionTokens(text: string): Generator<MentionToken> {
       continue;
     }
     if (!code && char === '@' && (at === 0 || /[\s(<[{]/.test(text[at - 1]))) {
+      while (indentedAt < indented.length && indented[indentedAt].end <= at) indentedAt += 1;
+      const block = indented[indentedAt];
+      if (block && at >= block.start) {
+        at += 1;
+        continue;
+      }
       let end = at + 1;
       while (end < text.length && MENTION_BODY.test(text[end])) end += 1;
       yield { start: at, end };

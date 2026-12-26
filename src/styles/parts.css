@@ -1444,6 +1444,9 @@ html[data-theme="light"] {
       position: absolute;
       inset-block: min(0px, calc((100% - 44px) / 2));
       inset-inline: calc(-8 * var(--u));
+      /* The reach mark's centred height and lift would put this area above the mark it serves */
+      height: auto;
+      transform: none;
     }
   }
 }

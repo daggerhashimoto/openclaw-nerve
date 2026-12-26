@@ -185,10 +185,12 @@ export function InputBar({
     read: () => ({
       text: inputRef.current?.value ?? '',
       caret: inputRef.current?.selectionStart ?? inputRef.current?.value.length ?? 0,
+      caretEnd: inputRef.current?.selectionEnd ?? inputRef.current?.value.length ?? 0,
     }),
     apply: ({ text, caret }) => {
       const input = inputRef.current;
-      if (!input) return;
+      // A field that went read-only (an answer on its way) keeps the words it holds, not a new mention
+      if (!input || input.readOnly) return;
       input.value = text;
       resizeInput();
       input.focus();
@@ -342,7 +344,7 @@ export function InputBar({
     setSelectedSlashIndex(0);
   }, [slashCommandQuery]);
   useBackHandler(showSlashMenu && backEnabled, dismissSlashMenu);
-  const showMentionMenu = mention.open && !isRecording && !question?.secret && !undecided;
+  const showMentionMenu = mention.open && !isRecording && !question?.secret && !undecided && !answer?.locked;
   useBackHandler(showMentionMenu && backEnabled, mention.dismiss);
 
   // ─── Sending ──────────────────────────────────────────────────────────────

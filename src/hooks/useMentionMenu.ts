@@ -5,7 +5,7 @@ interface UseMentionMenuParams {
   /** Every agent the app knows, in the order of the agents list. */
   agents: readonly MentionAgent[];
   /** The text and the caret of the field as they are now. */
-  read: () => { text: string; caret: number };
+  read: () => { text: string; caret: number; caretEnd?: number };
   /** Puts the finished mention into the field, at the caret it names. */
   apply: (next: { text: string; caret: number }) => void;
 }
@@ -70,6 +70,8 @@ export function useMentionMenu({ agents, read, apply }: UseMentionMenuParams) {
   /** The menu answers to click and keyboard alike; neither sends nor executes anything. */
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
     const field = latest.current.read();
+    // A selection answers Tab the way it always did: the menu only completes at a lone caret
+    if (field.caretEnd !== undefined && field.caretEnd !== field.caret) return false;
     const active = getMentionQuery(field.text, field.caret);
     if (!active) return false;
     if (filterMentionAgents(active.query, latest.current.agents).length === 0) return false;

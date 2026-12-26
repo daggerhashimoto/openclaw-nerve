@@ -3,6 +3,16 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AskBox } from './AskBox';
 
+vi.mock('@/contexts/SessionContext', () => ({
+  useSessionContext: () => ({
+    sessions: [{ sessionKey: 'agent:ada:main', label: 'Ada' }],
+    identityNames: { ada: 'Ada', bo: 'Bo' },
+    agentName: 'Atlas',
+    currentSession: 'agent:ada:main',
+    sessionsReady: true,
+  }),
+}));
+
 const { send, config } = vi.hoisted(() => {
   const send = vi.fn(async () => true);
   return { send, config: { store: { send }, connected: true, connecting: false } };
@@ -49,6 +59,16 @@ describe('Desk mention completion', () => {
     fireEvent.change(screen.getByLabelText('Ask Ada'), { target: { value: '@ada' } });
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     expect(container.querySelector('.pill-mirror')).not.toBeInTheDocument();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('names an agent the roster knows even when no destination reaches it', async () => {
+    render(<Composer />);
+    const input = screen.getByLabelText('Ask Ada') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'ask @b' } });
+    fireEvent.select(input, { target: { selectionStart: 6, selectionEnd: 6 } });
+    fireEvent.click(await screen.findByRole('option', { name: '@bo' }));
+    expect(input.value).toBe('ask @bo ');
     expect(send).not.toHaveBeenCalled();
   });
 });

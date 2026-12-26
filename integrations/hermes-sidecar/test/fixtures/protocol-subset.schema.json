@@ -28,18 +28,6 @@
    "since": "<=2026.7",
    "scope": "operator.write"
   },
-  "chat.predict": {
-   "since": "<=2026.7",
-   "scope": "operator.write"
-  },
-  "workboard.boards.list": {
-   "since": "<=2026.7",
-   "scope": "operator.read"
-  },
-  "workboard.cards.list": {
-   "since": "<=2026.7",
-   "scope": "operator.read"
-  },
   "chat.history": {
    "since": "<=2026.7",
    "scope": "operator.read"
@@ -194,6 +182,10 @@
   },
   "chat.steerNow": {
    "since": "2026.11",
+   "scope": "operator.write"
+  },
+  "chat.predict": {
+   "since": "2026.10",
    "scope": "operator.write"
   },
   "openclaw.approval.list": {

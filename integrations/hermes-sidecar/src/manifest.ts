@@ -1,7 +1,8 @@
 /**
  * Gateway methods, tools and events used by Nerve. The owner identifies the feature for
  * schema extraction. Unsupported calls answer `unknown method: <name>` and are not advertised.
- * The registry enforces the scopes in @openclaw/gateway-protocol 2026.12.2.
+ * The registry enforces core scopes from @openclaw/gateway-protocol 2026.12.2.
+ * Workboard plugin scopes are pinned separately in test/fixtures/workboard-contract.json.
  *
  * A method of a group that is off (`enabled` false, questions without clarify) stays
  * `implemented` here; the startup check allows for it.
@@ -173,6 +174,7 @@ export const EVENTS: readonly EventEntry[] = [
   { kind: 'event', name: 'openclaw.approval.resolved', status: 'unsupported', owner: 'v1-out', reason: 'Hermes has no openclaw approval queue' },
   { kind: 'event', name: 'plugin.approval.requested', status: 'unsupported', owner: 'v1-out', reason: 'Hermes has no plugin approval queue' },
   { kind: 'event', name: 'plugin.approval.resolved', status: 'unsupported', owner: 'v1-out', reason: 'Hermes has no plugin approval queue' },
+  { kind: 'event', name: 'plugin.workboard.changed', status: 'unsupported', owner: 'v1-out', reason: 'Hermes has no Workboard store or plugin change feed' },
   { kind: 'event', name: 'progressCard.changed', status: 'unsupported', owner: 'v1-out', reason: 'Hermes does not publish native progress cards' },
   { kind: 'event', name: 'session.tool', status: 'unsupported', owner: 'v1-out', reason: 'Every client that may read sessions already gets a run\'s tool frames as `agent`' },
   { kind: 'event', name: 'presence', status: 'unsupported', owner: 'v1-out', reason: 'Nerve has no listener for it (only a type in src/types.ts)' },

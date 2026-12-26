@@ -3,7 +3,7 @@
  * task in place of the list or beside it. What a move does is the same as on the board (useTaskBoard).
  */
 import './tasks.css';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { DndContext } from '@dnd-kit/core';
 import { Plus, SquareKanban } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -21,6 +21,7 @@ import { NewTaskCard } from './NewTaskCard';
 import { Proposals } from './Proposals';
 import { Slides } from './Slides';
 import { TaskLane } from './TaskLane';
+import { WorkboardView } from './WorkboardView';
 import { SILENT, useKanbanDragDrop } from './hooks/useKanbanDragDrop';
 import { useProposals } from './hooks/useProposals';
 import { useStandingPage } from './hooks/useStandingPage';
@@ -42,12 +43,23 @@ const HELP_ID = 'task-lane-help';
 const NO_TASK = 'none';
 
 interface TasksTabProps {
+  /** The workspace stays mounted while the full board is in front. */
+  inView?: boolean;
   onOpenBoard?: () => void;
   /** Opens the chat of a task's run. */
   onOpenSession?: (sessionKey: string) => void;
 }
 
-export function TasksTab({ onOpenBoard, onOpenSession }: TasksTabProps) {
+export function TasksTab({ inView = true, ...props }: TasksTabProps) {
+  const { active } = usePanel();
+  return (
+    <WorkboardView stacked active={active && inView} onOpenBoard={props.onOpenBoard}>
+      {(source) => <NerveTasks {...props} source={source} />}
+    </WorkboardView>
+  );
+}
+
+function NerveTasks({ onOpenBoard, onOpenSession, source }: TasksTabProps & { source: ReactNode }) {
   const { active, tell, wide, compact } = usePanel();
   const board = useTaskBoard({ active, tell });
   const { rows, cardsIn, laneTitle, people, agents, moves, boardColumns, newIn, addTask, known } = board;
@@ -177,12 +189,14 @@ export function TasksTab({ onOpenBoard, onOpenSession }: TasksTabProps) {
     return <button type="button" className="first-task" {...changes} onClick={startCreating}><Plus aria-hidden="true" />Add the first task</button>;
   };
 
+  const openBoard = onOpenBoard && <ToolButton icon={SquareKanban} label="Open board" word className="open-board" onClick={onOpenBoard} />;
   const list = (
     <>
+      {source && <PanelBar>{source}<PanelBarEnd>{openBoard}</PanelBarEnd></PanelBar>}
       <PanelBar>
         <AgentKeys all label="Whose tasks to show" agents={keys} picked={who} onPick={setWho} />
         <PanelBarEnd>
-          {onOpenBoard && <ToolButton icon={SquareKanban} label="Open board" word className="open-board" onClick={onOpenBoard} />}
+          {!source && openBoard}
           <Button size="row" {...changes} className="open-new-task" onClick={startCreating}><Plus aria-hidden="true" />New task</Button>
         </PanelBarEnd>
       </PanelBar>

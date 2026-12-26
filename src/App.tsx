@@ -69,6 +69,7 @@ import { buildAgentSidebarTree, flattenAllTreeNodes } from '@/features/sessions/
 import { pruneHiddenRows, useHiddenRows } from '@/features/sessions/hiddenRows';
 import { usePinnedSessions } from '@/features/sessions/pinnedSessions';
 import { createAgentSwitchCommands, createCommands, createModelCommands, createSessionCommands } from '@/features/command-palette/commands';
+import { useInstalledThemes } from '@/lib/useInstalledThemes';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
 import { DEFAULT_CHAT_PATH_LINKS_CONFIG, parseChatPathLinksConfig, type ChatPathLinksConfig } from '@/features/chat/chatPathLinks';
 import { fileTabId, tabFilePath } from '@/features/file-browser/fileTabId';
@@ -1074,6 +1075,7 @@ export default function App({ onLogout }: AppProps) {
     setPendingCreateTask(nextOpenRequestNonce());
   }, [chooseViewMode]);
 
+  const installedThemes = useInstalledThemes();
   const staticCommands = useMemo(() => {
     const all = createCommands({
       onNewSession: openSpawnDialog,
@@ -1094,7 +1096,7 @@ export default function App({ onLogout }: AppProps) {
       onCreateTask: openCreateTask,
       canShowKanban: kanbanVisible,
       onOpenModels: canShowModels ? () => openModels() : undefined,
-    });
+    }, installedThemes);
     if (!spawnAbsent && !resetAbsent) return all;
     return all.filter((cmd) => {
       if (spawnAbsent && cmd.id === 'new-session') return false;
@@ -1102,7 +1104,7 @@ export default function App({ onLogout }: AppProps) {
       return true;
     });
   }, [openSpawnDialog, handleReset, toggleSound, handleAbort, intervention?.canStop, openConnectionSettings, openSettings, openSearch,
-    setTheme, setFont, setTtsProvider, handleToggleWakeWord,
+    setTheme, installedThemes, setFont, setTtsProvider, handleToggleWakeWord,
     refreshSessions, chooseViewMode, openToday, openCreateTask, kanbanVisible, canShowModels, openModels, spawnAbsent, resetAbsent]);
 
   // Keyboard shortcut handlers with useCallback

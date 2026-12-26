@@ -153,6 +153,14 @@ describe('createCommands appearance', () => {
     expect(actions.onSetTheme).toHaveBeenCalledExactlyOnceWith('palette-tokyo-night');
   });
 
+  it('selects a local palette by its searchable label only while installed', () => {
+    const actions = noopActions();
+    const installed = [{ name: 'custom-42', label: 'Winter dusk' }] as const;
+    filterCommands(createCommands(actions, installed), 'winter dusk').find((c) => c.label === 'Theme: Winter dusk')?.action();
+    expect(actions.onSetTheme).toHaveBeenCalledExactlyOnceWith('custom-42');
+    expect(createCommands(actions).find((c) => c.id === 'theme-custom-42')).toBeUndefined();
+  });
+
   it('selects Fira Code by name', () => {
     const actions = noopActions();
     filterCommands(createCommands(actions), 'fira code').find((c) => c.label === 'Font: Fira Code')?.action();

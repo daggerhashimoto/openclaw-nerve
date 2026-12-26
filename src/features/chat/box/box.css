@@ -286,6 +286,55 @@
     max-width: calc(100vw - 16px);
   }
 
+  /* The model takes the room it needs; long names and twin ids wrap rather than disappearing. */
+  .menu.box-model-menu {
+    width: calc(540 * var(--u));
+    min-width: 0;
+    max-width: min(calc(100vw - 16px), var(--radix-dropdown-menu-content-available-width, 100vw));
+  }
+  .box-model-choice {
+    min-height: calc(36 * var(--u));
+  }
+  .box-model-line {
+    display: flex;
+    align-items: center;
+    gap: calc(10 * var(--u));
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-weight: 500;
+  }
+  .box-model-line .box-model-icon,
+  .tool .box-model-icon {
+    flex: none;
+    width: calc(16 * var(--u));
+    height: calc(16 * var(--u));
+  }
+  .box-model-choice .menu-item-side {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex: none;
+    max-width: 36%;
+    padding-inline-start: 0;
+    gap: calc(8 * var(--u));
+    text-align: end;
+    overflow-wrap: anywhere;
+  }
+  .box-model-choice .menu-item-side,
+  .box-model-hint {
+    color: color-mix(in srgb, var(--color-muted-foreground) 75%, var(--color-foreground));
+    font-size: calc(12.5 * var(--u));
+    font-weight: 400;
+    line-height: calc(17 * var(--u));
+  }
+  .box-model-choice .box-model-check {
+    visibility: hidden;
+    color: var(--color-info);
+  }
+  .box-model-choice[data-state='checked'] .box-model-check {
+    visibility: visible;
+  }
+
   /* === Files === */
   .box-files {
     display: flex;

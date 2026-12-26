@@ -86,6 +86,14 @@ describe('AppearanceSettings', () => {
     ['Tokyo Night', 'palette-tokyo-night'],
     ['GitHub Light', 'palette-github-light'],
     ['Solarized Light', 'palette-solarized-light'],
+    ['Ayu Dark', 'palette-ayu-dark'],
+    ['Ayu Mirage', 'palette-ayu-mirage'],
+    ['Ayu Light', 'palette-ayu-light'],
+    ['Aura', 'palette-aura'],
+    ['Gruvbox Dark', 'palette-gruvbox-dark'],
+    ['Gruvbox Light', 'palette-gruvbox-light'],
+    ['Rosé Pine', 'palette-rose-pine'],
+    ['One Dark', 'palette-one-dark'],
   ])('picks %s without changing the font or size', (label, id) => {
     render(<AppearanceSettings tell={tell} />);
     fireEvent.click(screen.getByRole('radio', { name: label }));

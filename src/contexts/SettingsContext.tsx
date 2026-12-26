@@ -3,7 +3,8 @@ import { createContext, useContext, useCallback, useRef, useState, useEffect, us
 import { useTTS, migrateTTSProvider, type TTSProvider } from '@/features/tts/useTTS';
 import { normalizeUiSoundVolume, setUiSoundVolume as applyUiSoundVolume } from '@/features/voice/audio-feedback';
 import { getWakeWordSupport } from '@/features/voice/wakeWordSupport';
-import { type ThemeName, applyTheme, loadStoredTheme } from '@/lib/themes';
+import { type ThemeName, applyTheme, loadStoredTheme, resolveThemeName } from '@/lib/themes';
+import { watchPalettes } from '@/lib/themeLibrary';
 import { type FontName, applyFont, fontNames, DEFAULT_FONT, DEFAULT_FONT_SIZE } from '@/lib/fonts';
 import { PERFORMANCE_MODE_STORAGE_KEY, isPerformanceModePreferenceEnabled } from '@/lib/performanceMode';
 import { SYSTEM_RESOURCES_STORAGE_KEY, isSystemResourcesPreferenceEnabled } from '@/lib/systemResourcesPreference';
@@ -201,9 +202,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const { speak } = useTTS(soundEnabled, ttsProvider, ttsModel || undefined);
   const wakeWordToggleRef = useRef<(() => void) | null>(null);
 
-  // Apply theme on mount and when it changes
+  // A different tab can remove the active theme without changing this tab's other settings.
   useEffect(() => {
     applyTheme(theme);
+    if (theme.startsWith('custom-')) {
+      return watchPalettes(() => setThemeState(resolveThemeName(theme)));
+    }
   }, [theme]);
 
   // Apply font on mount and when it changes
@@ -392,7 +396,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   const applyAppearance = useCallback((next: Appearance) => {
     const size = normalizeFontSize(next.fontSize);
-    const entries = [['oc-font', next.font], ['nerve:font-size', String(size)], ['oc-theme', next.theme]];
+    const nextTheme = resolveThemeName(next.theme);
+    const entries = [['oc-font', next.font], ['nerve:font-size', String(size)], ['oc-theme', nextTheme]];
     const written: Array<[string, string | null]> = [];
     try {
       for (const [key, value] of entries) {
@@ -418,13 +423,14 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     }
     setFontState(next.font);
     setFontSizeState(size);
-    setThemeState(next.theme);
+    setThemeState(nextTheme);
     return true;
   }, []);
 
   const setTheme = useCallback((newTheme: ThemeName) => {
-    setThemeState(newTheme);
-    writeStorage('oc-theme', newTheme);
+    const resolved = resolveThemeName(newTheme);
+    setThemeState(resolved);
+    writeStorage('oc-theme', resolved);
   }, []);
 
   const setFont = useCallback((newFont: FontName) => {

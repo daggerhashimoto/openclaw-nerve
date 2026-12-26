@@ -1,0 +1,123 @@
+export const WORKBOARD_STATUSES = ['triage', 'backlog', 'todo', 'scheduled', 'ready', 'running', 'review', 'blocked', 'done'] as const;
+export type WorkboardStatus = typeof WORKBOARD_STATUSES[number];
+export const NERVE_BOARD = Symbol('Nerve Tasks');
+export type BoardSelection = string | null | typeof NERVE_BOARD;
+
+export interface WorkboardBoard {
+  id: string;
+  name: string;
+  /** Unarchived cards, including Done. */
+  active: number;
+}
+
+export interface WorkboardCard {
+  id: string;
+  boardId: string;
+  title: string;
+  status: WorkboardStatus;
+  priority: 'low' | 'normal' | 'high' | 'urgent';
+  agentId?: string;
+  labels: string[];
+  notes?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export const LIST_BOARDS = 'workboard.boards.list';
+export const LIST_CARDS = 'workboard.cards.list';
+export type WorkboardRead = (method: string, params: Record<string, unknown>) => Promise<unknown>;
+type Row = Record<string, unknown>;
+
+function record(value: unknown): value is Row {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+interface Summary extends WorkboardBoard {
+  total: number;
+  updatedAt?: number;
+}
+
+export async function readBoards(rpc: WorkboardRead): Promise<Summary[]> {
+  const result = await rpc(LIST_BOARDS, {});
+  if (!record(result) || !Array.isArray(result.boards)) throw new Error('Invalid Workboard catalog');
+  const boards: Summary[] = [];
+  for (const board of result.boards) {
+    // `archived` is a count of archived cards, not whether this board is archived.
+    if (board.archivedAt || board.kind === 'sessions') continue;
+    const { id, name, active, total, updatedAt } = board;
+    if (typeof id !== 'string' || !id || !Number.isSafeInteger(active) || !Number.isSafeInteger(total)) {
+      throw new Error('Invalid Workboard summary');
+    }
+    boards.push({ id, name: name?.trim() || (id === 'default' ? 'Default board' : id), active, total, updatedAt });
+  }
+  return boards;
+}
+
+/** Keep only fields the read-only view uses. The wire rows also contain worker history and artifacts. */
+function cardOf(row: Row, boardId: string): WorkboardCard | null {
+  const metadata = record(row.metadata) ? row.metadata : undefined;
+  if (metadata?.archivedAt) return null;
+  const board = record(metadata?.automation) ? metadata.automation.boardId : undefined;
+  if ((typeof board === 'string' && board.trim() || 'default') !== boardId) return null;
+  const { id, title, status, priority, labels, notes, agentId, createdAt, updatedAt } = row;
+  if (typeof id !== 'string' || typeof title !== 'string' || typeof createdAt !== 'number' || typeof updatedAt !== 'number'
+    || !WORKBOARD_STATUSES.includes(status as WorkboardStatus)
+    || (priority !== 'low' && priority !== 'normal' && priority !== 'high' && priority !== 'urgent')) {
+    throw new Error('Invalid Workboard card');
+  }
+  return {
+    id, boardId, title, status: status as WorkboardStatus, priority, createdAt, updatedAt,
+    labels: Array.isArray(labels) ? labels.filter((label): label is string => typeof label === 'string') : [],
+    ...(typeof notes === 'string' && { notes }),
+    ...(typeof agentId === 'string' && { agentId }),
+  };
+}
+
+export interface BoardSnapshot {
+  board: Summary;
+  cards: WorkboardCard[];
+  revision?: Row;
+}
+
+/** The catalog's updatedAt includes the most recent card update. Counts also catch deletions. */
+export function currentBoard(snapshot: BoardSnapshot | undefined, board: Summary): boolean {
+  return !!snapshot && board.updatedAt !== undefined && board.updatedAt === snapshot.board.updatedAt
+    && board.active === snapshot.board.active && board.total === snapshot.board.total;
+}
+
+/** Atlas pages 100 at a time. The plugin has no status, archive, limit or projection parameter. */
+export async function readCards(
+  rpc: WorkboardRead, board: Summary, previous: BoardSnapshot | undefined, signal: AbortSignal,
+): Promise<BoardSnapshot> {
+  if (!board.active) return { board, cards: [] };
+  const cards = new Map<string, WorkboardCard>();
+  const cursors = new Set<string>();
+  let after: Row | undefined;
+  let revision: Row | undefined;
+  do {
+    signal.throwIfAborted();
+    const query: Row = { boardId: board.id };
+    if (after) query.after = after;
+    else if (previous?.revision) query.sinceRevision = previous.revision;
+    const page = await rpc(LIST_CARDS, query);
+    signal.throwIfAborted();
+    if (!record(page)) throw new Error('Invalid Workboard page');
+    if (!after && page.unchanged === true && previous?.revision) return { ...previous, board };
+    if (!Array.isArray(page.cards)) throw new Error('Missing Workboard cards');
+    if (!after && record(page.revision)) revision = page.revision;
+    for (const row of page.cards) {
+      const card = cardOf(row, board.id);
+      if (card) cards.set(card.id, card);
+    }
+    const cursor = page.nextCursor;
+    if (cursor == null) break;
+    if (!record(cursor) || typeof cursor.id !== 'string' || !Number.isFinite(cursor.position)
+      || !Number.isFinite(cursor.createdAt) || cursors.has(cursor.id) || !page.cards.length || cursors.size >= board.total) {
+      throw new Error('Invalid Workboard cursor');
+    }
+    cursors.add(cursor.id);
+    after = { id: cursor.id, position: cursor.position, createdAt: cursor.createdAt };
+  } while (after);
+  if (cards.size !== board.active) throw new Error('Workboard changed during pagination');
+  return { board, cards: [...cards.values()], revision };
+}

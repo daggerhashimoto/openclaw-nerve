@@ -20,7 +20,7 @@
   }
   .task-card[data-form="tall"] {
     container: task-card / inline-size;
-    padding: calc(10 * var(--u)) calc(10 * var(--u)) calc(14 * var(--u)) calc(13 * var(--u));
+    padding: calc(10 * var(--u)) calc(10 * var(--u)) calc(10 * var(--u)) calc(13 * var(--u));
   }
   /* On a narrow card the name comes before the words. The key, the edge and the button still say it. */
   @container task-card (max-width: 14.6rem) {
@@ -46,11 +46,28 @@
   .task-card:not(:has([data-grip])) {
     cursor: pointer;
   }
+  /* The grip shares the first line with metadata, or with the title when there is none. */
   .card-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  .card-top > .card-grip {
+    grid-area: 1 / 2;
+    margin-inline-start: calc(8 * var(--u));
+  }
+  .card-meta {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: calc(8 * var(--u));
     min-height: calc(22 * var(--u));
+  }
+  .card-meta:empty {
+    display: none;
+  }
+  .card-meta:not(:empty) ~ h3 {
+    grid-column: 1 / -1;
   }
   .card-row {
     display: flex;
@@ -132,7 +149,7 @@
     align-items: center;
     gap: calc(8 * var(--u));
     min-height: calc(22 * var(--u));
-    margin-top: calc(12 * var(--u));
+    margin-top: calc(8 * var(--u));
     padding-inline-end: calc(4 * var(--u));
   }
   .task-card .btn {

@@ -75,7 +75,8 @@ Charts, diffs, previews, syntax-highlighted code, structured tool rendering, and
 - **Talk to your agent by voice** and hear it answer back naturally
 - **Browse and edit the workspace live** while the conversation is still happening
 - **Watch cron runs as separate sessions** instead of treating automation like a black box
-- **Delegate work onto a kanban board** and review what came back
+- **Follow Workboard tasks** in the full Tasks view or the side panel. Both open Workboard by default when available. Pick a board to see unfinished work, live status and assigned agents' avatars. Turn on **Done** to include finished tasks
+- **Delegate work on the local Nerve board** and review what came back. Choose **Nerve** in Tasks to use this editable board separately from the read-only Workboard view
 - **Ask for a chart** and get a real chart, not a code block pretending to be one
 - **View Google Maps inline** when an agent sends a Maps embed link
 - **Get diagrams, math and collapsible sections** in replies, and clickable workspace file paths
@@ -100,7 +101,7 @@ Charts, diffs, previews, syntax-highlighted code, structured tool rendering, and
 | **Workspace** | Per-agent file browser with search, tabbed editor, memory editing, config editing, skills browser |
 | **Operations** | Session tree, subagents, cron scheduling, kanban task board, review flow, proposal inbox, model overrides |
 | **Observability** | Token usage, cost tracking, context meter, Claude Code and Codex plan limits |
-| **Polish** | Command palette, responsive UI, ten themes, font family and 10px to 24px font size controls, mobile-safe input sizing, hot-reloadable settings, updater with rollback |
+| **Polish** | Command palette, responsive UI, 18 built-in themes, searchable gallery, VS Code and tweakcn theme imports, font family and 10px to 24px font size controls, mobile-safe input sizing, hot-reloadable settings, updater with rollback |
 
 ## A closer look
 
@@ -127,7 +128,7 @@ Charts, diffs, previews, syntax-highlighted code, structured tool rendering, and
 </tr>
 <tr>
 <td><img src="docs/screenshots/palette.webp" alt="The command palette searching sessions" /><br /><sub>Jump anywhere from the command palette</sub></td>
-<td><img src="docs/screenshots/themes.webp" alt="The same chat in two dark and two light themes" /><br /><sub>Four of the ten themes</sub></td>
+<td><img src="docs/screenshots/themes.webp" alt="The same chat in two dark and two light themes" /><br /><sub>A sample of the built-in themes</sub></td>
 </tr>
 </table>
 

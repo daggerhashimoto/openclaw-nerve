@@ -1,8 +1,10 @@
-import { memo, useCallback, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { memo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, Search, X } from 'lucide-react';
 import { AgentKey } from '@/components/ui/AgentKey';
 import { Button } from '@/components/ui/button';
-import { Menu, MenuChoice, MenuChoices, MenuContent, MenuTrigger } from '@/components/ui/Menu';
+import { Input } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/Popover';
+import { ToolButton } from '@/components/ui/ToolButton';
 import { WordButton } from '@/components/ui/WordButton';
 import { SecretField } from '@/features/questions/SecretField';
 import { isComposing } from '@/lib/isComposing';
@@ -109,28 +111,7 @@ export const AskBox = memo(function AskBox({
         else input.current?.focus();
       }}>
         {targets.length > 1 || (ownerMissing && targets.length > 0) ? (
-          <Menu>
-            <MenuTrigger>
-              <button type="button" data-word="" className="tool desk-ask-who" aria-label={`${label}, change agent`} data-testid="attention-ask-target">
-                {key}<ChevronDown aria-hidden="true" className="desk-ask-chevron" />
-              </button>
-            </MenuTrigger>
-            <MenuContent side="top">
-              <MenuChoices label="Who gets it" value={ownerMissing ? '' : target?.sessionKey ?? ''} onValueChange={onSelectTarget}>
-                {targets.map(({ sessionKey, agentId, name }) => {
-                  const recipient = name ?? agentId ?? sessionKey;
-                  return (
-                    <MenuChoice key={sessionKey} value={sessionKey} textValue={recipient}>
-                      <span className="flex items-center gap-[0.6667rem]">
-                        <AgentKey size={22} name={recipient} letters={person(agentId)?.letters} agentId={agentId} decorative />
-                        <span className="truncate">{recipient}</span>
-                      </span>
-                    </MenuChoice>
-                  );
-                })}
-              </MenuChoices>
-            </MenuContent>
-          </Menu>
+          <RecipientPicker label={label} selected={sessionKey} targets={targets} onPick={onSelectTarget}>{key}</RecipientPicker>
         ) : key && <span className="desk-ask-who">{key}</span>}
         {secret ? (
           <SecretField
@@ -167,3 +148,111 @@ export const AskBox = memo(function AskBox({
     </section>
   );
 });
+
+interface RecipientPickerProps {
+  label: string;
+  children: ReactNode;
+  selected?: string;
+  targets: readonly AskTarget[];
+  onPick: (sessionKey: string) => void;
+}
+
+/** The search and its cursor never change the owner of the draft. Only a click or Enter does. */
+function RecipientPicker({ label, children, selected, targets, onPick }: RecipientPickerProps) {
+  const { person } = useDeskEnv();
+  const listId = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const highlighted = useRef<HTMLButtonElement>(null);
+  const [query, setQuery] = useState<string | null>(null);
+  const [cursor, setCursor] = useState<string>();
+  const open = query !== null;
+  const needle = query?.trim().toLowerCase();
+  const matches = !open ? [] : !needle ? targets : targets.filter(({ name, agentId, sessionKey }) =>
+    (name ?? agentId ?? sessionKey).toLowerCase().includes(needle) || agentId?.toLowerCase().includes(needle));
+  const wanted = cursor ?? (needle ? undefined : selected);
+  const index = Math.max(0, matches.findIndex((target) => target.sessionKey === wanted));
+  const current = matches[index]?.sessionKey;
+  useEffect(() => {
+    highlighted.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [index, current]);
+
+  const filter = (text: string | null) => {
+    setQuery(text);
+    setCursor(undefined);
+  };
+  const pick = (key: string) => {
+    filter(null);
+    onPick(key);
+  };
+
+  return (
+    <Popover open={open} onOpenChange={(next) => filter(next ? '' : null)}>
+      <PopoverTrigger>
+        <button
+          type="button" data-word="" className="tool desk-ask-who" aria-label={`${label}, change agent`} data-testid="attention-ask-target"
+          onKeyDown={(event) => {
+            if (isComposing(event) || event.ctrlKey || event.altKey || event.metaKey) return;
+            const typed = event.key.length === 1 && event.key !== ' ';
+            if (!typed && !['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) filter(typed ? event.key : '');
+          }}
+        >
+          {children}<ChevronDown aria-hidden="true" className="desk-ask-chevron" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top" aria-label="Change agent" className="flex w-[19rem] flex-col gap-[0.3333rem] overflow-hidden"
+        onOpenAutoFocus={(event) => { event.preventDefault(); field.current?.focus(); }}
+        onEscapeKeyDown={(event) => { if (event.isComposing || event.keyCode === 229) event.preventDefault(); }}
+      >
+        <Input
+          ref={field} icon={Search} className="shrink-0" placeholder="Search agents" aria-label="Search agents"
+          role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list"
+          aria-activedescendant={current ? `${listId}-${index}` : undefined}
+          autoComplete="off" spellCheck={false} value={query ?? ''} onChange={(event) => filter(event.target.value)}
+          end={query && <ToolButton icon={X} label="Clear agent search" onClick={() => { filter(''); field.current?.focus(); }} />}
+          onKeyDown={(event) => {
+            if (isComposing(event)) return;
+            const { key } = event;
+            if (key === 'Enter') {
+              event.preventDefault();
+              event.stopPropagation();
+              if (current && !event.repeat) pick(current);
+            } else if (key === 'ArrowDown' || key === 'ArrowUp') {
+              event.preventDefault();
+              event.stopPropagation();
+              const next = index + (key === 'ArrowDown' ? 1 : -1);
+              if (matches[next]) setCursor(matches[next].sessionKey);
+            } else if (!query && (key === 'Home' || key === 'End')) {
+              event.preventDefault();
+              setCursor(matches[key === 'Home' ? 0 : matches.length - 1]?.sessionKey);
+            }
+          }}
+        />
+        <div role="listbox" id={listId} aria-label="Who gets it" className="min-h-0 overflow-y-auto overscroll-contain">
+          {matches.map(({ sessionKey, agentId, name }, i) => {
+            const recipient = name ?? agentId ?? sessionKey;
+            const id = agentId && agentId.toLowerCase() !== recipient.toLowerCase() ? agentId : undefined;
+            return (
+              <button
+                key={sessionKey} type="button" role="option" tabIndex={-1} className="menu-item"
+                id={`${listId}-${i}`} ref={i === index ? highlighted : undefined}
+                aria-label={recipient} aria-description={id} aria-selected={sessionKey === selected}
+                data-highlighted={i === index ? '' : undefined}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => pick(sessionKey)}
+              >
+                <AgentKey size={22} name={recipient} letters={person(agentId)?.letters} agentId={agentId} decorative />
+                <span className="truncate">{recipient}</span>
+                {id && <span className="menu-item-side type-small truncate">{id}</span>}
+              </button>
+            );
+          })}
+        </div>
+        {!matches.length && <p role="status" className="menu-label type-small">No matching agents</p>}
+      </PopoverContent>
+    </Popover>
+  );
+}

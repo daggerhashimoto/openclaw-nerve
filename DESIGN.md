@@ -272,7 +272,9 @@ Nerve is a console for a fleet of agents, drawn as a quiet layered desktop works
 
 The system's own interface face runs the UI and the headings (SF on the Mac, the platform's fallback elsewhere); a mono measures. Size, face, weight and color carry the order: headings and titles take the system face at its semibold, running text its regular. Surfaces are calm and near-neutral, and depth falls as a soft blurred shadow, never a hard offset: what rests on the sheet sits with a hairline shadow, what is in the hand rises under a wide one.
 
-The palettes are Workbench Night (the default), Workbench Paper, Night, Daylight, Nord, Dracula, Catppuccin Mocha, Tokyo Night, GitHub Light and Solarized Light. They share the same layout, faces, sizes, shapes and motion. A theme changes values, never a measure.
+The 18 built-in palettes are Workbench Night (the default), Workbench Paper, Night, Daylight, Nord, Dracula, Catppuccin Mocha, Tokyo Night, GitHub Light, Solarized Light, Ayu Dark, Ayu Mirage, Ayu Light, Aura, Gruvbox Dark, Gruvbox Light, Rosé Pine and One Dark. They share the same layout, faces, sizes, shapes and motion. A theme changes values, never a measure.
+
+In Appearance, search the gallery to add a theme or download it as VS Code JSON. Imported themes use colors from VS Code theme JSON or the light and dark `cssVars` in tweakcn registry JSON. Added themes stay in this browser and can be removed. No extensions run.
 
 **In ten lines**
 1. The system face carries the order: size, weight and color, with mono for measures.
@@ -521,6 +523,7 @@ One box at the foot of every chat (`src/features/chat/MessageBox.tsx`, its parts
 
 - **Frame.** A generous rounded matte composer centered with the transcript, with the writing field above a compact tool row rather than a sheet divided by a page-wide rule. The field grows from one line up to seven with 11 above and 14 at the sides; the tools keep their order and hit regions. On narrow screens the same composer uses the available width without covering the transcript.
 - **The row.** Quiet tools on the left: attach, dictate, Prompts, Commands, model, effort. On the right one hint ("⌘K commands", "⇧ Enter new line", "2 attached", "Answer the question"), Better, the clock and Stop while the agent works, and Send with its arrow, always in the same place. Under 1020 the hint goes, under 860 the word Prompts, in a column of 620 Commands and effort move behind three dots, on phones the model too, and Send is its arrow.
+- **Composer menus.** Each row in the model chooser puts the model name first and shows the provider's icon. Search the recipient menu by agent name or ID.
 - **Yours is warm.** While the operator is in the field, or words stand in it, the field and its row turn `written`, the line turns orange, and the lamp in the margin lights. Send is orange with `send-ink` on it. Before that the lamp is hollow. It lights as well when something waits, and is red after a failed run.
 - **State.** `boxState()` says what the box is for: an OK before a question, a question before the work under way, then a task to review, then a failed run. The state sets the lamp in the margin, the words in the empty field, and the main button: Send, Submit answer or Next, Send back. Where another button of the box is the filled one, the main button is outlined. One need is open at a time; the others stand as one line of 44. A failed run has a cross at the end of its line: it was seen then, as with Mark seen on the Desk, and is told nowhere again, neither in the box nor in the list of agents nor on the Desk.
 - **Questions.** A thin orange line along the upper edge, the question in Title, the time left in Mono, Back and Skip. Options are rows of 44, and the field is the own answer. A draft that was there before stays a draft until somebody says otherwise. Escape folds the question. A private answer has a masked field of its own, and its text never enters the page's markup, a draft, the history or storage.
@@ -534,7 +537,9 @@ The controls for a question (`questions/QuestionControls`) and an OK (`approvals
 
 ### Tasks
 
-One card and one page, on the board, in the side panel, on the Desk and in the chat (`src/features/kanban`).
+Tasks opens **Workboard** when available, both on the full board and in the side panel. Pick a board to see unfinished tasks with live status and the assigned agents' avatars. Turn on **Done** to include finished work. Workboard is read-only here.
+
+Choose **Nerve** for the separate, editable local board. Its cards leave no empty row above the title when there are no labels or priority to show. The same card and page appear on the board, in the side panel, on the Desk and in the chat (`src/features/kanban`).
 
 - **Tasks board:** a strip of 84 in the tone of the bars (the title, search 240 wide, the priority filter, Proposals, New task), then lanes side by side on graph paper: equal, each at least 236 wide, scrolling together in one place, with heads of 48 that stay in view and a node where a lane's rule meets the rule under the heads. Cards stand 10 apart and 10 from the lane's edge. A configured column title is shown exactly as typed.
 - **Task card (`KanbanCard`):** one component in two forms. *Tall*, on the board: labels in mono and the priority when it is not normal, the title in the heading face, 15 on 22, two lines at 13, the steps of the run as diamonds, then the key of 22, the name, and a note, a clock or a button. *Low*, in lists: the key of 28, the title with one line under it, then the same at the right. The lower edge and the key carry the state: blue while its agent works, orange while it asks or waits in Review, red after a failure, nothing otherwise. A question or a reason stands in place of the text, and in Review the start of the result. There is one button at most: Answer, Approve, Try again, or Read it again (Open, where a command waits for an OK in the chat). A finished card is flat and dark.

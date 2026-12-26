@@ -169,16 +169,19 @@ function CardFace({ task, person, form = 'tall', onOpen, moves, waitsFor, picked
   }
 
   const words = reason ?? question?.words ?? plainWords(task.descriptionPreview ?? task.description);
+  const labels = task.labels.join(', ');
   const due = rests ? null : dueWords(task, now);
   const note = rests ? doneWhen(task, now) : state === 'stopped' ? 'Stopped' : waitsNote(task);
   return (
     <article ref={grip?.holdCard} className={cn('task-card surface-plate', className)} {...frame} {...grip?.listeners}>
       <div className="card-top">
-        <span className="type-mono min-w-0 flex-1 truncate" title={task.labels.length > 1 ? task.labels.join(', ') : undefined}>{task.labels.join(', ')}</span>
-        {!rests && <Priority task={task} face="type-mono" />}
+        <div className="card-meta">
+          {labels && <span className="type-mono min-w-0 flex-1 truncate" title={task.labels.length > 1 ? labels : undefined}>{labels}</span>}
+          {!rests && <Priority task={task} face="type-mono" />}
+        </div>
         {grip && <Grip title={task.title} hold={grip.holdGrip} helpId={grip.helpId} />}
+        <h3>{title}</h3>
       </div>
-      <h3>{title}</h3>
       {!reason && state === 'review' ? <ResultWords task={task} form="tall" /> : !rests && words && <p className={cn('card-about type-small', reason && 'text-red-text')} title={reason ?? undefined}>{words}</p>}
       {steps}
       <div className="card-foot">

@@ -318,6 +318,69 @@ describe('Attention Switchboard features', () => {
     expect(document.activeElement).toBe(input);
   });
 
+  it('searches agent names and IDs without sending or changing the draft owner until Enter', async () => {
+    const rpc = vi.fn(async () => ({}));
+    gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe: () => () => {} });
+    sessionMock.mockReturnValue({
+      sessions: [FLEET[0], { ...FLEET[1], identityName: 'Board Steward' }, { ...FLEET[2], identityName: 'Board Editor' }],
+      sessionsLoading: false, agentStatus: {}, busyState: {},
+    });
+    renderSwitchboard();
+    const draft = screen.getByRole('textbox', { name: 'Ask Forge' });
+    fireEvent.change(draft, { target: { value: 'Keep this draft' } });
+    const trigger = screen.getByRole('button', { name: 'Ask Forge, change agent' });
+    fireEvent.keyDown(trigger, { key: 'B' });
+    const search = screen.getByRole('combobox', { name: 'Search agents' });
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue('B');
+    fireEvent.change(search, { target: { value: '  bOArD ' } });
+    const options = screen.getAllByRole('option');
+    expect(options).toHaveLength(2);
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(search).toHaveAttribute('aria-activedescendant', options[1].id);
+    fireEvent.keyDown(search, { key: 'ArrowUp' });
+    expect(search).toHaveAttribute('aria-activedescendant', options[0].id);
+    fireEvent.change(search, { target: { value: 'LINus' } });
+    expect(screen.getByRole('option', { name: 'Board Steward' })).toHaveAttribute('aria-selected', 'false');
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true });
+    expect(draft).toHaveAccessibleName('Ask Forge');
+    expect(search).toHaveFocus();
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(screen.getByRole('textbox', { name: 'Ask Board Steward' })).toHaveValue('Keep this draft');
+    expect(screen.queryByRole('combobox', { name: 'Search agents' })).toBeNull();
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(rpc).not.toHaveBeenCalledWith('chat.send', expect.anything());
+  });
+
+  it('clears an empty agent search, cancels on Escape and reopens with the current agent on a phone', async () => {
+    const { route } = questionsWith([makePrompt()]);
+    renderSwitchboard(true);
+    const draft = screen.getByRole('textbox', { name: 'Reply to Linus' });
+    fireEvent.change(draft, { target: { value: 'Still an answer' } });
+    const trigger = screen.getByRole('button', { name: 'Reply to Linus, change agent' });
+    fireEvent.click(trigger);
+    const search = screen.getByRole('combobox', { name: 'Search agents' });
+    fireEvent.change(search, { target: { value: 'missing' } });
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(screen.getByText('No matching agents')).toBeVisible();
+    expect(search).not.toHaveAttribute('aria-activedescendant');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear agent search' }));
+    expect(search).toHaveFocus();
+    expect(screen.getByRole('option', { name: 'Linus' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.change(search, { target: { value: 'forge' } });
+    fireEvent.keyDown(search, { key: 'Escape' });
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(draft).toHaveValue('Still an answer');
+    expect(draft).toHaveAccessibleName('Reply to Linus');
+    fireEvent.click(trigger);
+    expect(screen.getByRole('combobox', { name: 'Search agents' })).toHaveValue('');
+    expect(screen.getAllByRole('option')).toHaveLength(3);
+    fireEvent.click(screen.getByRole('option', { name: 'Kim' }));
+    expect(screen.getByRole('textbox', { name: 'Ask Kim' })).toHaveValue('Still an answer');
+    expect(route).not.toHaveBeenCalled();
+  });
+
   it('on a phone the box at the foot replies to the lead question: what is typed goes into its answer', () => {
     const route = vi.fn<(key: string, text: string) => boolean>(() => true);
     const prompt = makePrompt();

@@ -1,44 +1,64 @@
 import type { ReactNode } from 'react';
-import { ChevronDown, Command, Ellipsis } from 'lucide-react';
+import { Check, ChevronDown, Command, Ellipsis } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import { Lamp } from '@/components/ui/Lamp';
 import { Menu, MenuChoice, MenuChoices, MenuContent, MenuItem, MenuLabel, MenuRule, MenuTrigger } from '@/components/ui/Menu';
+import { ProviderIcon } from '@/components/ui/ProviderIcon';
 import { ToolButton } from '@/components/ui/ToolButton';
+import { modelDisplay } from '@/lib/modelLabels';
 import type { UseModelEffortReturn } from '../components/useModelEffort';
 import { BoxRow } from './BoxRow';
 import type { Column } from './useColumn';
 
-type Choice = { value: string; label: string };
-
-function Choices({ label, value, options, onPick, disabled }: { label: string; value: string; options: Choice[]; onPick: (value: string) => void; disabled?: boolean }) {
+/** Keep the catalog's complete label for typeahead and speech, including aliases and disambiguating ids. */
+function ModelChoice({ option, disabled }: { option: UseModelEffortReturn['modelOptions'][number]; disabled: boolean }) {
+  const { value, label, source } = option;
+  const display = source && modelDisplay(source);
+  const hint = display && label.slice(display.short.length);
   return (
-    <MenuChoices label={label} value={value} onValueChange={onPick}>
-      {options.map((option) => <MenuChoice key={option.value} value={option.value} disabled={disabled}>{option.label}</MenuChoice>)}
-    </MenuChoices>
+    <MenuChoice
+      className="box-model-choice"
+      value={value}
+      disabled={disabled}
+      aria-label={label}
+      title={label}
+      textValue={label}
+      side={<>{display?.harness}<Check className="box-model-check" aria-hidden="true" /></>}
+    >
+      <span className="box-model-line">
+        {source?.provider && <ProviderIcon provider={source.provider} className="box-model-icon" />}
+        <span>{display?.name ?? label}{hint && <span className="box-model-hint">{hint}</span>}</span>
+      </span>
+    </MenuChoice>
   );
 }
 
 interface PickerProps {
   label: string;
   shown: string;
+  provider?: string;
   title?: string;
   disabled: boolean;
   children: ReactNode;
 }
 
 /** A word in the bar with an arrow: the choice as it is, and a menu to change it. */
-function Picker({ label, shown, title, disabled, children }: PickerProps) {
+function Picker({ label, shown, provider, title, disabled, children }: PickerProps) {
   return (
     <Menu>
       <MenuTrigger disabled={disabled}>
         <ToolButton
           label={`${label}, ${shown}`}
-          word={<><span className="box-picked">{shown}</span><ChevronDown className="box-caret" aria-hidden="true" /></>}
+          word={<>
+            {provider && <ProviderIcon provider={provider} className="box-model-icon" />}
+            <span className="box-picked">{shown}</span>
+            <ChevronDown className="box-caret" aria-hidden="true" />
+          </>}
           title={title}
         />
       </MenuTrigger>
-      <MenuContent align="end" side="top" className="box-menu">{children}</MenuContent>
+      <MenuContent align="end" side="top" className={label === 'Model' ? 'box-model-menu' : undefined}>{children}</MenuContent>
     </Menu>
   );
 }
@@ -63,17 +83,25 @@ function describe(model: UseModelEffortReturn) {
 /** Model and effort in the bar. In a narrow column effort stands behind three dots with Commands, on phones the model too. */
 export function ModelMenus({ model, column, onCommands }: { model: UseModelEffortReturn; column: Column; onCommands?: () => void }) {
   const say = describe(model);
-  const models = <Choices label="Model" value={model.selectedModel} options={say.models} disabled={say.modelOff} onPick={(value) => { void model.handleModelChange(value); }} />;
-  const efforts = <Choices label="Effort" value={model.selectedEffort} options={model.effortOptions} disabled={say.effortOff} onPick={(value) => { void model.handleEffortChange(value); }} />;
+  const models = (
+    <MenuChoices label="Model" value={model.selectedModel} onValueChange={model.handleModelChange}>
+      {say.models.map((option) => <ModelChoice key={option.value} option={option} disabled={say.modelOff} />)}
+    </MenuChoices>
+  );
+  const efforts = (
+    <MenuChoices label="Effort" value={model.selectedEffort} onValueChange={model.handleEffortChange}>
+      {model.effortOptions.map(({ value, label }) => <MenuChoice key={value} value={value} disabled={say.effortOff}>{label}</MenuChoice>)}
+    </MenuChoices>
+  );
   return (
     <>
-      {column !== 'slim' && <Picker label="Model" shown={say.modelName} title={say.modelTitle} disabled={say.modelOff}>{models}</Picker>}
+      {column !== 'slim' && <Picker label="Model" shown={say.modelName} provider={model.selectedModelProvider} title={say.modelTitle} disabled={say.modelOff}>{models}</Picker>}
       {column === 'wide'
         ? <Picker label="Effort" shown={say.effortName} title={say.effortTitle} disabled={say.effortOff}>{efforts}</Picker>
         : (
           <Menu>
             <MenuTrigger><ToolButton icon={Ellipsis} label="More" title={column === 'slim' ? 'Commands, model and effort' : 'Commands and effort'} /></MenuTrigger>
-            <MenuContent align="end" side="top" className="box-menu">
+            <MenuContent align="end" side="top" className={column === 'slim' ? 'box-model-menu' : undefined}>
               {onCommands && <><MenuItem icon={Command} side="⌘K" onSelect={onCommands}>Commands</MenuItem><MenuRule /></>}
               <MenuLabel>{say.effortOff ? `Effort: ${say.effortTitle}` : 'Effort'}</MenuLabel>
               {efforts}

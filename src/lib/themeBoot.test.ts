@@ -6,8 +6,10 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { LIBRARY_KEY } from './themeLibrary';
 import {
   DEFAULT_THEME,
+  loadStoredTheme,
   THEME_DEFAULT_MIGRATION,
   THEME_DEFAULT_MIGRATION_KEY,
   THEME_STORAGE_KEY,
@@ -49,6 +51,30 @@ describe('theme boot script', () => {
     localStorage.setItem(THEME_STORAGE_KEY, name);
     localStorage.setItem(THEME_DEFAULT_MIGRATION_KEY, THEME_DEFAULT_MIGRATION);
     expectTheme(boot(), name);
+  });
+
+  it('uses only validated local colors before first paint and falls back if the stored theme is damaged', () => {
+    const item = {
+      name: 'custom-test', label: 'Frost', scheme: 'light', background: '#F8FCFF', foreground: '#123456', accent: '#002255',
+    };
+    localStorage.setItem(THEME_STORAGE_KEY, item.name);
+    localStorage.setItem(LIBRARY_KEY, JSON.stringify([item]));
+    expect(boot()).toEqual({ theme: 'light', world: 'custom', ground: item.background });
+    expect(loadStoredTheme()).toBe(item.name);
+
+    for (const raw of [JSON.stringify([{ ...item, background: 'url(https://example.invalid/)' }]), '[]', '{']) {
+      localStorage.setItem(THEME_STORAGE_KEY, item.name);
+      localStorage.setItem(LIBRARY_KEY, raw);
+      expectTheme(boot(), DEFAULT_THEME);
+      expect(loadStoredTheme()).toBe(DEFAULT_THEME);
+      expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe(DEFAULT_THEME);
+    }
+  });
+
+  it('never accepts an inherited registry key as a theme', () => {
+    localStorage.setItem(THEME_STORAGE_KEY, '__proto__');
+    expectTheme(boot(), DEFAULT_THEME);
+    expect(loadStoredTheme()).toBe(DEFAULT_THEME);
   });
 
   it('marks the default, Workbench Night, when nothing is stored', () => {

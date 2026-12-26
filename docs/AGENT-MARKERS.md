@@ -282,7 +282,7 @@ Task IDs are slugs made from the title: lowercase, non-alphanumeric runs become 
 3. When the run finishes, the server's run poller reads that message. `POST /api/kanban/tasks/:id/complete` does the same for a `result` sent to it, unless the request carries an `error`.
 4. Each valid marker creates a proposal in the kanban store.
 5. The markers are stripped from the result text stored on the task.
-6. The proposal appears on the Desk, and under Proposals at the top of the task board.
+6. The proposal appears on the Desk and under **Proposals** on the local **Nerve** board in Tasks. These proposals do not change Workboard tasks.
 7. The operator approves or rejects it.
 
 When the board config `proposalPolicy` is `"auto"` (the default is `"confirm"`), step 7 is skipped and proposals are applied immediately. That means the task named by an update marker's `id` must already exist: if it does not, no proposal is stored, the server logs a warning, and the marker is still stripped from the result. With `"confirm"`, the same update is stored as a pending proposal and fails when the operator approves it.

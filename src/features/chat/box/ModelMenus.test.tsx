@@ -121,13 +121,14 @@ describe('the model and effort menus', () => {
     const labelled = {
       selectedModel: 'opencode-go/gpt-6-luna',
       selectedModelLabel: 'OpenCode Go - GPT-6 Luna',
+      selectedModelProvider: 'opencode-go',
       selectedModelParts: { harness: 'OpenCode Go', name: 'GPT-6 Luna' },
       selectedModelTitle: 'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)',
       modelOptions: [
-        { value: 'primary', label: 'Claude Code - Claude Opus 5.5 (primary)' },
-        { value: 'openai/gpt-6-luna', label: 'Codex - GPT-6 Luna' },
-        { value: 'opencode-go/gpt-6-luna', label: 'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)' },
-        { value: 'acp-antigravity/gemini-4-neon', label: 'Antigravity - Gemini 4 Neon' },
+        { value: 'primary', label: 'Claude Code - Claude Opus 5.5 (primary)', source: { id: 'anthropic/opus', provider: 'anthropic', providerName: 'Claude Code', label: 'Claude Opus 5.5' } },
+        { value: 'openai/gpt-6-luna', label: 'Codex - GPT-6 Luna', source: { id: 'openai/gpt-6-luna', provider: 'openai', providerName: 'Codex', label: 'GPT-6 Luna' } },
+        { value: 'opencode-go/gpt-6-luna', label: 'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)', source: { id: 'opencode-go/gpt-6-luna', provider: 'opencode-go', providerName: 'OpenCode Go', label: 'GPT-6 Luna', alias: 'go-gpt-6-luna' } },
+        { value: 'acp-antigravity/gemini-4-neon', label: 'Antigravity - Gemini 4 Neon', source: { id: 'acp-antigravity/gemini-4-neon', provider: 'acp-antigravity', providerName: 'Antigravity', label: 'Gemini 4 Neon' } },
       ],
     };
 
@@ -135,16 +136,32 @@ describe('the model and effort menus', () => {
       show(labelled);
       open(/^Model/);
       const options = await screen.findAllByRole('menuitemradio', { name: /GPT-6 Luna|Gemini 4 Neon/ });
-      expect(options.map((option) => option.textContent)).toEqual([
-        'Codex - GPT-6 Luna',
-        'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)',
-        'Antigravity - Gemini 4 Neon',
-      ]);
+      expect(options[0]).toHaveAccessibleName('Codex - GPT-6 Luna');
+      expect(options[1]).toHaveAccessibleName('OpenCode Go - GPT-6 Luna (go-gpt-6-luna)');
+      expect(options[1]).toBeChecked();
+      expect(options[2]).toHaveAccessibleName('Antigravity - Gemini 4 Neon');
+      expect(options[1]).toHaveTextContent(/GPT-6 Luna \(go-gpt-6-luna\).*OpenCode Go/);
+      expect(screen.getByRole('menuitemradio', { name: /Claude Code/ })).toHaveTextContent(/Claude Opus 5.5 \(primary\).*Claude Code/);
+    });
+
+    it('keeps the distinguishing ids visible and selects the right twin on a phone', async () => {
+      const handleModelChange = vi.fn();
+      const modelOptions = ['first', 'second'].map((provider) => {
+        const id = `${provider}/same`;
+        return { value: id, label: `Runtime - Twin [${id}]`, source: { id, provider, providerName: 'Runtime', label: 'Twin' } };
+      });
+      show({ ...labelled, handleModelChange, modelOptions }, { column: 'slim' });
+      open(/^More/);
+      const twin = await screen.findByRole('menuitemradio', { name: 'Runtime - Twin [second/same]' });
+      expect(twin).toHaveTextContent('Twin [second/same]');
+      fireEvent.click(twin);
+      expect(handleModelChange).toHaveBeenCalledWith('second/same');
     });
 
     it('shows only the model when closed, with the harness in the tooltip', () => {
       show(labelled);
-      expect(button(/^Model/)).toHaveTextContent(/^GPT-6 Luna$/);
+      expect(button(/^Model/)).toHaveAccessibleName('Model, GPT-6 Luna');
+      expect(button(/^Model/)).toHaveTextContent('GPT-6 Luna');
       expect(button(/^Model/)).toHaveAttribute('title', 'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)');
     });
 

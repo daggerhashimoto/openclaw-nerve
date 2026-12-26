@@ -659,6 +659,18 @@
     flex: none;
   }
 
+  /* Token backgrounds sit behind the native field, which owns the text and selection. */
+  .desk-ask-wrap {
+    position: relative;
+    display: flex;
+    flex: 1 1 calc(120 * var(--u));
+    min-width: 0;
+  }
+  .desk-field-wrap {
+    position: relative;
+    display: block;
+  }
+
   /* === Done today, Up next, and lists of 32 === */
   .desk-section {
     padding: calc(22 * var(--u)) var(--desk-side) calc(24 * var(--u));
@@ -1094,9 +1106,16 @@
     /* Under 16 a phone zooms in as the field takes the focus */
     font-size: 16px;
   }
+  /* The words sit in a wrapper now: it, not the field inside it, is the grid item */
+  .desk[data-compact] .desk-ask-wrap {
+    grid-row: 1;
+    grid-column: 1 / -1;
+  }
+  .desk[data-compact] .desk-ask-wrap ~ *,
   .desk[data-compact] .desk-ask-text ~ * {
     grid-column: 2;
   }
+  .desk[data-compact] .desk-ask-wrap ~ .desk-ask-send,
   .desk[data-compact] .desk-ask-text ~ .desk-ask-send {
     grid-column: 3;
   }

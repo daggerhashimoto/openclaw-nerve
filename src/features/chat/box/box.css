@@ -567,6 +567,40 @@
     color: var(--color-muted-foreground);
   }
 
+  /* === The field, what it holds, and the pills some words wear === */
+  .box-field {
+    position: relative;
+  }
+  .box-field > textarea,
+  .desk-ask-wrap > textarea,
+  .desk-field-wrap > textarea {
+    position: relative;
+    z-index: 1;
+  }
+  .pill-mirror {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    color: transparent;
+    user-select: none;
+  }
+  .pill {
+    border-radius: calc(4 * var(--u));
+    background-color: var(--color-picked);
+    color: transparent;
+    box-decoration-break: clone;
+  }
+  .pill-command {
+    box-shadow: inset 0 0 0 1px var(--color-plate-line);
+  }
+  .pill-mention {
+    box-shadow: inset 0 0 0 1px var(--color-picked-edge);
+  }
+
   /* === Less room === */
   @container chat (width < 68rem) {
     .box-hint {

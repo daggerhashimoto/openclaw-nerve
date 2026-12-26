@@ -714,6 +714,7 @@ html[data-theme="light"] {
     color: var(--color-primary-foreground);
   }
   .chip-remove {
+    position: relative;
     display: inline-flex;
     margin-inline-end: calc(-3 * var(--u));
     padding: 0;
@@ -812,7 +813,7 @@ html[data-theme="light"] {
     cursor: pointer;
     transition: color var(--motion-touch) var(--motion-ease);
   }
-  .tab-strip-tab:is(:hover, [aria-selected="true"]) {
+  .tab-strip-tab:is(:hover, :focus-visible, [aria-selected="true"]) {
     color: var(--color-heading);
   }
   .tab-strip-tab:disabled {
@@ -1436,6 +1437,16 @@ html[data-theme="light"] {
     .field-box,
     .setting-text {
       font-size: max(16px, 1em);
+    }
+    /* The remove mark reaches 44 over its small icon */
+    .chip-remove::after {
+      content: '';
+      position: absolute;
+      inset-block: min(0px, calc((100% - 44px) / 2));
+      inset-inline: calc(-8 * var(--u));
+      /* The reach mark's centred height and lift would put this area above the mark it serves */
+      height: auto;
+      transform: none;
     }
   }
 }

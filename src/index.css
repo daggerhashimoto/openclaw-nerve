@@ -275,8 +275,9 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
 
 /* Markdown rendering: prose holds a reading measure, plates (code, tables, charts) take the column */
 .msg-body {
-  font-size: 1rem;
-  line-height: 1.6;
+  /* Answers read as type-reading does, on the line of the type table */
+  font-size: calc(16 * var(--u));
+  line-height: calc(26 * var(--u));
   width: 100%;
   min-width: 0;
   max-width: 100%;
@@ -298,6 +299,7 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
 .msg-body p {
   margin: 0 0 0.8em;
   overflow-wrap: anywhere;
+  text-wrap: pretty;
   word-break: break-word;
 }
 .msg-body p:last-child {
@@ -668,7 +670,7 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   .markdown-content .markdown-bars-chip::after {
     content: '';
     position: absolute;
-    inset: -0.9rem -0.25rem;
+    inset: min(0px, calc((100% - 44px) / 2)) -0.25rem;
   }
   .markdown-content .markdown-bars-source-link {
     min-height: 2.75rem;

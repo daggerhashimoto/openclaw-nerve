@@ -1,11 +1,16 @@
-import { memo, useCallback, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { AgentKey } from '@/components/ui/AgentKey';
 import { Button } from '@/components/ui/button';
 import { Menu, MenuChoice, MenuChoices, MenuContent, MenuTrigger } from '@/components/ui/Menu';
 import { WordButton } from '@/components/ui/WordButton';
 import { SecretField } from '@/features/questions/SecretField';
+import { useAgents } from '@/features/sessions/useAgents';
 import { isComposing } from '@/lib/isComposing';
+import { useMentionMenu } from '@/hooks/useMentionMenu';
+import { useBackHandler } from '@/hooks/useBackHandler';
+import { MentionMenu } from '@/features/chat/box/MentionMenu';
+import { PillText } from '@/features/chat/box/PillText';
 import { canSend, startSend } from '../replies';
 import { useInlineReply, useReplyBusy } from '../useInlineReplies';
 import type { AskTarget } from '../useAskBox';
@@ -50,6 +55,9 @@ export const AskBox = memo(function AskBox({
 }: AskBoxProps) {
   const { replies: config, person, compact } = useDeskEnv();
   const sessionKey = ownerMissing ? undefined : target?.sessionKey;
+  // Mentions are references: every agent the app knows may be named, not only the ones a send reaches
+  const agents = useAgents();
+  const mentionIds = useMemo(() => new Set(agents.map((agent) => agent.id.toLowerCase())), [agents]);
   const blocked = ownerMissing || questionChanged || privateDraft || questionBusy;
   const busy = useReplyBusy(config.store, sessionKey);
   const reply = useInlineReply(config.store, sessionKey, 'board');
@@ -58,6 +66,39 @@ export const AskBox = memo(function AskBox({
     if (replying) return Promise.resolve(Boolean(sessionKey && text.trim() && onRouteQuestion?.(sessionKey, text.trim())));
     return startSend(config, sessionKey, busy, text, 'board');
   }, { draft: heldDraft, setDraft: onDraftChange, read: readDraft });
+  const pendingCaret = useRef<number | null>(null);
+  const mention = useMentionMenu({
+    agents,
+    read: () => ({
+      text: readDraft(),
+      caret: input.current?.selectionStart ?? readDraft().length,
+      caretEnd: input.current?.selectionEnd ?? readDraft().length,
+    }),
+    apply: ({ text, caret }) => {
+      input.current?.focus();
+      // Completion can leave the words as they were, so the layout effect will not run for it
+      if (text === readDraft()) {
+        pendingCaret.current = null;
+        input.current?.setSelectionRange(caret, caret);
+        return;
+      }
+      pendingCaret.current = caret;
+      setDraft(text);
+    },
+  });
+  useLayoutEffect(() => {
+    if (pendingCaret.current === null) return;
+    const at = pendingCaret.current;
+    pendingCaret.current = null;
+    input.current?.setSelectionRange(at, at);
+  }, [draft, input]);
+  // Sending clears the field, so the menu, and any query it had put away, go with it
+  const { reset: resetMention } = mention;
+  useEffect(() => {
+    if (!draft) resetMention();
+  }, [draft, resetMention]);
+  const showMentionMenu = mention.open && !secret;
+  useBackHandler(active && showMentionMenu, mention.dismiss);
   // An answer to a question goes out even while a message to the same agent is still being answered
   const words = draft.trim() || 'words';
   // Without words Send leads to the field. It is off only when nothing could be sent
@@ -137,18 +178,29 @@ export const AskBox = memo(function AskBox({
             }}
           />
         ) : (
-          <textarea
-            ref={input}
-            rows={1}
-            value={draft}
-            placeholder={replying || compact ? label : 'What should happen next?'}
-            aria-label={label}
-            data-ask-input=""
-            maxLength={20000}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={onKeyDown}
-            className="desk-ask-text"
-          />
+          <span className="desk-ask-wrap">
+            <textarea
+              ref={input}
+              rows={1}
+              value={draft}
+              placeholder={replying || compact ? label : 'What should happen next?'}
+              aria-label={label}
+              aria-autocomplete="list"
+              aria-controls={showMentionMenu ? mention.id : undefined}
+              aria-activedescendant={showMentionMenu ? `${mention.id}-${mention.selected}` : undefined}
+              data-ask-input=""
+              maxLength={20000}
+              onChange={(event) => { setDraft(event.target.value); mention.sync(event.target.value, event.target.selectionStart ?? event.target.value.length); }}
+              onSelect={(event) => mention.sync(event.currentTarget.value, event.currentTarget.selectionStart ?? event.currentTarget.value.length)}
+              onKeyDown={(event) => {
+                if (!isComposing(event) && showMentionMenu && mention.handleKeyDown(event)) return;
+                onKeyDown(event);
+              }}
+              className="desk-ask-text"
+            />
+            <PillText text={draft} agentIds={mentionIds} source={input} className="desk-ask-text" />
+            {showMentionMenu && <MentionMenu id={mention.id} options={mention.options} selected={mention.selected} onPick={mention.pick} />}
+          </span>
         )}
         {!compact && status && <span className="type-small whitespace-nowrap" role="status">{status}</span>}
         {active && target && !secret && <Dictation onText={hear} onError={setVoiceError} agentName={name ?? 'Agent'} room={target.sessionKey} disabled={blocked} />}

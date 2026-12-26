@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { CATEGORY_LABELS, groupSlashCommands, type SlashCommandOption } from './slashCommands';
 
 interface SlashMenuProps {
+  id: string;
   /** In the order of the list, which is by category. */
   commands: SlashCommandOption[];
   selected: number;
@@ -12,7 +13,7 @@ interface SlashMenuProps {
 const LEAST = 160;
 
 /** The commands that fit what was typed after a slash: a list above the box, as wide as the box. */
-export function SlashMenu({ commands, selected, onApply }: SlashMenuProps) {
+export function SlashMenu({ id, commands, selected, onApply }: SlashMenuProps) {
   const frame = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const grouped = useMemo(() => groupSlashCommands(commands), [commands]);
@@ -39,7 +40,7 @@ export function SlashMenu({ commands, selected, onApply }: SlashMenuProps) {
 
   return (
     <div ref={frame} className="slash surface-float">
-      <div ref={list} role="listbox" aria-label="Slash commands" className="slash-list">
+      <div id={id} ref={list} role="listbox" aria-label="Slash commands" className="slash-list">
         {[...grouped.entries()].map(([category, options]) => (
           <div key={category} role="group" aria-label={CATEGORY_LABELS[category]}>
             <p className="slash-group type-small">{CATEGORY_LABELS[category]}</p>
@@ -48,6 +49,7 @@ export function SlashMenu({ commands, selected, onApply }: SlashMenuProps) {
               return (
                 <button
                   key={option.command}
+                  id={`${id}-${option.command.slice(1)}`}
                   type="button"
                   role="option"
                   aria-label={option.command}

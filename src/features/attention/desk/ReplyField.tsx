@@ -46,7 +46,11 @@ export function ReplyField({ config, sessionKey, name, onClose, context, verb = 
   const pendingCaret = useRef<number | null>(null);
   const mention = useMentionMenu({
     agents,
-    read: () => ({ text: draft, caret: input.current?.selectionStart ?? draft.length }),
+    read: () => ({
+      text: draft,
+      caret: input.current?.selectionStart ?? draft.length,
+      caretEnd: input.current?.selectionEnd ?? draft.length,
+    }),
     apply: ({ text, caret }) => {
       pendingCaret.current = caret;
       setDraft(text);

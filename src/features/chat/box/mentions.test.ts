@@ -32,6 +32,13 @@ describe('composer references', () => {
     expect(pillSegments(text, agents).map((segment) => segment.text).join('')).toBe(text);
   });
 
+  it('scans a long run of parenthesized references in one pass', () => {
+    const repeated = '(@ada)'.repeat(4000);
+    const started = performance.now();
+    expect([...pillSegments(repeated, agents)].filter((segment) => segment.kind === 'pill')).toHaveLength(4000);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it('recognizes references again after a code span or fence closes', () => {
     for (const text of ['`@ada` then @main', '```ts\n@ada\n```\n@main', '~~~text\n@ada\n~~~\n@main']) {
       expect(pills(text)).toEqual(['@main']);

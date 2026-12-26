@@ -40,20 +40,25 @@ function indentedCodeRanges(text: string): Array<{ start: number; end: number }>
   return ranges;
 }
 
-/** A reference inside a URL path stays literal, so a shared link keeps pointing where it did. */
-function insideUrl(text: string, at: number): boolean {
-  let start = at;
-  while (start > 0 && !/\s/.test(text[start - 1])) start -= 1;
-  return URL_SCHEME.test(text.slice(start, at));
-}
-
 /** Scan native text once, leaving Markdown code and embedded email/URL markers alone. */
 export function* mentionTokens(text: string): Generator<MentionToken> {
   let code = '';
   let fenced = false;
   let lineStart = 0;
+  let segment = 0;
+  let walked = 0;
   const indented = indentedCodeRanges(text);
   let indentedAt = 0;
+  /** Where the whitespace-delimited segment holding `at` starts; the walk only moves forward. */
+  const segmentStart = (at: number): number => {
+    while (walked < at) {
+      if (/\s/.test(text[walked])) segment = walked + 1;
+      walked += 1;
+    }
+    return segment;
+  };
+  /** A reference inside a URL path stays literal, so a shared link keeps pointing where it did. */
+  const insideUrl = (at: number): boolean => URL_SCHEME.test(text.slice(segmentStart(at), at));
   for (let at = 0; at < text.length;) {
     const char = text[at];
     if (char === '\n') {
@@ -86,7 +91,7 @@ export function* mentionTokens(text: string): Generator<MentionToken> {
       continue;
     }
     if (!code && char === '@' && (at === 0 || /[\s(<[{]/.test(text[at - 1]))
-      && !insideUrl(text, at)) {
+      && !insideUrl(at)) {
       while (indentedAt < indented.length && indented[indentedAt].end <= at) indentedAt += 1;
       const block = indented[indentedAt];
       if (block && at >= block.start) {

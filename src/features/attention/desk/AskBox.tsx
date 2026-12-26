@@ -72,6 +72,7 @@ export const AskBox = memo(function AskBox({
     read: () => ({
       text: readDraft(),
       caret: input.current?.selectionStart ?? readDraft().length,
+      caretEnd: input.current?.selectionEnd ?? readDraft().length,
     }),
     apply: ({ text, caret }) => {
       pendingCaret.current = caret;

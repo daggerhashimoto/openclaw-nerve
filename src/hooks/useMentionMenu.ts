@@ -70,11 +70,19 @@ export function useMentionMenu({ agents, read, apply }: UseMentionMenuParams) {
   /** The menu answers to click and keyboard alike; neither sends nor executes anything. */
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
     const field = latest.current.read();
-    // A selection answers Tab the way it always did: the menu only completes at a lone caret
-    if (field.caretEnd !== undefined && field.caretEnd !== field.caret) return false;
     const active = getMentionQuery(field.text, field.caret);
     if (!active) return false;
     if (filterMentionAgents(active.query, latest.current.agents).length === 0) return false;
+    // Escape puts the menu away for this query, selection or not
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setDismissed(`${active.start}:${active.query}`);
+      setSelected(0);
+      selectedRef.current = 0;
+      return true;
+    }
+    // A selection answers Tab the way it always did: the menu only completes at a lone caret
+    if (field.caretEnd !== undefined && field.caretEnd !== field.caret) return false;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       const next = (selectedRef.current + 1) % Math.max(options.length, 1);
@@ -94,13 +102,6 @@ export function useMentionMenu({ agents, read, apply }: UseMentionMenuParams) {
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
       event.preventDefault();
       pick(selectedRef.current);
-      return true;
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      setDismissed(`${active.start}:${active.query}`);
-      setSelected(0);
-      selectedRef.current = 0;
       return true;
     }
     return false;

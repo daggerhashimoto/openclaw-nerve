@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { ReplyField } from './ReplyField';
 
@@ -43,8 +43,10 @@ describe('ReplyField mention pills', () => {
     expect(input.value).toBe('ping @ada ');
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
 
-    fireEvent.keyDown(input, { key: 'Enter' });
-    await Promise.resolve();
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await Promise.resolve();
+    });
     expect(startSend).toHaveBeenCalledWith(expect.anything(), 'agent:bo:main', false, 'ping @ada ', 'item');
   });
 

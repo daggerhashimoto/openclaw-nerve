@@ -64,7 +64,7 @@ export function ReplyPanel({ reply, name = 'The agent', agentId, onDismiss, clas
   let state: ReactNode = null;
   if (working) state = <span className="text-live-text">{reply.text ? 'Writing' : 'Working'}</span>;
   else if (!failed && reply.endedAt !== undefined) state = <span>answered at {formatClock(reply.endedAt)}</span>;
-  const open = chatOpen === reply.sessionKey;
+  const open = !compact && chatOpen === reply.sessionKey;
   return (
     <div data-testid="inline-reply" className={cn('desk-reply', className)}>
       <div className="desk-reply-head type-small">
@@ -73,7 +73,7 @@ export function ReplyPanel({ reply, name = 'The agent', agentId, onDismiss, clas
         {state}
         <LiveText text={working ? `${name} is ${reply.text ? 'writing' : 'working'}` : failed ? `${name} could not reply` : ''} />
         <span className="desk-reply-actions">
-          <WordButton onClick={() => showChat(reply.sessionKey)}>{open && !compact ? 'Hide the chat' : 'Show the chat'}</WordButton>
+          <WordButton aria-label={open ? 'Hide the chat' : 'Show the chat'} onClick={() => showChat(reply.sessionKey)}>{open ? 'Hide' : 'Show'}</WordButton>
           {/* While it works too: a run that hangs would hold the box otherwise. The run goes on. */}
           <WordButton onClick={onDismiss}>Dismiss</WordButton>
         </span>

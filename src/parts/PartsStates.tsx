@@ -117,7 +117,7 @@ export function PartsStates() {
         <State name="muted"><span className="type-text"><WordButton>Open</WordButton></span></State>
         <State name="blue"><span className="type-text"><WordButton tone="info">Open this run in the chat</WordButton></span></State>
         <State name="ink"><span className="type-text"><WordButton tone="ink">Edit as text</WordButton></span></State>
-        <State name="failed"><span className="type-text"><WordButton tone="failed">Run now</WordButton></span></State>
+        <State name="failed"><span className="type-text"><WordButton tone="failed" aria-label="Run now">Run</WordButton></span></State>
         <State name="off"><span className="type-text"><WordButton disabled>Undo</WordButton></span></State>
         <State name="keycaps"><span className="parts-pieces"><Keycap>↵</Keycap><Keycap>⌘S</Keycap><Keycap>Esc</Keycap></span></State>
       </Group>

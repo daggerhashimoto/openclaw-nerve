@@ -9,6 +9,9 @@ import { at, cron, FORGE_MAIN, LIVE_SOURCES, NOW, stubFetch, SUBAGENT, task } fr
 const summariesMock = vi.fn<(args: { sessionKeys: string[] }) => Record<string, ThreadSummary>>(() => ({}));
 vi.mock('../useAttentionSummaries', () => ({ useAttentionSummaries: (args: { sessionKeys: string[] }) => summariesMock(args) }));
 vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => ({ connectionState: 'connected', rpc: async () => ({}), subscribe: () => () => {} }) }));
+vi.mock('@/contexts/SessionContext', () => ({
+  useSessionContext: () => ({ sessions: [{ sessionKey: 'agent:scout:main', label: 'Scout' }], identityNames: { scout: 'Scout' }, agentName: 'Atlas', currentSession: 'agent:scout:main', sessionsReady: true }),
+}));
 
 const summaries = (map: Record<string, ThreadSummary>) => (args: { sessionKeys: string[] }) => (
   Object.fromEntries(args.sessionKeys.filter((key) => map[key]).map((key) => [key, map[key]]))

@@ -104,6 +104,12 @@ export function filterSlashCommands(query: string | null): SlashCommandOption[] 
   });
 }
 
+const SLASH_COMMAND_NAMES = new Set(SLASH_COMMANDS.map(option => option.command));
+
+export function isKnownSlashCommand(command: string) {
+  return SLASH_COMMAND_NAMES.has(command);
+}
+
 /** The commands by category, in the order of the list. */
 export function groupSlashCommands(commands: SlashCommandOption[]): Map<SlashCommandCategory, SlashCommandOption[]> {
   const grouped = new Map<SlashCommandCategory, SlashCommandOption[]>();

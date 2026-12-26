@@ -220,6 +220,8 @@ export interface ChatMsg {
   idempotencyKey?: string;
   /** On a reply from history that ended its run: the run's id, which its live final carries too */
   terminalRunId?: string;
+  /** The gateway explicitly marked that terminal reply as an error. */
+  terminalError?: true;
   /** Position of an earlier answer in a multi-part terminal entry. The last answer keeps the live final's key. */
   terminalPart?: number;
   /** A live frame reconciled to this row under a different id. Never sent to the gateway. */

@@ -476,7 +476,7 @@ describe('the running turn', () => {
 
   it('says that it was stopped, and offers a failed message again', () => {
     const send = vi.fn(async () => ({ ok: true as const }));
-    show([ask('go'), call('read', { path: 'a.ts' }), row('system', 'You stopped it', { stopped: 'you' })], { failedTurn: { key: 'k', send } });
+    show([ask('go'), call('read', { path: 'a.ts' }), row('system', 'You stopped it', { stopped: 'you' })], { failedTurn: { sessionKey: 'agent:ada:main', key: 'k', send } });
     expect(screen.getByText('You stopped it').closest('li')).toHaveAttribute('data-state', 'stopped');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(send).toHaveBeenCalled();

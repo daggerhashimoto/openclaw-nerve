@@ -1497,7 +1497,7 @@ function withRunTerminal(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
   return parts.map((part, index) => {
     if (part.role !== 'assistant' || part.isThinking) return part;
     return part === final
-      ? { ...part, terminalRunId: runId }
+      ? { ...part, terminalRunId: runId, ...(source.stopReason === 'error' ? { terminalError: true as const } : {}) }
       : { ...part, terminalRunId: runId, terminalPart: index };
   });
 }

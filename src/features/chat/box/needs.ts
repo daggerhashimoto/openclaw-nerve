@@ -4,6 +4,7 @@ import { useGateway } from '@/contexts/GatewayContext';
 import { pendingForSession, type QuestionPrompt } from '@/features/questions/questionModel';
 import { useAskedQuestions } from '@/features/questions/QuestionsContext';
 import type { ToastControl } from '@/hooks/useToast';
+import type { FailedTurn } from '../components/RetryTurn';
 import type { TranscriptWaits } from '../transcript/run';
 
 /** A press that can fail: null when it went through, otherwise why not. */
@@ -18,7 +19,11 @@ export interface RunFailure {
   /** When it runs again by itself. */
   next?: number;
   reason?: string;
-  again?: { label: 'Run now' | 'Try again'; press: Press };
+  /** A cron runs its job; a chat retries only the original turn verified by this tab. */
+  again?: { label: 'Run'; press: Press };
+  retry?: FailedTurn | null;
+  /** Distinguishes two failures at the same time in different chats. */
+  key?: string;
   /** A page that says more, such as the cron's own. */
   see?: { label: string; press: () => void };
   /** It was seen: it leaves the box, the list of agents and the Desk, here and on every other device. */

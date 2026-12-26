@@ -41,6 +41,29 @@
     margin-top: calc(5 * var(--u));
   }
 
+  .cron-running-count {
+    display: inline-block;
+    vertical-align: middle;
+    padding: calc(1 * var(--u)) calc(9 * var(--u));
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-live) 14%, transparent);
+    font-variant-numeric: tabular-nums;
+  }
+  .cron-running-list {
+    display: grid;
+    gap: calc(3 * var(--u));
+    margin-top: calc(7 * var(--u));
+    color: var(--color-heading);
+  }
+  .cron-running-list > span {
+    display: list-item;
+    margin-inline-start: calc(16 * var(--u));
+    list-style-type: disc;
+  }
+  .cron-running-list > span::marker {
+    color: var(--color-live);
+  }
+
   /* === Lane: 48 cells of half an hour, each with its last pixel empty === */
   .cron-lane {
     position: relative;

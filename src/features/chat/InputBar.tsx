@@ -1,5 +1,5 @@
 import {
-  useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref,
 } from 'react';
 import { ArrowUp, Command, Mic, Paperclip, Reply, Sparkles, X } from 'lucide-react';
@@ -10,8 +10,11 @@ import { ToolButton } from '@/components/ui/ToolButton';
 import { WordButton } from '@/components/ui/WordButton';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { SecretField } from '@/features/questions/SecretField';
+import { getSessionAgentId } from '@/features/sessions/sessionKeys';
+import { useAgents } from '@/features/sessions/useAgents';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { useInputHistory } from '@/hooks/useInputHistory';
+import { useMentionMenu } from '@/hooks/useMentionMenu';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useTabCompletion } from '@/hooks/useTabCompletion';
 import { formatWorkspacePathAddToChat, mergeAddToChatText } from './addToChat';
@@ -22,8 +25,11 @@ import { BoxRow } from './box/BoxRow';
 import { ComposerPrediction } from './box/ComposerPrediction';
 import { fieldWords, type BoxState } from './box/boxState';
 import { sendFailureText, type FieldQuestion, type SendMessage } from './box/field';
+import { MentionMenu } from './box/MentionMenu';
+import { getMentionQuery } from './box/mentions';
+import { PillText } from './box/PillText';
 import { SlashMenu } from './box/SlashMenu';
-import { filterSlashCommands, getSlashCommandQuery, slashTokenEnd, type SlashCommandOption } from './box/slashCommands';
+import { filterSlashCommands, getSlashCommandQuery, isKnownSlashCommand, slashTokenEnd, type SlashCommandOption } from './box/slashCommands';
 import { hasResolvableLocalPath, markGatewayFiles } from './box/staging';
 import { useAttachments } from './box/useAttachments';
 import { useLeftAnswers } from './box/useLeftAnswers';
@@ -140,6 +146,7 @@ export function InputBar({
   }, [answer, draft]);
 
   // ─── Commands after a slash ───────────────────────────────────────────────
+  const slashMenuId = useId();
   const [slashCommandQuery, setSlashCommandQuery] = useState<string | null>(null);
   const [selectedSlashIndex, setSelectedSlashIndex] = useState(0);
   const [dismissedSlashQuery, setDismissedSlashQuery] = useState<string | null>(null);
@@ -177,6 +184,32 @@ export function InputBar({
     (inputRef.current ?? secretRef.current)?.focus();
   }, []);
 
+  const voice = useVoiceDraft({ draft, visit, room: currentSession, question, onSend, agentName });
+  const { recording: isRecording, voiceState, wakeWordEnabled, toggleWakeWord, clearError: clearVoiceError } = voice;
+  const canReference = backEnabled && !question && state !== 'asks' && !leftOver && !isRecording && !voice.isStarting && voiceState !== 'transcribing';
+  const agents = useAgents();
+  const agentIds = useMemo(() => new Set(agents.map(agent => agent.id.toLowerCase())), [agents]);
+  const mention = useMentionMenu({
+    agents, agentId: getSessionAgentId(currentSession), enabled: canReference,
+    read: () => ({
+      text: inputRef.current?.value ?? '',
+      caret: inputRef.current?.selectionStart ?? 0,
+      caretEnd: inputRef.current?.selectionEnd,
+    }),
+    apply: ({ text, caret }) => {
+      const input = inputRef.current;
+      if (!input || input.readOnly) return;
+      input.value = text;
+      setFieldText(text);
+      resetTabCompletion();
+      setSlashCommandQuery(null);
+      resizeInput();
+      input.focus();
+      input.setSelectionRange(caret, caret);
+    },
+  });
+  const { reset: resetMention, sync: syncMention } = mention;
+
   const scheduleDeferredResize = useCallback(() => {
     if (deferredResizeFrameRef.current !== null) cancelAnimationFrame(deferredResizeFrameRef.current);
     if (deferredResizeSettledFrameRef.current !== null) cancelAnimationFrame(deferredResizeSettledFrameRef.current);
@@ -205,8 +238,9 @@ export function InputBar({
     setDismissedSlashQuery(null);
     setOfflineSendBlocked(false);
     resetTabCompletion();
+    resetMention();
     if (inputHistory.isNavigating()) inputHistory.reset();
-  }, [visit, question, inputHistory, resetTabCompletion]);
+  }, [visit, question, inputHistory, resetTabCompletion, resetMention]);
 
   useLayoutEffect(() => {
     const input = inputRef.current;
@@ -219,10 +253,11 @@ export function InputBar({
       resetTabCompletion();
       setSlashCommandQuery(null);
       setDismissedSlashQuery(null);
+      resetMention();
       input.value = shown;
     }
     resizeInput();
-  }, [draft, shown, resizeInput, isNavigating, resetHistory, resetTabCompletion]);
+  }, [draft, shown, resizeInput, isNavigating, resetHistory, resetTabCompletion, resetMention]);
 
   // The masked field is another element. Whoever was writing goes on in it, and back again.
   const masked = Boolean(answer?.secret);
@@ -232,12 +267,39 @@ export function InputBar({
   }, [masked]);
   const noteFocus = { onFocus: () => { wasWriting.current = true; }, onBlur: () => { wasWriting.current = false; } };
 
-  const syncSlashStateFromInput = useCallback((input: HTMLTextAreaElement) => {
-    const nextQuery = getSlashCommandQuery(input.value, input.selectionStart ?? input.value.length);
+  const syncSlashStateFromInput = useCallback((input: HTMLTextAreaElement, reopen = false) => {
+    const nextQuery = getSlashCommandQuery(input.value, input.selectionStart);
     setSlashCommandQuery(nextQuery);
-    if (nextQuery === null) setDismissedSlashQuery(null);
+    if (nextQuery === null || reopen) setDismissedSlashQuery(null);
     setSelectedSlashIndex(0);
-  }, []);
+    if (input.selectionStart === input.selectionEnd) syncMention(input.value, input.selectionStart, reopen);
+    else resetMention();
+  }, [syncMention, resetMention]);
+
+  const openShortcut = (kind: '@' | '/' | '$') => {
+    const input = inputRef.current;
+    if (!input || input.readOnly || !canReference) return;
+    const { value, selectionStart: at } = input;
+    input.focus();
+    if (kind === '/') {
+      // Commands always lead. Keep every existing word as the command's arguments.
+      const first = value.slice(0, slashTokenEnd(value));
+      if (first !== '/' && !isKnownSlashCommand(first.toLowerCase())) {
+        input.setRangeText(first ? '/ ' : '/', 0, 0);
+      }
+      input.setSelectionRange(1, 1);
+    } else if (getMentionQuery(value, at)?.kind !== kind) {
+      const before = at && !/[\s(<[{]/.test(value[at - 1]) ? ' ' : '';
+      const after = at < value.length && !/[\s.,;:!?)}\]]/.test(value[at]) ? ' ' : '';
+      input.setRangeText(before + kind + after, at, at);
+      const caret = at + before.length + 1;
+      input.setSelectionRange(caret, caret);
+    } else input.setSelectionRange(at, at);
+    setFieldText(input.value);
+    resetTabCompletion();
+    syncSlashStateFromInput(input, true);
+    resizeInput();
+  };
 
   const injectComposerText = useCallback((text: string, mode: 'replace' | 'append' = 'append') => {
     const input = inputRef.current;
@@ -253,8 +315,6 @@ export function InputBar({
   }, [focusInput, resetTabCompletion, resizeInput, scheduleDeferredResize, setFieldText, syncSlashStateFromInput]);
 
   // ─── Voice ────────────────────────────────────────────────────────────────
-  const voice = useVoiceDraft({ draft, visit, room: currentSession, question, onSend, agentName });
-  const { recording: isRecording, voiceState, wakeWordEnabled, toggleWakeWord, clearError: clearVoiceError } = voice;
   useEffect(() => {
     onWakeWordState?.(wakeWordEnabled, toggleWakeWord);
   }, [wakeWordEnabled, toggleWakeWord, onWakeWordState]);
@@ -331,6 +391,7 @@ export function InputBar({
     setSelectedSlashIndex(0);
   }, [slashCommandQuery]);
   useBackHandler(showSlashMenu && backEnabled, dismissSlashMenu);
+  useBackHandler(mention.open, mention.dismiss);
 
   // ─── Sending ──────────────────────────────────────────────────────────────
   /** Nothing went out: the button says so without a word, and the text stays. */
@@ -447,6 +508,7 @@ export function InputBar({
       });
       if (here) {
         resetTabCompletion();
+        resetMention();
         setSlashCommandQuery(null);
         setDismissedSlashQuery(null);
         setSelectedSlashIndex(0);
@@ -479,7 +541,7 @@ export function InputBar({
     isRecording, question, asMessage, inTheWay, answer, leftOver, refuse, state,
     isStagingAttachments, stagedAttachments, attachmentPolicy, inputHistory, online,
     buildFileReferenceDescriptor, onSend, clearVoiceError, draft, visit,
-    setAttachmentError, setStagedAttachments, resetTabCompletion,
+    setAttachmentError, setStagedAttachments, resetTabCompletion, resetMention,
   ]);
 
   // ─── Keys ─────────────────────────────────────────────────────────────────
@@ -499,7 +561,8 @@ export function InputBar({
     setSlashCommandQuery(null);
     setDismissedSlashQuery(null);
     setSelectedSlashIndex(0);
-  }, [setFieldText, resizeInput, resetTabCompletion]);
+    resetMention();
+  }, [setFieldText, resizeInput, resetTabCompletion, resetMention]);
 
   /** Shows words from the history, or the draft from before it. */
   const showRecalled = (text: string) => {
@@ -549,6 +612,11 @@ export function InputBar({
         dismissSlashMenu();
         return;
       }
+    }
+
+    if (mention.open) {
+      if (e.key === 'Tab' && e.shiftKey) return;
+      if (mention.handleKeyDown(e)) return;
     }
 
     if ((e.key === 'Tab' || e.key === 'Escape') && handleTabKey(e)) return;
@@ -645,7 +713,11 @@ export function InputBar({
   return (
     <div className="box-write" {...dropHandlers}>
       {isDragging && <div className="box-drop">Drop files here</div>}
-      {showSlashMenu && <SlashMenu commands={slashSuggestions} selected={selectedSlashIndex} onApply={applySlashCommand} />}
+      {showSlashMenu && <SlashMenu id={slashMenuId} commands={slashSuggestions} selected={selectedSlashIndex} onApply={applySlashCommand} />}
+      {mention.open && (
+        <MentionMenu id={mention.id} kind={mention.kind} status={mention.status} options={mention.options}
+          selected={mention.selected} onPick={mention.pick} />
+      )}
 
       {allowBetter && better.run && (
         <BetterCard run={better.run} onCancel={better.cancel} onDismiss={better.dismiss} onApply={better.apply} onUndo={better.undo} />
@@ -807,6 +879,10 @@ export function InputBar({
             onSelect={(e) => syncSlashStateFromInput(e.currentTarget)}
             placeholder={words}
             aria-label="Message input"
+            aria-autocomplete="list"
+            aria-controls={mention.open ? mention.id : showSlashMenu ? slashMenuId : undefined}
+            aria-activedescendant={mention.open && mention.options.length ? `${mention.id}-${mention.selected}`
+              : showSlashMenu ? `${slashMenuId}-${slashSuggestions[selectedSlashIndex].command.slice(1)}` : undefined}
             data-chat-composer=""
             readOnly={isRecording || Boolean(answer?.locked)}
             rows={1}
@@ -814,6 +890,7 @@ export function InputBar({
             {...noteFocus}
           />
         )}
+        {!answer && !undecided && <PillText text={shown} agentIds={agentIds} source={inputRef} className="box-text" />}
         {/* Live transcription preview: its own line under the draft, never written into the textarea */}
         {voice.words && <div ref={voicePreviewRef} aria-live="polite" className="box-spoken type-small">{voice.words}</div>}
       </div>
@@ -844,6 +921,18 @@ export function InputBar({
           <span className="box-voice"><Lamp state="live" /><span className="text-live-text">Transcribing</span></span>
         ) : (
           <>
+            {canReference && (
+              <div className="box-shortcuts" role="group" aria-label="Insert a reference">
+                {(['@', '/', '$'] as const).map(kind => {
+                  const label = kind === '@' ? 'Mention an agent' : kind === '/' ? 'Insert a command' : 'Use a skill';
+                  return (
+                    <button key={kind} type="button" aria-label={label} title={label} data-token={kind}
+                      onMouseDown={event => event.preventDefault()} onClick={() => openShortcut(kind)}
+                    >{kind}</button>
+                  );
+                })}
+              </div>
+            )}
             {prompts}
             {onOpenCommandPalette && column !== 'slim' && (
               <ToolButton icon={Command} label="Commands" title="Open the command palette (⌘K)" onClick={onOpenCommandPalette} />

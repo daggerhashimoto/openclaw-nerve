@@ -34,6 +34,7 @@ export function ActionButton({ state, action, main = false, row = false, locked,
       variant={main ? 'main' : 'outline'}
       size={row ? 'row' : 'default'}
       busy={state.busy === action}
+      aria-label={action === 'run-cron' && state.busy !== action && state.done !== action ? 'Run now' : undefined}
       disabled={state.isLocked(action)}
       aria-disabled={locked ? true : undefined}
       title={locked}

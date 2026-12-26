@@ -730,7 +730,7 @@ const { onOpen } = renderView();
     const start = screen.getByTestId('attention-lead');
     expect(mainButtons()).toEqual([within(start).getByRole('button', { name: 'Approve' })]);
     expect(within(start).getAllByRole('button').map((button) => button.textContent)).toEqual([
-      'Details', 'Approve', 'Send back', 'Open', 'Later', 'Dismiss', 'Reply', 'Show the chat',
+      'Details', 'Approve', 'Send back', 'Open', 'Later', 'Dismiss', 'Reply', 'Show',
     ]);
     expect(within(start).queryByTestId('attention-evidence')).toBeNull();
     fireEvent.click(within(start).getByRole('button', { name: 'Details' }));
@@ -1427,11 +1427,11 @@ const { onOpen } = renderView();
 
       const start = screen.getByTestId('attention-lead');
       // Later and Dismiss are the board's, not the item's: they stay with the tasks turned off.
-      expect(within(start).getAllByRole('button').map((button) => button.textContent)).toEqual(['Open', 'Later', 'Dismiss', 'Reply', 'Show the chat']);
+      expect(within(start).getAllByRole('button').map((button) => button.textContent)).toEqual(['Open', 'Later', 'Dismiss', 'Reply', 'Show']);
       for (const name of ['Approve', 'Reject', 'Send back', 'Retry', 'Stop']) {
         expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
       }
-      expect(screen.getByRole('button', { name: 'Run now' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Run now' })).toHaveTextContent(/^Run$/);
     });
 
     it('session failures have no actions, only Open', () => {
@@ -1448,7 +1448,7 @@ const { onOpen } = renderView();
       expect(lead).toHaveTextContent('Research worker');
       const buttons = within(lead).getAllByRole('button').map((button) => button.textContent);
       // Reply, Later and Mark seen are the board's, not the item's; the session itself has nothing to act on.
-      expect(buttons).toEqual(['Open', 'Mark seen', 'Later', 'Reply', 'Show the chat']);
+      expect(buttons).toEqual(['Open', 'Mark seen', 'Later', 'Reply', 'Show']);
     });
   });
 

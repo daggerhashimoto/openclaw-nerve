@@ -36,15 +36,8 @@ export function useRunFailure(sessionKey: string, { active, running, failedTurn,
     what: 'The last run',
     at: failedAt || undefined,
     reason,
-    again: failedTurn ? {
-      label: 'Try again',
-      async press() {
-        const sent = await failedTurn.send();
-        if (sent.ok) return null;
-        return 'missing' in sent ? `Nothing was sent: ${sent.missing.join(', ')} ${sent.missing.length === 1 ? 'is' : 'are'} no longer available.` : `Not sent: ${sent.error}`;
-      },
-    } : undefined,
-  }), [failedAt, ofCron, reason, failedTurn]);
+    retry: active && failedTurn?.sessionKey === sessionKey ? failedTurn : null,
+  }), [failedAt, ofCron, reason, active, sessionKey, failedTurn]);
 
   const { seen, mark } = useSeen({ active: false });
   // A cron's failure is the Desk's by the cron, and the row of its chat in the list by the run
@@ -62,5 +55,6 @@ export function useRunFailure(sessionKey: string, { active, running, failedTurn,
     setDismissed({ chat: sessionKey, at });
     mark(names);
   }, [mark, names, sessionKey, at]);
-  return useMemo(() => (failure && !isSame ? { ...failure, dismiss } : null), [failure, isSame, dismiss]);
+  return useMemo(() => (failure && !isSame ? { ...failure, key: `${sessionKey} ${failure.at} ${failure.retry?.key ?? ''}`, dismiss } : null),
+    [failure, isSame, sessionKey, dismiss]);
 }

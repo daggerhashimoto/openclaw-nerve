@@ -1,5 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEventHandler, type RefObject } from 'react';
 import { Button } from '@/components/ui/button';
+import { MentionMenu } from '@/features/chat/box/MentionMenu';
+import { PillText } from '@/features/chat/box/PillText';
+import { useAgents } from '@/features/sessions/useAgents';
+import { getSessionAgentId } from '@/features/sessions/sessionKeys';
+import { useBackHandler } from '@/hooks/useBackHandler';
+import { useMentionMenu } from '@/hooks/useMentionMenu';
+import { isComposing } from '@/lib/isComposing';
 import { canSend, startSend, type ReplyConfig } from '../replies';
 import { useEscapeWithin } from '../triage';
 import { useReplyBusy } from '../useInlineReplies';
@@ -38,7 +45,6 @@ export function ReplyField({ config, sessionKey, name, onClose, context, verb = 
     setDraft('');
     onClose?.();
   };
-  useEscapeWithin(form, cancel, Boolean(onClose));
   useEffect(() => {
     if (!focus) return;
     if (!compact) {
@@ -52,17 +58,10 @@ export function ReplyField({ config, sessionKey, name, onClose, context, verb = 
   const words = name ? `${verb} ${name}` : `${verb} the agent`;
   return (
     <form ref={form} data-owns-escape={onClose ? '' : undefined} className="desk-field-form" onSubmit={(event) => { event.preventDefault(); submit(); }}>
-      <textarea
-        ref={input}
-        rows={1}
-        value={draft}
-        placeholder={words}
-        aria-label={words}
-        maxLength={20000}
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={onKeyDown}
-        className="desk-field"
-        data-reply-field=""
+      <DeskTextField
+        ref={input} draft={draft} setDraft={setDraft} onKeyDown={onKeyDown}
+        label={words} placeholder={words} agentId={getSessionAgentId(sessionKey)}
+        form={form} onCancel={onClose && cancel}
       />
       <span className="desk-buttons">
         <Button type="submit" size={main ? undefined : 'row'} variant={main ? 'main' : 'outline'} disabled={!canSend(config, sessionKey, busy, draft)}>Send</Button>
@@ -70,5 +69,87 @@ export function ReplyField({ config, sessionKey, name, onClose, context, verb = 
         {!config.connected && <span className="type-small">{config.connecting ? 'Connecting' : 'Not connected'}</span>}
       </span>
     </form>
+  );
+}
+
+interface DeskTextFieldProps {
+  ref: RefObject<HTMLTextAreaElement | null>;
+  draft: string;
+  setDraft: (text: string) => void;
+  onKeyDown: KeyboardEventHandler<HTMLTextAreaElement>;
+  label: string;
+  placeholder: string;
+  agentId?: string | null;
+  enabled?: boolean;
+  /** Only an inline reply owns the surrounding form's Escape key. */
+  form?: RefObject<HTMLFormElement | null>;
+  onCancel?: () => void;
+}
+
+/** Both Desk composers keep the textarea in control of editing and selection. */
+export function DeskTextField({
+  ref: input, draft, setDraft, onKeyDown, label, placeholder, agentId, enabled = true, form, onCancel,
+}: DeskTextFieldProps) {
+  const agents = useAgents();
+  const agentIds = useMemo(() => new Set(agents.map(({ id }) => id.toLowerCase())), [agents]);
+  const pendingCaret = useRef<number | null>(null);
+  const mention = useMentionMenu({
+    agents, agentId, enabled,
+    read: () => ({
+      text: draft, caret: input.current?.selectionStart ?? draft.length, caretEnd: input.current?.selectionEnd,
+    }),
+    apply: ({ text, caret }) => {
+      pendingCaret.current = caret;
+      setDraft(text);
+      input.current?.focus();
+    },
+  });
+  // Completing a word may only advance the caret, without changing the controlled value.
+  useLayoutEffect(() => {
+    const at = pendingCaret.current;
+    if (at === null) return;
+    pendingCaret.current = null;
+    input.current?.setSelectionRange(at, at);
+  });
+  const open = enabled && mention.open;
+  useBackHandler(open, mention.dismiss);
+  useEscapeWithin(form ?? input, () => onCancel?.(), Boolean(onCancel) && !open);
+  const sync = (field: HTMLTextAreaElement) => {
+    if (!enabled) return;
+    if (field.selectionStart !== field.selectionEnd) mention.reset();
+    else mention.sync(field.value, field.selectionStart);
+  };
+  const className = form ? 'desk-field' : 'desk-ask-text';
+  return (
+    <span className={form ? 'desk-field-wrap' : 'desk-ask-wrap'}>
+      <textarea
+        ref={input}
+        rows={1}
+        value={draft}
+        placeholder={placeholder}
+        aria-label={label}
+        aria-autocomplete={enabled ? 'list' : undefined}
+        aria-controls={open ? mention.id : undefined}
+        aria-activedescendant={open && mention.options.length ? `${mention.id}-${mention.selected}` : undefined}
+        maxLength={20000}
+        onChange={({ currentTarget }) => { setDraft(currentTarget.value); sync(currentTarget); }}
+        onSelect={({ currentTarget }) => sync(currentTarget)}
+        onBlur={mention.reset}
+        onKeyDown={(event) => {
+          if (!isComposing(event) && open && mention.handleKeyDown(event)) return;
+          onKeyDown(event);
+        }}
+        className={className}
+        data-reply-field={form ? '' : undefined}
+        data-ask-input={form ? undefined : ''}
+      />
+      {enabled && <PillText text={draft} agentIds={agentIds} source={input} className={className} />}
+      {open && (
+        <MentionMenu
+          id={mention.id} kind={mention.kind} status={mention.status}
+          options={mention.options} selected={mention.selected} onPick={mention.pick}
+        />
+      )}
+    </span>
   );
 }

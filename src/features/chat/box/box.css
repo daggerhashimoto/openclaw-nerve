@@ -288,15 +288,39 @@
 
   /* The model takes the room it needs; long names and twin ids wrap rather than disappearing. */
   .menu.box-model-menu {
+    display: flex;
+    flex-direction: column;
+    gap: calc(5 * var(--u));
     width: calc(540 * var(--u));
+    /* The popup opens upward. Keep search in place as matches disappear; .menu caps it at the available height. */
+    height: calc(360 * var(--u));
     min-width: 0;
-    max-width: min(calc(100vw - 16px), var(--radix-dropdown-menu-content-available-width, 100vw));
+    max-width: min(calc(100vw - 16px), var(--radix-popover-content-available-width, 100vw));
+    overflow: hidden;
+  }
+  .box-model-extras {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(6 * var(--u));
+    max-height: 50%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .box-model-extras .choice {
+    flex-wrap: wrap;
+  }
+  .box-model-extras .choice-part {
+    flex: auto;
+    padding-inline: calc(8 * var(--u));
   }
   .box-model-choice {
     min-height: calc(36 * var(--u));
   }
   .box-model-line {
     display: flex;
+    min-width: 0;
     align-items: center;
     gap: calc(10 * var(--u));
     white-space: normal;
@@ -331,7 +355,7 @@
     visibility: hidden;
     color: var(--color-info);
   }
-  .box-model-choice[data-state='checked'] .box-model-check {
+  .box-model-choice[aria-selected='true'] .box-model-check {
     visibility: visible;
   }
 
@@ -608,6 +632,79 @@
     color: var(--color-muted-foreground);
   }
 
+  /* The textarea still draws the text and selection. Only the colored shapes sit beneath it. */
+  .box-field {
+    position: relative;
+  }
+  .box-field > textarea,
+  .desk-ask-wrap > textarea,
+  .desk-field-wrap > textarea {
+    position: relative;
+    z-index: 1;
+  }
+  .pill-mirror {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    word-break: normal;
+    color: transparent;
+    user-select: none;
+    background: transparent;
+  }
+  .pill-command, .box-shortcuts [data-token='/'] {
+    --token-color: var(--color-info);
+  }
+  .pill-mention, .box-shortcuts [data-token='@'] {
+    --token-color: var(--color-operator);
+  }
+  .pill-skill, .box-shortcuts [data-token='$'] {
+    --token-color: var(--color-green);
+  }
+  .pill-mirror .pill {
+    --token-fill: color-mix(in srgb, var(--token-color) 24%, transparent);
+    background: var(--token-fill);
+    color: transparent;
+    border-radius: calc(5 * var(--u));
+    box-shadow: 0 0 0 calc(2 * var(--u)) var(--token-fill),
+      0 0 0 calc(3 * var(--u)) color-mix(in srgb, var(--token-color) 58%, transparent);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  .box-shortcuts {
+    display: flex;
+    align-items: center;
+    gap: calc(4 * var(--u));
+    margin-inline: calc(3 * var(--u));
+  }
+  .box-shortcuts button {
+    display: grid;
+    place-items: center;
+    width: calc(26 * var(--u));
+    height: calc(26 * var(--u));
+    padding: 0;
+    background: color-mix(in srgb, var(--token-color) 13%, transparent);
+    border: 1px solid color-mix(in srgb, var(--token-color) 38%, transparent);
+    border-radius: var(--r-md);
+    color: color-mix(in srgb, var(--color-heading) 60%, var(--token-color));
+    font: 600 calc(15 * var(--u))/1 var(--font-mono);
+    cursor: pointer;
+  }
+  .box-shortcuts button:is(:hover, :focus-visible) {
+    background: color-mix(in srgb, var(--token-color) 26%, transparent);
+    border-color: var(--token-color);
+  }
+  .mention-row .slash-name {
+    max-width: 55%;
+    min-width: min(35%, calc(200 * var(--u)));
+  }
+  .mention-row > .type-small {
+    min-width: 0;
+  }
+
   /* === Less room === */
   @container chat (width < 68rem) {
     .box-hint {
@@ -689,6 +786,10 @@
   }
   /* No pointer rests anywhere, and a finger needs room */
   @media (pointer: coarse) {
+    .box-shortcuts button {
+      width: max(34px, calc(32 * var(--u)));
+      height: 40px;
+    }
     @container chat (width < 430px) {
       .box-clock {
         display: none;

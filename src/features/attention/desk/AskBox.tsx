@@ -11,6 +11,7 @@ import { isComposing } from '@/lib/isComposing';
 import { canSend, startSend } from '../replies';
 import { useInlineReply, useReplyBusy } from '../useInlineReplies';
 import type { AskTarget } from '../useAskBox';
+import { DeskTextField } from './ReplyField';
 import { Dictation } from './Dictation';
 import { useDeskEnv } from './deskEnv';
 import { ReplyPanel } from './ReplyPanel';
@@ -128,17 +129,10 @@ export const AskBox = memo(function AskBox({
             }}
           />
         ) : (
-          <textarea
-            ref={input}
-            rows={1}
-            value={draft}
-            placeholder={replying || compact ? label : 'What should happen next?'}
-            aria-label={label}
-            data-ask-input=""
-            maxLength={20000}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={onKeyDown}
-            className="desk-ask-text"
+          <DeskTextField
+            ref={input} draft={draft} setDraft={setDraft} onKeyDown={onKeyDown}
+            label={label} placeholder={replying || compact ? label : 'What should happen next?'}
+            agentId={target?.agentId} enabled={active && !blocked && !replying}
           />
         )}
         {!compact && status && <span className="type-small whitespace-nowrap" role="status">{status}</span>}

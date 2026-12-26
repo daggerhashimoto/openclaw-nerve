@@ -32,7 +32,12 @@ try {
   if (install) {
     mkdirSync(applications, { recursive: true });
     mkdirSync(target);
-    execFileSync('ditto', [bundle, target]);
+    try {
+      execFileSync('ditto', [bundle, target]);
+    } catch (error) {
+      rmSync(target, { recursive: true, force: true });
+      throw error;
+    }
   }
   console.log(install ? `Installed ${target}` : `Built ${bundle}`);
 } finally {

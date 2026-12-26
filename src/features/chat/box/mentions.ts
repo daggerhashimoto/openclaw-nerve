@@ -13,27 +13,54 @@ interface MentionToken {
   end: number;
 }
 
-const MENTION_BODY = /[A-Za-z0-9_-]/;
+/** A name may be written in any script, so the token follows Unicode letters and digits. */
+const MENTION_BODY = /[\p{L}\p{N}_-]/u;
 
 const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 
-const INDENTED_LINE = /^(?: {4}|\t)/;
+const LIST_ITEM = /^(?:[-*+]|\d+[.)])\s+/;
 
-/** Four spaces or a tab after a blank line open Markdown code, which stays literal; a plain line closes it. */
+/** The column at which an indented line's content starts; a tab reaches the next stop. */
+function indentWidth(line: string): number {
+  let width = 0;
+  for (const char of line) {
+    if (char === ' ') width += 1;
+    else if (char === '\t') width += 4 - (width % 4);
+    else break;
+  }
+  return width;
+}
+
+/**
+ * Four spaces or a tab after a blank line open Markdown code, which stays literal; a plain line closes it.
+ * Inside a list item the text may be indented under its marker without being code, so an indented
+ * line stays prose until it passes the marker's content column by four.
+ */
 function indentedCodeRanges(text: string): Array<{ start: number; end: number }> {
   const ranges: Array<{ start: number; end: number }> = [];
   const lines = text.split('\n');
   let start = -1;
   let offset = 0;
+  /** Content column of the list item holding the current lines, or 0 outside a list. */
+  let listColumn = 0;
+  let blank = true;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-    const indented = INDENTED_LINE.test(line);
+    const blankLine = line.trim() === '';
+    const width = indentWidth(line);
+    const marker = LIST_ITEM.exec(line);
+    const indented = width >= 4;
+    if (!blankLine && width === 0) listColumn = marker ? marker[0].length : 0;
+    else if (!blankLine && marker && width >= listColumn) listColumn = width + marker[0].length;
+    const opensCode = indented && blank
+      && (listColumn === 0 ? width >= 4 : width >= listColumn + 4);
     if (start < 0) {
-      if (indented && (index === 0 || lines[index - 1].trim() === '')) start = offset;
-    } else if (!indented && line.trim() !== '') {
+      if (opensCode) start = offset;
+    } else if (!indented && !blankLine) {
       ranges.push({ start, end: offset });
       start = -1;
     }
+    blank = blankLine;
     offset += line.length + 1;
   }
   if (start >= 0) ranges.push({ start, end: text.length });
@@ -60,6 +87,16 @@ export function* mentionTokens(text: string): Generator<MentionToken> {
   /** A reference inside a URL path stays literal, so a shared link keeps pointing where it did. */
   const insideUrl = (at: number): boolean => URL_SCHEME.test(text.slice(segmentStart(at), at));
   for (let at = 0; at < text.length;) {
+    // A code block stays literal throughout, so its backticks never open inline code
+    if (!code) {
+      while (indentedAt < indented.length && indented[indentedAt].end <= at) indentedAt += 1;
+      const block = indented[indentedAt];
+      if (block && at >= block.start) {
+        at = block.end;
+        lineStart = at;
+        continue;
+      }
+    }
     const char = text[at];
     if (char === '\n') {
       lineStart = ++at;

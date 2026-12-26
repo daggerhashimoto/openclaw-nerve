@@ -62,4 +62,21 @@ describe('composer references', () => {
     expect(pills('show /status for @ada')).toEqual(['@ada']);
     expect(pills('/status for @ada')).toEqual(['/status', '@ada']);
   });
+
+  it('reads a name in any script, and stops at punctuation', () => {
+    expect(getMentionQuery('ask @李', 'ask @李'.length)?.query).toBe('李');
+    expect(getMentionQuery('ask @José', 'ask @José'.length)?.query).toBe('José');
+    expect(pills('ask @ada. ')).toEqual(['@ada']);
+    expect(pills('mail me@ada.dev')).toEqual([]);
+  });
+
+  it('leaves a mention inside an indented code block to the code', () => {
+    // The stray backtick decides nothing outside the block, so the line after it still reads
+    expect(pills('    `\n\nask @ada')).toEqual(['@ada']);
+  });
+
+  it('keeps an indented line inside a list item as prose', () => {
+    expect(pills('- item\n\n    ask @ada')).toEqual(['@ada']);
+    expect(pills('- item\n\n        code @ada')).toEqual([]);
+  });
 });

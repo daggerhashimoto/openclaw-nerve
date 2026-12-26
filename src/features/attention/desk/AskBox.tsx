@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { AgentKey } from '@/components/ui/AgentKey';
 import { Button } from '@/components/ui/button';
@@ -86,6 +86,11 @@ export const AskBox = memo(function AskBox({
     pendingCaret.current = null;
     input.current?.setSelectionRange(at, at);
   }, [draft, input]);
+  // Sending clears the field, so the menu of the query it held goes with it
+  const { open: mentionOpen, reset: resetMention } = mention;
+  useEffect(() => {
+    if (!draft && mentionOpen) resetMention();
+  }, [draft, mentionOpen, resetMention]);
   const showMentionMenu = mention.open && !secret;
   useBackHandler(active && showMentionMenu, mention.dismiss);
   // An answer to a question goes out even while a message to the same agent is still being answered

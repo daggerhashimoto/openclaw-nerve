@@ -10,9 +10,9 @@ The agent follows [`INSTALL.md`](./INSTALL.md), the install contract. This page 
 ## Copy-paste prompt
 
 ```text
-Install, configure, and validate Nerve on this machine.
+Use this guide to install Nerve here. Keep it on localhost.
+Verify the OpenClaw connection and give me the local URL.
 
-Fetch and follow instructions from:
 https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/INSTALL.md
 ```
 

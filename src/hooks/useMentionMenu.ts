@@ -1,86 +1,119 @@
-import { useCallback, useId, useMemo, useState, type KeyboardEvent } from 'react';
-import { applyMention, filterMentions, getMentionQuery, isSkillName, type MentionOption, type MentionQuery } from '@/features/chat/box/mentions';
-import { useSkills } from '@/features/workspace/hooks/useSkills';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { applyMention, filterMentionAgents, getMentionQuery, type MentionAgent, type MentionQuery } from '@/features/chat/box/mentions';
 
 interface UseMentionMenuParams {
-  agents: readonly MentionOption[];
-  agentId?: string | null;
-  enabled: boolean;
+  /** Every agent the app knows, in the order of the agents list. */
+  agents: readonly MentionAgent[];
+  /** The text and the caret of the field as they are now. */
   read: () => { text: string; caret: number; caretEnd?: number };
+  /** Puts the finished mention into the field, at the caret it names. */
   apply: (next: { text: string; caret: number }) => void;
 }
 
-/** The native field owns the draft. The menu only replaces the token under a lone caret. */
-export function useMentionMenu({ agents, agentId, enabled, read, apply }: UseMentionMenuParams) {
+/**
+ * The @ mention menu of a plain textarea: the query under the caret, the agents that
+ * answer to it, and the keys that choose between them. Selecting never sends; it only
+ * rewrites the word the caret stands in, keeping what surrounds it.
+ */
+export function useMentionMenu({ agents, read, apply }: UseMentionMenuParams) {
   const id = useId();
   const [query, setQuery] = useState<MentionQuery | null>(null);
-  const [dismissed, setDismissed] = useState(false);
-  const [index, setIndex] = useState(0);
-  const kind = query?.kind ?? '@';
-  const active = enabled && query !== null && !dismissed;
-  const catalog = useSkills(agentId ?? '', { active: active && kind === '$' && Boolean(agentId) });
-  const showSkills = active && kind === '$' && agentId && !catalog.unavailable && !catalog.error;
-  const skills = useMemo(() => showSkills ? catalog.skills
-    .filter(skill => skill.eligible && !skill.disabled && !skill.blockedByAllowlist && isSkillName(skill.name))
-    .map(skill => ({ id: skill.name, name: skill.description })) : [], [showSkills, catalog.skills]);
-  const options = useMemo(() => active ? filterMentions(query.query, kind === '@' ? agents : skills) : [],
-    [active, agents, kind, query, skills]);
-  const selected = Math.min(index, Math.max(0, options.length - 1));
-  const open = active && (kind === '$' || options.length > 0 || !query.query);
-  const status = options.length ? undefined : kind === '@' ? 'No agents available'
-    : !agentId || catalog.unavailable || catalog.error ? 'Skills unavailable'
-      : !catalog.known || catalog.isLoading ? 'Loading skills…'
-        : query?.query ? 'No matching skills' : 'No available skills';
+  const queryRef = useRef<MentionQuery | null>(null);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [selected, setSelected] = useState(0);
+  const selectedRef = useRef(0);
+  const latest = useRef({ agents, read, apply });
+  useEffect(() => {
+    latest.current = { agents, read, apply };
+  });
 
-  const reset = useCallback(() => {
-    setQuery(null);
-    setDismissed(false);
-    setIndex(0);
-  }, []);
-  const dismiss = useCallback(() => setDismissed(true), []);
-  const sync = useCallback((text: string, caret: number, reopen = false) => {
-    const next = enabled ? getMentionQuery(text, caret) : null;
-    if (!reopen && query?.kind === next?.kind && query?.start === next?.start && query?.query === next?.query) return;
+  const options = useMemo(() => filterMentionAgents(query?.query ?? '', agents), [query, agents]);
+  const key = query ? `${query.start}:${query.query}` : null;
+  const open = query !== null && options.length > 0 && key !== dismissed;
+
+  /** Reads the field again: the menu follows the caret, and a query that left closes it. */
+  const sync = useCallback((text: string, caret: number) => {
+    const next = getMentionQuery(text, caret);
+    if (queryRef.current?.start === next?.start && queryRef.current?.query === next?.query) return;
+    queryRef.current = next;
     setQuery(next);
-    setDismissed(false);
-    setIndex(0);
-  }, [enabled, query]);
+    if (!next) setDismissed(null);
+    setSelected(0);
+    selectedRef.current = 0;
+  }, []);
 
-  const pick = (at: number) => {
-    const option = options[at];
-    if (!open || !option) return;
-    const field = read();
-    if (field.caretEnd !== undefined && field.caretEnd !== field.caret) return;
-    const current = getMentionQuery(field.text, field.caret);
-    if (!current || current.start !== query.start || current.kind !== kind || current.query !== query.query) return;
-    apply(applyMention(field.text, current, option.id));
-    // A comma directly after a completed token leaves the caret at its end, still in that token.
-    setQuery({ ...current, query: option.id });
-    setDismissed(true);
-    setIndex(0);
-  };
+  /** Puts the menu away for this query; typing a new one brings it back. */
+  const dismiss = useCallback(() => {
+    const field = latest.current.read();
+    const active = getMentionQuery(field.text, field.caret);
+    setDismissed(active ? `${active.start}:${active.query}` : key);
+    setSelected(0);
+    selectedRef.current = 0;
+  }, [key]);
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!open) return false;
+  const pick = useCallback((index: number) => {
+    const { read: readField, apply: put } = latest.current;
+    const field = readField();
+    const active = getMentionQuery(field.text, field.caret);
+    if (!active) return;
+    const choices = filterMentionAgents(active.query, latest.current.agents);
+    const chosen = choices[((index % choices.length) + choices.length) % choices.length];
+    if (!chosen) return;
+    put(applyMention(field.text, active, chosen.id));
+    queryRef.current = null;
+    setQuery(null);
+    setDismissed(`${active.start}:${chosen.id}`);
+    setSelected(0);
+    selectedRef.current = 0;
+  }, []);
+
+  /** The menu answers to click and keyboard alike; neither sends nor executes anything. */
+  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    const field = latest.current.read();
+    const active = getMentionQuery(field.text, field.caret);
+    if (!active) return false;
+    if (filterMentionAgents(active.query, latest.current.agents).length === 0) return false;
+    // Escape puts the menu away for this query, selection or not
     if (event.key === 'Escape') {
       event.preventDefault();
-      dismiss();
+      setDismissed(`${active.start}:${active.query}`);
+      setSelected(0);
+      selectedRef.current = 0;
       return true;
     }
-    if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
-    const field = event.currentTarget;
-    if (field.selectionStart !== field.selectionEnd) return false;
-    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    // A selection answers Tab the way it always did: the menu only completes at a lone caret
+    if (field.caretEnd !== undefined && field.caretEnd !== field.caret) return false;
+    if (event.key === 'ArrowDown') {
       event.preventDefault();
-      const count = options.length;
-      if (count) setIndex((selected + (event.key === 'ArrowUp' ? -1 : 1) + count) % count);
+      const next = (selectedRef.current + 1) % Math.max(options.length, 1);
+      selectedRef.current = next;
+      setSelected(next);
       return true;
     }
-    if (event.key !== 'Enter' && event.key !== 'Tab') return false;
-    event.preventDefault();
-    if (!event.repeat) pick(selected);
-    return true;
-  };
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      const count = Math.max(options.length, 1);
+      const next = (selectedRef.current - 1 + count) % count;
+      selectedRef.current = next;
+      setSelected(next);
+      return true;
+    }
+    if (event.key === 'Enter' || event.key === 'Tab') {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
+      event.preventDefault();
+      pick(selectedRef.current);
+      return true;
+    }
+    return false;
+  }, [options.length, pick]);
 
-  return { id, kind, status, options, open, selected, sync, dismiss, pick, handleKeyDown, reset };
+  const reset = useCallback(() => {
+    queryRef.current = null;
+    setQuery(null);
+    setDismissed(null);
+    setSelected(0);
+    selectedRef.current = 0;
+  }, []);
+
+  return { id, options, open, selected, sync, dismiss, pick, handleKeyDown, reset };
 }

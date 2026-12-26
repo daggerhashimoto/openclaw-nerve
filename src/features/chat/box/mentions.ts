@@ -1,50 +1,84 @@
-export type MentionKind = '@' | '$';
-
-export interface MentionOption {
+export interface MentionAgent {
   id: string;
   name: string;
-  letters?: string;
+}
+
+export interface MentionQuery {
+  query: string;
+  start: number;
 }
 
 interface MentionToken {
-  kind: MentionKind;
   start: number;
   end: number;
 }
 
-export interface MentionQuery extends MentionToken {
-  query: string;
+/** A name may be written in any script, so the token follows Unicode letters, marks and digits. */
+const MENTION_BODY = /[\p{L}\p{M}\p{N}_-]/u;
+
+/** Where the mention body starting at the given offset ends, stepping whole code points. */
+function mentionBodyEnd(text: string, from: number): number {
+  let end = from;
+  while (end < text.length) {
+    const char = String.fromCodePoint(text.codePointAt(end)!);
+    if (!MENTION_BODY.test(char)) break;
+    end += char.length;
+  }
+  return end;
 }
 
-const MENTION_BODY = /[A-Za-z0-9_-]/;
-const SKILL_BODY = /[\p{L}\p{M}\p{N}_:-]/u;
+const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 
-/** OpenClaw references have a letter and are not shell variables or prices. */
-export function isSkillName(name: string) {
-  return /^[\p{L}_][\p{L}\p{M}\p{N}_:-]*$/u.test(name) && /\p{L}/u.test(name)
-    && !name.endsWith(':') && !/^[A-Z_][A-Z0-9_]*$/.test(name);
+const LIST_ITEM = /^(?:[-*+]|\d+[.)])\s+/;
+
+/** A line of one repeated marker is a thematic break, which no list item can start. */
+const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+
+/** The column at which an indented line's content starts; a tab reaches the next stop. */
+function indentWidth(line: string): number {
+  let width = 0;
+  for (const char of line) {
+    if (char === ' ') width += 1;
+    else if (char === '\t') width += 4 - (width % 4);
+    else break;
+  }
+  return width;
 }
 
-// A second skill starts after whitespace; a math closer follows a non-space.
-const INLINE_MATH = /\$(?!\s)(?:\\[^\n]|[^$\\\n])*(?<!\s)\$/y;
-
-const INDENTED_LINE = /^(?: {4}|\t)/;
-
-/** Four spaces or a tab after a blank line open Markdown code, which stays literal; a plain line closes it. */
+/**
+ * Four spaces or a tab after a blank line open Markdown code, which stays literal; a plain line closes it.
+ * Inside a list item the text may be indented under its marker without being code, so an indented
+ * line stays prose until it passes the marker's content column by four.
+ */
 function indentedCodeRanges(text: string): Array<{ start: number; end: number }> {
   const ranges: Array<{ start: number; end: number }> = [];
   const lines = text.split('\n');
   let start = -1;
   let offset = 0;
+  /** Content column of the list item holding the current lines, or 0 outside a list. */
+  let listColumn = 0;
+  let blank = true;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-    const indented = INDENTED_LINE.test(line);
+    const blankLine = line.trim() === '';
+    const width = indentWidth(line);
+    const marker = LIST_ITEM.exec(line);
+    const thematic = THEMATIC_BREAK.test(line);
+    const indented = width >= 4;
+    if (!blankLine && width === 0) listColumn = marker && !thematic ? marker[0].length : 0;
+    else if (!blankLine && thematic) listColumn = 0;
+    else if (!blankLine && marker && width >= listColumn) listColumn = width + marker[0].length;
+    // A line back at or outside the marker column ends the list item it was written under
+    else if (!blankLine && width < listColumn) listColumn = 0;
+    const opensCode = indented && blank
+      && (listColumn === 0 ? width >= 4 : width >= listColumn + 4);
     if (start < 0) {
-      if (indented && (index === 0 || lines[index - 1].trim() === '')) start = offset;
-    } else if (!indented && line.trim() !== '') {
+      if (opensCode) start = offset;
+    } else if (!indented && !blankLine) {
       ranges.push({ start, end: offset });
       start = -1;
     }
+    blank = blankLine;
     offset += line.length + 1;
   }
   if (start >= 0) ranges.push({ start, end: text.length });
@@ -53,13 +87,34 @@ function indentedCodeRanges(text: string): Array<{ start: number; end: number }>
 
 /** Scan native text once, leaving Markdown code and embedded email/URL markers alone. */
 export function* mentionTokens(text: string): Generator<MentionToken> {
-  if (!text.includes('@') && !text.includes('$')) return;
   let code = '';
   let fenced = false;
   let lineStart = 0;
+  let segment = 0;
+  let walked = 0;
   const indented = indentedCodeRanges(text);
   let indentedAt = 0;
+  /** Where the whitespace-delimited segment holding `at` starts; the walk only moves forward. */
+  const segmentStart = (at: number): number => {
+    while (walked < at) {
+      if (/\s/.test(text[walked])) segment = walked + 1;
+      walked += 1;
+    }
+    return segment;
+  };
+  /** A reference inside a URL path stays literal, so a shared link keeps pointing where it did. */
+  const insideUrl = (at: number): boolean => URL_SCHEME.test(text.slice(segmentStart(at), at));
   for (let at = 0; at < text.length;) {
+    // A code block stays literal throughout, so its backticks never open inline code
+    if (!code) {
+      while (indentedAt < indented.length && indented[indentedAt].end <= at) indentedAt += 1;
+      const block = indented[indentedAt];
+      if (block && at >= block.start) {
+        at = block.end;
+        lineStart = at;
+        continue;
+      }
+    }
     const char = text[at];
     if (char === '\n') {
       lineStart = ++at;
@@ -90,38 +145,16 @@ export function* mentionTokens(text: string): Generator<MentionToken> {
       at = end;
       continue;
     }
-    if (!code && (char === '@' || char === '$') && (at === 0 || /[\s(<[{]/.test(text[at - 1]))) {
+    if (!code && char === '@' && (at === 0 || /[\s(<[{]/.test(text[at - 1]))
+      && !insideUrl(at)) {
       while (indentedAt < indented.length && indented[indentedAt].end <= at) indentedAt += 1;
       const block = indented[indentedAt];
       if (block && at >= block.start) {
         at += 1;
         continue;
       }
-      if (char === '$') {
-        if (text[at + 1] === '$') {
-          const close = text.indexOf('$$', at + 2);
-          if (close < 0) return;
-          at = close + 2;
-          lineStart = text.lastIndexOf('\n', at - 1) + 1;
-          continue;
-        }
-        INLINE_MATH.lastIndex = at;
-        if (INLINE_MATH.test(text)) {
-          at = INLINE_MATH.lastIndex;
-          continue;
-        }
-      }
-      let end = at + 1;
-      const body = char === '$' ? SKILL_BODY : MENTION_BODY;
-      while (end < text.length && body.test(text[end])) end += 1;
-      if (char === '$') {
-        while (text[end - 1] === ':') end -= 1;
-        if (end > at + 1 && !isSkillName(text.slice(at + 1, end))) {
-          at = end;
-          continue;
-        }
-      }
-      yield { start: at, end, kind: char };
+      const end = mentionBodyEnd(text, at + 1);
+      yield { start: at, end };
       at = end;
     } else at += 1;
   }
@@ -132,31 +165,32 @@ export function getMentionQuery(text: string, cursor: number): MentionQuery | nu
     if (token.start >= cursor) break;
     if (cursor <= token.end) {
       const query = text.slice(token.start + 1, cursor);
-      return query.length <= 128 ? { ...token, query } : null;
+      return query.length <= 64 ? { query, start: token.start } : null;
     }
   }
   return null;
 }
 
-export function filterMentions(query: string, options: readonly MentionOption[]) {
+export function filterMentionAgents(query: string, agents: readonly MentionAgent[]): MentionAgent[] {
   const needle = query.toLowerCase();
-  if (!needle) return options;
-  const byId: MentionOption[] = [];
-  const byName: MentionOption[] = [];
-  const within: MentionOption[] = [];
-  for (const option of options) {
-    const id = option.id.toLowerCase();
-    const name = option.name.toLowerCase();
-    if (id.startsWith(needle)) byId.push(option);
-    else if (name.startsWith(needle)) byName.push(option);
-    else if (id.includes(needle) || name.includes(needle)) within.push(option);
+  if (!needle) return [...agents];
+  const byId: MentionAgent[] = [];
+  const byName: MentionAgent[] = [];
+  const within: MentionAgent[] = [];
+  for (const agent of agents) {
+    const id = agent.id.toLowerCase();
+    const name = agent.name.toLowerCase();
+    if (id.startsWith(needle)) byId.push(agent);
+    else if (name.startsWith(needle)) byName.push(agent);
+    else if (id.includes(needle) || name.includes(needle)) within.push(agent);
   }
   return [...byId, ...byName, ...within];
 }
 
-export function applyMention(text: string, mention: MentionQuery, id: string) {
-  const suffix = text.slice(mention.end);
-  const inserted = `${mention.kind}${id}${suffix ? '' : ' '}`;
+export function applyMention(text: string, mention: MentionQuery, agentId: string): { text: string; caret: number } {
+  const end = mentionBodyEnd(text, mention.start + 1);
+  const suffix = text.slice(end);
+  const inserted = `@${agentId}${suffix ? '' : ' '}`;
   return {
     text: text.slice(0, mention.start) + inserted + suffix,
     caret: mention.start + inserted.length + (/^\s/.test(suffix) ? 1 : 0),

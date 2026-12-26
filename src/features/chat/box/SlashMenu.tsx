@@ -1,5 +1,4 @@
-import { useMemo } from 'react';
-import { TokenMenu } from './TokenMenu';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { CATEGORY_LABELS, groupSlashCommands, type SlashCommandOption } from './slashCommands';
 
 interface SlashMenuProps {
@@ -10,11 +9,38 @@ interface SlashMenuProps {
   onApply: (command: SlashCommandOption) => void;
 }
 
-/** The commands that fit what was typed after a slash. */
+/** Less room than this above the box, and the list lies over what is open in it. */
+const LEAST = 160;
+
+/** The commands that fit what was typed after a slash: a list above the box, as wide as the box. */
 export function SlashMenu({ id, commands, selected, onApply }: SlashMenuProps) {
+  const frame = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const grouped = useMemo(() => groupSlashCommands(commands), [commands]);
+
+  // Something open in the box can leave little room above it
+  useLayoutEffect(() => {
+    const top = frame.current?.closest('.chat-view, .chat')?.getBoundingClientRect().top ?? 0;
+    const box = frame.current?.closest('.box')?.getBoundingClientRect();
+    if (!frame.current || !box?.height) return;
+    const room = box.top - top - 80;
+    frame.current.toggleAttribute('data-over', room < LEAST);
+    if (room >= LEAST) frame.current.style.setProperty('--slash-room', `${room}px`);
+  }, []);
+
+  useEffect(() => {
+    const menu = list.current;
+    const option = menu?.querySelector('[aria-selected="true"]');
+    if (!menu || !option) return;
+    const menuRect = menu.getBoundingClientRect();
+    const optionRect = option.getBoundingClientRect();
+    if (optionRect.top < menuRect.top) menu.scrollTop -= menuRect.top - optionRect.top;
+    else if (optionRect.bottom > menuRect.bottom) menu.scrollTop += optionRect.bottom - menuRect.bottom;
+  }, [selected, commands]);
+
   return (
-    <TokenMenu id={id} label="Slash commands">
+    <div ref={frame} className="slash surface-float">
+      <div id={id} ref={list} role="listbox" aria-label="Slash commands" className="slash-list">
         {[...grouped.entries()].map(([category, options]) => (
           <div key={category} role="group" aria-label={CATEGORY_LABELS[category]}>
             <p className="slash-group type-small">{CATEGORY_LABELS[category]}</p>
@@ -44,6 +70,7 @@ export function SlashMenu({ id, commands, selected, onApply }: SlashMenuProps) {
             })}
           </div>
         ))}
-    </TokenMenu>
+      </div>
+    </div>
   );
 }

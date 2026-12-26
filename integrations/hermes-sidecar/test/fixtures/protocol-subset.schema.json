@@ -28,6 +28,18 @@
    "since": "<=2026.7",
    "scope": "operator.write"
   },
+  "chat.predict": {
+   "since": "<=2026.7",
+   "scope": "operator.write"
+  },
+  "workboard.boards.list": {
+   "since": "<=2026.7",
+   "scope": "operator.read"
+  },
+  "workboard.cards.list": {
+   "since": "<=2026.7",
+   "scope": "operator.read"
+  },
   "chat.history": {
    "since": "<=2026.7",
    "scope": "operator.read"

@@ -104,9 +104,10 @@ export function filterSlashCommands(query: string | null): SlashCommandOption[] 
   });
 }
 
-const SLASH_COMMAND_NAMES = new Set(SLASH_COMMANDS.map(option => option.command));
+const SLASH_COMMAND_NAMES = new Set(SLASH_COMMANDS.map((option) => option.command));
 
-export function isKnownSlashCommand(command: string) {
+/** Whether a word like `/model` names a command the gateway knows. */
+export function isKnownSlashCommand(command: string): boolean {
   return SLASH_COMMAND_NAMES.has(command);
 }
 

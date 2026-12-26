@@ -8,18 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Highlights
 
-**One look for all of Nerve.** Night, Daylight, Workbench Night and Workbench Paper share native-style typography, calm surfaces, softer controls and a consistent layout. Color still says who has to act: blue works or is picked, orange waits for you, red failed. Saved theme, font and text-size choices stay yours.
+**One look for all of Nerve.** Every screen is drawn anew on one sheet with thin rules. Color only says who has to act: blue works or is picked, orange waits for you, red failed. The main button is blue, an agent is a letter on a key, and the words are plain. Night, Daylight, Workbench Night and Workbench Paper now have the same layout, each in its own colors.
 
 **Act where you are.** Questions and commands open inside the message box, on the Desk and on a task's page. Notes, cron schedules, task titles and agent files are changed where you read them, and most actions show Undo for 6 seconds.
 
 ### Added
 
-- Agent keys show the icon or emoji configured in OpenClaw, with letters when none is available. Identity artwork stays separate from the agent's working, waiting or failed status
+- **Composer references:** type `@` to find an agent by name or ID, or `/` for a command. Known agent references and commands appear as editable pills. Picking one does not send the message; mentions stay as text in the current conversation and do not notify or route to another agent
 - The top bar counts for the whole fleet: how many wait on you, failed and work. The first opens the Desk, the others the agents they count. No other place repeats these numbers
 - **Desk:** what waits longest and matters most stands large, with everything needed to decide; the rest are rows with one button each. Three or more of a kind from one agent are one row with one button for all. An action takes effect at once, is sent after 6 seconds and can be undone until then. Later sets something aside for an hour, until this evening, until tomorrow or until it changes. What arrives while you read waits behind "2 new". `v` opens a chat beside the list, `h` is Later and `e` is Dismiss
-- **Tasks:** the full board and the side panel open Workboard by default when available. Pick a board to see unfinished tasks, live status and assigned agents' avatars. Turn on Done to include finished tasks. Workboard is read-only; the local Nerve board stays separate
-- **Nerve board:** cards without labels or a priority badge no longer leave a gap above the title. Pick up a card by mouse, touch or keyboard, and a label says what a drop does before you let go, such as starting the agent. A move can be undone. Each task has a page beside the board, where title, text, column, agent, priority and labels are changed in place, and where you answer its question or its command
-- **Nerve in the Tasks side panel:** the same cards in one column beside the chat, what needs you on top, and the same page
+- **Tasks board:** cards can be picked up by mouse, touch or keyboard, and a label says what a drop does before you let go, such as starting the agent. A move can be undone. Each task has a page beside the board, where title, text, column, agent, priority and labels are changed in place, and where you answer its question or its command
+- **Tasks in the side panel:** the same cards in one column beside the chat, what needs you on top, and the same page
 - **Memory:** everything an agent remembers on one page, with a strip of the last five weeks to open a day. Press a line to change it, add a line to any section, or forget one and take it back. A search looks through notes and days together
 - **Config:** an index says what each file of an agent is for. Files read as pages, open in an editor that marks the lines a save will change, and a missing file can be created. If a file changed on disk while you edited it, Nerve shows what is different and lets you keep both, yours or the new version. Skills say why one is not ready and what it needs
 - **Crons:** a day at a glance, a lane for each cron with its runs and what is to come; a page for each with its last 32 runs, how long they took and what happened in them; and a form in sentences ("Weekdays at 08:00"). Times are in your clock, and the server's is named where it differs
@@ -28,7 +27,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The text size is 13 by default, before it was 15. A size you picked in Settings stays
 - Old subagents can be deleted together: in the menu of an agent, or for all agents in the window that hides rows. You pick how long they have not been used and see their names first. What is at work, waits for you, is pinned or open stays, and so does one that was used again in the meantime
 - Theme, font and text size apply as you pick them, with Undo
-- Nerve can suggest your next message after the agent replies, not on each keystroke. On gateways that support `chat.predict`, set `gateway.controlUi.experimental.composerPredictions.enabled` to `true` to opt in. Suggestions may use additional model tokens and are never sent automatically
 - On a phone, Agents, Memory, Crons, Tasks, Config and Usage open as pages that fill the screen under the top bar. Desk, Chat and Tasks lead back, and so does Android's back button
 - A notice about a new version of the page can wait: Later brings it back in an hour
 - Models: a tab of Settings with every model and effort in the fleet on one page, beside the chat or over the whole window. It lists everyone's defaults, each agent's default, main chat and subagents, and every cron that runs an agent, with what follows a default shown dim, and beside them which models are in use and by whom. Select one setting, a whole agent, a column or everything on a model, pick another model or effort, and save it all at once; nothing is written before Save, a default marks what it carries along, and a save can be undone. A change that is not saved stays when Settings closes, and the Settings button says so. A cron's page, an agent's menu and the command palette lead there
@@ -36,16 +34,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Messages between agents say who wrote them. A message another agent sent is headed with its name, which leads to that agent's chat while it exists, instead of appearing as yours, and a message this chat's agent sent is shown instead of hiding among the tool calls. A sent message says when it was not delivered, when that is unknown, or when no answer came back. Subagent reports and automation results look as before
 - Try again under a message whose turn failed, in the tab you sent it from. It sends the message once more with its files, as a new turn. If a file can no longer be had, Nerve names it before anything is sent
 
+
 ### Changed
 
-- The Desk and chat share matte layered surfaces, compact 48px chrome, inset rounded navigation selections and a rounded two-row composer. Workbench Night and the system font remain the defaults
-- **Appearance:** 18 built-in themes, including Ayu Dark, Ayu Mirage, Ayu Light, Aura, Gruvbox Dark, Gruvbox Light, Rosé Pine and One Dark. Search the gallery, add a theme or download it as VS Code JSON. Import VS Code themes or tweakcn registry JSON without running extensions. Added themes stay in this browser until you remove them
-- **Fonts:** eight more choices (Inter, DM Sans, IBM Plex Sans, Source Sans 3, Lora, Source Serif 4, Fira Code and IBM Plex Mono)
-- **Desk:** a flat background, tighter spacing and compact cards. Working cards show an independent agent's name first, then the session title. Only child agents are labeled “subagent”. Three dots pulse while an agent thinks, writes, runs a command or uses another tool. They show activity, not a completion estimate
-- Questions take less space on the Desk. The daily summary shimmers only while a request is pending. If it takes more than a minute, you can retry
-- **Explorer:** Nerd Fonts icons distinguish file types and folders
-- **Chat:** messages between agents show the sender's avatar. Use Reply or Quote on a message to start a response in the composer
-- **Composer:** the model chooser puts the model name first in each row and shows the provider's icon. Search the recipient menu by agent name or ID. Each agent's identity icon appears beside their name
+- Answers on the Desk use the same reading size and line spacing as Chat. Keyboard focus makes tabs as clear as hovering them, and compact controls keep a 44px touch target even at small text sizes. Saved font and text-size choices stay unchanged
 - **Conversation:** what you asked is the heading of a turn and the answer is plain text under it. The work behind an answer is one line, such as "Read signup.ts, changed 2 files", that opens to its steps, and each step to its result. A running turn shows its steps, or the agent's plan, with the tool in use beside the current one. An unfinished plan stays with its turn as one line, marked Paused; the card above the chat is gone
 - **Message box:** whatever the agent needs opens inside it, one thing at a time: a question with its options, a command to allow, a task to review, a failed run. Allow once waits until you have seen the end of the command. The box is as wide as the transcript, with the field on top and one row of tools under it, now with model and effort. Stop stands beside Send, which keeps its place. The equalizer that runs while an agent works fills the whole width of the chat behind it. A failed run can be dismissed there, and one you marked as seen on the Desk is not told again in the chat or the list of agents
 - **A press counts only for what stood there.** When the next command, question or button comes up under your pointer, the first 0.8 seconds, the second press of a double-click and a held key decide nothing

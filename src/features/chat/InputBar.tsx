@@ -2,7 +2,7 @@ import {
   useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref,
 } from 'react';
-import { ArrowUp, Command, Mic, Paperclip, Reply, Sparkles, X } from 'lucide-react';
+import { ArrowUp, Command, Mic, Paperclip, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Keycap } from '@/components/ui/Keycap';
 import { Lamp } from '@/components/ui/Lamp';
@@ -10,11 +10,10 @@ import { ToolButton } from '@/components/ui/ToolButton';
 import { WordButton } from '@/components/ui/WordButton';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { SecretField } from '@/features/questions/SecretField';
-import { getSessionAgentId } from '@/features/sessions/sessionKeys';
-import { useAgents } from '@/features/sessions/useAgents';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { useInputHistory } from '@/hooks/useInputHistory';
 import { useMentionMenu } from '@/hooks/useMentionMenu';
+import { useAgents } from '@/features/sessions/useAgents';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useTabCompletion } from '@/hooks/useTabCompletion';
 import { formatWorkspacePathAddToChat, mergeAddToChatText } from './addToChat';
@@ -22,14 +21,12 @@ import { BetterCard } from './better/BetterCard';
 import { useBetterPrompt } from './better/useBetterPrompt';
 import { AttachedFiles } from './box/AttachedFiles';
 import { BoxRow } from './box/BoxRow';
-import { ComposerPrediction } from './box/ComposerPrediction';
 import { fieldWords, type BoxState } from './box/boxState';
 import { sendFailureText, type FieldQuestion, type SendMessage } from './box/field';
 import { MentionMenu } from './box/MentionMenu';
-import { getMentionQuery } from './box/mentions';
 import { PillText } from './box/PillText';
 import { SlashMenu } from './box/SlashMenu';
-import { filterSlashCommands, getSlashCommandQuery, isKnownSlashCommand, slashTokenEnd, type SlashCommandOption } from './box/slashCommands';
+import { filterSlashCommands, getSlashCommandQuery, slashTokenEnd, type SlashCommandOption } from './box/slashCommands';
 import { hasResolvableLocalPath, markGatewayFiles } from './box/staging';
 import { useAttachments } from './box/useAttachments';
 import { useLeftAnswers } from './box/useLeftAnswers';
@@ -37,15 +34,12 @@ import type { Column } from './box/useColumn';
 import { useVoiceDraft } from './box/useVoiceDraft';
 import { clearComposerDrafts, composerDraftFor, type StagedAttachment } from './composerDrafts';
 import { fileMimeType } from './gatewayAttachments';
-import { appendQuote, type MessageAction } from './messageActions';
 import { UNKNOWN_DELIVERY, type GatewayUploadFile, type OutgoingUploadPayload, type SendResult, type UploadAttachmentDescriptor } from './types';
 
 export interface InputBarProps {
   ref?: Ref<InputBarHandle>;
   /** The open question, while the field writes its answer. */
   question?: FieldQuestion;
-  /** A folded question, approval or waiting message still takes precedence over a suggestion. */
-  predictionsDisabled?: boolean;
   /** Sends the message. A result that says it was not sent keeps the text and the files in the composer. */
   onSend: SendMessage;
   /** What the box is for right now. It says so in the empty field and on the main button. */
@@ -72,7 +66,6 @@ export interface InputBarProps {
 export interface InputBarHandle {
   focus: () => void;
   injectText: (text: string, mode?: 'replace' | 'append') => void;
-  compose?: (action: MessageAction, room?: string) => void;
   addWorkspacePath: (path: string, kind: 'file' | 'directory', agentId?: string) => Promise<void>;
 }
 
@@ -86,7 +79,7 @@ const NOT_YET = 'Not sent';
 /** The field of the message box with its bar, and the lines above it that belong to the draft. */
 export function InputBar({
   ref, onSend, question, state = 'rest', quietMain = false, running, prompts, menus, column = 'wide',
-  onWakeWordState, agentName = 'Agent', onOpenCommandPalette, backEnabled = true, predictionsDisabled = false,
+  onWakeWordState, agentName = 'Agent', onOpenCommandPalette, backEnabled = true,
 }: InputBarProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const secretRef = useRef<HTMLInputElement>(null);
@@ -100,7 +93,7 @@ export function InputBar({
   const questionRef = useRef(question);
   const draft = useMemo(() => composerDraftFor(currentSession ?? ''), [currentSession]);
   const {
-    text: draftText, stagedAttachments, attachmentError, answering, recordings, unknown, reply,
+    text: draftText, stagedAttachments, attachmentError, answering, recordings, unknown,
     sending: isPreparingInline, staging: stagingUploadCount,
   } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const { setAttachments: setStagedAttachments, setError: setAttachmentError } = draft;
@@ -184,28 +177,27 @@ export function InputBar({
     (inputRef.current ?? secretRef.current)?.focus();
   }, []);
 
-  const voice = useVoiceDraft({ draft, visit, room: currentSession, question, onSend, agentName });
-  const { recording: isRecording, voiceState, wakeWordEnabled, toggleWakeWord, clearError: clearVoiceError } = voice;
-  const canReference = backEnabled && !question && state !== 'asks' && !leftOver && !isRecording && !voice.isStarting && voiceState !== 'transcribing';
+  // ─── Agents after an at ───────────────────────────────────────────────────
   const agents = useAgents();
-  const agentIds = useMemo(() => new Set(agents.map(agent => agent.id.toLowerCase())), [agents]);
+  const agentIds = useMemo(() => new Set(agents.map((agent) => agent.id.toLowerCase())), [agents]);
   const mention = useMentionMenu({
-    agents, agentId: getSessionAgentId(currentSession), enabled: canReference,
+    agents,
     read: () => ({
       text: inputRef.current?.value ?? '',
-      caret: inputRef.current?.selectionStart ?? 0,
-      caretEnd: inputRef.current?.selectionEnd,
+      caret: inputRef.current?.selectionStart ?? inputRef.current?.value.length ?? 0,
+      caretEnd: inputRef.current?.selectionEnd ?? inputRef.current?.value.length ?? 0,
     }),
     apply: ({ text, caret }) => {
       const input = inputRef.current;
+      // A field that went read-only (an answer on its way) keeps the words it holds, not a new mention
       if (!input || input.readOnly) return;
       input.value = text;
-      setFieldText(text);
-      resetTabCompletion();
-      setSlashCommandQuery(null);
       resizeInput();
       input.focus();
       input.setSelectionRange(caret, caret);
+      setFieldText(text);
+      syncSlashStateFromInput(input);
+      focusInput();
     },
   });
   const { reset: resetMention, sync: syncMention } = mention;
@@ -267,39 +259,13 @@ export function InputBar({
   }, [masked]);
   const noteFocus = { onFocus: () => { wasWriting.current = true; }, onBlur: () => { wasWriting.current = false; } };
 
-  const syncSlashStateFromInput = useCallback((input: HTMLTextAreaElement, reopen = false) => {
-    const nextQuery = getSlashCommandQuery(input.value, input.selectionStart);
+  const syncSlashStateFromInput = useCallback((input: HTMLTextAreaElement) => {
+    const nextQuery = getSlashCommandQuery(input.value, input.selectionStart ?? input.value.length);
     setSlashCommandQuery(nextQuery);
-    if (nextQuery === null || reopen) setDismissedSlashQuery(null);
+    if (nextQuery === null) setDismissedSlashQuery(null);
     setSelectedSlashIndex(0);
-    if (input.selectionStart === input.selectionEnd) syncMention(input.value, input.selectionStart, reopen);
-    else resetMention();
-  }, [syncMention, resetMention]);
-
-  const openShortcut = (kind: '@' | '/' | '$') => {
-    const input = inputRef.current;
-    if (!input || input.readOnly || !canReference) return;
-    const { value, selectionStart: at } = input;
-    input.focus();
-    if (kind === '/') {
-      // Commands always lead. Keep every existing word as the command's arguments.
-      const first = value.slice(0, slashTokenEnd(value));
-      if (first !== '/' && !isKnownSlashCommand(first.toLowerCase())) {
-        input.setRangeText(first ? '/ ' : '/', 0, 0);
-      }
-      input.setSelectionRange(1, 1);
-    } else if (getMentionQuery(value, at)?.kind !== kind) {
-      const before = at && !/[\s(<[{]/.test(value[at - 1]) ? ' ' : '';
-      const after = at < value.length && !/[\s.,;:!?)}\]]/.test(value[at]) ? ' ' : '';
-      input.setRangeText(before + kind + after, at, at);
-      const caret = at + before.length + 1;
-      input.setSelectionRange(caret, caret);
-    } else input.setSelectionRange(at, at);
-    setFieldText(input.value);
-    resetTabCompletion();
-    syncSlashStateFromInput(input, true);
-    resizeInput();
-  };
+    syncMention(input.value, input.selectionStart ?? input.value.length);
+  }, [syncMention]);
 
   const injectComposerText = useCallback((text: string, mode: 'replace' | 'append' = 'append') => {
     const input = inputRef.current;
@@ -315,6 +281,8 @@ export function InputBar({
   }, [focusInput, resetTabCompletion, resizeInput, scheduleDeferredResize, setFieldText, syncSlashStateFromInput]);
 
   // ─── Voice ────────────────────────────────────────────────────────────────
+  const voice = useVoiceDraft({ draft, visit, room: currentSession, question, onSend, agentName });
+  const { recording: isRecording, voiceState, wakeWordEnabled, toggleWakeWord, clearError: clearVoiceError } = voice;
   useEffect(() => {
     onWakeWordState?.(wakeWordEnabled, toggleWakeWord);
   }, [wakeWordEnabled, toggleWakeWord, onWakeWordState]);
@@ -344,23 +312,9 @@ export function InputBar({
     question.write('');
   }, [stagedAttachments, question, draft]);
 
-  // Transcript actions belong to the ordinary message only, never a question, command or recording.
-  const canCompose = !question && state !== 'asks' && state !== 'review' && !leftOver && !draftText.trimStart().startsWith('/')
-    && !isRecording && !voice.isStarting && !isPreparingInline && !(unknown && !unknown.checked);
   useImperativeHandle(ref, () => ({
     focus: focusInput,
     injectText: injectComposerText,
-    compose: canCompose ? (action: MessageAction, room?: string) => {
-      const input = inputRef.current;
-      if (!input || input.readOnly || draft.disposed || (room !== undefined && room !== currentSession)) return;
-      if (action.kind === 'reply') {
-        draft.update({ reply: action.reply });
-        focusInput();
-      } else {
-        if (isNavigating()) resetHistory();
-        injectComposerText(appendQuote(input.value, action.text), 'replace');
-      }
-    } : undefined,
     addWorkspacePath: async (path: string, kind: 'file' | 'directory', agentId?: string) => {
       if (kind === 'directory') {
         injectComposerText(formatWorkspacePathAddToChat({ source: 'Workspace', kind, path }), 'append');
@@ -368,7 +322,7 @@ export function InputBar({
       }
       await stageWorkspaceFileReference(path, agentId);
     },
-  }), [focusInput, injectComposerText, stageWorkspaceFileReference, canCompose, currentSession, draft, isNavigating, resetHistory]);
+  }), [focusInput, injectComposerText, stageWorkspaceFileReference]);
 
   // ─── Better ───────────────────────────────────────────────────────────────
   // The button exists only when this Gateway listed the optional plugin's method at connect. The run
@@ -391,7 +345,8 @@ export function InputBar({
     setSelectedSlashIndex(0);
   }, [slashCommandQuery]);
   useBackHandler(showSlashMenu && backEnabled, dismissSlashMenu);
-  useBackHandler(mention.open, mention.dismiss);
+  const showMentionMenu = mention.open && !isRecording && !question?.secret && !undecided && !answer?.locked;
+  useBackHandler(showMentionMenu && backEnabled, mention.dismiss);
 
   // ─── Sending ──────────────────────────────────────────────────────────────
   /** Nothing went out: the button says so without a word, and the text stays. */
@@ -451,16 +406,12 @@ export function InputBar({
     }
     setOfflineSendBlocked(false);
 
-    // The reply is separate from editable text and command history. Only an ordinary send consumes it.
-    const context = !text.startsWith('/') && state !== 'review' ? draft.read().reply : undefined;
-    const message = context ? `> Replying to ${context.sender}: ${context.excerpt}\n\n${text}`.trimEnd() : text;
-
     // A file the Gateway would refuse stays marked in the composer; nothing is sent until it is removed.
     // A mark that says the message is too large was made beside the text of that moment, so each file
     // is marked again for the message that is about to go out: text deleted since leaves it unmarked.
     let marked = stagedAttachments;
     if (attachmentPolicy && stagedAttachments.some((item) => item.mode === 'gateway_attachment')) {
-      marked = markGatewayFiles(stagedAttachments, new TextEncoder().encode(message).length, attachmentPolicy);
+      marked = markGatewayFiles(stagedAttachments, new TextEncoder().encode(text).length, attachmentPolicy);
       const errors = new Map(marked.map((item) => [item.id, item.error]));
       setStagedAttachments((prev) => prev.map((item) => (
         item.mode === 'gateway_attachment' && errors.has(item.id) && errors.get(item.id) !== item.error
@@ -482,8 +433,7 @@ export function InputBar({
       draft.update({
         text: [text, typed.trim() ? typed : ''].filter(Boolean).join('\n\n'),
         attachmentError: reason,
-        ...(context ? { reply: context } : {}),
-        ...(sent?.unconfirmed ? { unknown: { sendKey: sent.sendKey ?? '', text, reply: context, sentIds, voice: false } } : {}),
+        ...(sent?.unconfirmed ? { unknown: { sendKey: sent.sendKey ?? '', text, sentIds, voice: false } } : {}),
       });
     };
     try {
@@ -493,8 +443,7 @@ export function InputBar({
       // Reading the files took a moment. Words written on meanwhile stay, and so does a message beside a
       // question that came up. When only another chat was opened, it goes out to its own chat all the same.
       const here = currentVisitRef.current === visit;
-      if (draft.disposed || draft.read().text !== written || (context && draft.read().reply !== context)
-        || (here && questionRef.current?.id !== question?.id)) return;
+      if (draft.disposed || draft.read().text !== written || (here && questionRef.current?.id !== question?.id)) return;
       if (text) inputHistory.addToHistory(text);
 
       const input = inputRef.current;
@@ -502,21 +451,18 @@ export function InputBar({
         input.value = '';
         input.style.height = 'auto';
       }
-      draft.update({
-        text: '', answering: undefined, ...(context ? { reply: undefined } : {}),
-        outgoing: { text, reply: context, hadFiles: sentIds.size > 0 },
-      });
+      draft.update({ text: '', answering: undefined, outgoing: { text, hadFiles: sentIds.size > 0 } });
       if (here) {
         resetTabCompletion();
-        resetMention();
         setSlashCommandQuery(null);
         setDismissedSlashQuery(null);
         setSelectedSlashIndex(0);
+        resetMention();
       }
 
       dispatched = true;
       if (delivery) draft.update({ unknown: undefined });
-      const sent = await onSend(message, undefined, uploadPayload);
+      const sent = await onSend(text, undefined, uploadPayload);
       if (draft.disposed) return;
       if (sent && sent.ok === false) {
         recover(sent.unconfirmed ? null : sendFailureText(sent), sent);
@@ -538,7 +484,7 @@ export function InputBar({
       draft.update({ sending: false, outgoing: undefined });
     }
   }, [
-    isRecording, question, asMessage, inTheWay, answer, leftOver, refuse, state,
+    isRecording, question, asMessage, inTheWay, answer, leftOver, refuse,
     isStagingAttachments, stagedAttachments, attachmentPolicy, inputHistory, online,
     buildFileReferenceDescriptor, onSend, clearVoiceError, draft, visit,
     setAttachmentError, setStagedAttachments, resetTabCompletion, resetMention,
@@ -614,7 +560,7 @@ export function InputBar({
       }
     }
 
-    if (mention.open) {
+    if (showMentionMenu) {
       if (e.key === 'Tab' && e.shiftKey) return;
       if (mention.handleKeyDown(e)) return;
     }
@@ -714,10 +660,7 @@ export function InputBar({
     <div className="box-write" {...dropHandlers}>
       {isDragging && <div className="box-drop">Drop files here</div>}
       {showSlashMenu && <SlashMenu id={slashMenuId} commands={slashSuggestions} selected={selectedSlashIndex} onApply={applySlashCommand} />}
-      {mention.open && (
-        <MentionMenu id={mention.id} kind={mention.kind} status={mention.status} options={mention.options}
-          selected={mention.selected} onPick={mention.pick} />
-      )}
+      {showMentionMenu && <MentionMenu id={mention.id} options={mention.options} selected={mention.selected} onPick={mention.pick} />}
 
       {allowBetter && better.run && (
         <BetterCard run={better.run} onCancel={better.cancel} onDismiss={better.dismiss} onApply={better.apply} onUndo={better.undo} />
@@ -792,7 +735,7 @@ export function InputBar({
                   disabled={question.busy}
                   onClick={() => {
                     question.write(draftText);
-                    draft.update({ text: '', answering: undefined, reply: undefined, attachmentError: null });
+                    draft.update({ text: '', answering: undefined, attachmentError: null });
                     focusInput();
                   }}
                 >
@@ -806,18 +749,6 @@ export function InputBar({
           )}
         >
           The question changed. Your draft is still here.
-        </BoxRow>
-      )}
-
-      {reply && !answer && !command && state !== 'review' && (
-        <BoxRow
-          role="status"
-          mark={<Reply aria-hidden="true" />}
-          actions={<ToolButton icon={X} label="Cancel reply" onClick={() => { draft.update({ reply: undefined }); focusInput(); }} />}
-        >
-          <span className="truncate" title={reply.excerpt}>
-            <strong>Replying to {reply.sender}</strong>: {reply.excerpt}
-          </span>
         </BoxRow>
       )}
 
@@ -837,17 +768,6 @@ export function InputBar({
           }
         }}
       />
-      {!predictionsDisabled && backEnabled && online && (state === 'rest' || state === 'working') &&
-        !question && !reply && !recorded && !unknown && !answering && !showSlashMenu && !better.run &&
-        !voice.callActive && !voice.isStarting && voiceState === 'idle' && !isDragging && !isStagingAttachments &&
-        draftText === '' && stagedAttachments.length === 0 && (
-          <ComposerPrediction
-            inputRef={inputRef}
-            draft={draft}
-            idle={state === 'rest' && !isPreparingInline}
-            onAccept={injectComposerText}
-          />
-        )}
       <div className="box-field">
         {masked && answer ? (
           <SecretField
@@ -880,8 +800,8 @@ export function InputBar({
             placeholder={words}
             aria-label="Message input"
             aria-autocomplete="list"
-            aria-controls={mention.open ? mention.id : showSlashMenu ? slashMenuId : undefined}
-            aria-activedescendant={mention.open && mention.options.length ? `${mention.id}-${mention.selected}`
+            aria-controls={showMentionMenu ? mention.id : showSlashMenu ? slashMenuId : undefined}
+            aria-activedescendant={showMentionMenu ? `${mention.id}-${mention.selected}`
               : showSlashMenu ? `${slashMenuId}-${slashSuggestions[selectedSlashIndex].command.slice(1)}` : undefined}
             data-chat-composer=""
             readOnly={isRecording || Boolean(answer?.locked)}
@@ -890,7 +810,7 @@ export function InputBar({
             {...noteFocus}
           />
         )}
-        {!answer && !undecided && <PillText text={shown} agentIds={agentIds} source={inputRef} className="box-text" />}
+        {!masked && <PillText text={shown} agentIds={agentIds} source={inputRef} className="box-text" />}
         {/* Live transcription preview: its own line under the draft, never written into the textarea */}
         {voice.words && <div ref={voicePreviewRef} aria-live="polite" className="box-spoken type-small">{voice.words}</div>}
       </div>
@@ -921,18 +841,6 @@ export function InputBar({
           <span className="box-voice"><Lamp state="live" /><span className="text-live-text">Transcribing</span></span>
         ) : (
           <>
-            {canReference && (
-              <div className="box-shortcuts" role="group" aria-label="Insert a reference">
-                {(['@', '/', '$'] as const).map(kind => {
-                  const label = kind === '@' ? 'Mention an agent' : kind === '/' ? 'Insert a command' : 'Use a skill';
-                  return (
-                    <button key={kind} type="button" aria-label={label} title={label} data-token={kind}
-                      onMouseDown={event => event.preventDefault()} onClick={() => openShortcut(kind)}
-                    >{kind}</button>
-                  );
-                })}
-              </div>
-            )}
             {prompts}
             {onOpenCommandPalette && column !== 'slim' && (
               <ToolButton icon={Command} label="Commands" title="Open the command palette (⌘K)" onClick={onOpenCommandPalette} />

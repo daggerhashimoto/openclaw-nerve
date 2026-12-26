@@ -1,5 +1,6 @@
-/* A centered composer card: the draft above its tools, with questions and approvals opening above both.
-   --u is one design pixel; --box-lead is the first column of a line with a mark. */
+/* The message box: one plate at the foot of a chat, as wide as the transcript above it. The field is on top, its
+   tools on one line below, and what the agent needs opens above both. --u is one design pixel; --box-lead is the
+   first column of a line with a mark. */
 @layer components {
   /* As high as what is open in it, and never higher than the column: then what the agent needs scrolls, and
      the field with its buttons stays */
@@ -11,11 +12,8 @@
     flex: 0 1 auto;
     flex-direction: column;
     min-height: 0;
-    box-sizing: border-box;
-    width: 100%;
-    max-width: var(--chat-canvas, calc(880 * var(--u)));
-    margin-inline: auto;
-    padding: calc(10 * var(--u)) calc(56 * var(--u)) calc(18 * var(--u)) calc(72 * var(--u));
+    /* The sides of the transcript: the box begins where its words begin */
+    padding: calc(6 * var(--u)) calc(88 * var(--u)) calc(14 * var(--u));
   }
   .box {
     position: relative;
@@ -24,9 +22,9 @@
     flex-direction: column;
     min-height: 0;
     border: 1px solid var(--color-plate-line);
-    border-radius: var(--r-lg);
+    border-radius: calc(4 * var(--u));
     background-color: var(--color-plate);
-    box-shadow: none;
+    box-shadow: inset 0 1px 0 0 var(--color-plate-glint), var(--shadow-box);
     transition: border-color var(--motion-state) var(--motion-ease);
   }
   .box > * {
@@ -56,25 +54,37 @@
     z-index: 5;
   }
 
-  /* A small working accent, kept below the reading canvas */
+  /* === The live horizon === */
   .live-horizon {
-    --step: calc(4 * var(--u));
+    --step: calc(14 * var(--u));
     position: absolute;
-    right: calc(56 * var(--u));
-    bottom: calc(100% - 12 * var(--u));
-    left: calc(72 * var(--u));
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: -1;
-    height: calc(32 * var(--u));
+    height: calc(16 * var(--step));
     overflow: hidden;
     pointer-events: none;
-    opacity: 0.1;
+    opacity: 0.24;
+    mask-image:
+      linear-gradient(to top, black calc(100% - 9 * var(--step)), transparent 100%),
+      repeating-linear-gradient(to top, black 0 calc(10 * var(--u)), transparent calc(10 * var(--u)) var(--step));
+    mask-composite: intersect;
+  }
+  /* It rises with the box, always eight cells above it, and in whole cells */
+  @supports (height: round(up, 1px, 1px)) {
+    .live-horizon {
+      height: round(up, 100% + 8 * var(--step), var(--step));
+    }
+  }
+  html[data-theme='light'] .live-horizon {
+    opacity: 0.16;
   }
   .live-horizon > i {
     position: absolute;
     bottom: 0;
-    width: calc(2 * var(--u));
+    width: calc(10 * var(--u));
     height: 100%;
-    border-radius: var(--r-sm);
     background-color: var(--color-live);
     animation: horizon-a 6s step-end infinite;
   }
@@ -93,7 +103,7 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     border-bottom: 1px solid var(--color-border);
-    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    border-radius: calc(3 * var(--u)) calc(3 * var(--u)) 0 0;
     /* It waits for you, so it carries your light along its upper edge */
     box-shadow: inset 0 1px 0 0 color-mix(in srgb, var(--color-operator) 55%, transparent);
     outline: none;
@@ -286,79 +296,6 @@
     max-width: calc(100vw - 16px);
   }
 
-  /* The model takes the room it needs; long names and twin ids wrap rather than disappearing. */
-  .menu.box-model-menu {
-    display: flex;
-    flex-direction: column;
-    gap: calc(5 * var(--u));
-    width: calc(540 * var(--u));
-    /* The popup opens upward. Keep search in place as matches disappear; .menu caps it at the available height. */
-    height: calc(360 * var(--u));
-    min-width: 0;
-    max-width: min(calc(100vw - 16px), var(--radix-popover-content-available-width, 100vw));
-    overflow: hidden;
-  }
-  .box-model-extras {
-    display: flex;
-    flex: none;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: calc(6 * var(--u));
-    max-height: 50%;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-  .box-model-extras .choice {
-    flex-wrap: wrap;
-  }
-  .box-model-extras .choice-part {
-    flex: auto;
-    padding-inline: calc(8 * var(--u));
-  }
-  .box-model-choice {
-    min-height: calc(36 * var(--u));
-  }
-  .box-model-line {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: calc(10 * var(--u));
-    white-space: normal;
-    overflow-wrap: anywhere;
-    font-weight: 500;
-  }
-  .box-model-line .box-model-icon,
-  .tool .box-model-icon {
-    flex: none;
-    width: calc(16 * var(--u));
-    height: calc(16 * var(--u));
-  }
-  .box-model-choice .menu-item-side {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    flex: none;
-    max-width: 36%;
-    padding-inline-start: 0;
-    gap: calc(8 * var(--u));
-    text-align: end;
-    overflow-wrap: anywhere;
-  }
-  .box-model-choice .menu-item-side,
-  .box-model-hint {
-    color: color-mix(in srgb, var(--color-muted-foreground) 75%, var(--color-foreground));
-    font-size: calc(12.5 * var(--u));
-    font-weight: 400;
-    line-height: calc(17 * var(--u));
-  }
-  .box-model-choice .box-model-check {
-    visibility: hidden;
-    color: var(--color-info);
-  }
-  .box-model-choice[aria-selected='true'] .box-model-check {
-    visibility: visible;
-  }
-
   /* === Files === */
   .box-files {
     display: flex;
@@ -379,9 +316,9 @@
     min-height: calc(40 * var(--u));
     padding: calc(3 * var(--u)) calc(3 * var(--u)) calc(3 * var(--u)) calc(5 * var(--u));
     border: 1px solid var(--color-edge-soft);
-    border-radius: var(--r-md);
+    border-radius: calc(4 * var(--u));
     background-color: var(--color-sheet);
-
+    box-shadow: inset 0 -2px 0 0 var(--color-control-edge);
   }
   .file-chip[data-attachment-state='error'] {
     border-color: var(--color-red);
@@ -433,12 +370,11 @@
   /* === The field === */
   .box-write {
     position: relative;
-    min-width: 0;
-    border-radius: 0 0 var(--r-lg) var(--r-lg);
+    border-radius: 0 0 calc(3 * var(--u)) calc(3 * var(--u));
     transition: background-color var(--motion-state) var(--motion-ease);
   }
   .box > .box-lamp + .box-write {
-    border-radius: var(--r-lg);
+    border-radius: calc(3 * var(--u));
   }
   /* While you are in it, it is warm: what you write is yours */
   .box-write:is(:focus-within, :has(.box-text:not(:placeholder-shown))) {
@@ -453,7 +389,7 @@
     align-items: center;
     justify-content: center;
     border: 1px dashed var(--color-picked-edge);
-    border-radius: var(--r-md);
+    border-radius: calc(4 * var(--u));
     background-color: var(--color-plate);
     color: var(--color-live-text);
     pointer-events: none;
@@ -462,11 +398,11 @@
     display: block;
     box-sizing: border-box;
     width: 100%;
-    /* A comfortable draft area, growing with the existing textarea measurement */
-    min-height: calc(76 * var(--u));
-    max-height: calc(220 * var(--u));
+    /* One line to seven, with 11 above and 8 below */
+    min-height: calc(45 * var(--u));
+    max-height: calc(201 * var(--u));
     margin: 0;
-    padding: calc(16 * var(--u)) calc(18 * var(--u)) calc(12 * var(--u));
+    padding: calc(11 * var(--u)) calc(14 * var(--u)) calc(8 * var(--u));
     border: 0;
     background: transparent;
     font-family: var(--font-sans);
@@ -490,7 +426,7 @@
   }
   .box-spoken {
     max-height: calc(80 * var(--u));
-    padding: 0 calc(18 * var(--u)) calc(8 * var(--u));
+    padding: 0 calc(14 * var(--u)) calc(6 * var(--u));
     overflow-y: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -499,17 +435,17 @@
   /* === The bar: quiet tools on the left, a hint and Send on the right === */
   .box-bar {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: calc(4 * var(--u));
-    padding: calc(4 * var(--u)) calc(10 * var(--u)) calc(10 * var(--u));
+    gap: calc(2 * var(--u));
+    padding: calc(4 * var(--u)) calc(5 * var(--u));
+    border-top: 1px solid var(--color-border);
+  }
+  .box-write:is(:focus-within, :has(.box-text:not(:placeholder-shown))) > .box-bar {
+    border-top-color: color-mix(in srgb, var(--color-operator) 16%, transparent);
   }
   .box-end {
     display: flex;
-    flex: 0 1 auto;
-    flex-wrap: wrap;
-    min-width: 0;
-    max-width: 100%;
+    flex: none;
     align-items: center;
     justify-content: flex-end;
     gap: calc(4 * var(--u));
@@ -518,8 +454,6 @@
   .box-bar > .tool[data-word] {
     flex: 0 1 auto;
     min-width: calc(32 * var(--u));
-    max-width: min(100%, calc(188 * var(--u)));
-    font-size: calc(13 * var(--u));
   }
   .box-bar .tool svg:not(.box-caret) {
     width: calc(16 * var(--u));
@@ -534,7 +468,7 @@
   }
   .box-picked {
     min-width: 0;
-    max-width: calc(152 * var(--u));
+    max-width: calc(200 * var(--u));
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -543,18 +477,19 @@
     height: calc(10 * var(--u));
   }
   .box-end .btn {
-    height: calc(36 * var(--u));
-    padding-inline: calc(14 * var(--u));
+    height: calc(32 * var(--u));
+    padding-inline: calc(12 * var(--u));
   }
   /* Yours is the warm one: Send, and what stands in its place while you answer */
   .btn.box-main[data-variant='main'] {
     border-color: var(--color-operator);
     background-color: var(--color-operator);
+    box-shadow: inset 0 -2px 0 0 color-mix(in srgb, var(--color-operator) 68%, black);
     color: var(--color-send-ink);
   }
   .btn.box-main[data-variant='main']:hover:not([aria-disabled='true']) {
     border-color: var(--color-operator);
-    background-color: color-mix(in srgb, var(--color-operator) 90%, var(--color-heading));
+    background-color: color-mix(in srgb, var(--color-operator) 90%, white);
     box-shadow: none;
   }
   .btn.box-main[data-refused] {
@@ -609,7 +544,7 @@
     gap: calc(14 * var(--u));
     padding: 0 calc(9 * var(--u));
     border: 0;
-    border-radius: var(--r-sm);
+    border-radius: calc(3 * var(--u));
     background: transparent;
     text-align: left;
     cursor: pointer;
@@ -632,7 +567,7 @@
     color: var(--color-muted-foreground);
   }
 
-  /* The textarea still draws the text and selection. Only the colored shapes sit beneath it. */
+  /* === The field, what it holds, and the pills some words wear === */
   .box-field {
     position: relative;
   }
@@ -650,59 +585,20 @@
     pointer-events: none;
     white-space: pre-wrap;
     overflow-wrap: break-word;
-    word-break: normal;
     color: transparent;
     user-select: none;
-    background: transparent;
   }
-  .pill-command, .box-shortcuts [data-token='/'] {
-    --token-color: var(--color-info);
-  }
-  .pill-mention, .box-shortcuts [data-token='@'] {
-    --token-color: var(--color-operator);
-  }
-  .pill-skill, .box-shortcuts [data-token='$'] {
-    --token-color: var(--color-green);
-  }
-  .pill-mirror .pill {
-    --token-fill: color-mix(in srgb, var(--token-color) 24%, transparent);
-    background: var(--token-fill);
+  .pill {
+    border-radius: calc(4 * var(--u));
+    background-color: var(--color-picked);
     color: transparent;
-    border-radius: calc(5 * var(--u));
-    box-shadow: 0 0 0 calc(2 * var(--u)) var(--token-fill),
-      0 0 0 calc(3 * var(--u)) color-mix(in srgb, var(--token-color) 58%, transparent);
-    -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
   }
-  .box-shortcuts {
-    display: flex;
-    align-items: center;
-    gap: calc(4 * var(--u));
-    margin-inline: calc(3 * var(--u));
+  .pill-command {
+    box-shadow: inset 0 0 0 1px var(--color-plate-line);
   }
-  .box-shortcuts button {
-    display: grid;
-    place-items: center;
-    width: calc(26 * var(--u));
-    height: calc(26 * var(--u));
-    padding: 0;
-    background: color-mix(in srgb, var(--token-color) 13%, transparent);
-    border: 1px solid color-mix(in srgb, var(--token-color) 38%, transparent);
-    border-radius: var(--r-md);
-    color: color-mix(in srgb, var(--color-heading) 60%, var(--token-color));
-    font: 600 calc(15 * var(--u))/1 var(--font-mono);
-    cursor: pointer;
-  }
-  .box-shortcuts button:is(:hover, :focus-visible) {
-    background: color-mix(in srgb, var(--token-color) 26%, transparent);
-    border-color: var(--token-color);
-  }
-  .mention-row .slash-name {
-    max-width: 55%;
-    min-width: min(35%, calc(200 * var(--u)));
-  }
-  .mention-row > .type-small {
-    min-width: 0;
+  .pill-mention {
+    box-shadow: inset 0 0 0 1px var(--color-picked-edge);
   }
 
   /* === Less room === */
@@ -714,11 +610,7 @@
   @container chat (width < 57.3333rem) {
     .chat-foot {
       padding-right: calc(24 * var(--u));
-      padding-left: calc(56 * var(--u));
-    }
-    .live-horizon {
-      right: calc(24 * var(--u));
-      left: calc(56 * var(--u));
+      padding-left: calc(48 * var(--u));
     }
     .box-tool-word {
       display: none;
@@ -737,10 +629,6 @@
     .box .option > :nth-child(3):empty {
       display: none;
     }
-    .box-voice {
-      flex: 1 1 auto;
-      flex-wrap: wrap;
-    }
     .box-voice-hint {
       display: none;
     }
@@ -751,12 +639,8 @@
   /* Also in pixels: small text makes a phone no wider for a finger */
   @container chat (width <= 29.3333rem) or (width <= 480px) {
     .chat-foot {
-      padding-inline: max(8px, calc(12 * var(--u)));
-      padding-bottom: max(calc(12 * var(--u)), env(safe-area-inset-bottom, 0px));
-    }
-    .live-horizon {
-      right: calc(12 * var(--u));
-      left: calc(12 * var(--u));
+      padding-inline: calc(12 * var(--u));
+      padding-bottom: calc(12 * var(--u));
     }
     /* No margin is left to stand in */
     .box-lamp {
@@ -784,12 +668,15 @@
       display: none;
     }
   }
+  /* Large words on a small phone: a second line for the buttons */
+  @container chat (max-width: 18rem) {
+    .box-bar {
+      flex-wrap: wrap;
+      row-gap: calc(4 * var(--u));
+    }
+  }
   /* No pointer rests anywhere, and a finger needs room */
   @media (pointer: coarse) {
-    .box-shortcuts button {
-      width: max(34px, calc(32 * var(--u)));
-      height: 40px;
-    }
     @container chat (width < 430px) {
       .box-clock {
         display: none;

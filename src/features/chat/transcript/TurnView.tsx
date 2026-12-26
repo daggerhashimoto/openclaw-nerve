@@ -9,6 +9,7 @@ import { formatClock, formatDay, formatDuration } from '@/lib/timeWords';
 import { RetryTurn, type FailedTurn } from '../components/RetryTurn';
 import type { ChatMsg } from '../types';
 import { holdsQuery } from '../useMessageSearch';
+import { AgentAttribution } from './AgentAttribution';
 import { AskHead } from './AskHead';
 import { Answer, ArrivingAnswer } from './Answer';
 import { DividerLine } from './DividerLine';
@@ -89,19 +90,10 @@ function cardsOf(parts: readonly TurnPart[]): (readonly Handed[])[] {
 
 /** Where a message came from that nobody asked for here. */
 function CameFrom({ row }: { row: ChatMsg }) {
-  const { describeParty, onOpenSession, sessionKey } = useTranscriptEnv();
   const { delivery } = row;
   if (!delivery || delivery.from === 'post') return null;
-  const party = delivery.sessionKey ? describeParty?.({ sessionKey: delivery.sessionKey, sessionLabel: delivery.name }) : undefined;
-  const words = party ? `From ${party.name}${party.chat ? `, ${party.chat}` : ''}` : delivery.name ? `From ${delivery.name}` : DELIVERED[delivery.from];
-  const from = delivery.sessionKey;
-  return (
-    <p className="turn-under">
-      {from && party?.listed && from !== sessionKey && onOpenSession
-        ? <button type="button" className="turn-from reach" onClick={() => onOpenSession(from)}>{words}</button>
-        : words}
-    </p>
-  );
+  const who = delivery.sessionKey ? { sessionKey: delivery.sessionKey, sessionLabel: delivery.name } : undefined;
+  return <AgentAttribution who={who} fallback={delivery.name ? `From ${delivery.name}` : DELIVERED[delivery.from]} />;
 }
 
 /** How the turn stands, for the key beside it. */

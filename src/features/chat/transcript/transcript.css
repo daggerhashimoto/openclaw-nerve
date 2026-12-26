@@ -260,6 +260,10 @@
     line-height: calc(19.5 * var(--u));
     color: var(--color-muted-foreground);
   }
+  .turn-party-icon {
+    vertical-align: middle;
+    margin-inline-end: calc(6 * var(--u));
+  }
   .turn-from {
     text-align: left;
     cursor: pointer;

@@ -1,5 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Button } from '@/components/ui/button';
+import { useMentionMenu } from '@/hooks/useMentionMenu';
+import { useBackHandler } from '@/hooks/useBackHandler';
+import { useAgents } from '@/features/sessions/useAgents';
+import { MentionMenu } from '@/features/chat/box/MentionMenu';
+import { PillText } from '@/features/chat/box/PillText';
+import { isComposing } from '@/lib/isComposing';
 import { canSend, startSend, type ReplyConfig } from '../replies';
 import { useEscapeWithin } from '../triage';
 import { useReplyBusy } from '../useInlineReplies';
@@ -34,11 +40,34 @@ export function ReplyField({ config, sessionKey, name, onClose, context, verb = 
     if (sending) onSent?.();
     return sending;
   }, held, onClose);
+
+  const agents = useAgents();
+  const agentIds = useMemo(() => new Set(agents.map((agent) => agent.id.toLowerCase())), [agents]);
+  const pendingCaret = useRef<number | null>(null);
+  const mention = useMentionMenu({
+    agents,
+    read: () => ({ text: draft, caret: input.current?.selectionStart ?? draft.length }),
+    apply: ({ text, caret }) => {
+      pendingCaret.current = caret;
+      setDraft(text);
+      input.current?.focus();
+    },
+  });
+  useLayoutEffect(() => {
+    if (pendingCaret.current === null) return;
+    const at = pendingCaret.current;
+    pendingCaret.current = null;
+    input.current?.setSelectionRange(at, at);
+  }, [draft, input]);
+  const showMentionMenu = mention.open;
+  useBackHandler(showMentionMenu, mention.dismiss);
+
   const cancel = () => {
     setDraft('');
     onClose?.();
   };
-  useEscapeWithin(form, cancel, Boolean(onClose));
+  // Escape puts the mention menu away first, and only then the field
+  useEscapeWithin(form, cancel, Boolean(onClose) && !showMentionMenu);
   useEffect(() => {
     if (!focus) return;
     if (!compact) {
@@ -52,18 +81,29 @@ export function ReplyField({ config, sessionKey, name, onClose, context, verb = 
   const words = name ? `${verb} ${name}` : `${verb} the agent`;
   return (
     <form ref={form} data-owns-escape={onClose ? '' : undefined} className="desk-field-form" onSubmit={(event) => { event.preventDefault(); submit(); }}>
-      <textarea
-        ref={input}
-        rows={1}
-        value={draft}
-        placeholder={words}
-        aria-label={words}
-        maxLength={20000}
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={onKeyDown}
-        className="desk-field"
-        data-reply-field=""
-      />
+      <span className="desk-field-wrap">
+        <textarea
+          ref={input}
+          rows={1}
+          value={draft}
+          placeholder={words}
+          aria-label={words}
+          aria-autocomplete="list"
+          aria-controls={showMentionMenu ? mention.id : undefined}
+          aria-activedescendant={showMentionMenu ? `${mention.id}-${mention.selected}` : undefined}
+          maxLength={20000}
+          onChange={(event) => { setDraft(event.target.value); mention.sync(event.target.value, event.target.selectionStart ?? event.target.value.length); }}
+          onSelect={(event) => mention.sync(event.currentTarget.value, event.currentTarget.selectionStart ?? event.currentTarget.value.length)}
+          onKeyDown={(event) => {
+            if (!isComposing(event) && showMentionMenu && mention.handleKeyDown(event)) return;
+            onKeyDown(event);
+          }}
+          className="desk-field"
+          data-reply-field=""
+        />
+        <PillText text={draft} agentIds={agentIds} source={input} className="desk-field" />
+        {showMentionMenu && <MentionMenu id={mention.id} options={mention.options} selected={mention.selected} onPick={mention.pick} />}
+      </span>
       <span className="desk-buttons">
         <Button type="submit" size={main ? undefined : 'row'} variant={main ? 'main' : 'outline'} disabled={!canSend(config, sessionKey, busy, draft)}>Send</Button>
         {onClose && <Button size="row" variant="quiet" onClick={cancel}>Cancel</Button>}

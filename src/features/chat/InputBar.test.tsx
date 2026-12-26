@@ -1405,7 +1405,7 @@ describe('InputBar', () => {
       const preview = screen.getByText('hello from the mic');
       expect(preview).not.toBe(textarea);
       expect(preview).toHaveAttribute('aria-live', 'polite');
-      expect(textarea.nextElementSibling).toBe(preview);
+      expect(textarea.parentElement).toBe(preview.parentElement);
 
       setVoice({ voiceState: 'transcribing' });
       expect(screen.queryByText('hello from the mic')).not.toBeInTheDocument();

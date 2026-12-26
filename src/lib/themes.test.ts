@@ -235,11 +235,11 @@ describe('theme contrast, shadows, hljs, and performance mode', () => {
     expect(contrastRatio(daylight['--color-input'], daylight['--color-background'])).toBeGreaterThanOrEqual(3);
   });
 
-  it('removes conflicting hljs overrides, disables grain in performance mode, and enforces 44px touch code actions', () => {
+  it('removes conflicting hljs overrides, keeps depth out of texture, and enforces 44px touch code actions', () => {
     const css = fs.readFileSync(path.join(process.cwd(), 'src/index.css'), 'utf8');
 
     expect(css).not.toMatch(/\.hljs-keyword\s*,/);
-    expect(css).toMatch(/html\[data-performance="on"\]\s+\.nerve-shell\s*\{\s*background-image:\s*none;/);
+    expect(css).not.toMatch(/--paper-grain|feTurbulence/);
     expect(css).toMatch(/@media\s*\(hover:\s*none\)[\s\S]*?\.code-block-actions\s+\.code-action-btn\s*\{\s*min-height:\s*44px;\s*min-width:\s*44px;/);
   });
 

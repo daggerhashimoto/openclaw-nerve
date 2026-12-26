@@ -904,18 +904,17 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   --color-editor-changed: var(--editor-changed);
 }
 
-  /* Corners: 2px for lamps, 4 for small keys, 8 for everything else. The larger steps
-   clamp, so no class can round a panel again. */
+  /* Small marks, compact controls and generous outer surfaces share one scale. */
 :root {
   --radius: calc(8 * var(--u));
   --r-xs: 2px;
-  --r-sm: calc(3 * var(--u));
+  --r-sm: calc(4 * var(--u));
   --r-md: var(--radius);
-  --r-lg: var(--radius);
-  --r-xl: var(--radius);
-  --r-2xl: var(--radius);
-  --r-3xl: var(--radius);
-  --r-4xl: var(--radius);
+  --r-lg: calc(16 * var(--u));
+  --r-xl: var(--r-lg);
+  --r-2xl: var(--r-lg);
+  --r-3xl: var(--r-lg);
+  --r-4xl: var(--r-lg);
 }
 
 /* The views switch as a view transition: the diamond slides to the open tab and the room
@@ -926,12 +925,7 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   animation-timing-function: var(--motion-ease);
 }
 
-/* The window's ground carries the faint grain; what lies on it does not */
+/* Quiet matte surface; shadows and surface steps separate depth without texture. */
 .nerve-shell {
   background-color: var(--color-background);
-  background-image: var(--paper-grain);
-  background-size: 180px 180px;
-}
-html[data-performance="on"] .nerve-shell {
-  background-image: none;
 }

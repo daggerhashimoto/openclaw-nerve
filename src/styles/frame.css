@@ -1,12 +1,6 @@
 /*
- * The frame around the work: the top bar, the columns on one sheet and the status bar.
- *
- * Rules are 1 wide and carry the layout. Where a column's rule meets a rule that crosses it lies a
- * node (RuleNode), with its middle on the middle of both lines. The rule under the top bar belongs
- * to the columns, so their nodes can lie on it while the bar's own menus float above them.
- *
- * The bar asks how wide it is itself, in text of its own size, so a larger text has the same steps
- * as a narrower window.
+ * Compact workspace chrome, inset navigation and a quiet status bar.
+ * The bar responds to its own width so navigation stays usable at every text size.
  */
 @layer components {
   /* === The mark === */
@@ -58,7 +52,7 @@
     height: env(safe-area-inset-bottom, 0px);
   }
 
-  /* === Top bar: 57 with the rule under it === */
+  /* === Top bar === */
   .top-bar {
     container: top-bar / inline-size;
     position: relative;
@@ -68,8 +62,8 @@
   .top-bar-row {
     display: flex;
     align-items: center;
-    height: calc(56 * var(--u));
-    padding-inline: calc(24 * var(--u)) calc(16 * var(--u));
+    height: max(calc(48 * var(--u)), 44px);
+    padding-inline: calc(16 * var(--u)) calc(12 * var(--u));
   }
   .top-bar-mark {
     position: relative;
@@ -93,10 +87,12 @@
     flex: none;
     align-items: stretch;
     align-self: stretch;
-    margin-left: calc(28 * var(--u));
+    gap: calc(4 * var(--u));
+    margin-left: calc(20 * var(--u));
   }
   .view-tab {
     position: relative;
+    isolation: isolate;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -107,19 +103,31 @@
     cursor: pointer;
     transition: color var(--motion-touch) var(--motion-ease);
   }
+  /* Inset the surface, not the button's hit region. */
+  .view-tab::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: calc(6 * var(--u)) 0;
+    border-radius: var(--r-md);
+    pointer-events: none;
+    transition: background-color var(--motion-touch) var(--motion-ease);
+  }
   .view-tab:is(:hover, :focus-visible, [data-active='true']) {
     color: var(--color-heading);
   }
-  .view-tab:focus-visible {
-    outline-offset: calc(-8 * var(--u));
+  .view-tab:hover::before {
+    background-color: var(--color-hover);
   }
-  /* The diamond stands on the rule below. It keeps its name, so it slides to the next open tab. */
+  .view-tab[data-active='true']::before {
+    background-color: var(--color-picked);
+  }
+  .view-tab:focus-visible {
+    border-radius: var(--r-md);
+    outline-offset: calc(-4 * var(--u));
+  }
   .view-mark {
-    position: absolute;
-    z-index: 3;
-    left: calc(50% - 3.5 * var(--u));
-    bottom: calc(-3.5 * var(--u) - 0.5px);
-    view-transition-name: view-mark;
+    display: none;
   }
   .top-bar-phone-action {
     display: none;
@@ -143,7 +151,7 @@
     align-items: center;
     gap: calc(8 * var(--u));
     min-width: 0;
-    border-radius: calc(2 * var(--u));
+    border-radius: var(--r-md);
     color: var(--color-foreground);
     white-space: nowrap;
     cursor: pointer;
@@ -182,7 +190,7 @@
     inset-block: 0;
     left: 0;
     width: 1px;
-    background-color: var(--color-border);
+    background-color: var(--color-edge-soft);
   }
   /* Settings is drawn at 16, the other icons at 14 */
   .top-bar-settings svg {
@@ -221,7 +229,7 @@
       display: none;
     }
     .top-bar-views {
-      margin-left: calc(16 * var(--u));
+      margin-left: calc(12 * var(--u));
     }
     .view-tab {
       padding-inline: calc(8 * var(--u));
@@ -288,7 +296,6 @@
     }
     .view-tab {
       padding-inline: calc(2 * var(--u));
-      letter-spacing: -0.05em;
     }
     .fleet-counts {
       gap: calc(6 * var(--u));
@@ -308,12 +315,13 @@
     border-top: 1px solid var(--color-bar-line);
     outline: none;
   }
-  /* Every column begins with a header of 60, so one line runs across all of them */
+  /* A common header height keeps the workspace columns aligned. */
   .column-head {
     display: flex;
     flex: none;
     align-items: center;
-    height: calc(59 * var(--u) + 1px);
+    min-width: 0;
+    height: max(calc(48 * var(--u)), 44px);
     border-bottom: 1px solid var(--color-bar-line);
   }
   .files-column {
@@ -326,7 +334,8 @@
     flex-direction: column;
     width: var(--files-reach);
     min-height: 0;
-    border-right: 1px solid var(--color-border);
+    border-right: 1px solid var(--color-edge-soft);
+    background-color: var(--color-bar);
     transition:
       margin-left var(--motion-columns) var(--motion-ease),
       visibility 0s;
@@ -344,7 +353,7 @@
     z-index: 20;
     inset-block: 0;
     left: 0;
-    background-color: var(--color-background);
+    background-color: var(--color-bar);
     box-shadow: 16px 0 32px -12px var(--color-frame-shadow);
   }
 
@@ -356,7 +365,7 @@
   .file-scroll {
     flex: 1 1 auto;
     min-height: 0;
-    padding-block: calc(12 * var(--u));
+    padding-block: calc(8 * var(--u));
     overflow: hidden auto;
     overscroll-behavior: contain;
   }
@@ -365,9 +374,11 @@
     display: flex;
     align-items: center;
     gap: calc(8 * var(--u));
+    min-width: 0;
     height: 100%;
-    padding-inline: calc((42 + 18 * var(--depth, 0)) * var(--u)) calc(16 * var(--u));
-    border-radius: 0;
+    margin-inline: calc(8 * var(--u));
+    padding-inline: calc((34 + 18 * var(--depth, 0)) * var(--u)) calc(8 * var(--u));
+    border-radius: var(--r-md);
     color: var(--color-foreground);
     white-space: nowrap;
     cursor: pointer;
@@ -377,7 +388,7 @@
     transition: background-color var(--motion-touch) var(--motion-ease);
   }
   .file-row:has(> .file-arrow) {
-    padding-left: calc((24 + 18 * var(--depth, 0)) * var(--u));
+    padding-left: calc((16 + 18 * var(--depth, 0)) * var(--u));
   }
   .file-arrow {
     flex: none;
@@ -391,10 +402,10 @@
   .file-arrow[data-loading] {
     opacity: 0.42;
   }
-  .file-row:is(:hover, [data-picked]) {
+  .file-row:hover {
     background-color: var(--color-hover);
   }
-  .file-row[data-open] {
+  .file-row:is([data-picked], [data-open]) {
     background-color: var(--color-picked);
     color: var(--color-heading);
   }
@@ -425,10 +436,17 @@
   .file-found {
     display: flex;
     align-items: center;
+    min-width: 0;
+    margin-inline: calc(8 * var(--u));
+    border-radius: var(--r-md);
     transition: background-color var(--motion-touch) var(--motion-ease);
   }
-  .file-found:is(:hover, [data-picked]) {
+  .file-found:hover {
     background-color: var(--color-hover);
+  }
+  .file-found[data-picked] {
+    background-color: var(--color-picked);
+    color: var(--color-heading);
   }
   .file-found-main {
     display: flex;
@@ -437,12 +455,12 @@
     gap: calc(8 * var(--u));
     min-width: 0;
     min-height: calc(44 * var(--u));
-    padding: calc(4 * var(--u)) calc(16 * var(--u)) calc(4 * var(--u)) calc(42 * var(--u));
+    padding: calc(4 * var(--u)) calc(8 * var(--u)) calc(4 * var(--u)) calc(34 * var(--u));
     text-align: left;
     cursor: pointer;
   }
   .file-found-main:has(> .file-arrow) {
-    padding-left: calc(24 * var(--u));
+    padding-left: calc(16 * var(--u));
   }
   /* Over the foot of the column, and wider than it where the words need the room */
   .file-toast {
@@ -457,8 +475,8 @@
   .files-drawer {
     width: min(86vw, calc(320 * var(--u)));
     height: 100%;
-    border-right: 1px solid var(--color-border);
-    background-color: var(--color-background);
+    border-right: 1px solid var(--color-edge-soft);
+    background-color: var(--color-bar);
     box-shadow: 16px 0 32px -12px var(--color-lift-shadow);
     animation: files-drawer-in var(--motion-columns) var(--motion-ease);
   }
@@ -471,12 +489,12 @@
   .frame-columns[data-files-beside] .center-node {
     display: block;
   }
-  /* The chat's own header lies on the line that Files already marks, except under a strip of tabs */
-  .frame-columns[data-files-beside]:not([data-strip]) .under-strip {
+  /* Header crosspoints are decorative; transcript nodes keep their own visibility. */
+  .frame-columns[data-files-beside] :is(.column-head, .open-file-bar) > .center-node {
     display: none;
   }
 
-  /* === Status bar: 33 with the rule above it === */
+  /* === Status bar === */
   .status-place {
     container: status-bar / inline-size;
     position: relative;
@@ -486,9 +504,9 @@
     display: flex;
     flex: none;
     align-items: center;
-    gap: calc(24 * var(--u));
-    height: calc(32 * var(--u) + 1px);
-    padding-inline: calc(24 * var(--u));
+    gap: calc(20 * var(--u));
+    height: calc(28 * var(--u) + 1px);
+    padding-inline: calc(16 * var(--u));
     border-top: 1px solid var(--color-bar-line);
     overflow: hidden;
     font-size: calc(13 * var(--u));
@@ -546,11 +564,11 @@
     right: calc(8 * var(--u));
     /* Of the bar, not of the window: a classic scroll bar takes room inside that */
     max-width: calc(100% - 16 * var(--u));
+    border-radius: var(--r-lg);
     overflow: hidden;
   }
-  /* The tabs of the side panel are drawn for the bare sheet, so the sheet is their ground here too */
   .top-panel:is([data-panel='sessions'], [data-panel='workspace']) {
-    background-color: var(--color-background);
+    background-color: var(--color-bar);
   }
   /* Their tabs scroll by themselves */
   .top-panel:is([data-panel='sessions'], [data-panel='workspace']) > .top-panel-body {
@@ -637,14 +655,4 @@
 
 @keyframes files-drawer-in {
   from { transform: translateX(-100%); }
-}
-
-::view-transition-group(view-mark) {
-  animation-duration: var(--motion-tab);
-  animation-timing-function: var(--motion-ease);
-}
-::view-transition-old(view-mark),
-::view-transition-new(view-mark) {
-  animation: none;
-  mix-blend-mode: normal;
 }

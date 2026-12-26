@@ -1,6 +1,5 @@
-/* The message box: one plate at the foot of a chat, as wide as the transcript above it. The field is on top, its
-   tools on one line below, and what the agent needs opens above both. --u is one design pixel; --box-lead is the
-   first column of a line with a mark. */
+/* A centered composer card: the draft above its tools, with questions and approvals opening above both.
+   --u is one design pixel; --box-lead is the first column of a line with a mark. */
 @layer components {
   /* As high as what is open in it, and never higher than the column: then what the agent needs scrolls, and
      the field with its buttons stays */
@@ -12,8 +11,11 @@
     flex: 0 1 auto;
     flex-direction: column;
     min-height: 0;
-    /* The sides of the transcript: the box begins where its words begin */
-    padding: calc(6 * var(--u)) calc(88 * var(--u)) calc(14 * var(--u));
+    box-sizing: border-box;
+    width: 100%;
+    max-width: var(--chat-canvas, calc(880 * var(--u)));
+    margin-inline: auto;
+    padding: calc(10 * var(--u)) calc(56 * var(--u)) calc(18 * var(--u)) calc(72 * var(--u));
   }
   .box {
     position: relative;
@@ -22,9 +24,9 @@
     flex-direction: column;
     min-height: 0;
     border: 1px solid var(--color-plate-line);
-    border-radius: var(--r-md);
+    border-radius: var(--r-lg);
     background-color: var(--color-plate);
-    box-shadow: var(--shadow-box);
+    box-shadow: none;
     transition: border-color var(--motion-state) var(--motion-ease);
   }
   .box > * {
@@ -54,37 +56,25 @@
     z-index: 5;
   }
 
-  /* === The live horizon === */
+  /* A small working accent, kept below the reading canvas */
   .live-horizon {
-    --step: calc(14 * var(--u));
+    --step: calc(4 * var(--u));
     position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
+    right: calc(56 * var(--u));
+    bottom: calc(100% - 12 * var(--u));
+    left: calc(72 * var(--u));
     z-index: -1;
-    height: calc(16 * var(--step));
+    height: calc(32 * var(--u));
     overflow: hidden;
     pointer-events: none;
-    opacity: 0.24;
-    mask-image:
-      linear-gradient(to top, black calc(100% - 9 * var(--step)), transparent 100%),
-      repeating-linear-gradient(to top, black 0 calc(10 * var(--u)), transparent calc(10 * var(--u)) var(--step));
-    mask-composite: intersect;
-  }
-  /* It rises with the box, always eight cells above it, and in whole cells */
-  @supports (height: round(up, 1px, 1px)) {
-    .live-horizon {
-      height: round(up, 100% + 8 * var(--step), var(--step));
-    }
-  }
-  html[data-theme='light'] .live-horizon {
-    opacity: 0.16;
+    opacity: 0.1;
   }
   .live-horizon > i {
     position: absolute;
     bottom: 0;
-    width: calc(10 * var(--u));
+    width: calc(2 * var(--u));
     height: 100%;
+    border-radius: var(--r-sm);
     background-color: var(--color-live);
     animation: horizon-a 6s step-end infinite;
   }
@@ -103,7 +93,7 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     border-bottom: 1px solid var(--color-border);
-    border-radius: var(--r-sm) calc(3 * var(--u)) 0 0;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
     /* It waits for you, so it carries your light along its upper edge */
     box-shadow: inset 0 1px 0 0 color-mix(in srgb, var(--color-operator) 55%, transparent);
     outline: none;
@@ -370,11 +360,12 @@
   /* === The field === */
   .box-write {
     position: relative;
-    border-radius: 0 0 calc(3 * var(--u)) calc(3 * var(--u));
+    min-width: 0;
+    border-radius: 0 0 var(--r-lg) var(--r-lg);
     transition: background-color var(--motion-state) var(--motion-ease);
   }
   .box > .box-lamp + .box-write {
-    border-radius: var(--r-sm);
+    border-radius: var(--r-lg);
   }
   /* While you are in it, it is warm: what you write is yours */
   .box-write:is(:focus-within, :has(.box-text:not(:placeholder-shown))) {
@@ -398,11 +389,11 @@
     display: block;
     box-sizing: border-box;
     width: 100%;
-    /* One line to seven, with 11 above and 8 below */
-    min-height: calc(45 * var(--u));
-    max-height: calc(201 * var(--u));
+    /* A comfortable draft area, growing with the existing textarea measurement */
+    min-height: calc(76 * var(--u));
+    max-height: calc(220 * var(--u));
     margin: 0;
-    padding: calc(11 * var(--u)) calc(14 * var(--u)) calc(8 * var(--u));
+    padding: calc(16 * var(--u)) calc(18 * var(--u)) calc(12 * var(--u));
     border: 0;
     background: transparent;
     font-family: var(--font-sans);
@@ -426,7 +417,7 @@
   }
   .box-spoken {
     max-height: calc(80 * var(--u));
-    padding: 0 calc(14 * var(--u)) calc(6 * var(--u));
+    padding: 0 calc(18 * var(--u)) calc(8 * var(--u));
     overflow-y: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -435,17 +426,17 @@
   /* === The bar: quiet tools on the left, a hint and Send on the right === */
   .box-bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: calc(2 * var(--u));
-    padding: calc(4 * var(--u)) calc(5 * var(--u));
-    border-top: 1px solid var(--color-border);
-  }
-  .box-write:is(:focus-within, :has(.box-text:not(:placeholder-shown))) > .box-bar {
-    border-top-color: color-mix(in srgb, var(--color-operator) 16%, transparent);
+    gap: calc(4 * var(--u));
+    padding: calc(4 * var(--u)) calc(10 * var(--u)) calc(10 * var(--u));
   }
   .box-end {
     display: flex;
-    flex: none;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
     align-items: center;
     justify-content: flex-end;
     gap: calc(4 * var(--u));
@@ -454,6 +445,8 @@
   .box-bar > .tool[data-word] {
     flex: 0 1 auto;
     min-width: calc(32 * var(--u));
+    max-width: min(100%, calc(188 * var(--u)));
+    font-size: calc(13 * var(--u));
   }
   .box-bar .tool svg:not(.box-caret) {
     width: calc(16 * var(--u));
@@ -468,7 +461,7 @@
   }
   .box-picked {
     min-width: 0;
-    max-width: calc(200 * var(--u));
+    max-width: calc(152 * var(--u));
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -477,8 +470,8 @@
     height: calc(10 * var(--u));
   }
   .box-end .btn {
-    height: calc(32 * var(--u));
-    padding-inline: calc(12 * var(--u));
+    height: calc(36 * var(--u));
+    padding-inline: calc(14 * var(--u));
   }
   /* Yours is the warm one: Send, and what stands in its place while you answer */
   .btn.box-main[data-variant='main'] {
@@ -488,7 +481,7 @@
   }
   .btn.box-main[data-variant='main']:hover:not([aria-disabled='true']) {
     border-color: var(--color-operator);
-    background-color: color-mix(in srgb, var(--color-operator) 90%, white);
+    background-color: color-mix(in srgb, var(--color-operator) 90%, var(--color-heading));
     box-shadow: none;
   }
   .btn.box-main[data-refused] {
@@ -575,7 +568,11 @@
   @container chat (width < 57.3333rem) {
     .chat-foot {
       padding-right: calc(24 * var(--u));
-      padding-left: calc(48 * var(--u));
+      padding-left: calc(56 * var(--u));
+    }
+    .live-horizon {
+      right: calc(24 * var(--u));
+      left: calc(56 * var(--u));
     }
     .box-tool-word {
       display: none;
@@ -594,6 +591,10 @@
     .box .option > :nth-child(3):empty {
       display: none;
     }
+    .box-voice {
+      flex: 1 1 auto;
+      flex-wrap: wrap;
+    }
     .box-voice-hint {
       display: none;
     }
@@ -604,8 +605,12 @@
   /* Also in pixels: small text makes a phone no wider for a finger */
   @container chat (width <= 29.3333rem) or (width <= 480px) {
     .chat-foot {
-      padding-inline: calc(12 * var(--u));
-      padding-bottom: calc(12 * var(--u));
+      padding-inline: max(8px, calc(12 * var(--u)));
+      padding-bottom: max(calc(12 * var(--u)), env(safe-area-inset-bottom, 0px));
+    }
+    .live-horizon {
+      right: calc(12 * var(--u));
+      left: calc(12 * var(--u));
     }
     /* No margin is left to stand in */
     .box-lamp {
@@ -631,13 +636,6 @@
   @container chat (width < 24rem) {
     .box-clock {
       display: none;
-    }
-  }
-  /* Large words on a small phone: a second line for the buttons */
-  @container chat (max-width: 18rem) {
-    .box-bar {
-      flex-wrap: wrap;
-      row-gap: calc(4 * var(--u));
     }
   }
   /* No pointer rests anywhere, and a finger needs room */

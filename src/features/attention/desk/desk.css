@@ -1,5 +1,4 @@
-/* The Desk: what needs you, the work under way, and a chat beside it. --u is one design pixel.
-   The rules follow the pixels of the design, so a line of 13 is 19.5 high here, and one of 15 is 22.5. */
+/* The Desk: grouped decisions, work under way, and a chat beside it. --u is one design pixel. */
 @layer components {
   .desk-frame {
     position: relative;
@@ -10,8 +9,8 @@
     container: desk / size;
   }
   .desk {
-    --desk-side: clamp(calc(16 * var(--u)), 3.4cqw, calc(48 * var(--u)));
-    --desk-side-right: calc(40 * var(--u));
+    --desk-side: clamp(calc(16 * var(--u)), 3cqw, calc(40 * var(--u)));
+    --desk-side-right: clamp(calc(16 * var(--u)), 2.5cqw, calc(32 * var(--u)));
     /* A scrollbar stands in the space at the right edge, so that nothing on the page moves for it */
     --desk-side-end: calc(var(--desk-side-right) - var(--desk-bar, 0px));
     position: relative;
@@ -24,6 +23,7 @@
     overscroll-behavior: contain;
     outline: none;
     scrollbar-width: thin;
+    background-color: var(--color-background);
   }
   .desk p,
   .desk h1,
@@ -43,9 +43,8 @@
     flex-wrap: wrap;
     align-items: flex-end;
     justify-content: space-between;
-    gap: calc(16 * var(--u)) calc(48 * var(--u));
-    padding: calc(28 * var(--u)) calc(var(--desk-side) - var(--desk-bar, 0px)) calc(26 * var(--u)) var(--desk-side);
-    border-bottom: 1px solid var(--color-border);
+    gap: calc(12 * var(--u)) calc(32 * var(--u));
+    padding: calc(24 * var(--u)) calc(var(--desk-side) - var(--desk-bar, 0px)) calc(18 * var(--u)) var(--desk-side);
   }
   .desk-head[data-plain] {
     align-items: center;
@@ -118,7 +117,10 @@
   .desk-right {
     position: relative;
     grid-column: 2;
-    border-inline-start: 1px solid var(--color-border);
+    background-color: var(--color-sheet-soft);
+  }
+  .desk-right > .rule-node {
+    display: none;
   }
   .desk-right > .desk-right-sticky {
     position: sticky;
@@ -127,38 +129,34 @@
   .desk-row-1 {
     grid-row: 1;
   }
+  .desk-right.desk-row-1 {
+    border-start-start-radius: var(--r-lg);
+    border-start-end-radius: var(--r-lg);
+  }
   .desk-row-2 {
     grid-row: 2;
-    border-top: 1px solid var(--color-border);
   }
   .desk-row-3 {
     position: sticky;
     bottom: 0;
     z-index: 5;
     grid-row: 3;
-    border-top: 1px solid var(--color-border);
     background-color: var(--color-background);
   }
   .desk-left.desk-row-3 {
-    padding: calc(14 * var(--u)) var(--desk-side);
+    padding: calc(12 * var(--u)) var(--desk-side) calc(16 * var(--u));
   }
   .desk-right.desk-row-3 {
     display: flex;
     align-items: center;
     gap: calc(18 * var(--u));
     padding: calc(14 * var(--u)) var(--desk-side-end) calc(14 * var(--u)) var(--desk-side-right);
+    border-end-start-radius: var(--r-lg);
+    border-end-end-radius: var(--r-lg);
+    background-color: color-mix(in srgb, var(--color-background) 94%, var(--color-foreground));
   }
-  /* The last crossing lies on the edge of the view, so it hangs on the frame and not in what scrolls. */
   .desk-foot-node {
-    position: absolute;
-    bottom: 0;
-    left: calc((100% - 1px) * 7 / 12 + 0.5px);
-    width: 0;
-    height: 0;
-    transition: left var(--motion-columns) var(--motion-ease);
-  }
-  .desk-frame[data-chat] .desk-foot-node {
-    left: calc((100% - 1px) / 2 + 0.5px);
+    display: none;
   }
 
   /* === New === */
@@ -174,8 +172,15 @@
   }
 
   /* === The first thing, large === */
+  .desk-first {
+    padding: calc(12 * var(--u)) var(--desk-side);
+  }
   .desk-lead {
-    padding: calc(28 * var(--u)) var(--desk-side) calc(32 * var(--u));
+    min-width: 0;
+    padding: calc(24 * var(--u));
+    border: 1px solid var(--color-border);
+    border-radius: var(--r-lg);
+    background-color: var(--color-sheet);
     outline: none;
   }
   .desk-lead:focus-visible,
@@ -184,9 +189,11 @@
   }
   .desk-lead-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: calc(12 * var(--u));
+    gap: calc(8 * var(--u)) calc(12 * var(--u));
     min-width: 0;
+    overflow-wrap: anywhere;
   }
   .desk-lead-end {
     display: flex;
@@ -195,7 +202,7 @@
     margin-inline-start: auto;
   }
   .desk .desk-lead-title {
-    margin-top: calc(20 * var(--u));
+    margin-top: calc(16 * var(--u));
     outline: none;
     text-wrap: balance;
     overflow-wrap: anywhere;
@@ -334,16 +341,13 @@
     margin-bottom: 0;
   }
 
-  /* === Rows of 69 === */
+  /* === Inset rows === */
   .desk-item {
-    border-top: 1px solid var(--color-border);
+    min-width: 0;
+    padding: calc(4 * var(--u)) max(calc(8 * var(--u)), calc(var(--desk-side) - 12 * var(--u)));
   }
-  .desk-list > .desk-item:first-child,
-  .desk-list > :first-child > .desk-item {
-    border-top: 0;
-  }
-  .desk-first + .desk-list > :first-child > .desk-item {
-    border-top: 1px solid var(--color-border);
+  .desk-right .desk-item {
+    padding-inline: max(calc(8 * var(--u)), calc(var(--desk-side-right) - 12 * var(--u))) max(calc(8 * var(--u)), calc(var(--desk-side-end) - 12 * var(--u)));
   }
   .desk-row {
     position: relative;
@@ -352,11 +356,9 @@
     align-items: center;
     gap: calc(12 * var(--u));
     min-height: calc(68 * var(--u));
-    padding: calc(14 * var(--u)) var(--desk-side);
+    padding: calc(14 * var(--u)) calc(12 * var(--u));
+    border-radius: var(--r-md);
     transition: background-color var(--motion-touch) var(--motion-ease);
-  }
-  .desk-right .desk-row {
-    padding-inline: var(--desk-side-right) var(--desk-side-end);
   }
   .desk-item:not(.desk-said) > .desk-row:hover,
   .desk-item:not(.desk-said) > .swipe-row .desk-row:hover {
@@ -364,6 +366,11 @@
   }
   .desk-item[data-open] > .desk-row {
     background-color: var(--color-picked);
+  }
+  .desk-said > .desk-row {
+    min-height: calc(60 * var(--u));
+    padding-block: calc(12 * var(--u));
+    background-color: var(--color-sheet-soft);
   }
   .desk-row-head {
     display: flex;
@@ -384,6 +391,7 @@
     content: "";
     position: absolute;
     inset: 0;
+    border-radius: var(--r-md);
   }
   .desk-row-head:focus-visible::after {
     outline: 3px solid var(--color-ring);
@@ -416,8 +424,11 @@
     z-index: 1;
     display: flex;
     flex: none;
+    flex-wrap: wrap;
     align-items: center;
-    gap: calc(18 * var(--u));
+    justify-content: flex-end;
+    gap: calc(8 * var(--u)) calc(14 * var(--u));
+    max-width: 100%;
     margin-inline-start: auto;
   }
   .desk-row-main {
@@ -465,13 +476,17 @@
     display: flex;
     flex-direction: column;
     gap: calc(14 * var(--u));
-    padding: calc(4 * var(--u)) var(--desk-side) calc(20 * var(--u)) calc(var(--desk-side) + 40 * var(--u));
+    min-width: 0;
+    padding: calc(12 * var(--u)) calc(12 * var(--u)) calc(20 * var(--u)) calc(52 * var(--u));
+    border-radius: var(--r-md);
+    background-color: var(--color-sheet-soft);
+    overflow-wrap: anywhere;
   }
   .desk-item[data-open] > .desk-row-detail {
-    padding-top: calc(14 * var(--u));
+    margin-top: calc(4 * var(--u));
   }
   .desk-row-under {
-    padding-block: 0 calc(16 * var(--u));
+    padding-block: calc(8 * var(--u)) calc(16 * var(--u));
   }
   .desk-row-detail .desk-question {
     margin-top: 0;
@@ -489,11 +504,13 @@
     margin-inline: calc(4 * var(--u));
   }
   .desk-group-items {
-    padding-inline-start: calc(28 * var(--u));
+    margin-top: calc(4 * var(--u));
+    padding-inline-start: calc(16 * var(--u));
+    border-radius: var(--r-lg);
     background-color: var(--color-sheet-soft);
   }
   .desk-group-items > .desk-item {
-    border-top: 1px solid var(--color-border);
+    padding-inline: calc(4 * var(--u));
   }
 
   /* The line an answered row leaves behind: as high as the row */
@@ -503,7 +520,7 @@
     overflow-wrap: anywhere;
   }
   .desk-said-list {
-    padding: 0 var(--desk-side) calc(14 * var(--u)) calc(var(--desk-side) + 40 * var(--u)) !important;
+    padding: 0 calc(12 * var(--u)) calc(14 * var(--u)) calc(52 * var(--u)) !important;
   }
   /* What was large or open is held in its height by its line, and lets go of it calmly */
   .desk-slot[data-line] {
@@ -518,6 +535,7 @@
     to { max-height: 0; opacity: 0; }
   }
   .desk-hit {
+    border-radius: var(--r-md);
     background-color: var(--color-picked);
     box-shadow: inset 2px 0 0 0 var(--color-live);
   }
@@ -528,7 +546,7 @@
 
   /* Nothing is waiting */
   .desk-clear {
-    padding: calc(36 * var(--u)) var(--desk-side) calc(40 * var(--u));
+    padding: calc(32 * var(--u)) var(--desk-side);
     outline: none;
   }
   .desk-clear > p {
@@ -537,10 +555,6 @@
     font-size: calc(16 * var(--u));
     line-height: calc(24 * var(--u));
   }
-  .desk-clear + .desk-list > .desk-item:first-child {
-    border-top: 1px solid var(--color-border);
-  }
-
   /* === Fields and answers === */
   .desk-field-form {
     display: flex;
@@ -552,9 +566,9 @@
     display: block;
     box-sizing: border-box;
     width: 100%;
-    min-height: calc(36 * var(--u));
+    min-height: calc(44 * var(--u));
     max-height: calc(128 * var(--u));
-    padding: calc(7 * var(--u)) calc(10 * var(--u));
+    padding: calc(10 * var(--u)) calc(12 * var(--u));
     border: 1px solid var(--color-input);
     border-radius: var(--r-md);
     background-color: var(--color-sheet);
@@ -611,25 +625,42 @@
     gap: calc(8 * var(--u));
   }
   .desk-ask-plate {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
     align-items: center;
     gap: calc(8 * var(--u));
     box-sizing: border-box;
-    min-height: calc(44 * var(--u));
-    padding: 0 calc(6 * var(--u)) 0 calc(8 * var(--u));
+    min-height: calc(96 * var(--u));
+    padding: calc(12 * var(--u)) calc(8 * var(--u)) calc(8 * var(--u));
+    border-radius: var(--r-lg);
   }
   .desk-ask-plate.is-reply {
-    padding-inline-start: calc(14 * var(--u));
+    padding-inline-start: calc(10 * var(--u));
+  }
+  .desk-ask-plate > [role="status"] {
+    grid-row: 3;
+    grid-column: 1 / -1;
+    min-width: 0;
+    padding-inline: calc(6 * var(--u));
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .desk-ask-who,
   .tool[data-word].desk-ask-who {
     display: inline-flex;
-    flex: none;
+    grid-row: 2;
+    grid-column: 1;
     align-items: center;
+    justify-self: start;
     gap: calc(6 * var(--u));
-    max-width: calc(200 * var(--u));
+    min-width: 0;
+    max-width: min(100%, calc(200 * var(--u)));
     padding: 0 calc(6 * var(--u)) 0 calc(2 * var(--u));
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .desk-ask-who > .type-card {
+    min-width: 0;
   }
   .tool.desk-ask-who,
   .tool.desk-ask-who:hover {
@@ -640,12 +671,14 @@
     height: calc(10 * var(--u));
   }
   .desk-ask-text {
-    flex: 1 1 calc(120 * var(--u));
+    grid-row: 1;
+    grid-column: 1 / -1;
     box-sizing: border-box;
     min-width: 0;
+    min-height: calc(44 * var(--u));
     max-height: calc(200 * var(--u));
     margin: 0;
-    padding: calc(10 * var(--u)) 0;
+    padding: calc(4 * var(--u)) calc(6 * var(--u)) calc(12 * var(--u));
     border: 0;
     background: transparent;
     font: inherit;
@@ -656,19 +689,21 @@
     field-sizing: content;
   }
   .desk-ask-send {
-    flex: none;
+    grid-row: 2;
+    grid-column: 4;
+    justify-self: end;
   }
 
-  /* === Done today, Up next, and lists of 32 === */
+  /* === Done today, Up next, and quiet lists === */
   .desk-section {
-    padding: calc(22 * var(--u)) var(--desk-side) calc(24 * var(--u));
+    padding: calc(24 * var(--u)) var(--desk-side);
     outline: none;
   }
   .desk-right > .desk-section {
     padding-inline: var(--desk-side-right) var(--desk-side-end);
   }
   .desk-section > ul {
-    margin-top: calc(8 * var(--u));
+    margin-top: calc(12 * var(--u));
   }
   .desk-none {
     margin-top: calc(14 * var(--u)) !important;
@@ -680,11 +715,11 @@
     position: relative;
     display: flex;
     align-items: baseline;
-    gap: calc(16 * var(--u));
+    gap: calc(12 * var(--u));
     box-sizing: border-box;
     width: 100%;
-    min-height: calc(32 * var(--u));
-    padding: calc(6 * var(--u)) 0;
+    min-height: calc(36 * var(--u));
+    padding: calc(8 * var(--u)) 0;
     border: 0;
     background: none;
     color: inherit;
@@ -706,6 +741,9 @@
   }
   button.desk-line:hover::before {
     background-color: var(--color-hover);
+  }
+  button.desk-line[aria-expanded="true"]::before {
+    background-color: var(--color-picked);
   }
   button.desk-line:focus-visible::before {
     outline: 3px solid var(--color-ring);
@@ -763,12 +801,11 @@
   }
   .desk-list + .desk-folds,
   .desk-folds.is-list {
-    margin-top: 0;
+    margin-top: calc(8 * var(--u));
     padding-inline: var(--desk-side);
-    border-top: 1px solid var(--color-border);
   }
   .desk-fold + .desk-fold {
-    border-top: 1px solid var(--color-border);
+    margin-top: calc(4 * var(--u));
   }
   .desk-fold-head {
     display: flex;
@@ -780,16 +817,18 @@
     display: inline-flex;
     align-items: center;
     gap: calc(8 * var(--u));
-    min-height: calc(28 * var(--u));
+    min-height: calc(32 * var(--u));
     margin-inline-end: auto;
-    padding: 0;
+    padding: calc(4 * var(--u)) calc(8 * var(--u));
     border: 0;
+    border-radius: var(--r-md);
     background: none;
     color: var(--color-muted-foreground);
     cursor: pointer;
-    transition: color var(--motion-touch) var(--motion-ease);
+    transition: color var(--motion-touch) var(--motion-ease), background-color var(--motion-touch) var(--motion-ease);
   }
   .desk-fold-toggle:hover {
+    background-color: var(--color-hover);
     color: var(--color-heading);
   }
   .desk-ask-plate .tool {
@@ -813,13 +852,14 @@
 
   /* === New replies === */
   .desk-replies {
-    padding: calc(18 * var(--u)) var(--desk-side) calc(14 * var(--u));
-    border-top: 1px solid var(--color-border);
+    padding: calc(24 * var(--u)) var(--desk-side) calc(16 * var(--u));
   }
   .desk-replies-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
+    gap: calc(8 * var(--u));
   }
   .desk-reply-row {
     display: flex;
@@ -850,25 +890,34 @@
 
   /* === Working === */
   .desk-column-title {
-    padding: calc(32 * var(--u)) var(--desk-side-end) calc(16 * var(--u)) var(--desk-side-right);
+    padding: calc(24 * var(--u)) var(--desk-side-end) calc(12 * var(--u)) var(--desk-side-right);
     outline: none;
   }
+  .desk-working > div > .desk-slot {
+    box-sizing: border-box;
+    padding: calc(4 * var(--u)) max(calc(8 * var(--u)), calc(var(--desk-side-end) - 12 * var(--u))) calc(4 * var(--u)) max(calc(8 * var(--u)), calc(var(--desk-side-right) - 12 * var(--u)));
+  }
+  .desk-working > div > .desk-slot > .desk-item {
+    padding: 0;
+  }
   .desk-run {
-    border-top: 1px solid var(--color-border);
-    padding: calc(20 * var(--u)) var(--desk-side-end) calc(20 * var(--u)) var(--desk-side-right);
+    position: relative;
+    min-width: 0;
+    padding: calc(16 * var(--u));
+    border: 1px solid var(--color-border);
+    border-radius: var(--r-lg);
+    background-color: var(--color-sheet);
     transition: background-color var(--motion-touch) var(--motion-ease);
   }
   .desk-run[data-open] {
-    padding-bottom: calc(24 * var(--u));
+    padding-bottom: calc(20 * var(--u));
   }
   .desk-run:not([data-open]):hover {
     background-color: var(--color-hover);
   }
-  .desk-run {
-    position: relative;
-  }
   .desk-run-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
     gap: calc(12 * var(--u));
     width: 100%;
@@ -884,6 +933,7 @@
     content: "";
     position: absolute;
     inset: 0;
+    border-radius: var(--r-lg);
   }
   .desk-run[data-open] > .desk-run-head::after {
     inset: 0 0 auto;
@@ -910,31 +960,41 @@
   }
   .desk-run-clock {
     flex: none;
+    max-width: 100%;
+    margin-inline-start: auto;
     padding-top: calc(4 * var(--u));
+    overflow-wrap: anywhere;
   }
   .desk-run-line {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: calc(14 * var(--u));
+    gap: calc(8 * var(--u)) calc(12 * var(--u));
     min-width: 0;
-    margin: calc(10 * var(--u)) 0 0 calc(40 * var(--u));
+    margin: calc(12 * var(--u)) 0 0;
+    overflow-wrap: anywhere;
+  }
+  .desk-run-line > * {
+    min-width: 0;
+    max-width: 100%;
   }
   .desk-run-body {
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: calc(18 * var(--u));
-    margin: calc(18 * var(--u)) 0 0 calc(40 * var(--u));
+    gap: calc(16 * var(--u));
+    min-width: 0;
+    margin: calc(18 * var(--u)) 0 0;
     overflow-wrap: anywhere;
   }
   .desk-run-more,
   .desk .desk-run-none {
-    padding: calc(14 * var(--u)) var(--desk-side-end) calc(14 * var(--u)) var(--desk-side-right);
-    border-top: 1px solid var(--color-border);
+    padding: calc(16 * var(--u)) var(--desk-side-end) calc(16 * var(--u)) var(--desk-side-right);
+    overflow-wrap: anywhere;
   }
   .desk .desk-idle {
-    padding: calc(14 * var(--u)) var(--desk-side-end) calc(14 * var(--u)) var(--desk-side-right);
-    border-top: 1px solid var(--color-border);
+    padding: calc(16 * var(--u)) var(--desk-side-end) calc(20 * var(--u)) var(--desk-side-right);
+    overflow-wrap: anywhere;
   }
 
   /* === A chat beside the Desk === */
@@ -1052,7 +1112,7 @@
     padding-block: calc(4 * var(--u));
   }
   .desk[data-compact] .desk-lead {
-    padding-block: calc(20 * var(--u)) calc(24 * var(--u));
+    padding: calc(18 * var(--u));
   }
   .desk[data-compact] :is(.desk-fold-toggle, .desk-line, .desk-run-head) {
     min-height: 44px;
@@ -1067,7 +1127,8 @@
     min-width: calc(88 * var(--u));
   }
   .desk[data-compact] .desk-row {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    gap: calc(8 * var(--u));
   }
   .desk[data-compact] .desk-row-title {
     display: -webkit-box;
@@ -1075,36 +1136,20 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
   }
-  /* The field has a row of its own, with who gets it and Send below: beside them large letters leave it no width */
+  /* The field keeps its own row, with the recipient and actions below. */
   .desk[data-compact] .desk-ask-plate {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
     row-gap: 0;
     padding-bottom: calc(6 * var(--u));
   }
-  .desk[data-compact] .desk-ask-who {
-    justify-self: start;
-    max-width: 100%;
-    overflow: hidden;
-  }
   .desk[data-compact] .desk-ask-text {
-    grid-row: 1;
-    grid-column: 1 / -1;
-    padding-inline: calc(6 * var(--u));
     /* Under 16 a phone zooms in as the field takes the focus */
     font-size: 16px;
-  }
-  .desk[data-compact] .desk-ask-text ~ * {
-    grid-column: 2;
-  }
-  .desk[data-compact] .desk-ask-text ~ .desk-ask-send {
-    grid-column: 3;
   }
   .desk[data-compact] .desk-line-detail {
     padding-inline-start: 0;
   }
   .desk[data-compact] :is(.desk-row-detail, .desk-row-under) {
-    padding-inline-start: var(--desk-side);
+    padding-inline-start: calc(12 * var(--u));
   }
   .desk[data-compact] .desk-group-items {
     padding-inline-start: calc(12 * var(--u));
@@ -1114,10 +1159,10 @@
   }
   .desk-phone > section,
   .desk-phone > .desk-folds {
-    border-top: 1px solid var(--color-border);
+    margin-top: calc(12 * var(--u));
   }
   .desk-phone > section:first-child {
-    border-top: 0;
+    margin-top: 0;
   }
   .desk-phone .desk-keys,
   .desk-keys-window .desk-keys {

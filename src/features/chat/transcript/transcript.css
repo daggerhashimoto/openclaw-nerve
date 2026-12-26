@@ -1,15 +1,16 @@
-/* The conversation: a ruled transcript. What was asked heads each turn in the heading face, the work behind the
-   answer is one line that opens, the answer is plain text. --u is one design pixel. */
+/* A centered conversation canvas with soft prompt surfaces and readable answers.
+   The work behind an answer opens in place. --u is one design pixel. */
 @layer components {
   /* === The column === */
   .chat {
+    --chat-canvas: calc(880 * var(--u));
     position: relative;
     display: flex;
     flex-direction: column;
     min-width: 0;
     height: 100%;
     container: chat / inline-size;
-    /* The equalizer lies behind everything in here, and in front of the sheet */
+    /* Keep the quiet working accent behind the conversation */
     isolation: isolate;
   }
   .chat-head {
@@ -149,7 +150,11 @@
     background-color: var(--color-border);
   }
   .divider-line.is-day {
-    padding: calc(20 * var(--u)) calc(88 * var(--u)) 0;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: var(--chat-canvas, calc(880 * var(--u)));
+    margin-inline: auto;
+    padding: calc(20 * var(--u)) calc(56 * var(--u)) 0 calc(72 * var(--u));
   }
 
   /* === A few turns, which rest together. The last ones grow, so each of them rests alone. ===
@@ -168,8 +173,12 @@
   .turn {
     position: relative;
     display: grid;
-    grid-template-columns: calc(64 * var(--u)) minmax(0, calc(648 * var(--u)));
-    padding: calc(26 * var(--u)) calc(88 * var(--u)) calc(30 * var(--u)) calc(24 * var(--u));
+    grid-template-columns: calc(48 * var(--u)) minmax(0, 1fr);
+    box-sizing: border-box;
+    width: 100%;
+    max-width: var(--chat-canvas, calc(880 * var(--u)));
+    margin-inline: auto;
+    padding: calc(24 * var(--u)) calc(56 * var(--u)) calc(32 * var(--u)) calc(24 * var(--u));
     /* The browser remembers the height it had */
     contain-intrinsic-height: auto calc(320 * var(--u));
   }
@@ -179,16 +188,10 @@
   }
   .turn-rule {
     position: relative;
-    height: 1px;
-    background-color: var(--color-border);
-  }
-  /* A new day begins under the rule of the turn before it */
-  .divider-line.is-day.is-under {
-    position: relative;
-    border-top: 1px solid var(--color-border);
+    height: calc(8 * var(--u));
   }
   .turn-node {
-    top: 0.5px;
+    opacity: 0;
   }
   .turn-side {
     display: flex;
@@ -214,7 +217,7 @@
     grid-column: 2;
     gap: calc(16 * var(--u));
     min-width: 0;
-    margin-top: calc(16 * var(--u));
+    margin-top: calc(22 * var(--u));
   }
   /* Nobody asked: the reply stands level with the time */
   .turn:not(:has(> .turn-head)) > .turn-reply {
@@ -233,29 +236,34 @@
   /* === What was asked === */
   .turn-ask {
     position: relative;
+    box-sizing: border-box;
+    width: fit-content;
     min-width: 0;
-    font-family: var(--font-heading);
-    font-size: calc(21.6 * var(--u));
-    line-height: calc(30 * var(--u));
-    letter-spacing: 0.005em;
+    max-width: 100%;
+    padding: calc(12 * var(--u)) calc(16 * var(--u));
+    border-radius: var(--r-lg);
+    background-color: var(--color-written);
+    font-family: var(--font-sans);
+    font-size: calc(16 * var(--u));
+    line-height: calc(25 * var(--u));
+    letter-spacing: var(--track-reading);
     color: var(--color-heading);
     text-wrap: pretty;
     overflow-wrap: anywhere;
   }
   .turn-ask.is-long {
-    font-size: calc(18.4 * var(--u));
-    line-height: calc(27 * var(--u));
-    letter-spacing: 0;
+    font-size: calc(16 * var(--u));
+    line-height: calc(25 * var(--u));
   }
   .turn-voice {
     float: left;
     width: calc(16 * var(--u));
-    height: calc(30 * var(--u));
+    height: calc(25 * var(--u));
     margin-right: calc(10 * var(--u));
     color: var(--color-muted-foreground);
   }
   .turn-under {
-    margin: calc(4 * var(--u)) 0 0;
+    margin: calc(8 * var(--u)) 0 0;
     font-size: calc(13 * var(--u));
     line-height: calc(19.5 * var(--u));
     color: var(--color-muted-foreground);
@@ -592,7 +600,7 @@
   }
   .work-steps > .plan-actions {
     position: absolute;
-    right: calc(88 * var(--u));
+    right: calc(56 * var(--u));
     bottom: calc(6 * var(--u));
   }
 
@@ -630,8 +638,8 @@
   /* === Copy and Pin === */
   .turn-tools {
     position: absolute;
-    top: calc(25 * var(--u));
-    right: calc(46 * var(--u));
+    top: calc(24 * var(--u));
+    right: calc(12 * var(--u));
     display: flex;
     flex-direction: column;
     opacity: 0;
@@ -746,22 +754,31 @@
 
   /* === Narrow: a pane on the Desk, and a chat column of 620 or less === */
   .transcript.is-pane .turn {
-    grid-template-columns: calc(52 * var(--u)) minmax(0, 1fr);
-    padding: calc(26 * var(--u)) calc(40 * var(--u)) calc(32 * var(--u));
+    grid-template-columns: calc(40 * var(--u)) minmax(0, 1fr);
+    padding: calc(24 * var(--u)) calc(40 * var(--u)) calc(32 * var(--u)) calc(16 * var(--u));
   }
   .transcript.is-pane .divider-line.is-day {
-    padding: calc(20 * var(--u)) calc(40 * var(--u)) 0 calc(92 * var(--u));
-  }
-  .transcript.is-pane .turn-ask {
-    font-size: calc(18.4 * var(--u));
-    line-height: calc(26 * var(--u));
-    letter-spacing: 0;
+    padding: calc(20 * var(--u)) calc(40 * var(--u)) 0 calc(56 * var(--u));
   }
   .transcript.is-pane .turn-time {
     padding-top: calc(3 * var(--u));
   }
   .transcript.is-pane .turn-tools {
     right: calc(6 * var(--u));
+  }
+  @container chat (width < 57.3333rem) {
+    .turn {
+      grid-template-columns: calc(40 * var(--u)) minmax(0, 1fr);
+      padding-left: calc(16 * var(--u));
+      padding-right: calc(40 * var(--u));
+    }
+    .divider-line.is-day {
+      padding-left: calc(56 * var(--u));
+      padding-right: calc(40 * var(--u));
+    }
+    .work-steps > .plan-actions {
+      right: calc(40 * var(--u));
+    }
   }
   @container chat (width <= 41.3333rem) {
     .chat-head > h1 {
@@ -770,25 +787,15 @@
     .chat-kind {
       flex: 1 1 0;
     }
-    .turn {
-      grid-template-columns: calc(52 * var(--u)) minmax(0, 1fr);
-      padding-right: calc(60 * var(--u));
-    }
-    .divider-line.is-day {
-      padding-right: calc(60 * var(--u));
-      padding-left: calc(76 * var(--u));
-    }
     .turn-tools {
-      right: calc(32 * var(--u));
-    }
-    .work-steps > .plan-actions {
-      right: calc(60 * var(--u));
+      right: calc(4 * var(--u));
     }
   }
-  /* A phone has no pointer to rest on a ruler */
+  /* Compact chrome on a phone */
   @media (width < 48rem) {
     .chat-head {
-      height: calc(56 * var(--u));
+      height: calc(48 * var(--u));
+      min-height: 44px;
       gap: calc(6 * var(--u));
       padding: 0 calc(8 * var(--u)) 0 calc(16 * var(--u));
     }
@@ -803,26 +810,26 @@
     .chat-search-where {
       display: none;
     }
+    .ruler {
+      display: none;
+    }
+  }
+  /* Keep the reading column comfortable even in a narrow desktop pane */
+  @container chat (width <= 29.3333rem) or (width <= 480px) {
     .turn,
     .transcript.is-pane .turn {
-      grid-template-columns: calc(44 * var(--u)) minmax(0, 1fr);
-      padding: calc(22 * var(--u)) calc(16 * var(--u)) calc(26 * var(--u));
+      grid-template-columns: calc(36 * var(--u)) minmax(0, 1fr);
+      padding: calc(20 * var(--u)) calc(16 * var(--u)) calc(32 * var(--u)) calc(12 * var(--u));
     }
     .divider-line.is-day,
     .transcript.is-pane .divider-line.is-day {
-      padding: calc(16 * var(--u)) calc(16 * var(--u)) 0 calc(60 * var(--u));
+      padding: calc(16 * var(--u)) calc(16 * var(--u)) 0 calc(48 * var(--u));
     }
-    .turn-ask,
-    .turn-ask.is-long {
-      font-size: calc(18.4 * var(--u));
-      line-height: calc(26 * var(--u));
-      letter-spacing: 0;
+    .turn-ask {
+      padding: calc(10 * var(--u)) calc(12 * var(--u));
     }
     .turn-time {
       padding-top: calc(3 * var(--u));
-    }
-    .ruler {
-      display: none;
     }
     .turn-tools {
       top: auto;
@@ -844,11 +851,13 @@
       pointer-events: none;
     }
   }
-  /* On a phone a turn's two tools stand under it, so it leaves them their height and they never cover its last line */
-  @media (pointer: coarse) and (width < 48rem) {
-    .turn:has(> .turn-tools),
-    .transcript.is-pane .turn:has(> .turn-tools) {
-      padding-bottom: max(44px, calc(26 * var(--u)));
+  /* Under a narrow turn, touch tools keep their own space */
+  @media (pointer: coarse) {
+    @container chat (width <= 29.3333rem) or (width <= 480px) {
+      .turn:has(> .turn-tools),
+      .transcript.is-pane .turn:has(> .turn-tools) {
+        padding-bottom: max(44px, calc(32 * var(--u)));
+      }
     }
   }
   /* No pointer rests anywhere: what it would bring stands there */
@@ -1073,7 +1082,7 @@
 .turn-body .table-wrapper {
   overflow-x: auto;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--r-md);
 }
 .turn-body .markdown-content table.markdown-table {
   width: 100%;

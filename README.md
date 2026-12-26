@@ -26,7 +26,12 @@ Using Hermes Agent instead? Follow the [sidecar setup and compatibility guide](d
 <div align="center">
 
 <!-- demo-video:start -->
-https://github.com/user-attachments/assets/e5cd9150-4f3f-4050-a63c-190e6947e3a2
+<a href="https://y7qrgowhkj.ufs.sh/f/WxqUPjL9oRPTYRGPM0Bw7zxagUFfP5YktiZyJGpbTEHmo4Dv">
+  <picture>
+    <source media="(max-width: 600px)" srcset="docs/screenshots/launch-film-mobile.webp">
+    <img src="docs/screenshots/launch-film.webp" width="100%" alt="Watch the Nerve 1.7.0 launch film (1:34). Jules uses a Quick Note to update a call brief.">
+  </picture>
+</a>
 <!-- demo-video:end -->
 
 <table>

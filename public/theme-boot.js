@@ -11,6 +11,12 @@
     'nerve-light': ['light', 'night-light', '#F2F4F8'],
     'workbench-night': ['dark', 'workbench', '#111318'],
     'workbench-paper': ['light', 'workbench', '#F4F4F3'],
+    'palette-nord': ['dark', 'nord', '#1B202B'],
+    'palette-dracula': ['dark', 'dracula', '#191923'],
+    'palette-catppuccin-mocha': ['dark', 'catppuccin-mocha', '#1E1E2E'],
+    'palette-tokyo-night': ['dark', 'tokyo-night', '#1A1B26'],
+    'palette-github-light': ['light', 'github-light', '#F6F8FA'],
+    'palette-solarized-light': ['light', 'solarized-light', '#FDF6E3'],
   };
   var fallback = 'workbench-night';
   var name = null;

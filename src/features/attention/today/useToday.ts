@@ -122,15 +122,17 @@ export function useToday(input: TodayInput) {
     return dayFacts({ ...day, failing: unseen, chats: settled(day.chats) }, missing, [...asked, ...waiting], agentNames);
   }, [asks, sourcesReady, daySources, board, day, questions, agentNames]);
   const summary = useDaySummary({ active: asks, facts, signal: `${refreshSignal}|${Math.floor(now / SUMMARY_REASK_MS)}` });
-  const text = summary?.text;
+  const text = summarize ? summary?.text : undefined;
+  // Waiting on sources is not a summary request. The Desk already names those sources.
+  const loading = facts !== null && connected && !offline && !text && (!summary || summary.status === 'pending');
   const sentence = useMemo<Sentence>(() => ({
-    text: summarize ? text : undefined,
-    loading: summarize && !offline && !text && (summary === undefined || summary.status === 'pending'),
+    text,
+    loading,
     stale: Boolean(text) && (summary?.status === 'pending' || Boolean(summary?.stale)),
     at: summary?.updatedAt,
-    none: !summarize || (offline && !text) || Boolean(summary && !text && summary.status !== 'pending'),
+    none: !text && !loading,
     error: summary?.status === 'error' && (connected || Boolean(summary.error)) ? summary.error ?? '' : undefined,
-  }), [summarize, offline, connected, text, summary]);
+  }), [loading, connected, text, summary]);
 
   // ─── The lists ────────────────────────────────────────────────────────────
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());

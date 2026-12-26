@@ -487,11 +487,12 @@ The Settings drawer has five sections: **Connection**, **Audio**, **Appearance**
 | Wake word, who writes the final text, live preview | Audio | Browser |
 | Who transcribes (**Transcribed by**) and the Whisper model | Audio | Server, `STT_PROVIDER` and `WHISPER_MODEL` in `.env`. One choice for every browser; each browser shows the server's choice when it loads |
 | Performance mode (freezes cosmetic live visuals, slows shell timers) | Appearance | Browser |
-| Theme: Night, Daylight, Workbench Night (default) or Workbench Paper. A pick of theme, font or text size applies at once, with Undo for 6 seconds | Appearance | Browser (`oc-theme`) |
-| Font: System default, Instrument Sans, Space Grotesk, JetBrains Mono or Atkinson Hyperlegible. A pick changes interface text and headings; times and code keep their monospace face. Saved named font choices stay unchanged | Appearance | Browser |
+| Theme: Workbench Night (default), Workbench Paper, Night, Daylight, Nord, Dracula, Catppuccin Mocha, Tokyo Night, GitHub Light or Solarized Light. A pick of theme, font or text size applies at once, with Undo for 6 seconds | Appearance | Browser (`oc-theme`) |
+| Font: System default, Instrument Sans, Space Grotesk, Atkinson Hyperlegible, Inter, DM Sans, IBM Plex Sans, Source Sans 3, Lora, Source Serif 4, JetBrains Mono, Fira Code or IBM Plex Mono. A pick changes interface text and headings; times and code keep their monospace face. Saved named font choices stay unchanged | Appearance | Browser |
 | Text size, and text size in the editor (13 by default, both) | Appearance | Browser |
 | Every model and effort in the fleet: defaults, each agent, its subagents and crons | Models | The gateway's config, chats and crons |
 | Tasks, Commands in the message box, hidden files | Appearance | Browser |
+| Next-message suggestions: on gateways that support `chat.predict`, set `gateway.controlUi.experimental.composerPredictions.enabled` to `true` to opt in. Nerve requests a suggestion after the agent replies, not on each keystroke. Suggestions may use additional model tokens and are never sent automatically | Gateway | Gateway config |
 | Host in the status bar (`CPU 23% · RAM 61% · Disk 48%`, off by default; a click opens the Host tab) | Appearance | Browser (`nerve:showSystemResources`), synced across tabs |
 | Install app (where the browser offers it) | App | Browser |
 | Notifications on this device, and a test notification | App | Browser push subscription, plus the server's `push/subscriptions.json` |

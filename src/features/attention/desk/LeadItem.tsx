@@ -145,7 +145,11 @@ export const LeadItem = memo(function LeadItem({ item, view, now, later, summary
         state={keyStateOf(item)}
         who={head.who}
         where={head.where}
-        end={item.kind === 'approval' && item.detail.expiresAt !== undefined ? <TimeLeft until={item.detail.expiresAt} /> : view.isNew && <NewTag />}
+        end={item.kind === 'approval' && item.detail.expiresAt !== undefined
+          ? <TimeLeft until={item.detail.expiresAt} />
+          : item.kind === 'ask'
+            ? <><span className="type-small">{view.reason}</span>{view.isNew && <NewTag />}</>
+            : view.isNew && <NewTag />}
       />
       <h2 className={cn('desk-lead-title', largeType(title))}>{title}</h2>
       {line && <p data-testid="attention-lead-line" className="desk-lead-message">{line}</p>}

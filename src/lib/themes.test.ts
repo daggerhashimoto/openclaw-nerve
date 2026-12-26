@@ -59,11 +59,8 @@ describe('resolveThemeName', () => {
     expect(resolveThemeName('not-a-theme')).toBe('workbench-night');
   });
 
-  it('keeps the current theme names', () => {
-    expect(resolveThemeName('nerve-dark')).toBe('nerve-dark');
-    expect(resolveThemeName('nerve-light')).toBe('nerve-light');
-    expect(resolveThemeName('workbench-night')).toBe('workbench-night');
-    expect(resolveThemeName('workbench-paper')).toBe('workbench-paper');
+  it.each(themeNames)('keeps the current name "%s"', (name) => {
+    expect(resolveThemeName(name)).toBe(name);
   });
 });
 
@@ -99,7 +96,7 @@ describe('loadStoredTheme', () => {
     expect(storage.data.get(THEME_STORAGE_KEY)).toBe('nerve-dark');
   });
 
-  it.each(['nerve-light', 'workbench-paper', 'workbench-night'])('keeps a stored "%s"', (saved) => {
+  it.each(themeNames.filter((name) => name !== 'nerve-dark'))('keeps a stored "%s"', (saved) => {
     const storage = memoryStorage({ [THEME_STORAGE_KEY]: saved });
     expect(loadStoredTheme(storage)).toBe(saved);
   });
@@ -114,8 +111,7 @@ describe('loadStoredTheme', () => {
 });
 
 describe('themes', () => {
-  it('ships four palettes: Night, Daylight, Workbench Night and Workbench Paper', () => {
-    expect(themeNames).toEqual(['nerve-dark', 'nerve-light', 'workbench-night', 'workbench-paper']);
+  it('keeps the original palettes and their schemes', () => {
     expect(themes['nerve-dark']).toMatchObject({ label: 'Night', scheme: 'dark', world: 'night-light' });
     expect(themes['nerve-light']).toMatchObject({ label: 'Daylight', scheme: 'light', world: 'night-light' });
     expect(themes['workbench-night']).toMatchObject({ label: 'Workbench Night', scheme: 'dark', world: 'workbench' });
@@ -139,6 +135,16 @@ describe('themes', () => {
 
 describe('applyTheme', () => {
   afterEach(resetRoot);
+
+  it.each(themeNames.filter((name) => name.startsWith('palette-')))('uses the matching Workbench code palette for %s', (name) => {
+    applyTheme(name);
+    const base = themes[name].scheme === 'dark' ? 'workbench-night' : 'workbench-paper';
+    const href = document.getElementById('hljs-theme')?.getAttribute('href');
+    expect(href).toBe(`/hljs/${base}.min.css`);
+    expect(fs.existsSync(path.join(process.cwd(), 'public', 'hljs', `${base}.min.css`))).toBe(true);
+    expect(document.documentElement.style.getPropertyValue('--code-ground')).toBe(themes[base].colors['--code-ground']);
+    expect(document.documentElement.dataset.world).toBe(themes[name].world);
+  });
 
   it('writes the tokens, the scheme and the code palette for Night', () => {
     applyTheme('nerve-dark');

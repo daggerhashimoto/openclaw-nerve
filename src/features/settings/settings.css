@@ -138,12 +138,15 @@
   /* === The themes, each drawn in its own colors === */
   .theme-picks {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: calc(10 * var(--u));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+    gap: calc(8 * var(--u));
     padding-top: calc(8 * var(--u));
   }
   .theme-pick {
+    display: flex;
+    flex-direction: column;
     min-width: 0;
+    min-height: 44px;
     border: 1px solid var(--color-edge-soft);
     border-radius: var(--r-md);
     background-color: var(--color-sheet);
@@ -158,8 +161,9 @@
     border-color: var(--color-live);
   }
   .theme-pick-name {
-    display: block;
-    padding: calc(6 * var(--u)) calc(11 * var(--u)) calc(7 * var(--u));
+    flex: 1;
+    overflow-wrap: anywhere;
+    padding: calc(5 * var(--u)) calc(8 * var(--u));
     border-radius: 0 0 calc(3 * var(--u)) calc(3 * var(--u));
     color: var(--color-foreground);
   }
@@ -169,10 +173,10 @@
   }
   .theme-sample {
     display: grid;
-    grid-template-columns: auto 1fr;
+    grid-template-columns: auto 1fr auto;
     align-items: center;
-    gap: calc(8 * var(--u)) calc(9 * var(--u));
-    padding: calc(12 * var(--u)) calc(11 * var(--u));
+    gap: calc(7 * var(--u));
+    padding: calc(7 * var(--u)) calc(8 * var(--u));
     border-bottom: 1px solid var(--color-border);
     border-radius: var(--r-sm) calc(3 * var(--u)) 0 0;
     background-color: var(--color-background);
@@ -189,18 +193,10 @@
     width: 62%;
     background-color: var(--color-muted-foreground);
   }
-  .theme-sample-foot {
+  .theme-sample-lamps {
     display: flex;
-    grid-column: 1 / -1;
     align-items: center;
     gap: calc(5 * var(--u));
-  }
-  .theme-sample-foot > b {
-    width: calc(30 * var(--u));
-    height: calc(12 * var(--u));
-    margin-inline-start: auto;
-    border-radius: calc(2 * var(--u));
-    background-color: var(--color-primary);
   }
 
   /* === Host === */

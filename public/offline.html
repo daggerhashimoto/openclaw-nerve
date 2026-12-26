@@ -20,6 +20,7 @@
         font-display: swap;
       }
       :root,
+      :root[data-theme='dark'],
       :root[data-theme='dark'][data-world='workbench'] {
         color-scheme: dark;
         --background: #111318;
@@ -31,6 +32,7 @@
         --primary-foreground: #FFFFFF;
         --ring: rgba(122, 156, 255, 0.7);
       }
+      :root[data-theme='light'],
       :root[data-theme='light'][data-world='workbench'] {
         color-scheme: light;
         --background: #F4F4F3;
@@ -41,6 +43,42 @@
         --primary-edge: #053794;
         --primary-foreground: #FFFFFF;
         --ring: rgba(9, 78, 206, 0.5);
+      }
+      :root[data-theme='dark'][data-world='nord'] {
+        color-scheme: dark;
+        --background: #1B202B;
+        --heading: #ECEFF4;
+        --muted-foreground: #ACB9CF;
+      }
+      :root[data-theme='dark'][data-world='dracula'] {
+        color-scheme: dark;
+        --background: #191923;
+        --heading: #F8F8F2;
+        --muted-foreground: #B9B2D6;
+      }
+      :root[data-theme='dark'][data-world='catppuccin-mocha'] {
+        color-scheme: dark;
+        --background: #1E1E2E;
+        --heading: #F5E0DC;
+        --muted-foreground: #BAC2DE;
+      }
+      :root[data-theme='dark'][data-world='tokyo-night'] {
+        color-scheme: dark;
+        --background: #1A1B26;
+        --heading: #E0E7FF;
+        --muted-foreground: #A9B1D6;
+      }
+      :root[data-theme='light'][data-world='github-light'] {
+        color-scheme: light;
+        --background: #F6F8FA;
+        --heading: #1F2328;
+        --muted-foreground: #57606A;
+      }
+      :root[data-theme='light'][data-world='solarized-light'] {
+        color-scheme: light;
+        --background: #FDF6E3;
+        --heading: #002B36;
+        --muted-foreground: #50656B;
       }
       :root[data-theme='dark'][data-world='night-light'] {
         color-scheme: dark;

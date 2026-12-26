@@ -305,6 +305,26 @@ describe('AttentionView', () => {
     expect(within(screen.getByTestId('attention-lead')).getByText('This may be out of date.')).toBeInTheDocument();
   });
 
+  it('heads independent runs with the agent and puts the session name underneath', () => {
+    const key = 'agent:linus:paperclip:issue:123';
+    sessionMock.mockReturnValue({
+      sessions: [
+        { key: 'agent:linus:main', identityName: 'Linus', updatedAt: NOW - HOUR },
+        { key, label: 'paperclip:issue:123', updatedAt: NOW - MINUTE },
+      ],
+      sessionsLoading: false,
+      agentStatus: {},
+      busyState: { [key]: true },
+    } as never);
+    setSources();
+    renderView();
+
+    const run = screen.getByTestId('working-slot');
+    expect(run.querySelector('.desk-run-title')).toHaveTextContent(/^Linus$/);
+    expect(run.querySelector('.desk-run-words .type-small')).toHaveTextContent('paperclip:issue:123');
+    expect(run).not.toHaveTextContent('subagent');
+  });
+
   it('names a running subagent in words, under its agent in Working slots', () => {
     sessionMock.mockReturnValue({
       sessions: [
@@ -320,7 +340,9 @@ describe('AttentionView', () => {
 
     const group = screen.getByRole('region', { name: 'Working' });
     expect(group).toHaveTextContent('Linus');
-    expect(within(group).getByTestId('working-slot')).toHaveTextContent('Research worker');
+    const run = within(group).getByTestId('working-slot');
+    expect(run.querySelector('.desk-run-title')).toHaveTextContent('Research worker');
+    expect(run).toHaveTextContent('Linus, subagent');
     expect(screen.queryByText(/pick something you like/)).not.toBeInTheDocument();
     expect(screen.queryByText(/agent:linus/)).toBeNull();
   });

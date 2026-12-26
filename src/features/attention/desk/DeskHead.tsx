@@ -58,7 +58,7 @@ export function DeskHead({
     words = (
       <span data-testid="today-paragraph-shimmer">
         <span className="sr-only" role="status">Summarizing the day</span>
-        <SummaryShimmer widths={compact ? ['100%', '96%', '54%'] : ['100%', '61%']} />
+        <SummaryShimmer widths={['61%']} />
       </span>
     );
   }

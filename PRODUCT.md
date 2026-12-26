@@ -46,7 +46,7 @@ Decided for the overhaul (2026-10-31):
 
 Decided 2026-11-15 (Workbench):
 
-- Theming: Nerve ships four palettes of one design: Workbench Night, the default for every install, Workbench Paper, Night and Daylight. They share one meaning for color (blue is agent work or a pick, orange waits for the operator, red is failure), one layout and one set of faces and measures. A browser that stored Night under the old default moves to Workbench Night once; picking Night again sticks.
+- Theming: Nerve ships ten palettes of one design: Workbench Night (the default), Workbench Paper, Night, Daylight, Nord, Dracula, Catppuccin Mocha, Tokyo Night, GitHub Light and Solarized Light. They share one meaning for color (blue is agent work or a pick, orange waits for the operator, red is failure), one layout and one set of faces and measures. A browser that stored Night under the old default moves to Workbench Night once; picking Night again sticks.
 
 Technical constraints:
 

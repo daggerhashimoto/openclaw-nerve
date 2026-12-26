@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { Session } from '@/types';
+import { themeNames, themes } from '@/lib/themes';
 import { createCommands, createModelCommands, createSessionCommands, filterCommands } from './commands';
 
 function makeSession(key: string, extra: Partial<Session> = {}): Session {
@@ -144,12 +145,18 @@ describe('filterCommands with merged static + session commands', () => {
 });
 
 describe('createCommands appearance', () => {
-  it('offers the four current themes and no retired ones', () => {
-    const labels = createCommands(noopActions())
-      .filter((c) => c.id.startsWith('theme-'))
-      .map((c) => c.label);
+  it('offers every current theme and no retired ones', () => {
+    const actions = noopActions();
+    const commands = createCommands(actions).filter((c) => c.id.startsWith('theme-'));
+    expect(commands.map((c) => c.label)).toEqual(themeNames.map((name) => `Theme: ${themes[name].label}`));
+    commands.find((c) => c.label === 'Theme: Tokyo Night')?.action();
+    expect(actions.onSetTheme).toHaveBeenCalledExactlyOnceWith('palette-tokyo-night');
+  });
 
-    expect(labels).toEqual(['Theme: Night', 'Theme: Daylight', 'Theme: Workbench Night', 'Theme: Workbench Paper']);
+  it('selects Fira Code by name', () => {
+    const actions = noopActions();
+    filterCommands(createCommands(actions), 'fira code').find((c) => c.label === 'Font: Fira Code')?.action();
+    expect(actions.onSetFont).toHaveBeenCalledExactlyOnceWith('fira-code');
   });
 
   it('offers no style commands', () => {

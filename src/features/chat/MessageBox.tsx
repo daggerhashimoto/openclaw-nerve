@@ -183,6 +183,7 @@ export const MessageBox = memo(function MessageBox({
           ref={attachBar}
           onSend={send}
           question={field}
+          predictionsDisabled={needsYou || Boolean(intervention?.rows.length || intervention?.more)}
           state={state === 'ok' && !denies ? (isGenerating ? 'working' : 'rest') : state}
           quietMain={quietMain}
           column={column}

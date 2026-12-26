@@ -20,7 +20,7 @@ import { MessageBox } from './MessageBox';
 import { ProcessList } from './ProcessList';
 import { SearchBar } from './SearchBar';
 import { DividerLine } from './transcript/DividerLine';
-import type { DescribeParty } from './transcript/env';
+import { ComposeLocked, type DescribeParty } from './transcript/env';
 import { rowKey } from './transcript/rows';
 import { Ruler } from './transcript/Ruler';
 import { streamedText, type TranscriptRun, type TranscriptWaits } from './transcript/run';
@@ -167,6 +167,11 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   showCommandPaletteButton = false, onOpenCommandPalette, backEnabled = true, onCall, renderPlanSource, waits, needs,
 }, ref) {
   const inputBarRef = useRef<InputBarHandle>(null);
+  const [composeLocked, setComposeLocked] = useState(false);
+  const attachInputBar = useCallback((bar: InputBarHandle | null) => {
+    inputBarRef.current = bar;
+    if (bar) setComposeLocked(!bar.compose);
+  }, []);
   useImperativeHandle(ref, () => ({
     focusInput: () => inputBarRef.current?.focus(),
     addWorkspacePath: async (path: string, pathKind: 'file' | 'directory', targetAgentId?: string) => {
@@ -205,6 +210,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   const env = useSteadyEnv({
     agentName, agentLetters, agentId, sessionKey: roomKey, onOpenWorkspacePath, pathLinkPrefixes, pathLinkAliases, onOpenBeadId,
     describeParty, onOpenSession, onShowMore: onShowFullMessage, cronWords, HandedWork: HandedChat,
+    onCompose: (action) => inputBarRef.current?.compose?.(action, roomKey),
   }, messages);
 
   const place = useReadingPlace({ roomKey, messages, text, olderHistory, hasMore, loadMore, onDismissReloaded });
@@ -437,19 +443,21 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
                 <p className="type-small">Your first message to {agentName || 'this agent'} opens the room.</p>
               </div>
             )}
-            <TurnList
-              key={roomKey}
-              turns={turns}
-              env={env}
-              run={run}
-              plan={plan}
-              waits={waits}
-              search={marks}
-              newFrom={unseen}
-              failedTurn={failedTurn}
-              pins={pins.keys}
-              onPin={pins.toggle}
-            />
+            <ComposeLocked.Provider value={composeLocked}>
+              <TurnList
+                key={roomKey}
+                turns={turns}
+                env={env}
+                run={run}
+                plan={plan}
+                waits={waits}
+                search={marks}
+                newFrom={unseen}
+                failedTurn={failedTurn}
+                pins={pins.keys}
+                onPin={pins.toggle}
+              />
+            </ComposeLocked.Provider>
           </div>
         </div>
 
@@ -469,7 +477,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       </div>
 
       <MessageBox
-        ref={inputBarRef}
+        ref={attachInputBar}
         agentName={agentName}
         agentLetters={agentLetters}
         agentId={agentId}

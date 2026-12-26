@@ -94,6 +94,7 @@ const RunArticle = memo(function RunArticle({ run, open, onToggle, now, status, 
   const agent = person(slot.agentId) ?? { id: slot.agentId, name: group.name, letters: group.name.slice(0, 1) };
   const quiet = slot.state === 'quiet';
   const context = contextWords(run);
+  const title = slot.kind === 'chat' ? group.name : slot.title;
 
   useItemCommands(navKey, (command) => {
     if (command === 'stop') return Boolean(slot.stopItem) && runItemCommand('stop', { state, open: true });
@@ -131,7 +132,7 @@ const RunArticle = memo(function RunArticle({ run, open, onToggle, now, status, 
       <button type="button" data-nav-head="" aria-expanded={open} className="desk-run-head" onClick={() => onToggle(run.key)}>
         <RowKey person={agent} state={quiet ? 'operator' : 'live'} />
         <span className="desk-run-words">
-          <span className="type-title desk-run-title" title={slot.title}>{slot.title}</span>
+          <span className="type-title desk-run-title" title={title}>{title}</span>
           <span className="type-small" title={context}>{whoWords(run)}{context && <span className="sr-only">, {context.toLowerCase()}</span>}</span>
         </span>
         <span className="desk-run-clock"><RunClockText slot={slot} now={now} /></span>

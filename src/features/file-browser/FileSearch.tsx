@@ -4,11 +4,12 @@
  * The list covers the tree instead of replacing it, so the tree is where it was once the search closes.
  */
 
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, EllipsisVertical, Search, X } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { ToolButton } from '@/components/ui/ToolButton';
 import { WordButton } from '@/components/ui/WordButton';
+import { ExplorerIcon } from './ExplorerIcon';
 import { FileRenameInput } from './FileRenameInput';
 import { isComposing } from '@/lib/isComposing';
 import type { FileSearchResult, FileSearchState } from './hooks/useFileSearch';
@@ -53,6 +54,15 @@ export function FileSearch({ search, children, onOpen, onClose, ...row }: FileSe
   /** Enter was pressed before the answer to the current text arrived. */
   const openFirstRef = useRef(false);
   const { answer, coversTree, failed, isOpen, pending, text } = search;
+  const [iconsReady, setIconsReady] = useState(false);
+
+  // Load once for both lists. On failure, leave the slots blank rather than showing missing glyphs.
+  useEffect(() => {
+    document.fonts?.load('16px "Nerve Explorer"').then(
+      (faces) => setIconsReady(faces.length > 0),
+      () => setIconsReady(false),
+    );
+  }, []);
 
   useLayoutEffect(() => {
     if (!isOpen) return;
@@ -159,7 +169,7 @@ export function FileSearch({ search, children, onOpen, onClose, ...row }: FileSe
           </span>
         </div>
       )}
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 flex-1 flex-col" data-explorer-icons={iconsReady || undefined}>
         <div className={`flex min-h-0 flex-1 flex-col ${coversTree ? 'invisible' : ''}`}>{children}</div>
         {coversTree && (
           <div
@@ -242,7 +252,12 @@ function FileSearchRow({
   const entry = toTreeEntry(result);
   const isDir = entry.type === 'directory';
   const folder = entry.path.slice(0, -entry.name.length - 1);
-  const lead = isDir && <span className="file-arrow" aria-hidden="true"><ChevronRight /></span>;
+  const lead = (
+    <>
+      {isDir && <span className="file-arrow" aria-hidden="true"><ChevronRight /></span>}
+      <ExplorerIcon entry={entry} />
+    </>
+  );
 
   return (
     <li

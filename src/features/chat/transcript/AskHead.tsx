@@ -9,6 +9,7 @@ import { ImageLightbox } from '../ImageLightbox';
 import { SearchHighlight } from '../components/SearchHighlight';
 import { ShowMoreButton } from '../components/ShowMoreButton';
 import { UNKNOWN_DELIVERY, type ChatMsg } from '../types';
+import { AgentAttribution } from './AgentAttribution';
 import { Charts } from './Charts';
 import { useTranscriptEnv } from './env';
 import { Files } from './Files';
@@ -58,7 +59,7 @@ function PromptHead({ row, searchQuery, reveal }: AskProps) {
       {foundInGist && <p className="turn-under"><SearchHighlight text={gist} query={searchQuery} /></p>}
       {folds && <p className="turn-under"><WordButton onClick={toggle} aria-expanded={open}>{open ? 'Show less' : 'Show message'}</WordButton></p>}
       {row.cutShort && onShowMore && <ShowMoreButton onShowMore={() => onShowMore(row)} />}
-      {fromAgent && <WhoAsked row={row} />}
+      {fromAgent && <AgentAttribution who={row.agentMessage} fallback="From another agent" />}
       {cron && <CronAsked id={cron.id} />}
       {row.unconfirmed && <p role="status" className="turn-under text-operator-text">{UNKNOWN_DELIVERY}</p>}
       {pictures.length > 0 && (
@@ -70,22 +71,6 @@ function PromptHead({ row, searchQuery, reveal }: AskProps) {
       {row.uploadAttachments && row.uploadAttachments.length > 0 && <Files files={row.uploadAttachments} />}
       {memories && <Memories text={memories} searchQuery={searchQuery} reveal={reveal} />}
     </div>
-  );
-}
-
-function WhoAsked({ row }: { row: ChatMsg }) {
-  const { describeParty, onOpenSession, sessionKey } = useTranscriptEnv();
-  const { sessionKey: from } = row.agentMessage ?? {};
-  const party = row.agentMessage && describeParty?.(row.agentMessage);
-  const name = party?.name ?? 'another agent';
-  const where = party?.chat && <>, {party.chat}</>;
-  const opens = from && party?.listed && from !== sessionKey && onOpenSession;
-  return (
-    <p className="turn-under">
-      {opens
-        ? <button type="button" className="turn-from reach" onClick={() => onOpenSession(from)} title={`Open ${name}’s chat`}>From {name}{where}</button>
-        : <>From {name}{where}</>}
-    </p>
   );
 }
 

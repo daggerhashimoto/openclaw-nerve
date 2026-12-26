@@ -1,0 +1,12 @@
+SymbolsNerdFont-Explorer.woff2 is a fontTools subset of Symbols Nerd Font Regular
+from Nerd Fonts v3.5.1, commit b894ea7803af6aade63d60a4381e006098ec9c4d.
+https://github.com/ryanoasis/nerd-fonts/tree/b894ea7803af6aade63d60a4381e006098ec9c4d
+
+Source: patched-fonts/NerdFontsSymbolsOnly/SymbolsNerdFont-Regular.ttf
+Codepoints: glyphnames.json at the same revision. Only the private-use
+characters referenced in src/features/file-browser/ExplorerIcon.tsx are included.
+
+Included icon sets (MIT; see LICENSE):
+  dev-*    Devicon 2.17.0     https://github.com/devicons/devicon
+  oct-*    Octicons 18.3.0    https://github.com/primer/octicons
+  seti-*   Seti UI 0.8.1      https://github.com/jesseweed/seti-ui

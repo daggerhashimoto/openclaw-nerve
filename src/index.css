@@ -12,7 +12,7 @@
 @source not "./parts";
 
 /*
- * Nerve: one sheet with thin rules, in four palettes.
+ * Nerve: one sheet with thin rules, in multiple palettes.
  * Color reports and never decorates: blue works or is picked, orange waits for the operator, red
  * failed, everything else is grey. The values live in src/lib/themes.ts, the rules in DESIGN.md.
  *   styles/type.css     the type table, one class per name
@@ -813,7 +813,7 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
 }
 
 /*
- * Every color token, registered for Tailwind. The values are in src/lib/themes.ts, for all four
+ * Every color token, registered for Tailwind. The values are in src/lib/themes.ts, for all
  * themes, and applyTheme() sets them before the first render.
  */
 @theme inline {

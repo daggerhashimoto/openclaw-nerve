@@ -73,6 +73,56 @@ describe('where every message goes', () => {
     expect(screen.queryByText(/Hidden instructions/)).toBeNull();
   });
 
+  it('quotes only the selected message body and otherwise uses that message’s own Markdown', async () => {
+    const onCompose = vi.fn();
+    show([
+      ask('<relevant-memories>\n- private memory\n</relevant-memories>\n[voice] Which **file**?'),
+      reply('Thinking', { isThinking: true }), call('read', { path: 'note' }),
+      reply('Use the first file.', { plainText: true }), reply('Or `second`.', { plainText: true }),
+    ], { env: { ...env, onCompose } });
+    const buttons = screen.getAllByRole('button', { name: 'Quote' });
+    expect(buttons).toHaveLength(3);
+    const selection = window.getSelection()!;
+    const line = (await screen.findByText('Use the first file.')).firstChild!;
+    const range = document.createRange();
+    range.setStart(line, 8);
+    range.setEnd(line, 13);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    try {
+      fireEvent.click(buttons[1]);
+      expect(onCompose).toHaveBeenLastCalledWith({ kind: 'quote', text: 'first' });
+      fireEvent.click(buttons[0]);
+      expect(onCompose).toHaveBeenLastCalledWith({ kind: 'quote', text: 'Which **file**?' });
+      fireEvent.click(buttons[2]);
+      expect(onCompose).toHaveBeenLastCalledWith({ kind: 'quote', text: 'Or `second`.' });
+    } finally {
+      selection.removeAllRanges();
+    }
+  });
+
+  it('attributes replies without opening the other chat or exposing a private question summary', () => {
+    const onCompose = vi.fn();
+    show([
+      ask('Hello'),
+      reply('A report ' + 'x'.repeat(190) + ' beyond the preview', {
+        delivered: true, delivery: { from: 'subagent', sessionKey: 'agent:bo:subagent:1' },
+      }),
+      row('system', '', { questionSummary: {
+        id: 'private', status: 'answered', createdAtMs: 0, expiresAtMs: 0, answers: {},
+        questions: [{ questionId: 'q', header: '', question: 'Password?', options: [], isSecret: true }],
+      } }),
+    ], { env: { ...env, onCompose } });
+    const buttons = screen.getAllByRole('button', { name: 'Reply' });
+    expect(buttons).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Quote' })).toHaveLength(2);
+    fireEvent.click(buttons[0]);
+    expect(onCompose).toHaveBeenLastCalledWith({ kind: 'reply', reply: { sender: 'You', excerpt: 'Hello' } });
+    fireEvent.click(buttons[1]);
+    expect(onCompose).toHaveBeenLastCalledWith({ kind: 'reply', reply: { sender: 'Bo', excerpt: expect.stringMatching(/^A report x+$/) } });
+    expect(env.onOpenSession).not.toHaveBeenCalled();
+  });
+
   it('puts a steered message into the reply it went into', () => {
     show([ask('go'), call('read', { path: 'a.ts' }), ask('Use the other one', { tempId: 'sent-1' })], { steered: new Set(['sent-1']), run: running() });
     expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(1);

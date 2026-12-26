@@ -60,6 +60,34 @@ function renderNode(overrides: RenderNodeOverrides = {}) {
 }
 
 describe('FileTreeNode', () => {
+  function rowGlyph(name: string, type: TreeEntry['type'] = 'file', expanded = false) {
+    const { unmount } = renderNode({
+      entry: { name, path: name, type },
+      expandedPaths: new Set(expanded ? [name] : []),
+    });
+    const row = screen.getByRole('treeitem', { name });
+    expect(row.textContent).toBe(name);
+    const glyph = row.querySelector('[aria-hidden="true"][data-glyph]')?.getAttribute('data-glyph');
+    expect(glyph).toBeTruthy();
+    unmount();
+    return glyph;
+  }
+
+  it('distinguishes a folder named like a file and reflects its expansion without changing its name', () => {
+    const name = 'package.json';
+    const closed = rowGlyph(name, 'directory');
+    const open = rowGlyph(name, 'directory', true);
+    expect(open).not.toBe(closed);
+    expect([open, closed]).not.toContain(rowGlyph(name));
+  });
+
+  it('recognizes special names before their extensions, including multi-part dotfiles', () => {
+    expect(rowGlyph('PACKAGE.JSON')).not.toBe(rowGlyph('data.json'));
+    expect(rowGlyph('.env.production.local')).toBe(rowGlyph('.env'));
+    expect(rowGlyph('.env.local')).not.toBe(rowGlyph('.other.local'));
+    expect(rowGlyph('widget.test.TSX')).toBe(rowGlyph('component.tsx'));
+  });
+
   it('opens a video or audio file, though the tree marks it binary', () => {
     for (const name of ['demo.mp4', 'standup.m4a']) {
       const onOpenFile = vi.fn();

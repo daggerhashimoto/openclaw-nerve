@@ -5,7 +5,20 @@
 // the --font-* tokens in src/index.css. A pick in Settings replaces the system face only;
 // named font choices stay available.
 
-export type FontName = 'atkinson-hyperlegible' | 'instrument-sans' | 'space-grotesk' | 'jetbrains-mono' | 'atkinson-next';
+export type FontName =
+  | 'atkinson-hyperlegible'
+  | 'instrument-sans'
+  | 'space-grotesk'
+  | 'jetbrains-mono'
+  | 'atkinson-next'
+  | 'inter'
+  | 'dm-sans'
+  | 'ibm-plex-sans'
+  | 'source-sans-3'
+  | 'lora'
+  | 'source-serif-4'
+  | 'fira-code'
+  | 'ibm-plex-mono';
 
 export interface Font {
   name: FontName;
@@ -51,14 +64,58 @@ export const fonts: Record<FontName, Font> = {
     family: "'Atkinson Hyperlegible Next', 'Helvetica Neue', Arial, sans-serif",
     googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital@0;1&display=swap',
   },
+  inter: {
+    name: 'inter',
+    label: 'Inter',
+    family: "'Inter', 'Helvetica Neue', Arial, sans-serif",
+    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Inter:ital@0;1&display=swap',
+  },
+  'dm-sans': {
+    name: 'dm-sans',
+    label: 'DM Sans',
+    family: "'DM Sans', 'Helvetica Neue', Arial, sans-serif",
+    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=DM+Sans:ital@0;1&display=swap',
+  },
+  'ibm-plex-sans': {
+    name: 'ibm-plex-sans',
+    label: 'IBM Plex Sans',
+    family: "'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif",
+    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital@0;1&display=swap',
+  },
+  'source-sans-3': {
+    name: 'source-sans-3',
+    label: 'Source Sans 3',
+    family: "'Source Sans 3', 'Helvetica Neue', Arial, sans-serif",
+    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Source+Sans+3:ital@0;1&display=swap',
+  },
+  lora: {
+    name: 'lora',
+    label: 'Lora',
+    family: "'Lora', Georgia, 'Times New Roman', serif",
+    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Lora:ital@0;1&display=swap',
+  },
+  'source-serif-4': {
+    name: 'source-serif-4',
+    label: 'Source Serif 4',
+    family: "'Source Serif 4', Georgia, 'Times New Roman', serif",
+    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Source+Serif+4:ital@0;1&display=swap',
+  },
+  'fira-code': {
+    name: 'fira-code',
+    label: 'Fira Code',
+    family: "'Fira Code', 'IBM Plex Mono', 'Cascadia Code', 'Consolas', monospace",
+    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Fira+Code&display=swap',
+  },
+  'ibm-plex-mono': {
+    name: 'ibm-plex-mono',
+    label: 'IBM Plex Mono',
+    family: "'IBM Plex Mono', 'Cascadia Code', 'Consolas', monospace",
+    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital@0;1&display=swap',
+  },
 };
 
 /** All available font names as a typed array. */
 export const fontNames = Object.keys(fonts) as FontName[];
-
-/** IBM Plex Mono at weight 400, upright and italic. It is loaded for code in every theme. */
-const PLEX_FONTS_URL =
-  'https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital@0;1&display=swap';
 
 // Track which fonts have been loaded
 const loadedFonts = new Set<string>();
@@ -111,7 +168,7 @@ export function applyFont(fontName: FontName): void {
 
 /** Load Plex Mono, once. Code, measures and the wordmark use it on every screen; main.tsx calls it. */
 export function loadPlexFonts(): void {
-  loadGoogleFont(PLEX_FONTS_URL);
+  previewFont('ibm-plex-mono');
 }
 
 /** The text size until somebody picks one. Everything is drawn at 15 (`--u`, and the widths in rem) and grows and shrinks with it. */

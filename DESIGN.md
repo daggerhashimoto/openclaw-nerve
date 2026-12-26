@@ -272,7 +272,7 @@ Nerve is a console for a fleet of agents, drawn as a quiet layered desktop works
 
 The system's own interface face runs the UI and the headings (SF on the Mac, the platform's fallback elsewhere); a mono measures. Size, face, weight and color carry the order: headings and titles take the system face at its semibold, running text its regular. Surfaces are calm and near-neutral, and depth falls as a soft blurred shadow, never a hard offset: what rests on the sheet sits with a hairline shadow, what is in the hand rises under a wide one.
 
-There are four palettes, Workbench Night (the default), Workbench Paper, Night and Daylight, and one of everything else: the same layout, faces, sizes, shapes and motion. A theme changes values, never a measure.
+The palettes are Workbench Night (the default), Workbench Paper, Night, Daylight, Nord, Dracula, Catppuccin Mocha, Tokyo Night, GitHub Light and Solarized Light. They share the same layout, faces, sizes, shapes and motion. A theme changes values, never a measure.
 
 **In ten lines**
 1. The system face carries the order: size, weight and color, with mono for measures.
@@ -287,17 +287,17 @@ There are four palettes, Workbench Night (the default), Workbench Paper, Night a
 10. Color is never the only sign: words stand beside it, or it has a label.
 
 **Where it lives in the code**
-- `src/lib/themes.ts`: every color, for all four themes. No component and no other stylesheet holds a color value.
+- `src/lib/themes.ts`: every color, for every theme. No component and no other stylesheet holds a color value.
 - `src/styles/type.css`: the type table, one class per name.
 - `src/styles/motion.css`, `src/lib/motion.ts`: times, and the rules for reduced motion and performance mode.
 - `src/styles/parts.css`, `src/components/ui`: the parts below.
 - `src/styles/frame.css`: the top bar, the columns with their rules, the status bar. Every other screen has its stylesheet beside its components.
 - `src/lib/timeWords.ts`, `src/lib/text/lists.ts`, `src/lib/agentKeys.ts`: how times, durations, counts and lists are written, and the letters on agent keys.
-- `/parts` in a build shows every part in every state, in all four themes and three text sizes. Nothing in the app links to it.
+- `/parts` in a build shows every part in every state, in all themes and three text sizes. Nothing in the app links to it.
 
 ## Colors
 
-The frontmatter holds the values of Workbench Night, and of Workbench Paper with the prefix `paper-`. Night and Daylight have values of their own for every role in `themes.ts`. All words reach 4.8:1 on the ground, on cards and on floating surfaces, in every theme; `themes.contrast.test.ts` holds them to it. The orange lamp reaches only 1.8:1 on paper, so it never stands without words or a label.
+The frontmatter holds the values of Workbench Night, and of Workbench Paper with the prefix `paper-`. Each palette has values of its own for every role in `themes.ts`. All words reach 4.8:1 on the ground, on cards and on floating surfaces, in every theme; `themes.contrast.test.ts` holds them to it. The orange lamp reaches only 1.8:1 on paper, so it never stands without words or a label.
 
 ### What a color means
 
@@ -495,7 +495,7 @@ What needs the operator now, the work under way, and a chat that opens in place 
 - **Nothing moves under the pointer.** While it is over a column no row leaves, arrives or changes its height; lines of what is gone leave once the pointer has left. What comes in while the Desk is open waits behind "2 new" at the right end of the first rule (`n`), and is counted all the same. Shown, it stands at its place and says New; only a question takes the large place from what had it.
 - **Three or more of one kind from one agent** are one row ("Forge has 6 tasks to review") with one button for all ("Approve 6"). Commands fold only within one plain program, and are allowed together only once each was in view whole.
 - **Later** (`h`): in 1 hour, this evening, tomorrow morning, or when it changes. **Dismiss** (`e`) takes a question from a chat, a review or a proposal off for good; a command has Deny, a question Skip, and a failure Mark seen. Both are kept on the server, and stand folded under the list ("Later, 2 · Dismissed, 1") with Bring back. A new question or a new result is a new thing. A failed chat, run or task stays for seven days or until it is marked as seen, a chat also until its next run ends well.
-- **Working:** each run has a card, quiet ones first, then the longest. The first is open: the steps of its plan, what it does now in mono under the current one, and Steer, Open and Stop, which asks once more. The others are a title, who and for how long, and their plan as a lying line. Three blue dots pulse in sequence beside “thinking” to show activity, not a completion estimate. From the seventh on they are "4 more". Agents at rest are one line, on phones a list with Give work. Under it stand the next three crons, and at the foot New cron and All crons.
+- **Working:** each run has a card, quiet ones first, then the longest. An independent agent's name comes first, then the session title. Only child agents are labeled “subagent”. The first card is open: the steps of its plan, what it does now in mono under the current one, and Steer, Open and Stop, which asks once more. The others show the elapsed time and their plan as a lying line. Three blue dots pulse in sequence beside “thinking” to show activity, not a completion estimate. From the seventh on they are "4 more". Agents at rest are one line, on phones a list with Give work. Under it stand the next three crons, and at the foot New cron and All crons.
 - **Done today:** a line of 32 for each task that was finished and each cron that ran, newest first, five and then the rest. Every run of the day is behind "12 cron runs, all fine", the day's chats behind "Chats today, 7", and what finished before the day began behind "Since you looked, 1". The day starts at 04:00; before that it is called by its weekday.
 - **A chat beside** (`v`, or Show the chat) takes the place of the right column, half and half in 180ms, with one line for the runs above it. It is the transcript as a pane with a field of its own, and it never touches the chat that is open in Chat. While a question waits there, the field answers it. Escape closes it, and the focus goes back to where it was.
 - **The box to ask** writes to one agent, picked from its menu, and says "Reply to Forge" while that agent's question waits: then what is typed is the answer. What the agent says appears above it.
@@ -584,7 +584,7 @@ Settings, Notes and the setter of Models come in at the right edge: the page's g
 - Something about a setting is a line with a lamp and words under it, never a colored box.
 - Escape closes what is on top and stops there. The focus goes back to what opened it.
 - On a phone a window keeps clear of the safe areas, and keycaps are not drawn.
-- **Settings:** six tabs on a rule: Connection, Models, Audio, Appearance, App and Host. Under them parts with a heading-face name, and rows: a name and one line on what it does at the left, the control at the right, or below where there is no room. A pick of theme, font or text size applies at once and can be undone for 6 seconds. Themes are four samples in their own colors. Who reads and who transcribes is a row of chips. Host shows four readings with a line of the last minutes each; a press on one shows what is behind it. Orange and red stand only where a reading is high or critical, with the word. The foot has Sign out and the version.
+- **Settings:** six tabs on a rule: Connection, Models, Audio, Appearance, App and Host. Under them parts with a heading-face name, and rows: a name and one line on what it does at the left, the control at the right, or below where there is no room. A pick of theme, font or text size applies at once and can be undone for 6 seconds. Each theme has a sample in its own colors. Who reads and who transcribes is a row of chips. Host shows four readings with a line of the last minutes each; a press on one shows what is behind it. Orange and red stand only where a reading is high or critical, with the word. The foot has Sign out and the version.
 - **Usage:** opens from the top bar. What was spent stands under the title in one line, with who estimates it and for which days. Limits of a plan come first, because they are what stops work: a name, how much is used, when it starts again, and a meter that turns orange from 80% ("high") and red from 95% ("nearly used up", then "used up"). A reading that is held over says how old it is, and a plan that could not be read says why. Under them the days to look at, then a row for each provider that opens to its tokens, messages and errors, and one line that sums everything.
 - **Notes:** a new note is a small window near the top, on a touch screen in the middle of what the keyboard leaves free: the text, the microphone, and Save as the main button. The list is a column of 360 at the right end, beside the room where there is width for both, over it where there is not, and the whole screen on a phone. It has a search, a choice of Current and Archived, and for each note the text and one line: when it was written, pinned or waiting to be sent, then Pin, Archive and Edit. Editing turns the note into a plate; deleting asks in the row itself.
 - **Command palette:** 608 wide near the top: the search, a sentence on what it looks through, then rows under small headings, each with what it is under its name. The picked row has a tint and a blue edge. Keys are named at the foot where there is a keyboard.
@@ -600,7 +600,7 @@ Settings, Notes and the setter of Models come in at the right edge: the page's g
 - **Do** set times, counts, durations, models, paths and commands in mono with tabular figures.
 - **Do** keep lamps dark in lists of finished work (The Dark History Rule).
 - **Do** give a list item's main action an outlined button, and every other action a muted underlined word (The Action Tier Rule).
-- **Do** check a change in all four themes, at text sizes 10, 13, 15 and 24, on a phone too, where what a finger presses stays at 44 while the words get smaller, with the keyboard alone, and with reduced motion.
+- **Do** check a change in every theme, at text sizes 10, 13, 15 and 24, on a phone too, where what a finger presses stays at 44 while the words get smaller, with the keyboard alone, and with reduced motion.
 
 ### Don't:
 - **Don't** write a color value outside `themes.ts`, or a time outside `motion.css`.

@@ -704,6 +704,82 @@ describe('InputBar', () => {
     }
   });
 
+  it('appends an editable multiline quote without losing indentation, blank lines or an existing draft', () => {
+    const onSend = vi.fn();
+    const ref = createRef<InputBarHandle>();
+    render(<InputBar ref={ref} onSend={onSend} />);
+    const input = screen.getByLabelText('Message input');
+    fireEvent.input(input, { target: { value: '  original  \n' } });
+    act(() => ref.current?.compose?.({ kind: 'quote', text: '**first**\r\n\r\n  second' }, voiceMock.room));
+    expect(input).toHaveValue('  original  \n\n> **first**\n> \n>   second\n\n');
+    expect(input).toHaveFocus();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('keeps a reply in the original room, recovering context separately from edits after a refusal', async () => {
+    const ref = createRef<InputBarHandle>();
+    const { promise, resolve: finish } = Promise.withResolvers<SendResult>();
+    const onSend = vi.fn(() => promise);
+    const view = () => <InputBar ref={ref} onSend={onSend} />;
+    const { rerender } = render(view());
+    const input = screen.getByLabelText('Message input');
+    fireEvent.input(input, { target: { value: 'Which one?' } });
+    const room = voiceMock.room;
+    act(() => ref.current?.compose?.({ kind: 'reply', reply: { sender: 'Bo', excerpt: 'Two options' } }, room));
+    expect(input).toHaveValue('Which one?');
+    expect(screen.getByText('Replying to Bo')).toBeVisible();
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSend).toHaveBeenCalledWith('> Replying to Bo: Two options\n\nWhich one?', undefined, undefined);
+    fireEvent.input(input, { target: { value: 'more text' } });
+    voiceMock.room = 'other';
+    rerender(view());
+    act(() => ref.current?.compose?.({ kind: 'quote', text: 'old room' }, room));
+    await act(async () => finish({ ok: false, error: 'Refused' }));
+    expect(input).toHaveValue('');
+    expect(screen.queryByText('Replying to Bo')).toBeNull();
+    voiceMock.room = room;
+    rerender(view());
+    expect(input).toHaveValue('Which one?\n\nmore text');
+    expect(screen.getByText('Replying to Bo')).toBeVisible();
+    fireEvent.click(screen.getByLabelText('Cancel reply'));
+    expect(screen.queryByText('Replying to Bo')).toBeNull();
+    expect(input).toHaveValue('Which one?\n\nmore text');
+  });
+
+  it('leaves a staged reply out of private answers, recordings and slash commands', async () => {
+    const onSend = vi.fn();
+    const ref = createRef<InputBarHandle>();
+    const view = (question?: FieldQuestion) => <InputBar ref={ref} onSend={onSend} question={question} />;
+    const { rerender } = render(view());
+    act(() => ref.current?.compose?.({ kind: 'reply', reply: { sender: 'Ada', excerpt: 'Check this' } }));
+    const privateQuestion = asked('private', { secret: true, text: 'private', ready: true });
+    rerender(view(privateQuestion));
+    expect(screen.queryByText('Replying to Ada')).toBeNull();
+    expect(ref.current?.compose).toBeUndefined();
+    fireEvent.keyDown(screen.getByLabelText('Private answer'), { key: 'Enter' });
+    expect(privateQuestion.next).toHaveBeenCalledWith(undefined);
+    expect(onSend).not.toHaveBeenCalled();
+    rerender(view(asked('locked', { locked: true })));
+    expect(ref.current?.compose).toBeUndefined();
+    voiceMock.voiceState = 'recording';
+    rerender(view());
+    expect(ref.current?.compose).toBeUndefined();
+    voiceMock.voiceState = 'idle';
+    rerender(view());
+    await act(async () => { voiceMock.onTranscription!('dictated'); });
+    expect(onSend).toHaveBeenLastCalledWith('[voice] dictated');
+    const input = screen.getByLabelText('Message input');
+    fireEvent.input(input, { target: { value: '/status' } });
+    await act(async () => { fireEvent.click(screen.getByLabelText('Send message')); });
+    expect(onSend).toHaveBeenLastCalledWith('/status', undefined, undefined);
+    expect(screen.getByText('Replying to Ada')).toBeVisible();
+    fireEvent.input(input, { target: { value: 'All good' } });
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); });
+    expect(onSend).toHaveBeenLastCalledWith('> Replying to Ada: Check this\n\nAll good', undefined, undefined);
+    expect(screen.queryByLabelText('Cancel reply')).toBeNull();
+  });
+
   it('recovers dictation only in the original room, without answering another room’s question', () => {
     const onSend = vi.fn();
     const question = asked('q2');

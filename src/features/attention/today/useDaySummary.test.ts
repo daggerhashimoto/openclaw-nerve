@@ -120,6 +120,41 @@ describe('useDaySummary regressions (D-05, D-46)', () => {
     expect(result.current?.status).toBe('error');
   });
 
+  it('bounds the wait across changing facts and refreshes, then recovers without restarting the shimmer', async () => {
+    let ready = false;
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
+      summary: ready ? { status: 'ready', text: 'Recovered.' } : { status: 'pending' },
+    })));
+    const { result, rerender } = renderHook(
+      (n) => useDaySummary({ active: true, facts: { ...BASE_FACTS, chats: [`Chat ${n}`] }, signal: String(n) }),
+      { initialProps: 0 },
+    );
+    for (let n = 1; n <= 6; n++) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      rerender(n);
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(result.current).toMatchObject({ status: 'error', error: 'Timed out' });
+    ready = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(65_000); });
+    expect(result.current).toMatchObject({ status: 'ready', text: 'Recovered.' });
+  });
+
+  it('settles even when abort is ignored and discards a late response after a successful retry', async () => {
+    let finish!: (response: Response) => void;
+    const hung = new Promise<Response>((resolve) => { finish = resolve; });
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>()
+      .mockReturnValueOnce(hung)
+      .mockResolvedValueOnce(jsonResponse({ summary: { status: 'ready', text: 'New brief.' } })));
+    const { result } = renderHook(() => useDaySummary({ active: true, facts: BASE_FACTS, signal: 'first' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+    expect(result.current).toMatchObject({ status: 'error', error: 'Timed out' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(result.current?.text).toBe('New brief.');
+    await act(async () => { finish(jsonResponse({ summary: { status: 'ready', text: 'Old brief.' } })); });
+    expect(result.current?.text).toBe('New brief.');
+  });
+
   it('D-46d: preserves previous brief text while surfacing error on HTTP 500 and clears error on recovery', async () => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(jsonResponse({ summary: { status: 'ready', text: 'Initial brief.', updatedAt: NOW - 5 * MINUTE } }))

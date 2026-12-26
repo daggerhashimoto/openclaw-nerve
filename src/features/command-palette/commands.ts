@@ -1,6 +1,6 @@
 import type { Command } from './types';
 import { themes, themeNames, type ThemeName } from '@/lib/themes';
-import { fonts, type FontName } from '@/lib/fonts';
+import { fonts, fontNames, type FontName } from '@/lib/fonts';
 import type { TTSProvider } from '@/features/tts/useTTS';
 import type { Session } from '@/types';
 import { getSessionKey } from '@/types';
@@ -32,14 +32,6 @@ export interface CommandActions {
   canShowKanban?: boolean;
 }
 
-const FONT_LABELS: Record<FontName, string> = {
-  'atkinson-hyperlegible': 'System default',
-  'instrument-sans': 'Instrument Sans',
-  'space-grotesk': 'Space Grotesk',
-  'jetbrains-mono': 'JetBrains Mono',
-  'atkinson-next': 'Atkinson Hyperlegible',
-};
-
 /** Build the full list of command-palette commands from action callbacks. */
 export function createCommands(actions: CommandActions): Command[] {
   const themeCommands: Command[] = themeNames.map((key) => ({
@@ -50,9 +42,9 @@ export function createCommands(actions: CommandActions): Command[] {
     keywords: ['theme', 'color', 'dark', 'light', key.replace(/-/g, ' '), themes[key].label],
   }));
 
-  const fontCommands: Command[] = (Object.keys(fonts) as FontName[]).map((key) => ({
+  const fontCommands: Command[] = fontNames.map((key) => ({
     id: `font-${key}`,
-    label: `Font: ${FONT_LABELS[key] || key}`,
+    label: `Font: ${fonts[key].label}`,
     action: () => actions.onSetFont(key),
     category: 'appearance' as const,
     keywords: ['font', 'typeface', 'typography', key.replace(/-/g, ' ')],

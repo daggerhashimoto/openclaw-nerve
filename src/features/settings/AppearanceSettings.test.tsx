@@ -70,7 +70,6 @@ describe('AppearanceSettings', () => {
   it('applies a theme at once and offers the way back', () => {
     render(<AppearanceSettings tell={tell} />);
 
-    expect(screen.getAllByRole('radio').map((theme) => theme.getAttribute('aria-label'))).toEqual(['Night', 'Daylight', 'Workbench Night', 'Workbench Paper']);
     expect(screen.getByRole('radio', { name: 'Night' })).toBeChecked();
     fireEvent.click(screen.getByRole('radio', { name: 'Workbench Paper' }));
 
@@ -78,6 +77,19 @@ describe('AppearanceSettings', () => {
     expect(tell).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'The theme is Workbench Paper.' }));
     tell.mock.calls[0][0].undo();
     expect(applyAppearance).toHaveBeenLastCalledWith({ theme: 'nerve-dark', font: 'atkinson-hyperlegible', fontSize: 15 });
+  });
+
+  it.each([
+    ['Nord', 'palette-nord'],
+    ['Dracula', 'palette-dracula'],
+    ['Catppuccin Mocha', 'palette-catppuccin-mocha'],
+    ['Tokyo Night', 'palette-tokyo-night'],
+    ['GitHub Light', 'palette-github-light'],
+    ['Solarized Light', 'palette-solarized-light'],
+  ])('picks %s without changing the font or size', (label, id) => {
+    render(<AppearanceSettings tell={tell} />);
+    fireEvent.click(screen.getByRole('radio', { name: label }));
+    expect(applyAppearance).toHaveBeenCalledExactlyOnceWith({ theme: id, font: 'atkinson-hyperlegible', fontSize: 15 });
   });
 
   it('says so when the browser does not keep a pick, and applies it for now', () => {
@@ -101,6 +113,22 @@ describe('AppearanceSettings', () => {
     fireEvent.keyDown(night, { key: 'ArrowRight' });
     expect(applyAppearance).toHaveBeenLastCalledWith(expect.objectContaining({ theme: 'nerve-light' }));
     expect(screen.getByRole('radio', { name: 'Daylight' })).toHaveFocus();
+  });
+
+  it('moves into the new palettes with the keyboard', () => {
+    theme = 'workbench-paper';
+    render(<AppearanceSettings tell={tell} />);
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Workbench Paper' }), { key: 'ArrowRight' });
+    expect(screen.getByRole('radio', { name: 'Nord' })).toHaveFocus();
+    expect(applyAppearance).toHaveBeenLastCalledWith(expect.objectContaining({ theme: 'palette-nord' }));
+  });
+
+  it('applies a new font without changing the selected palette', () => {
+    theme = 'palette-dracula';
+    render(<AppearanceSettings tell={tell} />);
+    openOptions('Font');
+    fireEvent.pointerDown(screen.getByRole('option', { name: 'Lora' }));
+    expect(applyAppearance).toHaveBeenLastCalledWith({ theme, font: 'lora', fontSize: 15 });
   });
 
   it('offers text sizes from 10 to 24, each with its way back', () => {

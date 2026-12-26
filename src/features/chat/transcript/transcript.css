@@ -268,6 +268,10 @@
     line-height: calc(19.5 * var(--u));
     color: var(--color-muted-foreground);
   }
+  .turn-party-icon {
+    vertical-align: middle;
+    margin-inline-end: calc(6 * var(--u));
+  }
   .turn-from {
     text-align: left;
     cursor: pointer;
@@ -635,6 +639,36 @@
     color: var(--color-muted-foreground);
   }
 
+  /* Beside a prompt, and in the space below the answer. Leave the other end for Copy and Pin. */
+  .turn-head:has(> .turn-message-tools) {
+    display: flex;
+    align-items: flex-start;
+    gap: calc(6 * var(--u));
+  }
+  .turn-message-tools {
+    display: flex;
+    width: fit-content;
+  }
+  .turn-head > .turn-message-tools {
+    margin-top: calc(6 * var(--u));
+  }
+  .turn-answer > .turn-message-tools {
+    margin-left: calc(-8 * var(--u));
+    margin-bottom: calc(-12 * var(--u));
+  }
+  .turn-answer:last-child > .turn-message-tools {
+    margin-bottom: calc(-24 * var(--u));
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .turn-message-tools {
+      opacity: 0;
+      transition: opacity 100ms ease;
+    }
+    .turn:is(:hover, :focus-within) .turn-message-tools {
+      opacity: 1;
+    }
+  }
+
   /* === Copy and Pin === */
   .turn-tools {
     position: absolute;
@@ -828,6 +862,13 @@
     .turn-ask {
       padding: calc(10 * var(--u)) calc(12 * var(--u));
     }
+    .turn-head:has(> .turn-message-tools) {
+      flex-wrap: wrap;
+      row-gap: 0;
+    }
+    .turn-head > .turn-message-tools {
+      margin-top: 0;
+    }
     .turn-time {
       padding-top: calc(3 * var(--u));
     }
@@ -862,6 +903,7 @@
   }
   /* No pointer rests anywhere: what it would bring stands there */
   @media (hover: none) {
+    .turn-tools,
     .step-arrow,
     .plan-actions {
       opacity: 1;

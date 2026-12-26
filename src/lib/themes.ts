@@ -7,7 +7,7 @@
 // Everything finished or at rest is grey. Solid blue with white letters (primary, or live for
 // what is picked) is a thing you press; a tint with blue letters, or a lamp, is work under way.
 //
-// The four themes share one layout, one set of faces and one set of measures. Only the values
+// All themes share one layout, one set of faces and one set of measures. Only the values
 // below differ. The surfaces are calm and near-neutral: quiet grounds with a small step between
 // them, soft separators, and elevation that falls as a blurred shadow rather than an edge. The
 // field you write in carries a faint cool tint, not a panel of its own colour. DESIGN.md says
@@ -18,10 +18,12 @@
 // the Classic skin that carried them after the redesign, were retired on
 // 2026-11-02; stored values from either era resolve in resolveThemeName().
 
-export type ThemeName = 'nerve-dark' | 'nerve-light' | 'workbench-night' | 'workbench-paper';
+type BaseTheme = 'nerve-dark' | 'nerve-light' | 'workbench-night' | 'workbench-paper';
+type Palette = 'nord' | 'dracula' | 'catppuccin-mocha' | 'tokyo-night' | 'github-light' | 'solarized-light';
+export type ThemeName = BaseTheme | `palette-${Palette}`;
 
 /** The palette family of a theme; set as data-world on the document root. It carries no layout. */
-export type ThemeWorld = 'night-light' | 'workbench';
+export type ThemeWorld = 'night-light' | 'workbench' | Palette;
 
 export interface Theme {
   name: ThemeName;
@@ -29,6 +31,7 @@ export interface Theme {
   /** Value for the root color-scheme and data-theme attribute. */
   scheme: 'dark' | 'light';
   world: ThemeWorld;
+  highlight?: BaseTheme;
   colors: Record<string, string>;
 }
 
@@ -117,7 +120,7 @@ export function applyTheme(themeName: ThemeName): void {
 
   // Apply highlight.js theme (vendored locally to avoid CDN dependency)
   const existingLink = document.getElementById('hljs-theme') as HTMLLinkElement | null;
-  const hljsHref = `/hljs/${theme.name}.min.css`;
+  const hljsHref = `/hljs/${theme.highlight ?? theme.name}.min.css`;
 
   if (existingLink) {
     if (existingLink.getAttribute('href') !== hljsHref) {
@@ -132,7 +135,7 @@ export function applyTheme(themeName: ThemeName): void {
   }
 }
 
-export const themes: Record<ThemeName, Theme> = {
+const baseThemes: Record<BaseTheme, Theme> = {
   'nerve-dark': {
     name: 'nerve-dark',
     label: 'Night',
@@ -505,6 +508,112 @@ export const themes: Record<ThemeName, Theme> = {
       '--editor-changed': 'rgba(29, 107, 58, 0.13)',
     },
   },
+};
+
+// Keep Workbench's solid controls, code, editor and status lamps. Adapt the
+// surfaces and text together: the darkest blue lamp still needs 3:1 on plates.
+interface PaletteColors {
+  background: string;
+  bar: string;
+  card: string;
+  plate: string;
+  popover: string;
+  line: string;
+  edge: string;
+  input: string;
+  written: string;
+  foreground: string;
+  heading: string;
+  muted: string;
+  blue: string;
+  orange: string;
+  red: string;
+  green: string;
+  purple: string;
+}
+
+function palette(world: Palette, label: string, scheme: Theme['scheme'], ink: PaletteColors): Theme {
+  const highlight = scheme === 'dark' ? 'workbench-night' : 'workbench-paper';
+  return {
+    name: `palette-${world}`,
+    label,
+    scheme,
+    world,
+    highlight,
+    colors: {
+      ...baseThemes[highlight].colors,
+      '--color-background': ink.background,
+      '--color-bar': ink.bar,
+      '--color-bar-line': ink.line,
+      '--color-card': ink.card,
+      '--color-plate': ink.plate,
+      '--color-plate-line': ink.line,
+      '--color-plate-rest': ink.card,
+      '--color-popover': ink.popover,
+      '--color-border': ink.line,
+      '--color-input': ink.input,
+      '--color-edge': ink.edge,
+      '--color-pane-off': ink.card,
+      '--color-pane-edge': ink.line,
+      '--color-written': ink.written,
+      '--color-scrollbar': ink.line,
+      '--color-scrollbar-hover': ink.edge,
+      '--color-foreground': ink.foreground,
+      '--color-heading': ink.heading,
+      '--color-muted-foreground': ink.muted,
+      '--color-live-text': ink.blue,
+      '--color-info': ink.blue,
+      '--color-operator-text': ink.orange,
+      '--color-red-text': ink.red,
+      '--color-green': ink.green,
+      '--color-purple': ink.purple,
+      '--color-chart-1': ink.blue,
+      '--color-chart-2': ink.orange,
+      '--color-chart-3': ink.green,
+      '--color-chart-4': ink.purple,
+      '--color-chart-5': ink.red,
+    },
+  };
+}
+
+export const themes: Record<ThemeName, Theme> = {
+  ...baseThemes,
+  'palette-nord': palette('nord', 'Nord', 'dark', {
+    background: '#1B202B', bar: '#262B36', card: '#1E2430', plate: '#202531', popover: '#2E3440',
+    line: '#3B4252', edge: '#4C566A', input: '#8996AD', written: '#303847',
+    foreground: '#D8DEE9', heading: '#ECEFF4', muted: '#ACB9CF',
+    blue: '#97C5EC', orange: '#FFB480', red: '#FF9699', green: '#A3BE8C', purple: '#B48EAD',
+  }),
+  'palette-dracula': palette('dracula', 'Dracula', 'dark', {
+    background: '#191923', bar: '#242432', card: '#1E1E2A', plate: '#222230', popover: '#282A36',
+    line: '#44475A', edge: '#626688', input: '#918DBB', written: '#322F45',
+    foreground: '#E6E2FA', heading: '#F8F8F2', muted: '#B9B2D6',
+    blue: '#9CBFFF', orange: '#FFB86C', red: '#FF8888', green: '#50FA7B', purple: '#BD93F9',
+  }),
+  'palette-catppuccin-mocha': palette('catppuccin-mocha', 'Catppuccin Mocha', 'dark', {
+    background: '#1E1E2E', bar: '#29293A', card: '#202032', plate: '#222235', popover: '#313244',
+    line: '#39394F', edge: '#585B70', input: '#9399B2', written: '#313244',
+    foreground: '#CDD6F4', heading: '#F5E0DC', muted: '#BAC2DE',
+    blue: '#89B4FA', orange: '#FAB387', red: '#F38BA8', green: '#A6E3A1', purple: '#CBA6F7',
+  }),
+  'palette-tokyo-night': palette('tokyo-night', 'Tokyo Night', 'dark', {
+    background: '#1A1B26', bar: '#242637', card: '#1C1F2E', plate: '#1F2335', popover: '#292E42',
+    line: '#343B58', edge: '#545C7E', input: '#828EB7', written: '#292E42',
+    foreground: '#C0CAF5', heading: '#E0E7FF', muted: '#A9B1D6',
+    blue: '#85ADFF', orange: '#FF9E64', red: '#FF869C', green: '#9ECE6A', purple: '#BB9AF7',
+  }),
+  'palette-github-light': palette('github-light', 'GitHub Light', 'light', {
+    background: '#F6F8FA', bar: '#E9EDF2', card: '#FFFFFF', plate: '#FFFFFF', popover: '#FFFFFF',
+    line: '#D1D9E0', edge: '#AFB8C1', input: '#768390', written: '#EFF4FA',
+    foreground: '#24292F', heading: '#1F2328', muted: '#57606A',
+    blue: '#0550AE', orange: '#953800', red: '#B62324', green: '#116329', purple: '#6639BA',
+  }),
+  'palette-solarized-light': palette('solarized-light', 'Solarized Light', 'light', {
+    background: '#FDF6E3', bar: '#EEE8D5', card: '#FFF9EC', plate: '#FFFCF3', popover: '#FFFCF3',
+    line: '#DFD7BD', edge: '#B7B39F', input: '#728083', written: '#EEE8D5',
+    foreground: '#254851', heading: '#002B36', muted: '#50656B',
+    blue: '#155D99', orange: '#943E10', red: '#AE292D', green: '#586E00', purple: '#575BA6',
+  }),
 };
 
 /** All available theme names as a typed array. */

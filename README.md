@@ -160,7 +160,7 @@ The agent asks before installing OpenClaw, replacing an existing install or maki
 curl -fsSL https://nerve.zone/i | bash
 ```
 
-The installer builds the latest release and opens the setup wizard. Choose localhost, LAN, a Tailscale tailnet IP or Tailscale Serve.
+The installer builds the latest release. On a fresh install, the wizard lets you choose localhost, LAN, a Tailscale tailnet IP or Tailscale Serve. If you already have a `.env` file, press Enter to keep your settings or type `y` to run the wizard again.
 
 **Requires:** Node.js 22+ (OpenClaw itself needs 24.16+, so use Node.js 24 where both run), git and the `openclaw` CLI on this machine, plus an [OpenClaw](https://github.com/openclaw/openclaw) gateway, on macOS or Linux. If this machine has no `openclaw` CLI, for example because the gateway runs elsewhere, use the manual install below.
 

@@ -80,6 +80,19 @@ function openWindow() {
   contents.on('will-redirect', (event) => {
     if (event.isMainFrame && !belongsToServer(event.url, server)) event.preventDefault();
   });
+  contents.on('will-prevent-unload', (event) => {
+    if (!win || contents.isDestroyed()) return;
+    const leave = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      buttons: ['Leave Page', 'Stay'],
+      defaultId: 1,
+      cancelId: 1,
+      title: 'Unsaved Changes',
+      message: 'This page has unsaved changes.',
+      detail: 'Leaving now will discard them.',
+    });
+    if (leave === 0) event.preventDefault();
+  });
   win.on('closed', () => {
     navigation++;
     win = null;

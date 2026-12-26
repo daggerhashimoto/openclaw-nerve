@@ -12,10 +12,24 @@ describe('composer references', () => {
     'person@ada', 'é@ada', 'https://example.test/@ada', '@@ada', '\\@ada',
     '`@ada`', '``some ` @ada``', '```ts\n@ada\n```', '~~~text\n@ada\n~~~',
     'next:\n\n    @ada', '\t@ada',
+    'https://example.test/(@ada)', '(see https://example.test/(@ada))',
+    'https://example.test/(@ada)?q=(@main)',
   ])('leaves literal references alone in %s', (text) => {
     const caret = text.indexOf('@ada') + '@ada'.length;
     expect(getMentionQuery(text, caret)).toBeNull();
     expect(pills(text)).toEqual([]);
+  });
+
+  it.each(['(@ada)', 'ask (@ada)'])('still completes a parenthesized reference in %s', (text) => {
+    expect(pills(text)).toEqual(['@ada']);
+    expect(getMentionQuery(text, text.indexOf('@ada') + '@ada'.length)?.query).toBe('ada');
+  });
+
+  it('keeps a URL path literal while a later reference still completes', () => {
+    const text = 'see https://example.test/(@ada) then @main';
+    expect(pills(text)).toEqual(['@main']);
+    expect(getMentionQuery(text, text.length)?.query).toBe('main');
+    expect(pillSegments(text, agents).map((segment) => segment.text).join('')).toBe(text);
   });
 
   it('recognizes references again after a code span or fence closes', () => {

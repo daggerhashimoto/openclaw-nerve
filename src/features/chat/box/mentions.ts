@@ -15,6 +15,8 @@ interface MentionToken {
 
 const MENTION_BODY = /[A-Za-z0-9_-]/;
 
+const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+
 const INDENTED_LINE = /^(?: {4}|\t)/;
 
 /** Four spaces or a tab after a blank line open Markdown code, which stays literal; a plain line closes it. */
@@ -36,6 +38,13 @@ function indentedCodeRanges(text: string): Array<{ start: number; end: number }>
   }
   if (start >= 0) ranges.push({ start, end: text.length });
   return ranges;
+}
+
+/** A reference inside a URL path stays literal, so a shared link keeps pointing where it did. */
+function insideUrl(text: string, at: number): boolean {
+  let start = at;
+  while (start > 0 && !/\s/.test(text[start - 1])) start -= 1;
+  return URL_SCHEME.test(text.slice(start, at));
 }
 
 /** Scan native text once, leaving Markdown code and embedded email/URL markers alone. */
@@ -76,7 +85,8 @@ export function* mentionTokens(text: string): Generator<MentionToken> {
       at = end;
       continue;
     }
-    if (!code && char === '@' && (at === 0 || /[\s(<[{]/.test(text[at - 1]))) {
+    if (!code && char === '@' && (at === 0 || /[\s(<[{]/.test(text[at - 1]))
+      && !insideUrl(text, at)) {
       while (indentedAt < indented.length && indented[indentedAt].end <= at) indentedAt += 1;
       const block = indented[indentedAt];
       if (block && at >= block.start) {

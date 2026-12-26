@@ -63,6 +63,11 @@ export function ReplyField({ config, sessionKey, name, onClose, context, verb = 
     pendingCaret.current = null;
     input.current?.setSelectionRange(at, at);
   }, [draft, input]);
+  // Sending or cancelling clears the field, so the menu, and any query it had put away, go with it
+  const { reset: resetMention } = mention;
+  useEffect(() => {
+    if (!draft) resetMention();
+  }, [draft, resetMention]);
   const showMentionMenu = mention.open;
   useBackHandler(showMentionMenu, mention.dismiss);
 

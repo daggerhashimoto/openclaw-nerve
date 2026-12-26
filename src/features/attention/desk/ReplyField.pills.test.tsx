@@ -65,4 +65,18 @@ describe('ReplyField mention pills', () => {
 
     expect([...container.querySelectorAll('.pill')].map((pill) => pill.textContent)).toEqual(['@ada']);
   });
+
+  it('puts the menu away when a send clears a field it keeps', async () => {
+    startSend.mockClear();
+    render(<ReplyField config={{ store: {}, connected: true, connecting: false }} sessionKey="agent:bo:main" name="Scout" verb="Nudge" />);
+    const input = type('ping @a');
+
+    expect(await screen.findByRole('listbox', { name: 'Agent mentions' })).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await Promise.resolve();
+    });
+    expect(input.value).toBe('');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+  });
 });

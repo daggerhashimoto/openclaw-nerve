@@ -13,12 +13,26 @@ interface MentionToken {
   end: number;
 }
 
-/** A name may be written in any script, so the token follows Unicode letters and digits. */
-const MENTION_BODY = /[\p{L}\p{N}_-]/u;
+/** A name may be written in any script, so the token follows Unicode letters, marks and digits. */
+const MENTION_BODY = /[\p{L}\p{M}\p{N}_-]/u;
+
+/** Where the mention body starting at the given offset ends, stepping whole code points. */
+function mentionBodyEnd(text: string, from: number): number {
+  let end = from;
+  while (end < text.length) {
+    const char = String.fromCodePoint(text.codePointAt(end)!);
+    if (!MENTION_BODY.test(char)) break;
+    end += char.length;
+  }
+  return end;
+}
 
 const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 
 const LIST_ITEM = /^(?:[-*+]|\d+[.)])\s+/;
+
+/** A line of one repeated marker is a thematic break, which no list item can start. */
+const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 
 /** The column at which an indented line's content starts; a tab reaches the next stop. */
 function indentWidth(line: string): number {
@@ -49,9 +63,13 @@ function indentedCodeRanges(text: string): Array<{ start: number; end: number }>
     const blankLine = line.trim() === '';
     const width = indentWidth(line);
     const marker = LIST_ITEM.exec(line);
+    const thematic = THEMATIC_BREAK.test(line);
     const indented = width >= 4;
-    if (!blankLine && width === 0) listColumn = marker ? marker[0].length : 0;
+    if (!blankLine && width === 0) listColumn = marker && !thematic ? marker[0].length : 0;
+    else if (!blankLine && thematic) listColumn = 0;
     else if (!blankLine && marker && width >= listColumn) listColumn = width + marker[0].length;
+    // A line back at or outside the marker column ends the list item it was written under
+    else if (!blankLine && width < listColumn) listColumn = 0;
     const opensCode = indented && blank
       && (listColumn === 0 ? width >= 4 : width >= listColumn + 4);
     if (start < 0) {
@@ -135,8 +153,7 @@ export function* mentionTokens(text: string): Generator<MentionToken> {
         at += 1;
         continue;
       }
-      let end = at + 1;
-      while (end < text.length && MENTION_BODY.test(text[end])) end += 1;
+      const end = mentionBodyEnd(text, at + 1);
       yield { start: at, end };
       at = end;
     } else at += 1;
@@ -171,8 +188,7 @@ export function filterMentionAgents(query: string, agents: readonly MentionAgent
 }
 
 export function applyMention(text: string, mention: MentionQuery, agentId: string): { text: string; caret: number } {
-  let end = mention.start + 1;
-  while (end < text.length && MENTION_BODY.test(text[end])) end += 1;
+  const end = mentionBodyEnd(text, mention.start + 1);
   const suffix = text.slice(end);
   const inserted = `@${agentId}${suffix ? '' : ' '}`;
   return {

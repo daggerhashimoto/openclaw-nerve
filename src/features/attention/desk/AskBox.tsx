@@ -75,9 +75,15 @@ export const AskBox = memo(function AskBox({
       caretEnd: input.current?.selectionEnd ?? readDraft().length,
     }),
     apply: ({ text, caret }) => {
+      input.current?.focus();
+      // Completion can leave the words as they were, so the layout effect will not run for it
+      if (text === readDraft()) {
+        pendingCaret.current = null;
+        input.current?.setSelectionRange(caret, caret);
+        return;
+      }
       pendingCaret.current = caret;
       setDraft(text);
-      input.current?.focus();
     },
   });
   useLayoutEffect(() => {
@@ -86,11 +92,11 @@ export const AskBox = memo(function AskBox({
     pendingCaret.current = null;
     input.current?.setSelectionRange(at, at);
   }, [draft, input]);
-  // Sending clears the field, so the menu of the query it held goes with it
-  const { open: mentionOpen, reset: resetMention } = mention;
+  // Sending clears the field, so the menu, and any query it had put away, go with it
+  const { reset: resetMention } = mention;
   useEffect(() => {
-    if (!draft && mentionOpen) resetMention();
-  }, [draft, mentionOpen, resetMention]);
+    if (!draft) resetMention();
+  }, [draft, resetMention]);
   const showMentionMenu = mention.open && !secret;
   useBackHandler(active && showMentionMenu, mention.dismiss);
   // An answer to a question goes out even while a message to the same agent is still being answered

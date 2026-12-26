@@ -79,4 +79,23 @@ describe('composer references', () => {
     expect(pills('- item\n\n    ask @ada')).toEqual(['@ada']);
     expect(pills('- item\n\n        code @ada')).toEqual([]);
   });
+
+  it('reads a name that carries a combining mark, and one written beyond the basic plane', () => {
+    expect(getMentionQuery('ask @कि', 'ask @कि'.length)?.query).toBe('कि');
+    expect(getMentionQuery('ask @𠮷', 'ask @𠮷'.length)?.query).toBe('𠮷');
+    const query = getMentionQuery('ask @कि', 'ask @कि'.length)!;
+    expect(applyMention('ask @कि, please', query, 'ada')).toEqual({
+      text: 'ask @ada, please',
+      caret: 'ask @ada'.length,
+    });
+  });
+
+  it('treats a thematic break as no list item', () => {
+    expect(pills('- - -\n\n    @ada')).toEqual([]);
+  });
+
+  it('ends a list item at an outdented paragraph', () => {
+    expect(pills('- item\n\n prose\n\n    @ada')).toEqual([]);
+    expect(pills('- item\n\n    ask @ada')).toEqual(['@ada']);
+  });
 });

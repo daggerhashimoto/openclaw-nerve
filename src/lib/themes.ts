@@ -192,7 +192,6 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-cell-off': 'rgba(127, 170, 255, 0.1)',
       '--color-hatch': 'rgba(127, 170, 255, 0.22)',
       '--color-graph': 'rgba(90, 145, 255, 0.075)',
-      '--color-wash': 'rgba(44, 103, 239, 0.13)',
       // Scroll bars
       '--color-scrollbar': '#1E2532',
       '--color-scrollbar-hover': '#2B3449',
@@ -286,7 +285,6 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-cell-off': 'rgba(26, 86, 210, 0.09)',
       '--color-hatch': 'rgba(26, 86, 210, 0.2)',
       '--color-graph': 'rgba(26, 86, 210, 0.055)',
-      '--color-wash': 'rgba(205, 224, 255, 0.5)',
       // Scroll bars
       '--color-scrollbar': '#CBD3DF',
       '--color-scrollbar-hover': '#A9B3C3',
@@ -380,7 +378,6 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-cell-off': 'rgba(142, 169, 255, 0.09)',
       '--color-hatch': 'rgba(142, 169, 255, 0.22)',
       '--color-graph': 'rgba(110, 150, 255, 0.07)',
-      '--color-wash': 'rgba(40, 80, 220, 0.1)',
       // Scroll bars
       '--color-scrollbar': '#292E38',
       '--color-scrollbar-hover': '#4A505C',
@@ -474,7 +471,6 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-cell-off': 'rgba(19, 72, 220, 0.08)',
       '--color-hatch': 'rgba(19, 72, 220, 0.2)',
       '--color-graph': 'rgba(19, 72, 220, 0.05)',
-      '--color-wash': 'rgba(219, 234, 254, 0.4)',
       // Scroll bars
       '--color-scrollbar': '#CBCFD4',
       '--color-scrollbar-hover': '#A7ACB4',

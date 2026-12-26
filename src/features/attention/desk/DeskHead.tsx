@@ -64,7 +64,7 @@ export function DeskHead({
   }
   const at = !since && sentence.at !== undefined && sentence.text ? sentence.at : asOf;
   return (
-    <header className="desk-head paper-wash" data-plain={!shown || !words || undefined}>
+    <header className="desk-head" data-plain={!shown || !words || undefined}>
       <div className="desk-head-words">
         {shown && words ? (
           <>

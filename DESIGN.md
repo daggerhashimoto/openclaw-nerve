@@ -49,7 +49,6 @@ colors:
   cell-off: "rgba(142, 169, 255, 0.09)"
   hatch: "rgba(142, 169, 255, 0.22)"
   graph: "rgba(110, 150, 255, 0.07)"
-  wash: "rgba(40, 80, 220, 0.1)"
   scrollbar: "#2A2F38"
   scrollbar-hover: "#4A505C"
   chart-1: "#8EA9FF"
@@ -126,7 +125,6 @@ colors:
   paper-cell-off: "rgba(19, 72, 220, 0.08)"
   paper-hatch: "rgba(19, 72, 220, 0.2)"
   paper-graph: "rgba(19, 72, 220, 0.05)"
-  paper-wash: "rgba(219, 234, 254, 0.4)"
   paper-scrollbar: "#CBCFD4"
   paper-scrollbar-hover: "#A7ACB4"
   paper-chart-1: "#1348DC"
@@ -321,7 +319,7 @@ Blue has two meanings, so the form tells them apart. Solid blue with white lette
 - **State lamps:** `live`, `operator`, `red`.
 - **What you press:** `primary` is the main button and a switch that is on, `primary-hover` the same under the pointer, `primary-foreground` the words on anything solid blue. What is picked (a key, a chip, a number) is solid `live`. `ring` is the focus ring.
 - **Elevation:** `plate-edge` is the state line at the lower inside edge of a card (`data-edge`); `plate-shadow` is the blurred shadow of what rests, `lift-shadow` of what is lifted or floats, `frame-shadow` of a frame on the bare sheet. `red-edge` outlines a warning about stopping an agent.
-- **Paper:** `graph`, `hatch`, `wash`, and `cell-off` for empty cells of a day and unlit lamps.
+- **Paper:** `graph`, `hatch`, and `cell-off` for empty cells of a day and unlit lamps.
 - **Code:** `code-*` is dark in every theme, with `code-added` and `code-removed` and their grounds. `editor-*` follows the theme.
 - **Charts:** `chart-1` to `chart-5` for the series of a chart, `green` for a rise, and `green` and `purple` for the steps of a flow that names them. They stand in charts and drawings only.
 
@@ -394,7 +392,7 @@ Depth is quiet and blurred. A shadow says how far a thing is from the sheet, and
 
 A plate has a line and a state line of 1 inside its lower edge: `data-edge="live"`, `"operator"` or `"error"`. Buttons, keys and chips have no pressed lower edge; their fill, line and words carry their state.
 
-`paper-ground` is a quiet matte ground without grain or graph texture; `paper-hatch` marks the place where a card will land. `paper-wash` gives designed landmark areas a bounded surface-step wash, while background-only `paper-graph` slots render a quiet matte ground. `panel-ground` is the ground of a side-panel tab beside the chat, or the floating surface beneath the top bar on a phone. A part of a tab that stays in place while others scroll under it shares that ground.
+`paper-ground` and `paper-graph` are flat matte grounds without grain, gradients or graph texture. `paper-hatch` marks the place where a card will land. `panel-ground` is the ground of a side-panel tab beside the chat, or the floating surface beneath the top bar on a phone. A part of a tab that stays in place while others scroll under it shares that ground.
 
 ### Named Rules
 **The Matte Depth Rule.** Every shadow is a blurred, downward one. Nothing is stamped with a hard offset to the side, frosted or translucent over the work. Depth comes from restrained surface steps, bounded shadows and ordinary state borders; nothing glows or blooms. A running state may animate and keeps its still fallback.
@@ -489,10 +487,10 @@ A quiet matte shell holds the top bar, Files, the chat or the open view, the sid
 What needs the operator now, the work under way, and a chat that opens in place (`src/features/attention/`). `AttentionView.tsx` holds what the Desk knows and does; the parts that draw it are in `desk/`.
 
 - **One count everywhere:** one board (`buildBoard`), the runs (`buildWorkingSlots`) and the questions agents ask outright feed the page, and the top bar, the lamp of Tasks and its headline read the same numbers. While another view is open a reader without a face (`BoardFleetReader`) reads the sources in the background and runs the same derivation. It judges no chats, since that is a model run each: a question the Desk had read is carried until its chat moves. What was set aside with Later or dismissed counts nowhere. Before anything is known the top bar says "Checking what waits", never that nothing does.
-- **The head** lies on the paper wash: the date at 13, the day in one or two sentences in the heading face at 21.6, and at the right "as of 14:05", Refresh and the keys. Back after half an hour or more, the sentence gives way to what changed ("Since 18:40: Forge sent 4 reviews, 2 tasks done."); each clause leads to its rows and lights them, and Done or any action brings the sentence back. A sentence that is being written again stays, muted. It can be put away, and then the head is one line. What could not be read is one line under it, each source named with its reason. Offline or not connected is one line for all of them, with since when.
+- **The head** sits on the flat matte ground: the date at 13, the day in one or two sentences in the heading face at 21.6, and at the right "as of 14:05", Refresh and the keys. Back after half an hour or more, the sentence gives way to what changed ("Since 18:40: Forge sent 4 reviews, 2 tasks done."); each clause leads to its rows and lights them, and Done or any action brings the sentence back. A sentence that is being written again stays, muted. It can be put away, and then the head is one line. What could not be read is one line under it, each source named with its reason. Offline or not connected is one line for all of them, with since when.
 - **Two columns** under a rule: what needs you and what is done on the left, the runs and Up next on the right at 40%. Both are cells of one grid, so that the rules meet and carry their nodes. The page scrolls as one, and the box to ask an agent stays at the foot.
-- **The first thing is large:** who asks and where, one line in the heading face (32, 25.6 or 21.6 by its length), what one needs to know, and the one blue button of the page. A question shows its options, a command all of itself with its place and its warning, a review what its run says, a proposal what would change, a question from a chat its field, a failure its reason and when it runs next. Order: questions first, then commands, reviews, proposals and questions from chats by age, failures last. A failure is large only when nothing else waits.
-- **Everything else is a row of 69:** key, title and one line, then a muted word and one outlined button. Later, Dismiss, Mark seen and Pause come forward while the pointer or the focus is on the row. A press beside the buttons opens the row in place to all the large form shows. A command may be allowed from its row only while every letter of it, and of its warning, is in view; otherwise the button is Open, and Allow waits until the end of the command was seen.
+- **The first thing is large:** who asks and where, a heading at 28, 25.6 or 21.6 by length (at most 25.6 on phones), what one needs to know, and the one blue button of the page. A question shows its options, a command all of itself with its place and its warning, a review what its run says, a proposal what would change, a question from a chat its field, a failure its reason and when it runs next. Order: questions first, then commands, reviews, proposals and questions from chats by age, failures last. A failure is large only when nothing else waits.
+- **Everything else is a row at least 56 high:** key, title and one line, then a muted word and one outlined button. Later, Dismiss, Mark seen and Pause come forward while the pointer or the focus is on the row. A press beside the buttons opens the row in place to all the large form shows. A command may be allowed from its row only while every letter of it, and of its warning, is in view; otherwise the button is Open, and Allow waits until the end of the command was seen.
 - **An action takes effect at once and is sent after 6 seconds.** The row becomes one line that says what happened, with Undo ("Approved. Retry fix is done."). A group has 2 seconds more for each of its items, 20 at most. An answer waits too, unless its question has less than 30 seconds left. What was sent from here stays listed under Done today. A screen reader hears each action, how many are left and what is next.
 - **Nothing moves under the pointer.** While it is over a column no row leaves, arrives or changes its height; lines of what is gone leave once the pointer has left. What comes in while the Desk is open waits behind "2 new" at the right end of the first rule (`n`), and is counted all the same. Shown, it stands at its place and says New; only a question takes the large place from what had it.
 - **Three or more of one kind from one agent** are one row ("Forge has 6 tasks to review") with one button for all ("Approve 6"). Commands fold only within one plain program, and are allowed together only once each was in view whole.

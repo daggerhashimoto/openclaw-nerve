@@ -310,7 +310,6 @@ export function PartsStates() {
             <div className="surface-plate parts-card" data-lift="hand" data-edge="live"><span className="type-card">Labels for the photo boxes</span></div>
           </div>
         </State>
-        <State name="the wash"><div className="parts-board paper-wash" /></State>
       </Group>
       <Group name="Menus and windows">
         <State name="menu">

@@ -872,7 +872,6 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   --color-cell-off: var(--cell-off);
   --color-hatch: var(--hatch);
   --color-graph: var(--graph);
-  --color-wash: var(--wash);
   --color-green: var(--green);
   --color-purple: var(--purple);
   --color-scrollbar: var(--scrollbar);

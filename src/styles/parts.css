@@ -1253,15 +1253,12 @@ html[data-theme="light"] {
   }
 
   /* === Grounds ===
-     Quiet matte grounds, hatching where a card will land and the subtle wash at the top of the Desk. */
+     Quiet matte grounds, with hatching only where a card will land. */
   .paper-ground {
     background-color: var(--color-background);
   }
   .paper-graph {
     background-image: none;
-  }
-  .paper-wash {
-    background-image: linear-gradient(to bottom, var(--color-wash), transparent);
   }
 
   .paper-hatch {

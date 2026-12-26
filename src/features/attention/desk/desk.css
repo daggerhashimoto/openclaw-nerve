@@ -173,13 +173,13 @@
 
   /* === The first thing, large === */
   .desk-first {
-    padding: calc(12 * var(--u)) var(--desk-side);
+    padding: calc(8 * var(--u)) var(--desk-side) calc(10 * var(--u));
   }
   .desk-lead {
     min-width: 0;
-    padding: calc(24 * var(--u));
+    padding: calc(16 * var(--u));
     border: 1px solid var(--color-border);
-    border-radius: var(--r-lg);
+    border-radius: calc(12 * var(--u));
     background-color: var(--color-sheet);
     outline: none;
   }
@@ -202,7 +202,7 @@
     margin-inline-start: auto;
   }
   .desk .desk-lead-title {
-    margin-top: calc(16 * var(--u));
+    margin-top: calc(10 * var(--u));
     outline: none;
     text-wrap: balance;
     overflow-wrap: anywhere;
@@ -210,14 +210,14 @@
   .desk .desk-lead-message,
   .desk-details.is-large > p:not(.type-small) {
     max-width: calc(560 * var(--u));
-    font-size: calc(16 * var(--u));
-    line-height: calc(24 * var(--u));
+    font-size: calc(15 * var(--u));
+    line-height: calc(22 * var(--u));
     overflow-wrap: anywhere;
     white-space: pre-line;
   }
   .desk .desk-lead-message {
     max-height: calc(240 * var(--u));
-    margin-top: calc(8 * var(--u));
+    margin-top: calc(6 * var(--u));
     overflow-y: auto;
   }
   .desk-question {
@@ -231,7 +231,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: calc(8 * var(--u));
-    margin-top: calc(20 * var(--u));
+    margin-top: calc(14 * var(--u));
   }
   .desk-lead > .desk-field-form,
   .desk-lead > .desk-reply,
@@ -282,7 +282,7 @@
     display: none;
   }
   .desk-details.is-large {
-    margin-top: calc(12 * var(--u));
+    margin-top: calc(9 * var(--u));
   }
   .desk-details code {
     font-family: var(--font-mono);
@@ -354,9 +354,9 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: calc(12 * var(--u));
-    min-height: calc(68 * var(--u));
-    padding: calc(14 * var(--u)) calc(12 * var(--u));
+    gap: calc(10 * var(--u));
+    min-height: calc(56 * var(--u));
+    padding: calc(10 * var(--u));
     border-radius: var(--r-md);
     transition: background-color var(--motion-touch) var(--motion-ease);
   }
@@ -696,7 +696,7 @@
 
   /* === Done today, Up next, and quiet lists === */
   .desk-section {
-    padding: calc(24 * var(--u)) var(--desk-side);
+    padding: calc(18 * var(--u)) var(--desk-side) calc(16 * var(--u));
     outline: none;
   }
   .desk-right > .desk-section {
@@ -890,12 +890,12 @@
 
   /* === Working === */
   .desk-column-title {
-    padding: calc(24 * var(--u)) var(--desk-side-end) calc(12 * var(--u)) var(--desk-side-right);
+    padding: calc(16 * var(--u)) var(--desk-side-end) calc(8 * var(--u)) var(--desk-side-right);
     outline: none;
   }
   .desk-working > div > .desk-slot {
     box-sizing: border-box;
-    padding: calc(4 * var(--u)) max(calc(8 * var(--u)), calc(var(--desk-side-end) - 12 * var(--u))) calc(4 * var(--u)) max(calc(8 * var(--u)), calc(var(--desk-side-right) - 12 * var(--u)));
+    padding: calc(2 * var(--u)) max(calc(8 * var(--u)), calc(var(--desk-side-end) - 12 * var(--u))) calc(2 * var(--u)) max(calc(8 * var(--u)), calc(var(--desk-side-right) - 12 * var(--u)));
   }
   .desk-working > div > .desk-slot > .desk-item {
     padding: 0;
@@ -903,9 +903,9 @@
   .desk-run {
     position: relative;
     min-width: 0;
-    padding: calc(16 * var(--u));
+    padding: calc(12 * var(--u));
     border: 1px solid var(--color-border);
-    border-radius: var(--r-lg);
+    border-radius: calc(12 * var(--u));
     background-color: var(--color-sheet);
     transition: background-color var(--motion-touch) var(--motion-ease);
   }
@@ -933,7 +933,7 @@
     content: "";
     position: absolute;
     inset: 0;
-    border-radius: var(--r-lg);
+    border-radius: calc(12 * var(--u));
   }
   .desk-run[data-open] > .desk-run-head::after {
     inset: 0 0 auto;
@@ -962,7 +962,7 @@
     flex: none;
     max-width: 100%;
     margin-inline-start: auto;
-    padding-top: calc(4 * var(--u));
+    padding-top: calc(2 * var(--u));
     overflow-wrap: anywhere;
   }
   .desk-run-line {
@@ -971,7 +971,7 @@
     align-items: center;
     gap: calc(8 * var(--u)) calc(12 * var(--u));
     min-width: 0;
-    margin: calc(12 * var(--u)) 0 0;
+    margin: calc(8 * var(--u)) 0 0;
     overflow-wrap: anywhere;
   }
   .desk-run-line > * {
@@ -1111,9 +1111,6 @@
     align-items: center;
     padding-block: calc(4 * var(--u));
   }
-  .desk[data-compact] .desk-lead {
-    padding: calc(18 * var(--u));
-  }
   .desk[data-compact] :is(.desk-fold-toggle, .desk-line, .desk-run-head) {
     min-height: 44px;
   }
@@ -1190,6 +1187,9 @@
 }
 .desk .type-display:not(.desk-beside-view *) {
   --desk-line: 1.2;
+}
+.desk .desk-lead-title.type-display {
+  font-size: calc(28 * var(--u));
 }
 .desk[data-compact] .type-display {
   --desk-line: 1.25;

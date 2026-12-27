@@ -166,6 +166,12 @@
     text-decoration-color: var(--color-info);
     text-underline-offset: calc(4 * var(--u));
   }
+  /* A finger finds a count over the reach of its words, even where the text is small */
+  @media (pointer: coarse) {
+    .fleet-count {
+      min-height: 44px;
+    }
+  }
   .fleet-text {
     min-width: 0;
     overflow: hidden;
@@ -461,6 +467,12 @@
   }
   .file-found-main:has(> .file-arrow) {
     padding-left: calc(16 * var(--u));
+  }
+  /* On touch the results keep the 44 floor that the Touch Rule asks, however small the text */
+  @media (pointer: coarse) {
+    .file-found-main {
+      min-height: max(calc(44 * var(--u)), 44px);
+    }
   }
   /* Over the foot of the column, and wider than it where the words need the room */
   .file-toast {

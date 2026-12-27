@@ -366,6 +366,27 @@ describe('InputBar', () => {
     });
   });
 
+  it('measures the field when its words change, not on every render', () => {
+    const history = {
+      addToHistory: vi.fn(), isNavigating: vi.fn(() => false), reset: vi.fn(() => ''),
+      navigateUp: vi.fn(() => null), navigateDown: vi.fn(() => null),
+    };
+    mockUseInputHistory.mockReturnValue(history);
+    onTestFinished(() => { mockUseInputHistory.mockReset(); });
+    const onSend = vi.fn();
+    const { rerender } = render(<InputBar onSend={onSend} />);
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    const measure = vi.fn(() => 40);
+    Object.defineProperty(input, 'scrollHeight', { configurable: true, get: measure });
+
+    // An agent that works renders the box again and again while nobody types
+    for (let i = 0; i < 5; i += 1) rerender(<InputBar onSend={onSend} />);
+    expect(measure).not.toHaveBeenCalled();
+
+    fireEvent.input(input, { target: { value: 'more words' } });
+    expect(measure).toHaveBeenCalled();
+  });
+
   it('opens the command palette from the bar, and says its key while the field is empty', () => {
     const onOpenCommandPalette = vi.fn();
     const { rerender } = render(<InputBar onSend={vi.fn()} onOpenCommandPalette={onOpenCommandPalette} />);
@@ -1481,7 +1502,7 @@ describe('InputBar', () => {
       const preview = screen.getByText('hello from the mic');
       expect(preview).not.toBe(textarea);
       expect(preview).toHaveAttribute('aria-live', 'polite');
-      expect(textarea.nextElementSibling).toBe(preview);
+      expect(textarea.parentElement).toBe(preview.parentElement);
 
       setVoice({ voiceState: 'transcribing' });
       expect(screen.queryByText('hello from the mic')).not.toBeInTheDocument();

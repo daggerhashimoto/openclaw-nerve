@@ -5,13 +5,13 @@ import { useSkills } from '@/features/workspace/hooks/useSkills';
 interface UseMentionMenuParams {
   agents: readonly MentionOption[];
   agentId?: string | null;
-  enabled: boolean;
+  enabled?: boolean;
   read: () => { text: string; caret: number; caretEnd?: number };
   apply: (next: { text: string; caret: number }) => void;
 }
 
 /** The native field owns the draft. The menu only replaces the token under a lone caret. */
-export function useMentionMenu({ agents, agentId, enabled, read, apply }: UseMentionMenuParams) {
+export function useMentionMenu({ agents, agentId, enabled = true, read, apply }: UseMentionMenuParams) {
   const id = useId();
   const [query, setQuery] = useState<MentionQuery | null>(null);
   const [dismissed, setDismissed] = useState(false);
@@ -61,18 +61,22 @@ export function useMentionMenu({ agents, agentId, enabled, read, apply }: UseMen
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!open) return false;
+    const field = read();
+    const liveQuery = query ?? (enabled ? getMentionQuery(field.text, field.caret) : null);
+    const liveKind = liveQuery?.kind ?? kind;
+    const liveActive = enabled && liveQuery !== null && !dismissed;
+    const liveOptions = liveActive ? filterMentions(liveQuery.query, liveKind === '@' ? agents : skills) : [];
+    if (!liveActive && !open) return false;
     if (event.key === 'Escape') {
       event.preventDefault();
       dismiss();
       return true;
     }
     if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
-    const field = event.currentTarget;
-    if (field.selectionStart !== field.selectionEnd) return false;
+    if (field.caretEnd !== undefined && field.caretEnd !== field.caret) return false;
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       event.preventDefault();
-      const count = options.length;
+      const count = liveOptions.length || options.length;
       if (count) setIndex((selected + (event.key === 'ArrowUp' ? -1 : 1) + count) % count);
       return true;
     }

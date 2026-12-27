@@ -112,6 +112,10 @@ export function DeskTextField({
     input.current?.setSelectionRange(at, at);
   });
   const open = enabled && mention.open;
+  // A send or cancel clears the field, so the menu and any put-away query go with it
+  useEffect(() => {
+    if (!draft) mention.reset();
+  }, [draft, mention.reset]);
   useBackHandler(open, mention.dismiss);
   useEscapeWithin(form ?? input, () => onCancel?.(), Boolean(onCancel) && !open);
   const sync = (field: HTMLTextAreaElement) => {

@@ -1,4 +1,6 @@
 import { lazy, Suspense } from 'react';
+import { useAgents } from '@/features/sessions/useAgents';
+import { useSkills } from '@/features/workspace/hooks/useSkills';
 import { useTranscriptEnv } from './env';
 
 // The renderer brings the highlighter and the formulas, so it loads with the first message
@@ -15,9 +17,15 @@ interface ReadingProps {
   arriving?: boolean;
 }
 
-/** A text of the chat, read as Markdown. While the renderer loads the words stand there as written. */
+/**
+ * A text of the chat, read as Markdown. While the renderer loads the words stand there as written.
+ * The agents and the skills of the chat's agent feed the @ and $ reference chips of a text.
+ */
 export function Reading({ text, searchQuery, withoutPictures = false, previews = false, arriving = false }: ReadingProps) {
-  const { onOpenWorkspacePath, pathLinkPrefixes, pathLinkAliases, onOpenBeadId } = useTranscriptEnv();
+  const { onOpenWorkspacePath, pathLinkPrefixes, pathLinkAliases, onOpenBeadId, agentId } = useTranscriptEnv();
+  const agents = useAgents();
+  // The list is kept per agent and read once, so a chat that never names a skill pays nothing for it.
+  const { skills } = useSkills(agentId ?? 'main', { active: Boolean(agentId) });
   return (
     <Suspense fallback={<div data-loading-reply="" className="markdown-content whitespace-pre-wrap">{text}</div>}>
       <MarkdownRenderer
@@ -31,6 +39,8 @@ export function Reading({ text, searchQuery, withoutPictures = false, previews =
         pathLinkPrefixes={pathLinkPrefixes}
         pathLinkAliases={pathLinkAliases}
         onOpenBeadId={onOpenBeadId}
+        mentionAgents={agents}
+        skills={skills}
       />
     </Suspense>
   );

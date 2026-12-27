@@ -18,6 +18,7 @@ import { parseFlowSpec } from './flowSpec';
 import { parseBeadLinkHref, type BeadLinkTarget } from '@/features/beads';
 import { DiffBlock } from '@/features/chat/DiffView';
 import { parsePatch } from '@/features/chat/patch';
+import { renderInlineChips, type ChipAgent, type ChipSkill } from './inlineChips';
 import { renderInlinePathReferences } from './inlineReferences';
 import { remarkDetails } from './remarkDetails';
 import { remarkTexMath } from './remarkTexMath';
@@ -110,6 +111,10 @@ interface MarkdownRendererProps {
   pathLinkAliases?: Record<string, string>;
   onOpenBeadId?: (target: BeadLinkTarget) => void | Promise<void>;
   workspaceAgentId?: string;
+  /** The agents of the fleet: an @id reference in a text draws as a chip with the agent's face. */
+  mentionAgents?: ReadonlyArray<ChipAgent>;
+  /** The skills of the chat's agent: a $name reference draws as a chip with the skill's emblem. */
+  skills?: ReadonlyArray<ChipSkill>;
   /** Render Google's share-generated map embeds in chat messages. */
   embedGoogleMaps?: boolean;
   /** The text is still being written: the blue block (`.arriving`) stands at its true end. */
@@ -291,19 +296,25 @@ function processChildren(
     pathLinkPrefixes?: string[];
     pathLinkAliases?: Record<string, string>;
     onOpenWorkspacePath?: (path: string) => void | Promise<void>;
+    agentChips?: ReadonlyMap<string, ChipAgent>;
+    skillChips?: ReadonlyMap<string, ChipSkill>;
   } = {},
 ): React.ReactNode {
-  const { searchQuery, pathLinkPrefixes, pathLinkAliases, onOpenWorkspacePath } = options;
+  const { searchQuery, pathLinkPrefixes, pathLinkAliases, onOpenWorkspacePath, agentChips, skillChips } = options;
   const renderPlainText = (text: string) => highlightText(text, searchQuery ?? '');
+  const renderPlainWords = (text: string) => renderInlinePathReferences(text, {
+    prefixes: pathLinkPrefixes,
+    aliases: pathLinkAliases,
+    onOpenPath: onOpenWorkspacePath,
+    renderPlainText,
+  });
 
   return React.Children.map(children, (child) => {
     if (typeof child === 'string') {
-      return renderInlinePathReferences(child, {
-        prefixes: pathLinkPrefixes,
-        aliases: pathLinkAliases,
-        onOpenPath: onOpenWorkspacePath,
-        renderPlainText,
-      });
+      if (agentChips || skillChips) {
+        return renderInlineChips(child, { agents: agentChips, skills: skillChips, renderPlainText: renderPlainWords });
+      }
+      return renderPlainWords(child);
     }
 
     if (React.isValidElement<{ children?: React.ReactNode; node?: { tagName?: string }; className?: string }>(child)) {
@@ -472,11 +483,20 @@ export function MarkdownRenderer({
   pathLinkAliases,
   onOpenBeadId,
   workspaceAgentId,
+  mentionAgents,
+  skills,
   embedGoogleMaps = false,
   arriving = false,
   syncLocationHash = false,
 }: MarkdownRendererProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const agentChips = useMemo(() => (mentionAgents && mentionAgents.length > 0
+    ? new Map(mentionAgents.map((agent) => [agent.id.toLowerCase(), agent as ChipAgent]))
+    : undefined), [mentionAgents]);
+  const skillChips = useMemo(() => (skills && skills.length > 0
+    ? new Map(skills.map((skill) => [skill.name.toLowerCase(), skill as ChipSkill]))
+    : undefined), [skills]);
 
   const childOptions = useMemo(() => ({
     searchQuery,
@@ -485,7 +505,9 @@ export function MarkdownRenderer({
     onOpenWorkspacePath: onOpenWorkspacePath
       ? (path: string) => onOpenWorkspacePath(path, currentDocumentPath)
       : undefined,
-  }), [searchQuery, pathLinkPrefixes, pathLinkAliases, onOpenWorkspacePath, currentDocumentPath]);
+    agentChips,
+    skillChips,
+  }), [searchQuery, pathLinkPrefixes, pathLinkAliases, onOpenWorkspacePath, currentDocumentPath, agentChips, skillChips]);
 
   const scrollToAnchorId = useCallback((anchorId: string, behavior: ScrollBehavior = 'smooth') => {
     const root = containerRef.current;

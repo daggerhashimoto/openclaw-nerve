@@ -5,7 +5,7 @@ import './box.css';
 interface MentionMenuProps {
   id: string;
   /** The agents that answer to what was typed, in the order of the list. */
-  options: MentionAgent[];
+  options: readonly MentionAgent[];
   selected: number;
   /** Which row was pressed, as the caller keeps the choice by index. */
   onPick: (index: number) => void;
@@ -57,6 +57,10 @@ export function MentionMenu({ id, options, selected, onPick }: MentionMenuProps)
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => onPick(index)}
           >
+            <span className="slash-avatar" aria-hidden="true">
+              <img src={`/api/agent-avatar/${encodeURIComponent(agent.id)}`} alt="" loading="lazy" onError={(event) => { event.currentTarget.hidden = true; }} />
+              <span>{(agent.name || agent.id).trim().slice(0, 1).toUpperCase() || '?'}</span>
+            </span>
             <span className="slash-name">@{agent.id}</span>
             <span className="type-small truncate">{agent.name}</span>
           </button>

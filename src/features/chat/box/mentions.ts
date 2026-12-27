@@ -16,8 +16,8 @@ interface MentionToken {
 /** A name may be written in any script, so the token follows Unicode letters, marks and digits. */
 const MENTION_BODY = /[\p{L}\p{M}\p{N}_-]/u;
 
-/** Where the mention body starting at the given offset ends, stepping whole code points. */
-function mentionBodyEnd(text: string, from: number): number {
+/** Where a sigil body starting at the given offset ends, stepping whole code points. */
+export function bodyEnd(text: string, from: number): number {
   let end = from;
   while (end < text.length) {
     const char = String.fromCodePoint(text.codePointAt(end)!);
@@ -85,8 +85,11 @@ function indentedCodeRanges(text: string): Array<{ start: number; end: number }>
   return ranges;
 }
 
-/** Scan native text once, leaving Markdown code and embedded email/URL markers alone. */
-export function* mentionTokens(text: string): Generator<MentionToken> {
+/**
+ * Scan native text once for references that open with one sigil (@ mentions, $ skills), leaving
+ * Markdown code and embedded email/URL markers alone.
+ */
+export function* sigilTokens(text: string, sigil: string): Generator<MentionToken> {
   let code = '';
   let fenced = false;
   let lineStart = 0;
@@ -145,7 +148,7 @@ export function* mentionTokens(text: string): Generator<MentionToken> {
       at = end;
       continue;
     }
-    if (!code && char === '@' && (at === 0 || /[\s(<[{]/.test(text[at - 1]))
+    if (!code && char === sigil && (at === 0 || /[\s(<[{]/.test(text[at - 1]))
       && !insideUrl(at)) {
       while (indentedAt < indented.length && indented[indentedAt].end <= at) indentedAt += 1;
       const block = indented[indentedAt];
@@ -153,11 +156,16 @@ export function* mentionTokens(text: string): Generator<MentionToken> {
         at += 1;
         continue;
       }
-      const end = mentionBodyEnd(text, at + 1);
+      const end = bodyEnd(text, at + 1);
       yield { start: at, end };
       at = end;
     } else at += 1;
   }
+}
+
+/** The @ agent references of a text. */
+export function* mentionTokens(text: string): Generator<MentionToken> {
+  yield* sigilTokens(text, '@');
 }
 
 export function getMentionQuery(text: string, cursor: number): MentionQuery | null {
@@ -188,9 +196,9 @@ export function filterMentionAgents(query: string, agents: readonly MentionAgent
 }
 
 export function applyMention(text: string, mention: MentionQuery, agentId: string): { text: string; caret: number } {
-  const end = mentionBodyEnd(text, mention.start + 1);
+  const end = bodyEnd(text, mention.start + 1);
   const suffix = text.slice(end);
-  const inserted = `@${agentId}${suffix ? '' : ' '}`;
+  const inserted = '@' + agentId + (suffix ? '' : ' ');
   return {
     text: text.slice(0, mention.start) + inserted + suffix,
     caret: mention.start + inserted.length + (/^\s/.test(suffix) ? 1 : 0),

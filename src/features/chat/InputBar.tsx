@@ -13,7 +13,10 @@ import { SecretField } from '@/features/questions/SecretField';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { useInputHistory } from '@/hooks/useInputHistory';
 import { useMentionMenu } from '@/hooks/useMentionMenu';
+import { useSkillMenu } from '@/hooks/useSkillMenu';
+import { getRootAgentId } from '@/features/sessions/sessionKeys';
 import { useAgents } from '@/features/sessions/useAgents';
+import { useSkills } from '@/features/workspace/hooks/useSkills';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useTabCompletion } from '@/hooks/useTabCompletion';
 import { formatWorkspacePathAddToChat, mergeAddToChatText } from './addToChat';
@@ -25,6 +28,7 @@ import { fieldWords, type BoxState } from './box/boxState';
 import { sendFailureText, type FieldQuestion, type SendMessage } from './box/field';
 import { MentionMenu } from './box/MentionMenu';
 import { PillText } from './box/PillText';
+import { SkillMenu } from './box/SkillMenu';
 import { SlashMenu } from './box/SlashMenu';
 import { filterSlashCommands, getSlashCommandQuery, slashTokenEnd, type SlashCommandOption } from './box/slashCommands';
 import { hasResolvableLocalPath, markGatewayFiles } from './box/staging';
@@ -202,6 +206,36 @@ export function InputBar({
   });
   const { reset: resetMention, sync: syncMention } = mention;
 
+  // ─── Skills after a dollar ────────────────────────────────────────────────
+  // The skills of the agent this chat belongs to: a known $name wears a pill, and $ opens their menu.
+  const chatAgentId = currentSession ? getRootAgentId(currentSession) : null;
+  const { skills: agentSkills } = useSkills(chatAgentId ?? 'main', { active: chatAgentId !== null });
+  const skillNames = useMemo(
+    () => new Set(agentSkills.filter((skill) => skill.eligible && !skill.disabled).map((skill) => skill.name.toLowerCase())),
+    [agentSkills],
+  );
+  const skillMenu = useSkillMenu({
+    skills: agentSkills,
+    read: () => ({
+      text: inputRef.current?.value ?? '',
+      caret: inputRef.current?.selectionStart ?? inputRef.current?.value.length ?? 0,
+      caretEnd: inputRef.current?.selectionEnd ?? inputRef.current?.value.length ?? 0,
+    }),
+    apply: ({ text, caret }) => {
+      const input = inputRef.current;
+      // A field that went read-only (an answer on its way) keeps the words it holds, not a new skill
+      if (!input || input.readOnly) return;
+      input.value = text;
+      resizeInput();
+      input.focus();
+      input.setSelectionRange(caret, caret);
+      setFieldText(text);
+      syncSlashStateFromInput(input);
+      focusInput();
+    },
+  });
+  const { reset: resetSkill, sync: syncSkill } = skillMenu;
+
   const scheduleDeferredResize = useCallback(() => {
     if (deferredResizeFrameRef.current !== null) cancelAnimationFrame(deferredResizeFrameRef.current);
     if (deferredResizeSettledFrameRef.current !== null) cancelAnimationFrame(deferredResizeSettledFrameRef.current);
@@ -231,8 +265,9 @@ export function InputBar({
     setOfflineSendBlocked(false);
     resetTabCompletion();
     resetMention();
+    resetSkill();
     if (inputHistory.isNavigating()) inputHistory.reset();
-  }, [visit, question, inputHistory, resetTabCompletion, resetMention]);
+  }, [visit, question, inputHistory, resetTabCompletion, resetMention, resetSkill]);
 
   useLayoutEffect(() => {
     const input = inputRef.current;
@@ -246,10 +281,11 @@ export function InputBar({
       setSlashCommandQuery(null);
       setDismissedSlashQuery(null);
       resetMention();
+      resetSkill();
       input.value = shown;
     }
     resizeInput();
-  }, [draft, shown, resizeInput, isNavigating, resetHistory, resetTabCompletion, resetMention]);
+  }, [draft, shown, resizeInput, isNavigating, resetHistory, resetTabCompletion, resetMention, resetSkill]);
 
   // The masked field is another element. Whoever was writing goes on in it, and back again.
   const masked = Boolean(answer?.secret);
@@ -265,7 +301,8 @@ export function InputBar({
     if (nextQuery === null) setDismissedSlashQuery(null);
     setSelectedSlashIndex(0);
     syncMention(input.value, input.selectionStart ?? input.value.length);
-  }, [syncMention]);
+    syncSkill(input.value, input.selectionStart ?? input.value.length);
+  }, [syncMention, syncSkill]);
 
   const injectComposerText = useCallback((text: string, mode: 'replace' | 'append' = 'append') => {
     const input = inputRef.current;
@@ -347,6 +384,8 @@ export function InputBar({
   useBackHandler(showSlashMenu && backEnabled, dismissSlashMenu);
   const showMentionMenu = mention.open && !isRecording && !question?.secret && !undecided && !answer?.locked;
   useBackHandler(showMentionMenu && backEnabled, mention.dismiss);
+  const showSkillMenu = skillMenu.open && !isRecording && !question?.secret && !undecided && !answer?.locked;
+  useBackHandler(showSkillMenu && backEnabled, skillMenu.dismiss);
 
   // ─── Sending ──────────────────────────────────────────────────────────────
   /** Nothing went out: the button says so without a word, and the text stays. */
@@ -458,6 +497,7 @@ export function InputBar({
         setDismissedSlashQuery(null);
         setSelectedSlashIndex(0);
         resetMention();
+        resetSkill();
       }
 
       dispatched = true;
@@ -487,7 +527,7 @@ export function InputBar({
     isRecording, question, asMessage, inTheWay, answer, leftOver, refuse,
     isStagingAttachments, stagedAttachments, attachmentPolicy, inputHistory, online,
     buildFileReferenceDescriptor, onSend, clearVoiceError, draft, visit,
-    setAttachmentError, setStagedAttachments, resetTabCompletion, resetMention,
+    setAttachmentError, setStagedAttachments, resetTabCompletion, resetMention, resetSkill,
   ]);
 
   // ─── Keys ─────────────────────────────────────────────────────────────────
@@ -508,7 +548,8 @@ export function InputBar({
     setDismissedSlashQuery(null);
     setSelectedSlashIndex(0);
     resetMention();
-  }, [setFieldText, resizeInput, resetTabCompletion, resetMention]);
+    resetSkill();
+  }, [setFieldText, resizeInput, resetTabCompletion, resetMention, resetSkill]);
 
   /** Shows words from the history, or the draft from before it. */
   const showRecalled = (text: string) => {
@@ -563,6 +604,11 @@ export function InputBar({
     if (showMentionMenu) {
       if (e.key === 'Tab' && e.shiftKey) return;
       if (mention.handleKeyDown(e)) return;
+    }
+
+    if (showSkillMenu) {
+      if (e.key === 'Tab' && e.shiftKey) return;
+      if (skillMenu.handleKeyDown(e)) return;
     }
 
     if ((e.key === 'Tab' || e.key === 'Escape') && handleTabKey(e)) return;
@@ -661,6 +707,7 @@ export function InputBar({
       {isDragging && <div className="box-drop">Drop files here</div>}
       {showSlashMenu && <SlashMenu id={slashMenuId} commands={slashSuggestions} selected={selectedSlashIndex} onApply={applySlashCommand} />}
       {showMentionMenu && <MentionMenu id={mention.id} options={mention.options} selected={mention.selected} onPick={mention.pick} />}
+      {showSkillMenu && <SkillMenu id={skillMenu.id} options={skillMenu.options} selected={skillMenu.selected} onPick={skillMenu.pick} />}
 
       {allowBetter && better.run && (
         <BetterCard run={better.run} onCancel={better.cancel} onDismiss={better.dismiss} onApply={better.apply} onUndo={better.undo} />
@@ -810,7 +857,7 @@ export function InputBar({
             {...noteFocus}
           />
         )}
-        {!masked && <PillText text={shown} agentIds={agentIds} source={inputRef} className="box-text" />}
+        {!masked && <PillText text={shown} agentIds={agentIds} skills={skillNames} source={inputRef} className="box-text" />}
         {/* Live transcription preview: its own line under the draft, never written into the textarea */}
         {voice.words && <div ref={voicePreviewRef} aria-live="polite" className="box-spoken type-small">{voice.words}</div>}
       </div>

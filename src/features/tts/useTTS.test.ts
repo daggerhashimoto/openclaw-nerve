@@ -116,12 +116,74 @@ describe('migrateTTSProvider', () => {
   });
 });
 
+function stubMediaSession() {
+  const actions = new Map<MediaSessionAction, MediaSessionActionHandler>();
+  const session = {
+    metadata: null,
+    playbackState: 'none',
+    setActionHandler(action: MediaSessionAction, handler: MediaSessionActionHandler | null) {
+      if (handler) actions.set(action, handler);
+      else actions.delete(action);
+    },
+  };
+  vi.stubGlobal('navigator', { mediaSession: session });
+  vi.stubGlobal('MediaMetadata', class {
+    constructor(data: MediaMetadataInit) {
+      Object.assign(this, data);
+    }
+  });
+  return { session, actions };
+}
+
 describe('useTTS and the UI sound volume', () => {
   afterEach(() => {
     setVoiceCallActive(false);
     setUiSoundVolume(1);
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it.each(['ended', 'stop', 'call', 'unmount'])('releases system media controls on %s', async (reason) => {
+    const { session, actions } = stubMediaSession();
+    const audio = Object.assign(new EventTarget(), {
+      play: vi.fn().mockResolvedValue(undefined),
+      pause: vi.fn(),
+    });
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal('Audio', class { constructor() { return audio; } });
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      if (init.signal) signals.push(init.signal);
+      return new Response('audio');
+    });
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:tts');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    const { result, unmount } = renderHook(() => useTTS(true));
+    expect(actions.size).toBe(0);
+    await act(() => result.current.speak('Private answer. '.repeat(reason === 'stop' ? 80 : 1)));
+    expect(session.metadata).toEqual({ title: 'Spoken reply', artist: 'Nerve' });
+    expect(session.playbackState).toBe('playing');
+    actions.get('pause')?.({ action: 'pause' });
+    expect(audio.pause).toHaveBeenCalledOnce();
+    expect(session.playbackState).toBe('paused');
+    await actions.get('play')?.({ action: 'play' });
+    expect(audio.play).toHaveBeenCalledTimes(2);
+    expect(session.playbackState).toBe('playing');
+
+    if (reason === 'stop') {
+      actions.get('stop')?.({ action: 'stop' });
+      expect(signals[1].aborted).toBe(true);
+      expect(audio.pause).toHaveBeenCalledTimes(2);
+    } else if (reason === 'call') {
+      act(() => setVoiceCallActive(true));
+    } else if (reason === 'unmount') {
+      unmount();
+    } else {
+      audio.dispatchEvent(new Event('ended'));
+    }
+    expect(actions.size).toBe(0);
+    expect(session.metadata).toBeNull();
+    expect(session.playbackState).toBe('none');
   });
 
   it('speaks at full volume while UI sounds are set to 0', async () => {

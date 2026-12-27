@@ -100,6 +100,19 @@ describe('manifest', () => {
         expect(published).toBeUndefined();
         continue;
       }
+      // Pinned 2026.12.2 predates chat.predict; the method-names fixture gives it operator.write.
+      if (entry.name === 'chat.predict') {
+        expect(entry).toMatchObject({ status: 'unsupported', owner: 'v1-out', scope: 'operator.write' });
+        expect(published).toBeUndefined();
+        continue;
+      }
+      // Pinned 2026.12.2 predates Workboard; its methods are operator.read in the
+      // plugin's gateway registration.
+      if (entry.name === 'workboard.boards.list' || entry.name === 'workboard.cards.list') {
+        expect(entry).toMatchObject({ status: 'unsupported', owner: 'v1-out', scope: 'operator.read' });
+        expect(published).toBeUndefined();
+        continue;
+      }
       expect(entry.scope, entry.name).toBe(published);
     }
   });

@@ -287,15 +287,24 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, []);
   // The last message sent from this tab in each room, with its files, until its run ends well.
   const sentRef = useRef(new Map<string, SentPrompt>());
+  // A history-recovered offer key superseded by a different or unidentified run's error.
+  const supersededHistoryRef = useRef(new Map<string, string>());
   const [sentRevision, setSentRevision] = useState(0);
   /** An error for a different or unidentified run supersedes any earlier offer, even one recovered
    * solely from history. Two consecutive errors may leave the same notice and no new message. */
   const noteSentEnd = useCallback((room: string, runId: string | undefined, well: boolean) => {
     const sent = sentRef.current.get(room);
-    if (!sent) return;
-    if (well && sent.key !== runId && !sent.failed) return;
-    if (!well && sent.key === runId) sentRef.current.set(room, { ...sent, failed: true });
-    else sentRef.current.delete(room);
+    if (!well && currentSessionRef.current === room) {
+      const offered = eligibleRef.current;
+      if (offered && (runId === undefined || runId !== offered.key)) {
+        supersededHistoryRef.current.set(room, offered.key);
+      }
+    }
+    if (sent) {
+      if (well && sent.key !== runId && !sent.failed) return;
+      if (!well && sent.key === runId) sentRef.current.set(room, { ...sent, failed: true });
+      else sentRef.current.delete(room);
+    }
     if (currentSessionRef.current === room) setSentRevision(revision => revision + 1);
   }, []);
   // Stop was pressed in this tab for the run on screen.
@@ -1807,7 +1816,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const sent = sentRef.current.get(currentSession);
     if (idle && sent && (!sent.sessionId || sent.sessionId === session?.sessionId) && canSendAgain(msgHook.messages, sent)) return sent;
     // A failure this tab never saw sent — a reload, another window — the keyed transcript can still offer.
-    return idle ? sendAgainFromHistory(msgHook.messages) : null;
+    if (!idle) return null;
+    const fromHistory = sendAgainFromHistory(msgHook.messages);
+    return fromHistory && supersededHistoryRef.current.get(currentSession) !== fromHistory.key ? fromHistory : null;
   }, [idle, session?.sessionId, msgHook.messages, currentSession, sentRevision]);
   const eligibleRef = useRef<SentPrompt | null>(null);
   useLayoutEffect(() => {

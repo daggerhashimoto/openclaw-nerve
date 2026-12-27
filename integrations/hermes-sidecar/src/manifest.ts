@@ -50,6 +50,7 @@ export const METHODS: readonly MethodEntry[] = [
   m('chat.history', 'operator.read', 'implemented', 'core'),
   m('chat.abort', 'operator.write', 'implemented', 'core'),
   m('chat.message.get', 'operator.read', 'implemented', 'core'),
+  m('chat.predict', 'operator.write', 'unsupported', 'v1-out', 'Hermes has no composer prediction endpoint'),
   m('sessions.list', 'operator.read', 'implemented', 'core'),
   m('agents.list', 'operator.read', 'implemented', 'core'),
 
@@ -134,6 +135,8 @@ export const METHODS: readonly MethodEntry[] = [
   // Read from the method list by Nerve's partial-gateway support: left out, and said so
   m('gateway.restart.request', 'operator.admin', 'unsupported', 'v1-out', 'restarting is for the service manager that runs the sidecar and Hermes, not for a client'),
   m('tools.invoke', 'operator.write', 'unsupported', 'v1-out', 'the gateway method; Nerve calls tools over POST /tools/invoke, which the tools facade serves'),
+  m('workboard.boards.list', 'operator.read', 'unsupported', 'v1-out', 'Hermes has no Workboard board store'),
+  m('workboard.cards.list', 'operator.read', 'unsupported', 'v1-out', 'Hermes has no Workboard card store'),
 ];
 
 export const TOOLS: readonly ToolEntry[] = [
@@ -173,6 +176,7 @@ export const EVENTS: readonly EventEntry[] = [
   { kind: 'event', name: 'progressCard.changed', status: 'unsupported', owner: 'v1-out', reason: 'Hermes does not publish native progress cards' },
   { kind: 'event', name: 'session.tool', status: 'unsupported', owner: 'v1-out', reason: 'Every client that may read sessions already gets a run\'s tool frames as `agent`' },
   { kind: 'event', name: 'presence', status: 'unsupported', owner: 'v1-out', reason: 'Nerve has no listener for it (only a type in src/types.ts)' },
+  { kind: 'event', name: 'plugin.workboard.changed', status: 'unsupported', owner: 'v1-out', reason: 'Hermes has no Workboard store' },
 ];
 
 const METHOD_SCOPES = new Map(METHODS.map((entry) => [entry.name, entry.scope]));

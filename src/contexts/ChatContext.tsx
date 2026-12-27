@@ -39,6 +39,7 @@ import {
   rowsHoldSendReply,
   canSendAgain,
   filesToSendAgain,
+  sendAgainFromHistory,
   classifyCommittedRow,
   classifyStreamEvent,
   extractStreamDelta,
@@ -1804,7 +1805,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const eligible = useMemo(() => {
     void sentRevision;
     const sent = sentRef.current.get(currentSession);
-    return idle && sent && (!sent.sessionId || sent.sessionId === session?.sessionId) && canSendAgain(msgHook.messages, sent) ? sent : null;
+    if (idle && sent && (!sent.sessionId || sent.sessionId === session?.sessionId) && canSendAgain(msgHook.messages, sent)) return sent;
+    // A failure this tab never saw sent — a reload, another window — the keyed transcript can still offer.
+    return idle ? sendAgainFromHistory(msgHook.messages) : null;
   }, [idle, session?.sessionId, msgHook.messages, currentSession, sentRevision]);
   const eligibleRef = useRef<SentPrompt | null>(null);
   useLayoutEffect(() => {
@@ -1821,7 +1824,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         // Both the banner and transcript hold this offer. Recheck it after reading files: the first
         // send consumes it synchronously, and even a refused send restores a different offer.
         const epoch = getRunEpoch();
-        const current = () => eligibleRef.current === sent && sentRef.current.get(room) === sent
+        const current = () => eligibleRef.current === sent && (sent.fromHistory || sentRef.current.get(room) === sent)
           && currentSessionRef.current === room && !activeRunIdRef.current && epoch === getRunEpoch()
           && canSendAgain(getAllMessages(), sent);
         if (!current()) return { ok: false, error: 'The chat has moved on.' };

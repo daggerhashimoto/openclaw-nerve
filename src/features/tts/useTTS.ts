@@ -71,6 +71,44 @@ export function splitTTSChunks(text: string, maxChars = TTS_CHUNK_CHARS): string
   return chunks;
 }
 
+function bindMediaControls(audio: HTMLAudioElement, stop: () => void) {
+  const session = navigator.mediaSession;
+  if (!session?.setActionHandler || typeof MediaMetadata === 'undefined') return;
+
+  const metadata = new MediaMetadata({ title: 'Spoken reply', artist: 'Nerve' });
+  session.metadata = metadata;
+  session.playbackState = 'playing';
+  const actions: MediaSessionAction[] = [];
+  const bind = (action: MediaSessionAction, handler: MediaSessionActionHandler) => {
+    try {
+      session.setActionHandler(action, handler);
+      actions.push(action);
+    } catch {
+      return;
+    }
+  };
+  bind('pause', () => {
+    audio.pause();
+    session.playbackState = 'paused';
+  });
+  bind('play', async () => {
+    try {
+      await audio.play();
+      if (session.metadata === metadata) session.playbackState = 'playing';
+    } catch {
+      if (session.metadata === metadata) session.playbackState = 'paused';
+    }
+  });
+  bind('stop', stop);
+
+  return () => {
+    if (session.metadata !== metadata) return;
+    for (const action of actions) session.setActionHandler(action, null);
+    session.playbackState = 'none';
+    session.metadata = null;
+  };
+}
+
 /**
  * Hook that provides a `speak` function for text-to-speech playback.
  *
@@ -138,12 +176,15 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         currentAudio.current = { audio, url };
-        let revoked = false;
+        let releaseControls: (() => void) | undefined;
         const revoke = () => {
-          if (revoked) return;
-          revoked = true;
+          if (currentAudio.current?.audio !== audio) return;
+          if (releaseControls) {
+            controller.signal.removeEventListener('abort', releaseControls);
+            releaseControls();
+          }
           URL.revokeObjectURL(url);
-          if (currentAudio.current?.audio === audio) currentAudio.current = null;
+          currentAudio.current = null;
         };
         audio.addEventListener('ended', () => {
           revoke();
@@ -155,7 +196,10 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
         }, { once: true });
         try {
           await audio.play();
-          if (gen === generationRef.current && !controller.signal.aborted && index + 1 < chunks.length) {
+          if (currentAudio.current?.audio !== audio) return;
+          releaseControls = bindMediaControls(audio, cleanupAudio);
+          if (releaseControls) controller.signal.addEventListener('abort', releaseControls, { once: true });
+          if (index + 1 < chunks.length) {
             prefetched = fetchTTS(chunks[index + 1], provider, model, controller.signal);
             // The next clip may finish loading before this one ends.
             void prefetched.catch(() => {});

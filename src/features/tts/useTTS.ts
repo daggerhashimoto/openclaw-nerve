@@ -71,7 +71,7 @@ export function splitTTSChunks(text: string, maxChars = TTS_CHUNK_CHARS): string
   return chunks;
 }
 
-function bindMediaControls(audio: HTMLAudioElement, stop: () => void) {
+function bindMediaControls(getAudio: () => HTMLAudioElement | null, stop: () => void) {
   const session = navigator.mediaSession;
   if (!session?.setActionHandler || typeof MediaMetadata === 'undefined') return;
 
@@ -88,10 +88,12 @@ function bindMediaControls(audio: HTMLAudioElement, stop: () => void) {
     }
   };
   bind('pause', () => {
-    audio.pause();
-    session.playbackState = 'paused';
+    getAudio()?.pause();
+    if (session.metadata === metadata) session.playbackState = 'paused';
   });
   bind('play', async () => {
+    const audio = getAudio();
+    if (!audio) return;
     try {
       await audio.play();
       if (session.metadata === metadata) session.playbackState = 'playing';
@@ -101,11 +103,16 @@ function bindMediaControls(audio: HTMLAudioElement, stop: () => void) {
   });
   bind('stop', stop);
 
-  return () => {
-    if (session.metadata !== metadata) return;
-    for (const action of actions) session.setActionHandler(action, null);
-    session.playbackState = 'none';
-    session.metadata = null;
+  return {
+    setState(state: MediaSessionPlaybackState) {
+      if (session.metadata === metadata) session.playbackState = state;
+    },
+    release() {
+      if (session.metadata !== metadata) return;
+      for (const action of actions) session.setActionHandler(action, null);
+      session.playbackState = 'none';
+      session.metadata = null;
+    },
   };
 }
 
@@ -120,6 +127,7 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
   useEffect(listenForAudioUnlock, []);
   const currentAudio = useRef<{ audio: HTMLAudioElement; url: string } | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const mediaControlsRef = useRef<ReturnType<typeof bindMediaControls>>(null);
   const generationRef = useRef(0);
 
   const cleanupAudio = useCallback(() => {
@@ -128,6 +136,9 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
+    const controls = mediaControlsRef.current;
+    mediaControlsRef.current = null;
+    controls?.release();
     const current = currentAudio.current;
     if (!current) return;
     current.audio.pause();
@@ -166,9 +177,20 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const chunks = splitTTSChunks(text);
+    const controls = bindMediaControls(() => currentAudio.current?.audio ?? null, cleanupAudio);
+    mediaControlsRef.current = controls ?? null;
+    const releaseIfCurrent = () => {
+      if (gen !== generationRef.current || mediaControlsRef.current !== controls) return;
+      mediaControlsRef.current = null;
+      controls?.release();
+    };
     let prefetched: Promise<Blob> | null = null;
     const playChunk = async (index: number): Promise<void> => {
-      if (gen !== generationRef.current || controller.signal.aborted || index >= chunks.length) return;
+      if (gen !== generationRef.current || controller.signal.aborted) return;
+      if (index >= chunks.length) {
+        releaseIfCurrent();
+        return;
+      }
       try {
         const blob = await (prefetched ?? fetchTTS(chunks[index], provider, model, controller.signal));
         prefetched = null;
@@ -176,13 +198,8 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         currentAudio.current = { audio, url };
-        let releaseControls: (() => void) | undefined;
         const revoke = () => {
           if (currentAudio.current?.audio !== audio) return;
-          if (releaseControls) {
-            controller.signal.removeEventListener('abort', releaseControls);
-            releaseControls();
-          }
           URL.revokeObjectURL(url);
           currentAudio.current = null;
         };
@@ -192,13 +209,13 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
         }, { once: true });
         audio.addEventListener('error', () => {
           revoke();
+          releaseIfCurrent();
           console.error('[TTS] audio playback error');
         }, { once: true });
         try {
           await audio.play();
           if (currentAudio.current?.audio !== audio) return;
-          releaseControls = bindMediaControls(audio, cleanupAudio);
-          if (releaseControls) controller.signal.addEventListener('abort', releaseControls, { once: true });
+          controls?.setState('playing');
           if (index + 1 < chunks.length) {
             prefetched = fetchTTS(chunks[index + 1], provider, model, controller.signal);
             // The next clip may finish loading before this one ends.
@@ -210,6 +227,7 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
         }
       } catch (err: unknown) {
         if (gen === generationRef.current && !controller.signal.aborted) {
+          releaseIfCurrent();
           console.error('[TTS] play failed:', err instanceof Error ? err.message : String(err));
         }
       }

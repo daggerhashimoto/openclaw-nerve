@@ -186,6 +186,37 @@ describe('useTTS and the UI sound volume', () => {
     expect(session.playbackState).toBe('none');
   });
 
+  it('keeps Stop registered while the next clip buffers and releases after the last', async () => {
+    const { session, actions } = stubMediaSession();
+    const players: FakeAudio[] = [];
+    const signals: AbortSignal[] = [];
+    class FakeAudio extends EventTarget {
+      src: string;
+      constructor() { super(); this.src = 'blob:tts'; players.push(this); }
+      play = vi.fn().mockResolvedValue(undefined);
+      pause = vi.fn();
+    }
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      if (init.signal) signals.push(init.signal);
+      if (signals.length === 1) return new Response('audio');
+      return new Promise(() => {});
+    });
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:tts');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    const { result } = renderHook(() => useTTS(true));
+    await act(() => result.current.speak('First chunk sentence. '.repeat(60)));
+    expect(actions.has('stop')).toBe(true);
+    await act(async () => { players[0].dispatchEvent(new Event('ended')); });
+    expect(actions.has('stop')).toBe(true);
+    expect(session.metadata).not.toBeNull();
+    actions.get('stop')?.({ action: 'stop' });
+    expect(signals[1]?.aborted).toBe(true);
+    expect(actions.size).toBe(0);
+    expect(session.metadata).toBeNull();
+  });
+
   it('speaks at full volume while UI sounds are set to 0', async () => {
     const played: Array<{ volume: number; muted: boolean }> = [];
     class FakeAudio extends EventTarget {

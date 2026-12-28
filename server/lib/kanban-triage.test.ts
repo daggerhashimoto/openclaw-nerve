@@ -222,6 +222,29 @@ describe('triage review regressions', () => {
     expect(plan.cleanups).toEqual([{ id: b.id, title: b.title, remove: [duplicateLabel(a.id)] }]);
     expect(plan.duplicates).toEqual([]);
   });
+
+  it('does not spend the sweep budget on cards blocked by the 50-label cap', () => {
+    const full = task({ title: 'Pay the invoice one', labels: Array.from({ length: 50 }, (_, i) => `l${i}`) });
+    const open = task({ title: 'Pay the invoice two' });
+    const plan = planSweep([full, open], { rules, sweepMaxPerRun: 1 });
+    expect(plan.assignments.map((a) => a.id)).toEqual([open.id]);
+  });
+
+  it('counts the duplicate marker against the 50-label cap after stale removals', () => {
+    const a = task({ title: 'Same Thing', createdAt: 1 });
+    const removable = task({
+      title: 'same thing',
+      createdAt: 2,
+      labels: [...Array.from({ length: 49 }, (_, i) => `l${i}`), duplicateLabel('old')],
+    });
+    const blocked = task({
+      title: 'same thing!',
+      createdAt: 3,
+      labels: Array.from({ length: 50 }, (_, i) => `l${i}`),
+    });
+    const plan = planSweep([a, removable, blocked], { rules });
+    expect(plan.duplicates.map((d) => d.id)).toEqual([removable.id]);
+  });
 });
 
 describe('triageConfigOf', () => {

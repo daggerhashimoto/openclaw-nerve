@@ -76,6 +76,7 @@ const TRIAGE_STATUSES = new Set(['backlog', 'todo']);
 const END_STATUSES = new Set(['done', 'cancelled']);
 export const TRIAGE_LABEL = 'triage:auto';
 export const DUPLICATE_LABEL_PREFIX = 'triage:duplicate-of:';
+export const MAX_LABELS = 50;
 export const duplicateLabel = (canonicalId: string): string => `${DUPLICATE_LABEL_PREFIX}${canonicalId}`;
 export const TRIAGE_ACTOR: TaskActor = 'agent:nerve-triage';
 
@@ -326,7 +327,10 @@ export function planSweep(tasks: readonly KanbanTask[], config: KanbanTriageConf
     }
     if (!task.assignee && isTriageable(task)) {
       const rule = matchRule(config.rules ?? [], task.title);
-      if (rule && plan.assignments.length < max) {
+      // Never plan a write the 50-label schema cap will always reject: a full
+      // card must not consume a sweep slot and starve the cards behind it.
+      const hasRoom = task.labels.includes(TRIAGE_LABEL) || task.labels.length < MAX_LABELS;
+      if (rule && hasRoom && plan.assignments.length < max) {
         plan.assignments.push({ id: task.id, title: task.title, to: rule.assignee, rule: rule.why ?? rule.pattern });
       }
     }
@@ -340,7 +344,9 @@ export function planSweep(tasks: readonly KanbanTask[], config: KanbanTriageConf
       const stale = task.labels.filter((label) =>
         label.startsWith(DUPLICATE_LABEL_PREFIX) && label !== expectedLabel);
       if (dup && !task.labels.includes(expectedLabel!)) {
-        if (plan.duplicates.length < max) {
+        // Capacity after removing stale markers and adding the current one.
+        const nextCount = task.labels.length - stale.length + 1;
+        if (nextCount <= MAX_LABELS && plan.duplicates.length < max) {
           plan.duplicates.push({
             id: task.id,
             title: task.title,

@@ -32,6 +32,7 @@ import {
 import { canonicalizeKanbanAssignee, InvalidKanbanAssigneeError, kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
 import {
   DUPLICATE_LABEL_PREFIX,
+  MAX_LABELS,
   TRIAGE_ACTOR,
   TRIAGE_LABEL,
   duplicateLabel,
@@ -1549,7 +1550,7 @@ async function triageOnCreate(store: ReturnType<typeof getKanbanStore>, task: Ka
     if (!rule) return undefined;
     // Keep the card editable: the update schema caps labels at 50, so never
     // append the marker past the limit (skip the change instead).
-    if (!task.labels.includes(TRIAGE_LABEL) && task.labels.length >= 50) return undefined;
+    if (!task.labels.includes(TRIAGE_LABEL) && task.labels.length >= MAX_LABELS) return undefined;
     const labels = task.labels.includes(TRIAGE_LABEL) ? task.labels : [...task.labels, TRIAGE_LABEL];
     const note = rule.why
       ? `Nerve triage: auto-assigned via rule /${rule.pattern}/ — ${rule.why}. Clear the assignee to undo.`
@@ -1563,6 +1564,18 @@ async function triageOnCreate(store: ReturnType<typeof getKanbanStore>, task: Ka
   } catch {
     return undefined;
   }
+}
+
+/** Read every card on the board: listTasks clamps one page to 200 items. */
+async function readAllKanbanTasks(store: ReturnType<typeof getKanbanStore>): Promise<KanbanTask[]> {
+  const items: KanbanTask[] = [];
+  for (let offset = 0; ;) {
+    const page = await store.listTasks({ limit: 200, offset });
+    items.push(...page.items);
+    if (!page.hasMore || page.items.length === 0) break;
+    offset += page.items.length;
+  }
+  return items;
 }
 
 // POST /api/kanban/triage/sweep
@@ -1593,13 +1606,7 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
   const effective: typeof triage = { ...triage, rules: loadTriageRules(config), sweepMaxPerRun: parsed.data.max ?? triage.sweepMaxPerRun };
   // Read the complete board: listTasks clamps a page to 200 items, so follow
   // hasMore until every card has been seen before planning anything.
-  const items: KanbanTask[] = [];
-  for (let offset = 0; ;) {
-    const page = await store.listTasks({ limit: 200, offset });
-    items.push(...page.items);
-    if (!page.hasMore || page.items.length === 0) break;
-    offset += page.items.length;
-  }
+  const items = await readAllKanbanTasks(store);
   const plan = planSweep(items, effective);
 
   if (!parsed.data.apply) {
@@ -1632,7 +1639,7 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
         applied.skipped.push(assignment.id);
         continue;
       }
-      if (!task.labels.includes(TRIAGE_LABEL) && task.labels.length >= 50) {
+      if (!task.labels.includes(TRIAGE_LABEL) && task.labels.length >= MAX_LABELS) {
         applied.skipped.push(assignment.id);
         continue;
       }
@@ -1674,12 +1681,16 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
         existing.startsWith(DUPLICATE_LABEL_PREFIX) && existing !== label);
       if (task.labels.includes(label) && stale.length === 0) continue;
       const nextLabels = [...task.labels.filter((existing) => !stale.includes(existing)), ...(task.labels.includes(label) ? [] : [label])];
-      if (nextLabels.length > 50) {
+      if (nextLabels.length > MAX_LABELS) {
         applied.skipped.push(duplicate.id);
         continue;
       }
-      const note = `Nerve triage: possible duplicate of '${duplicate.ofTitle}' (${duplicate.of}). Remove the label to undo.` +
-        (stale.length > 0 ? ` Removed obsolete duplicate labels: ${stale.join(', ')}.` : '');
+      const undo = [
+        ...(task.labels.includes(label) ? [] : [`remove ${label}`]),
+        ...(stale.length > 0 ? [`re-add ${stale.join(', ')}`] : []),
+      ];
+      const note = `Nerve triage: possible duplicate of '${duplicate.ofTitle}' (${duplicate.of}).` +
+        (undo.length > 0 ? ` Undo: ${undo.join('; ')}.` : '');
       await store.updateTask(
         duplicate.id,
         task.version,
@@ -1692,6 +1703,9 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
       else throw err;
     }
   }
+  // Re-read the board for cleanups: a twin can appear between planning and
+  // the write, which turns a "stale" marker into the current canonical one.
+  const cleanupItems = plan.cleanups.length > 0 ? await readAllKanbanTasks(store) : [];
   for (const cleanup of plan.cleanups) {
     try {
       const task = await store.getTask(cleanup.id);
@@ -1699,15 +1713,26 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
         applied.skipped.push(cleanup.id);
         continue;
       }
+      const norm = normalizeTitle(task.title);
+      const board = cleanupItems.some((item) => item.id === cleanup.id) ? cleanupItems : [...cleanupItems, task];
+      const members = board
+        .filter((other) => other.id === cleanup.id ||
+          (norm !== '' && !isEnded(other) && normalizeTitle(other.title) === norm))
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+      const currentCanonicalId = members[0] && members[0].id !== cleanup.id ? members[0].id : undefined;
+      if (currentCanonicalId !== cleanup.canonicalId) {
+        applied.skipped.push(cleanup.id);
+        continue;
+      }
       // Recompute stale labels against the fresh card so a concurrent label
       // edit is never clobbered; only duplicate markers not naming the current
       // canonical are removed.
-      const expected = cleanup.canonicalId ? duplicateLabel(cleanup.canonicalId) : undefined;
+      const expected = currentCanonicalId ? duplicateLabel(currentCanonicalId) : undefined;
       const stale = task.labels.filter((label) =>
         label.startsWith(DUPLICATE_LABEL_PREFIX) && label !== expected);
       const keep = task.labels.filter((label) => !stale.includes(label));
       if (stale.length === 0) continue;
-      const note = `Nerve triage: removed obsolete duplicate labels: ${stale.join(', ')}.`;
+      const note = `Nerve triage: removed obsolete duplicate labels: ${stale.join(', ')}. Re-add them to undo.`;
       await store.updateTask(
         cleanup.id,
         task.version,

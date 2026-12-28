@@ -5905,15 +5905,20 @@ describe('kanban triage', () => {
     expect(task.labels).toEqual(labels);
   });
 
-  it('reports sweep assignment blocked by the 50-label limit in skipped', async () => {
+  it('does not let a card blocked by the 50-label limit consume a sweep slot', async () => {
     const app = await buildApp();
     await app.request('/api/kanban/config', jsonPut({ triage: { rules: [financeRule], autoAssignOnCreate: false } }));
     const fullLabels = Array.from({ length: 50 }, (_, i) => `label-${i}`);
-    const full = await createTask(app, { title: 'Pay the invoice', status: 'todo', labels: fullLabels });
-    const res = await app.request('/api/kanban/triage/sweep', json({ apply: true }));
-    const body = await res.json() as { applied: { assignments: unknown[]; skipped: string[] } };
-    expect(body.applied.assignments).toEqual([]);
-    expect(body.applied.skipped).toContain(full.id);
+    await createTask(app, { title: 'Pay the invoice one', status: 'todo', labels: fullLabels });
+    const open = await createTask(app, { title: 'Pay the invoice two', status: 'todo' });
+    const res = await app.request('/api/kanban/triage/sweep', json({ apply: true, max: 1 }));
+    const body = await res.json() as {
+      plan: { assignments: Array<{ id: string }> };
+      applied: { assignments: Array<{ id: string; to: string }>; skipped: string[] };
+    };
+    expect(body.plan.assignments.map((a) => a.id)).toEqual([open.id]);
+    expect(body.applied.assignments).toEqual([{ id: open.id, to: 'agent:ledger' }]);
+    expect(body.applied.skipped).toEqual([]);
   });
 
   it('reconciles stale duplicate labels when the canonical moves to done', async () => {

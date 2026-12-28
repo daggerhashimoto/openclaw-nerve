@@ -310,7 +310,36 @@ interface SessionContextValue {
   defaultSessionKey: string | null | undefined;
 }
 
-const SessionContext = createContext<SessionContextValue | null>(null);
+/**
+ * What a component drawn on its own (outside SessionProvider) sees: no chats and no agents.
+ * A transcript can be rendered standalone, e.g. in tests, without a gateway behind it.
+ */
+const EMPTY_SESSION_CONTEXT: SessionContextValue = {
+  sessions: [],
+  roster: { started: () => 0, readAt: () => 0, subscribe: () => () => {} },
+  sessionsLoading: false,
+  sessionsReady: false,
+  currentSession: '',
+  finishOpeningHistory: () => {},
+  setCurrentSession: () => {},
+  busyState: {},
+  agentStatus: {},
+  streamedTokens: {},
+  unreadSessions: {},
+  markSessionRead: () => {},
+  refreshSessions: async () => {},
+  deleteSession: async () => {},
+  deleteSessions: async () => ({ deleted: 0, failed: [], isCut: false }),
+  removeAgent: async () => {},
+  getAgentRemovalInfo: async () => null,
+  spawnSession: async () => {},
+  renameSession: async () => {},
+  updateSession: () => {},
+  agentName: 'Agent',
+  defaultSessionKey: null,
+};
+
+const SessionContext = createContext<SessionContextValue>(EMPTY_SESSION_CONTEXT);
 
 function newRosterConnection(subscribePending = false) {
   return {
@@ -2162,9 +2191,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 }
 
 export function useSessionContext() {
-  const ctx = useContext(SessionContext);
-  if (!ctx) throw new Error('useSessionContext must be used within SessionProvider');
-  return ctx;
+  return useContext(SessionContext);
 }
 
 /** How long a turn end waits for its other end frame, and for other agents ending, before the list is read. */

@@ -34,7 +34,11 @@ import {
   TRIAGE_ACTOR,
   TRIAGE_LABEL,
   duplicateLabel,
+  isEnded,
+  isTriageable,
+  isValidTriagePatterns,
   matchRule,
+  normalizeTitle,
   planSweep,
   triageConfigOf,
   type TriageRule,
@@ -1047,6 +1051,8 @@ const triageRuleSchema = z.object({
   not: z.array(z.string().min(1).max(500)).max(20).optional(),
   assignee: taskActorSchema,
   why: z.string().max(300).optional(),
+}).refine((rule) => isValidTriagePatterns(rule.pattern, rule.not), {
+  message: 'pattern and not guards must be valid, bounded regular expressions',
 });
 
 const triageSchema = z.object({
@@ -1516,6 +1522,8 @@ function loadTriageRules(config: unknown): TriageRule[] {
   const rules: TriageRule[] = [];
   for (const rule of triage?.rules ?? []) {
     try {
+      // Skip rules persisted before syntax/safety validation existed.
+      if (!isValidTriagePatterns(rule.pattern, rule.not)) continue;
       const assignee = canonicalizeKanbanAssignee(rule.assignee);
       if (!assignee || assignee === 'operator') continue;
       rules.push({ ...rule, assignee });
@@ -1535,7 +1543,7 @@ async function triageOnCreate(store: ReturnType<typeof getKanbanStore>, task: Ka
     const config = await store.getConfig();
     const triage = triageConfigOf(config);
     if (!triage || triage.autoAssignOnCreate === false) return undefined;
-    if (task.assignee || task.run?.status === 'running') return undefined;
+    if (task.assignee || task.run?.status === 'running' || !isTriageable(task)) return undefined;
     const rule = matchRule(loadTriageRules(config), task.title);
     if (!rule) return undefined;
     const labels = task.labels.includes(TRIAGE_LABEL) ? task.labels : [...task.labels, TRIAGE_LABEL];
@@ -1579,7 +1587,15 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
     return c.json({ error: 'triage_disabled', details: 'Set triage in the board config (PUT /api/kanban/config) to enable the sweep.' }, 409);
   }
   const effective: typeof triage = { ...triage, rules: loadTriageRules(config), sweepMaxPerRun: parsed.data.max ?? triage.sweepMaxPerRun };
-  const { items } = await store.listTasks({ limit: 100_000 });
+  // Read the complete board: listTasks clamps a page to 200 items, so follow
+  // hasMore until every card has been seen before planning anything.
+  const items: KanbanTask[] = [];
+  for (let offset = 0; ;) {
+    const page = await store.listTasks({ limit: 200, offset });
+    items.push(...page.items);
+    if (!page.hasMore || page.items.length === 0) break;
+    offset += page.items.length;
+  }
   const plan = planSweep(items, effective);
 
   if (!parsed.data.apply) {
@@ -1594,6 +1610,18 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
   for (const assignment of plan.assignments) {
     try {
       const task = await store.getTask(assignment.id);
+      // Revalidate against the fresh card: planning ran on an earlier snapshot,
+      // so a card that was assigned, started, moved to a protected status or
+      // renamed since then is skipped instead of overwritten.
+      if (task.assignee || task.run?.status === 'running' || !isTriageable(task)) {
+        applied.skipped.push(assignment.id);
+        continue;
+      }
+      const rule = matchRule(effective.rules ?? [], task.title);
+      if (!rule || rule.assignee !== assignment.to) {
+        applied.skipped.push(assignment.id);
+        continue;
+      }
       const labels = task.labels.includes(TRIAGE_LABEL) ? task.labels : [...task.labels, TRIAGE_LABEL];
       const note = `Nerve triage: auto-assigned via sweep — ${assignment.rule}. Clear the assignee to undo.`;
       await store.updateTask(
@@ -1604,13 +1632,28 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
       );
       applied.assignments.push({ id: assignment.id, to: assignment.to });
     } catch (err) {
-      if (err instanceof VersionConflictError) applied.skipped.push(assignment.id);
+      if (err instanceof VersionConflictError || err instanceof TaskNotFoundError) applied.skipped.push(assignment.id);
       else throw err;
     }
   }
   for (const duplicate of plan.duplicates) {
     try {
       const task = await store.getTask(duplicate.id);
+      let twin: KanbanTask | undefined;
+      try {
+        twin = await store.getTask(duplicate.of);
+      } catch (err) {
+        if (!(err instanceof TaskNotFoundError)) throw err;
+      }
+      const stillDuplicate = !!twin &&
+        twin.id !== task.id &&
+        !isEnded(twin) &&
+        normalizeTitle(twin.title) === normalizeTitle(task.title) &&
+        (twin.createdAt < task.createdAt || (twin.createdAt === task.createdAt && twin.id.localeCompare(task.id) < 0));
+      if (task.run?.status === 'running' || !isTriageable(task) || !stillDuplicate) {
+        applied.skipped.push(duplicate.id);
+        continue;
+      }
       const label = duplicateLabel(duplicate.of);
       if (task.labels.includes(label)) continue;
       const note = `Nerve triage: possible duplicate of '${duplicate.ofTitle}' (${duplicate.of}). Remove the label to undo.`;
@@ -1622,7 +1665,7 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
       );
       applied.duplicates.push({ id: duplicate.id, of: duplicate.of });
     } catch (err) {
-      if (err instanceof VersionConflictError) applied.skipped.push(duplicate.id);
+      if (err instanceof VersionConflictError || err instanceof TaskNotFoundError) applied.skipped.push(duplicate.id);
       else throw err;
     }
   }

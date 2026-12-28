@@ -4,6 +4,7 @@ import {
   TRIAGE_LABEL,
   duplicateLabel,
   findDuplicateOf,
+  isValidTriagePatterns,
   matchRule,
   normalizeTitle,
   planSweep,
@@ -143,6 +144,49 @@ describe('planSweep', () => {
     const invoice = task({ title: 'Pay the invoice' });
     const plan = planSweep([invoice], {});
     expect(plan.assignments).toHaveLength(0);
+  });
+});
+
+describe('triage hardening regressions', () => {
+  it('keeps Unicode letters and numbers when normalizing titles', () => {
+    expect(normalizeTitle('更新 invoice')).toBe('更新 invoice');
+    expect(normalizeTitle('删除 invoice')).toBe('删除 invoice');
+    expect(normalizeTitle('更新 invoice')).not.toBe(normalizeTitle('删除 invoice'));
+    expect(normalizeTitle('更新')).toBe('更新');
+  });
+
+  it('rejects invalid or unsafe patterns and skips them when matching', () => {
+    expect(isValidTriagePatterns('[')).toBe(false);
+    expect(isValidTriagePatterns('^(a+)+$')).toBe(false);
+    expect(isValidTriagePatterns('(a|a)+')).toBe(false);
+    expect(isValidTriagePatterns('\\b(invoice|receipt)\\b')).toBe(true);
+    expect(matchRule([{ pattern: '^(a+)+$', assignee: 'agent:ledger' }], 'Pay the invoice')).toBeUndefined();
+  });
+
+  it('only triages backlog and todo, never protected or custom statuses', () => {
+    const review = task({ title: 'Pay the invoice', status: 'review' });
+    expect(triageTask(review, [review], { rules }).assignee).toBeUndefined();
+    const custom = task({ title: 'Pay the invoice', status: 'post-triage' });
+    expect(triageTask(custom, [custom], { rules }).assignee).toBeUndefined();
+    const earlier = task({ title: 'Same Thing', createdAt: 1 });
+    const reviewTwin = task({ title: 'same thing', status: 'review', createdAt: 2 });
+    expect(findDuplicateOf(reviewTwin, [earlier, reviewTwin])).toBeUndefined();
+  });
+
+  it('keeps a running earliest card as the canonical duplicate', () => {
+    const a = task({ title: 'Same Title', createdAt: 1, run: { sessionKey: 's', startedAt: 2, status: 'running' } });
+    const b = task({ title: 'same title', createdAt: 2 });
+    const c = task({ title: 'same title!', createdAt: 3 });
+    expect(findDuplicateOf(b, [a, b, c])).toEqual({ id: a.id, title: a.title });
+    expect(findDuplicateOf(c, [a, b, c])).toEqual({ id: a.id, title: a.title });
+  });
+
+  it('does not spend the sweep budget on cards that already have the label', () => {
+    const a = task({ title: 'Same Thing', createdAt: 1 });
+    const b = task({ title: 'same thing', createdAt: 2, labels: [duplicateLabel(a.id)] });
+    const c = task({ title: 'same thing!', createdAt: 3 });
+    const plan = planSweep([a, b, c], { rules, sweepMaxPerRun: 1 });
+    expect(plan.duplicates.map((d) => d.id)).toEqual([c.id]);
   });
 });
 

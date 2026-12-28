@@ -86,12 +86,122 @@ export function stripWrappers(title: string): string {
 }
 
 export function normalizeTitle(title: string): string {
-  return title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+  // Unicode-aware: keep letters and numbers from every script so non-Latin
+  // titles neither collapse to an empty string nor collide across languages.
+  return title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
+}
+
+/** Upper bound on explicit repetition counts ({n,m}) accepted in a rule pattern. */
+const MAX_REPETITION = 200;
+
+interface Quantifier {
+  end: number;
+  max: number;
+}
+
+function braceQuantifierAt(source: string, start: number): Quantifier | undefined {
+  const m = /^\{(\d+)(?:,(\d*))?\}/.exec(source.slice(start));
+  if (!m) return undefined;
+  const min = Number(m[1]);
+  const max = m[2] === undefined ? min : m[2] === '' ? Infinity : Number(m[2]);
+  return { end: start + m[0].length, max: Math.max(min, max) };
+}
+
+function quantifierAt(source: string, start: number): Quantifier | undefined {
+  const ch = source[start];
+  if (ch === '*' || ch === '+') return { end: start + 1, max: Infinity };
+  if (ch === '?') return { end: start + 1, max: 1 };
+  if (ch === '{') return braceQuantifierAt(source, start);
+  return undefined;
+}
+
+/**
+ * Static check that a rule pattern cannot backtrack catastrophically. Rules are
+ * operator config evaluated synchronously on the server event loop, so nested
+ * repetition (`(a+)+`), quantified alternation (`(a|a)+`) and huge repetition
+ * counts are rejected. Compilation in try/catch alone does not stop this.
+ */
+export function isSafePattern(source: string): boolean {
+  interface Group { hasQuantifier: boolean; hasAlternation: boolean }
+  const groups: Group[] = [{ hasQuantifier: false, hasAlternation: false }];
+  const current = (): Group => groups[groups.length - 1];
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '\\') { i++; continue; }
+    if (ch === '[') {
+      i++;
+      while (i < source.length && source[i] !== ']') {
+        if (source[i] === '\\') i++;
+        i++;
+      }
+      continue;
+    }
+    if (ch === '(') { groups.push({ hasQuantifier: false, hasAlternation: false }); continue; }
+    if (ch === ')') {
+      const g = groups.pop();
+      if (!g) return false;
+      const parent = current();
+      const q = quantifierAt(source, i + 1);
+      if (q) {
+        if (g.hasQuantifier || g.hasAlternation || q.max > MAX_REPETITION) return false;
+        i = q.end - 1;
+        parent.hasQuantifier = true;
+      } else if (g.hasQuantifier || g.hasAlternation) {
+        parent.hasQuantifier = parent.hasQuantifier || g.hasQuantifier;
+        parent.hasAlternation = parent.hasAlternation || g.hasAlternation;
+      }
+      continue;
+    }
+    if (ch === '|') { current().hasAlternation = true; continue; }
+    if (ch === '*' || ch === '+' || ch === '?') {
+      current().hasQuantifier = true;
+      continue;
+    }
+    if (ch === '{') {
+      const q = braceQuantifierAt(source, i);
+      if (!q) continue;
+      if (q.max > MAX_REPETITION) return false;
+      current().hasQuantifier = true;
+      i = q.end - 1;
+      continue;
+    }
+  }
+  return true;
+}
+
+/** True when every pattern in the rule compiles and passes the safety check. */
+export function isValidTriagePatterns(pattern: string, not?: readonly string[]): boolean {
+  const ok = (src: string) => {
+    if (!isSafePattern(src)) return false;
+    try { new RegExp(src, 'i'); } catch { return false; }
+    return true;
+  };
+  return ok(pattern) && (not ?? []).every(ok);
+}
+
+const regexCache = new Map<string, RegExp | null>();
+
+/** Compiled case-insensitive regex for a rule source, or undefined when invalid/unsafe. */
+export function compilePattern(source: string): RegExp | undefined {
+  const cached = regexCache.get(source);
+  if (cached !== undefined) return cached ?? undefined;
+  let compiled: RegExp | null = null;
+  if (isValidTriagePatterns(source)) {
+    try { compiled = new RegExp(source, 'i'); } catch { compiled = null; }
+  }
+  if (regexCache.size > 500) regexCache.clear();
+  regexCache.set(source, compiled);
+  return compiled ?? undefined;
 }
 
 function ruleMatches(rule: TriageRule, text: string): boolean {
-  if (!new RegExp(rule.pattern, 'i').test(text)) return false;
-  return !(rule.not ?? []).some((guard) => new RegExp(guard, 'i').test(text));
+  const pattern = compilePattern(rule.pattern);
+  if (!pattern || !pattern.test(text)) return false;
+  for (const guard of rule.not ?? []) {
+    const re = compilePattern(guard);
+    if (re && re.test(text)) return false;
+  }
+  return true;
 }
 
 /** First matching rule for a title, or undefined. */
@@ -100,12 +210,11 @@ export function matchRule(rules: readonly TriageRule[], text: string): TriageRul
   return rules.find((rule) => ruleMatches(rule, inner));
 }
 
-function isTriageable(task: KanbanTask): boolean {
-  if (TRIAGE_STATUSES.has(task.status)) return true;
-  return task.status.includes('triage') && !END_STATUSES.has(task.status);
+export function isTriageable(task: KanbanTask): boolean {
+  return TRIAGE_STATUSES.has(task.status);
 }
 
-function isEnded(task: KanbanTask): boolean {
+export function isEnded(task: KanbanTask): boolean {
   return END_STATUSES.has(task.status);
 }
 
@@ -114,13 +223,15 @@ function isEnded(task: KanbanTask): boolean {
  * title is identical, preferring the earliest created as canonical.
  */
 export function findDuplicateOf(task: KanbanTask, all: readonly KanbanTask[]): { id: string; title: string } | undefined {
-  if (isEnded(task) || task.run?.status === 'running') return undefined;
+  // Never write to a running card, an ended card or a protected status (review, in-progress, custom keys).
+  if (isEnded(task) || task.run?.status === 'running' || !isTriageable(task)) return undefined;
   const norm = normalizeTitle(task.title);
   if (!norm) return undefined;
+  // A running earliest card may still be the canonical twin: naming it is
+  // read-only and keeps the earliest-created canonical stable once it stops.
   const twins = all.filter((other) =>
     other.id !== task.id &&
     !isEnded(other) &&
-    other.run?.status !== 'running' &&
     normalizeTitle(other.title) === norm,
   );
   if (twins.length === 0) return undefined;
@@ -172,7 +283,9 @@ export function planSweep(tasks: readonly KanbanTask[], config: KanbanTriageConf
     }
     if (config.duplicateLabels !== false) {
       const dup = findDuplicateOf(task, tasks);
-      if (dup && plan.duplicates.length < max) {
+      // Cards that already carry the planned duplicate label are done work; they
+      // must not consume the per-run write budget again.
+      if (dup && !task.labels.includes(duplicateLabel(dup.id)) && plan.duplicates.length < max) {
         plan.duplicates.push({ id: task.id, title: task.title, of: dup.id, ofTitle: dup.title });
       }
     }

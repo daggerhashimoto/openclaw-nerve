@@ -5873,5 +5873,25 @@ describe('kanban triage', () => {
     const body = await res.json() as { applied: { assignments: unknown[] } };
     expect(body.applied.assignments).toHaveLength(1);
   });
+
+  it('rejects invalid or unsafe regex patterns when saving config', async () => {
+    const app = await buildApp();
+    for (const triage of [
+      { rules: [{ pattern: '[', assignee: 'agent:ledger' }] },
+      { rules: [{ pattern: 'invoice', not: ['['], assignee: 'agent:ledger' }] },
+      { rules: [{ pattern: '^(a+)+$', assignee: 'agent:ledger' }] },
+    ]) {
+      const res = await app.request('/api/kanban/config', jsonPut({ triage }));
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it('does not triage cards created in protected statuses', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut(triageConfig));
+    const task = await createTask(app, { title: 'Pay the invoice', status: 'review' });
+    expect(task.assignee).toBeUndefined();
+    expect(task.labels).not.toContain('triage:auto');
+  });
 });
 

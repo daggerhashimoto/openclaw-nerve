@@ -6,7 +6,7 @@
  * update by itself. `readAgain` asks for a newer one, at most once a minute.
  */
 
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { fetchGatewayRoute, forgetGatewayRouteAnswer, gatewayRouteEpochNow, gatewayRouteUnsupportedNow, useGatewayRouteEpoch, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 
@@ -44,9 +44,42 @@ interface SkillsList {
 /** The last list of each agent, for as long as the page is open. */
 const lists = new Map<string, SkillsList>();
 
+interface SkillsAnswer {
+  list?: SkillsList;
+  error: string | null;
+}
+
+/** One request per agent at a time: every hook that asks for the same agent shares it. */
+const inflight = new Map<string, Promise<SkillsAnswer>>();
+
+function loadSkills(agentId: string): Promise<SkillsAnswer> {
+  const existing = inflight.get(agentId);
+  if (existing) return existing;
+  const promise = (async (): Promise<SkillsAnswer> => {
+    try {
+      const res = await fetchGatewayRoute(`${SKILLS_URL}?${new URLSearchParams({ agentId })}`, {});
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; skills?: Skill[]; error?: string } | null;
+      if (!isGatewayUnsupported(data)) {
+        if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch skills');
+        const list = { skills: data.skills ?? [], readAt: Date.now(), connection: gatewayRouteEpochNow() };
+        lists.set(agentId, list);
+        return { error: null, list };
+      }
+      return { error: null };
+    } catch (err) {
+      return { error: (err as Error).message };
+    } finally {
+      inflight.delete(agentId);
+    }
+  })();
+  inflight.set(agentId, promise);
+  return promise;
+}
+
 /** Forget every list (tests). */
 export function resetSkills(): void {
   lists.clear();
+  inflight.clear();
 }
 
 const NONE: Skill[] = [];
@@ -57,34 +90,16 @@ export function useSkills(agentId: string = 'main', { active = true }: { active?
   );
   if (answer.agentId !== agentId) setAnswer({ agentId, list: lists.get(agentId) ?? null, error: null });
   const [loadingFor, setLoadingFor] = useState<string | null>(null);
-  const requestRef = useRef<{ agentId: string; controller: AbortController } | null>(null);
   // The listing runs this host's OpenClaw CLI, so only the route can say there is none to run (and
   // the gateway has no skills.status either). It says so once per connection; nothing is asked after.
   const unavailable = useGatewayRouteUnsupported(SKILLS_URL);
   const connection = useGatewayRouteEpoch();
 
   const load = useCallback(async () => {
-    if (gatewayRouteUnsupportedNow(SKILLS_URL) || requestRef.current?.agentId === agentId) return;
-    requestRef.current?.controller.abort();
-    const request = { agentId, controller: new AbortController() };
-    requestRef.current = request;
+    if (gatewayRouteUnsupportedNow(SKILLS_URL)) return;
     setLoadingFor(agentId);
-
-    let result: Pick<typeof answer, 'error'> & { list?: SkillsList } = { error: null };
-    try {
-      const res = await fetchGatewayRoute(`${SKILLS_URL}?${new URLSearchParams({ agentId })}`, { signal: request.controller.signal });
-      const data = (await res.json().catch(() => null)) as { ok?: boolean; skills?: Skill[]; error?: string } | null;
-      if (!isGatewayUnsupported(data)) {
-        if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch skills');
-        result = { error: null, list: { skills: data.skills ?? [], readAt: Date.now(), connection: gatewayRouteEpochNow() } };
-      }
-    } catch (err) {
-      result = { error: (err as Error).message };
-    }
-    if (request.controller.signal.aborted || requestRef.current !== request) return;
-    requestRef.current = null;
+    const result = await loadSkills(agentId);
     setLoadingFor(null);
-    if (result.list) lists.set(agentId, result.list);
     setAnswer((now) => (now.agentId === agentId ? { agentId, list: result.list ?? now.list, error: result.error } : now));
   }, [agentId]);
 
@@ -107,15 +122,9 @@ export function useSkills(agentId: string = 'main', { active = true }: { active?
   useEffect(() => {
     if (!active || unavailable) return;
     const list = lists.get(agentId);
-    if (!list) void load();
-    else if (list.connection !== connection) readAgain();
+    if (!list) queueMicrotask(() => { void load(); });
+    else if (list.connection !== connection) queueMicrotask(() => { readAgain(); });
   }, [active, agentId, connection, load, readAgain, unavailable]);
-
-  // Another agent's list, or nobody to show it to
-  useEffect(() => () => {
-    requestRef.current?.controller.abort();
-    requestRef.current = null;
-  }, [agentId]);
 
   const list = answer.agentId === agentId && !unavailable ? answer.list : null;
   return {

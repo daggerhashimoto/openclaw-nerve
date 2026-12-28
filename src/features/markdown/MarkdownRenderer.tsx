@@ -312,7 +312,7 @@ function processChildren(
   return React.Children.map(children, (child) => {
     if (typeof child === 'string') {
       if (agentChips || skillChips) {
-        return renderInlineChips(child, { agents: agentChips, skills: skillChips, renderPlainText: renderPlainWords });
+        return renderInlineChips(child, { agents: agentChips, skills: skillChips, renderPlainText: renderPlainWords, renderChipText: renderPlainText });
       }
       return renderPlainWords(child);
     }

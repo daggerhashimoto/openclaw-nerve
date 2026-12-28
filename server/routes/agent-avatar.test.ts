@@ -53,4 +53,19 @@ describe('GET /api/agent-avatar/:agentId', () => {
     const res = await app.request('/api/agent-avatar/designer');
     expect(res.status).toBe(502);
   });
+
+  it('uses the HTTP origin when the gateway is configured as a WebSocket URL', async () => {
+    const previous = process.env.GATEWAY_URL;
+    process.env.GATEWAY_URL = 'ws://127.0.0.1:9999/ws';
+    try {
+      globalThis.fetch = vi.fn().mockResolvedValue(new Response(new Uint8Array([1]), { status: 200, headers: { 'content-type': 'image/png' } }));
+      const app = await importApp();
+      const res = await app.request('/api/agent-avatar/designer');
+      expect(res.status).toBe(200);
+      expect(globalThis.fetch).toHaveBeenCalledWith('http://127.0.0.1:9999/avatar/designer', expect.anything());
+    } finally {
+      if (previous === undefined) delete process.env.GATEWAY_URL;
+      else process.env.GATEWAY_URL = previous;
+    }
+  });
 });

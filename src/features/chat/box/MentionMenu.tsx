@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MentionAgent } from './mentions';
 import './box.css';
 
@@ -57,15 +57,31 @@ export function MentionMenu({ id, options, selected, onPick }: MentionMenuProps)
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => onPick(index)}
           >
-            <span className="slash-avatar" aria-hidden="true">
-              <img src={`/api/agent-avatar/${encodeURIComponent(agent.id)}`} alt="" loading="lazy" onError={(event) => { event.currentTarget.hidden = true; }} />
-              <span>{(agent.name || agent.id).trim().slice(0, 1).toUpperCase() || '?'}</span>
-            </span>
+            <Avatar agent={agent} />
             <span className="slash-name">@{agent.id}</span>
             <span className="type-small truncate">{agent.name}</span>
           </button>
         ))}
       </div>
     </div>
+  );
+}
+
+/** The agent's picture over its letter; the letter shows until the picture has loaded. */
+function Avatar({ agent }: { agent: MentionAgent }) {
+  const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading');
+  return (
+    <span className="slash-avatar" aria-hidden="true">
+      {state !== 'failed' && (
+        <img
+          src={`/api/agent-avatar/${encodeURIComponent(agent.id)}`}
+          alt=""
+          loading="lazy"
+          onLoad={() => setState('loaded')}
+          onError={() => setState('failed')}
+        />
+      )}
+      <span hidden={state === 'loaded'}>{(agent.name || agent.id).trim().slice(0, 1).toUpperCase() || '?'}</span>
+    </span>
   );
 }

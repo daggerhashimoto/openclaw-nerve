@@ -9,7 +9,7 @@
 
 import { Hono } from 'hono';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
-import { config } from '../lib/config.js';
+import { gatewayOrigin } from './chat-media.js';
 
 const app = new Hono();
 
@@ -20,7 +20,7 @@ app.get('/api/agent-avatar/:agentId', rateLimitGeneral, async (c) => {
   const agentId = c.req.param('agentId');
   if (!AGENT_ID.test(agentId)) return c.text('Invalid agent id', 400);
   try {
-    const upstream = await fetch(config.gatewayUrl + '/avatar/' + encodeURIComponent(agentId), {
+    const upstream = await fetch(gatewayOrigin() + '/avatar/' + encodeURIComponent(agentId), {
       signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
     });
     if (!upstream.ok || !upstream.body) {

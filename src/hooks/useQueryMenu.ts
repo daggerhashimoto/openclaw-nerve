@@ -95,6 +95,7 @@ export function useQueryMenu<T>({ kernel, read, apply }: UseQueryMenuParams<T>) 
     // Escape puts the menu away for this query, selection or not
     if (event.key === 'Escape') {
       event.preventDefault();
+      setDismissed(`${active.start}:${active.query}`);
       setSelected(0);
       selectedRef.current = 0;
       return true;

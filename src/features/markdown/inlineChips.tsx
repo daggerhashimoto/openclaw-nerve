@@ -47,7 +47,7 @@ function chipHits(text: string, agents: ReadonlyMap<string, ChipAgent>, skills: 
 }
 
 /** A face for the named agent; its letter stands in until the picture arrives. */
-function AgentChip({ agent, word }: { agent: ChipAgent; word: string }) {
+function AgentChip({ agent, word, label }: { agent: ChipAgent; word: string; label: ReactNode }) {
   const [broken, setBroken] = useState(false);
   const title = agent.name ? '@' + agent.id + ' \u00b7 ' + agent.name : word;
   return (
@@ -55,18 +55,18 @@ function AgentChip({ agent, word }: { agent: ChipAgent; word: string }) {
       {broken
         ? <span className="md-chip-seed" aria-hidden="true">{(agent.name || agent.id).trim().slice(0, 1).toUpperCase() || '?'}</span>
         : <img className="md-chip-icon" src={'/api/agent-avatar/' + encodeURIComponent(agent.id)} alt="" loading="lazy" onError={() => setBroken(true)} />}
-      {word}
+      {label}
     </span>
   );
 }
 
 /** An emblem for the named skill. */
-function SkillChip({ skill, word }: { skill: ChipSkill; word: string }) {
+function SkillChip({ skill, word, label }: { skill: ChipSkill; word: string; label: ReactNode }) {
   const title = skill.description ? '$' + skill.name + ' \u00b7 ' + skill.description : word;
   return (
     <span className="md-chip md-chip-skill" title={title}>
       {skill.emoji ? <span className="md-chip-emoji" aria-hidden="true">{skill.emoji}</span> : null}
-      {word}
+      {label}
     </span>
   );
 }
@@ -82,9 +82,11 @@ export function renderInlineChips(
     agents?: ReadonlyMap<string, ChipAgent>;
     skills?: ReadonlyMap<string, ChipSkill>;
     renderPlainText: (text: string) => ReactNode;
+    /** Draws a chip's word, e.g. with search highlighting. */
+    renderChipText?: (text: string) => ReactNode;
   },
 ): ReactNode {
-  const { agents, skills, renderPlainText } = options;
+  const { agents, skills, renderPlainText, renderChipText = (text: string) => text } = options;
   if ((!agents || agents.size === 0) && (!skills || skills.size === 0)) return renderPlainText(text);
   const hits = chipHits(text, agents ?? NO_AGENTS, skills ?? NO_SKILLS);
   if (hits.length === 0) return renderPlainText(text);
@@ -93,8 +95,8 @@ export function renderInlineChips(
   hits.forEach((hit, index) => {
     if (hit.start > taken) nodes.push(<Fragment key={'t' + index}>{renderPlainText(text.slice(taken, hit.start))}</Fragment>);
     nodes.push(hit.kind === 'agent'
-      ? <AgentChip key={'a' + index + '-' + hit.word} agent={(agents ?? NO_AGENTS).get(hit.word.slice(1).toLowerCase())!} word={hit.word} />
-      : <SkillChip key={'s' + index + '-' + hit.word} skill={(skills ?? NO_SKILLS).get(hit.word.slice(1).toLowerCase())!} word={hit.word} />);
+      ? <AgentChip key={'a' + index + '-' + hit.word} agent={(agents ?? NO_AGENTS).get(hit.word.slice(1).toLowerCase())!} word={hit.word} label={renderChipText(hit.word)} />
+      : <SkillChip key={'s' + index + '-' + hit.word} skill={(skills ?? NO_SKILLS).get(hit.word.slice(1).toLowerCase())!} word={hit.word} label={renderChipText(hit.word)} />);
     taken = hit.end;
   });
   if (taken < text.length) nodes.push(<Fragment key="tail">{renderPlainText(text.slice(taken))}</Fragment>);

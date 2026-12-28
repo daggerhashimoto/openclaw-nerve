@@ -210,12 +210,16 @@ export function InputBar({
   // The skills of the agent this chat belongs to: a known $name wears a pill, and $ opens their menu.
   const chatAgentId = currentSession ? getRootAgentId(currentSession) : null;
   const { skills: agentSkills } = useSkills(chatAgentId ?? 'main', { active: chatAgentId !== null });
-  const skillNames = useMemo(
-    () => new Set(agentSkills.filter((skill) => skill.eligible && !skill.disabled).map((skill) => skill.name.toLowerCase())),
+  const eligibleSkills = useMemo(
+    () => agentSkills.filter((skill) => skill.eligible && !skill.disabled),
     [agentSkills],
   );
+  const skillNames = useMemo(
+    () => new Set(eligibleSkills.map((skill) => skill.name.toLowerCase())),
+    [eligibleSkills],
+  );
   const skillMenu = useSkillMenu({
-    skills: agentSkills,
+    skills: eligibleSkills,
     read: () => ({
       text: inputRef.current?.value ?? '',
       caret: inputRef.current?.selectionStart ?? inputRef.current?.value.length ?? 0,
@@ -847,9 +851,10 @@ export function InputBar({
             placeholder={words}
             aria-label="Message input"
             aria-autocomplete="list"
-            aria-controls={showMentionMenu ? mention.id : showSlashMenu ? slashMenuId : undefined}
+            aria-controls={showMentionMenu ? mention.id : showSlashMenu ? slashMenuId : showSkillMenu ? skillMenu.id : undefined}
             aria-activedescendant={showMentionMenu ? `${mention.id}-${mention.selected}`
-              : showSlashMenu ? `${slashMenuId}-${slashSuggestions[selectedSlashIndex].command.slice(1)}` : undefined}
+              : showSlashMenu ? `${slashMenuId}-${slashSuggestions[selectedSlashIndex].command.slice(1)}`
+                : showSkillMenu ? `${skillMenu.id}-${skillMenu.selected}` : undefined}
             data-chat-composer=""
             readOnly={isRecording || Boolean(answer?.locked)}
             rows={1}

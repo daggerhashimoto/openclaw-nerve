@@ -5893,5 +5893,49 @@ describe('kanban triage', () => {
     expect(task.assignee).toBeUndefined();
     expect(task.labels).not.toContain('triage:auto');
   });
+
+  it('skips create triage when the card already has 50 labels', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut(triageConfig));
+    const labels = Array.from({ length: 50 }, (_, i) => `label-${i}`);
+    const created = await app.request('/api/kanban/tasks', json({ title: 'Pay the invoice', status: 'todo', labels }));
+    expect(created.status).toBe(201);
+    const task = await created.json() as KanbanTask;
+    expect(task.assignee).toBeUndefined();
+    expect(task.labels).toEqual(labels);
+  });
+
+  it('reports sweep assignment blocked by the 50-label limit in skipped', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut({ triage: { rules: [financeRule], autoAssignOnCreate: false } }));
+    const fullLabels = Array.from({ length: 50 }, (_, i) => `label-${i}`);
+    const full = await createTask(app, { title: 'Pay the invoice', status: 'todo', labels: fullLabels });
+    const res = await app.request('/api/kanban/triage/sweep', json({ apply: true }));
+    const body = await res.json() as { applied: { assignments: unknown[]; skipped: string[] } };
+    expect(body.applied.assignments).toEqual([]);
+    expect(body.applied.skipped).toContain(full.id);
+  });
+
+  it('reconciles stale duplicate labels when the canonical moves to done', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut({ triage: { rules: [financeRule], autoAssignOnCreate: false } }));
+    const a = await createTask(app, { title: 'Same Thing', status: 'todo' });
+    const b = await createTask(app, { title: 'same thing', status: 'todo' });
+    const c = await createTask(app, { title: 'same thing!', status: 'todo' });
+    await app.request('/api/kanban/triage/sweep', json({ apply: true }));
+    const done = await app.request(`/api/kanban/tasks/${a.id}`, jsonPatch({ version: a.version, status: 'done' }));
+    expect(done.status).toBe(200);
+    const res = await app.request('/api/kanban/triage/sweep', json({ apply: true }));
+    expect(res.status).toBe(200);
+    const body = await res.json() as {
+      plan: { cleanups: Array<{ id: string; remove: string[] }> };
+      applied: { cleanups: Array<{ id: string; removed: string[] }> };
+    };
+    expect(body.plan.cleanups).toEqual([{ id: b.id, title: 'same thing', remove: [`triage:duplicate-of:${a.id}`] }]);
+    expect(body.applied.cleanups).toEqual([{ id: b.id, removed: [`triage:duplicate-of:${a.id}`] }]);
+    const after = await (await app.request('/api/kanban/tasks')).json() as { items: KanbanTask[] };
+    expect(after.items.find((t) => t.id === b.id)?.labels).not.toContain(`triage:duplicate-of:${a.id}`);
+    expect(after.items.find((t) => t.id === c.id)?.labels).toEqual([`triage:duplicate-of:${b.id}`]);
+  });
 });
 

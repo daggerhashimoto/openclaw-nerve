@@ -52,11 +52,22 @@ export interface SweepDuplicate {
   title: string;
   of: string;
   ofTitle: string;
+  /** Obsolete duplicate labels to remove in the same write, if any. */
+  remove?: string[];
+}
+
+export interface SweepCleanup {
+  id: string;
+  title: string;
+  remove: string[];
+  /** Current canonical for this card, when it still names another card. */
+  canonicalId?: string;
 }
 
 export interface SweepPlan {
   assignments: SweepAssignment[];
   duplicates: SweepDuplicate[];
+  cleanups: SweepCleanup[];
   skippedRunning: number;
 }
 
@@ -64,7 +75,8 @@ export interface SweepPlan {
 const TRIAGE_STATUSES = new Set(['backlog', 'todo']);
 const END_STATUSES = new Set(['done', 'cancelled']);
 export const TRIAGE_LABEL = 'triage:auto';
-export const duplicateLabel = (canonicalId: string): string => `triage:duplicate-of:${canonicalId}`;
+export const DUPLICATE_LABEL_PREFIX = 'triage:duplicate-of:';
+export const duplicateLabel = (canonicalId: string): string => `${DUPLICATE_LABEL_PREFIX}${canonicalId}`;
 export const TRIAGE_ACTOR: TaskActor = 'agent:nerve-triage';
 
 const WRAPPER_PREFIXES = [
@@ -136,7 +148,29 @@ export function isSafePattern(source: string): boolean {
       }
       continue;
     }
-    if (ch === '(') { groups.push({ hasQuantifier: false, hasAlternation: false }); continue; }
+    if (ch === '(') {
+      groups.push({ hasQuantifier: false, hasAlternation: false });
+      // Group prefixes such as (?:...), (?=...), (?<!...) and (?<name>...) use
+      // `?` as syntax, not repetition, so skip the prefix instead of treating it
+      // as a quantifier on the new group.
+      if (source[i + 1] === '?') {
+        const kind = source[i + 2];
+        if (kind === ':' || kind === '=' || kind === '!') {
+          i += 2;
+        } else if (kind === '<') {
+          if (source[i + 3] === '=' || source[i + 3] === '!') {
+            i += 3;
+          } else {
+            const end = source.indexOf('>', i + 3);
+            if (end === -1) return false;
+            i = end;
+          }
+        } else {
+          return false;
+        }
+      }
+      continue;
+    }
     if (ch === ')') {
       const g = groups.pop();
       if (!g) return false;
@@ -268,8 +302,23 @@ export function triageTask(task: KanbanTask, all: readonly KanbanTask[], config:
  */
 export function planSweep(tasks: readonly KanbanTask[], config: KanbanTriageConfig): SweepPlan {
   const open = tasks.filter((t) => !isEnded(t));
-  const plan: SweepPlan = { assignments: [], duplicates: [], skippedRunning: 0 };
+  const plan: SweepPlan = { assignments: [], duplicates: [], cleanups: [], skippedRunning: 0 };
   const max = config.sweepMaxPerRun ?? 25;
+  // Normalize each open title once and pick its canonical card up front so
+  // planning stays linear in board size instead of rescanning every title per
+  // card. Running cards remain canonical candidates (naming one is read-only).
+  const normalized = new Map<string, string>();
+  const canonicalByTitle = new Map<string, KanbanTask>();
+  for (const task of open) {
+    const norm = normalizeTitle(task.title);
+    normalized.set(task.id, norm);
+    if (!norm) continue;
+    const current = canonicalByTitle.get(norm);
+    if (!current || task.createdAt < current.createdAt ||
+      (task.createdAt === current.createdAt && task.id.localeCompare(current.id) < 0)) {
+      canonicalByTitle.set(norm, task);
+    }
+  }
   for (const task of open) {
     if (task.run?.status === 'running') {
       plan.skippedRunning++;
@@ -281,12 +330,32 @@ export function planSweep(tasks: readonly KanbanTask[], config: KanbanTriageConf
         plan.assignments.push({ id: task.id, title: task.title, to: rule.assignee, rule: rule.why ?? rule.pattern });
       }
     }
-    if (config.duplicateLabels !== false) {
-      const dup = findDuplicateOf(task, tasks);
-      // Cards that already carry the planned duplicate label are done work; they
-      // must not consume the per-run write budget again.
-      if (dup && !task.labels.includes(duplicateLabel(dup.id)) && plan.duplicates.length < max) {
-        plan.duplicates.push({ id: task.id, title: task.title, of: dup.id, ofTitle: dup.title });
+    if (config.duplicateLabels !== false && isTriageable(task)) {
+      const norm = normalized.get(task.id) ?? '';
+      const canonical = norm ? canonicalByTitle.get(norm) : undefined;
+      const dup = canonical && canonical.id !== task.id ? canonical : undefined;
+      const expectedLabel = dup ? duplicateLabel(dup.id) : undefined;
+      // Duplicate labels naming any other card are stale after a canonical
+      // changes or ends; cleanup keeps the card pointing at one canonical.
+      const stale = task.labels.filter((label) =>
+        label.startsWith(DUPLICATE_LABEL_PREFIX) && label !== expectedLabel);
+      if (dup && !task.labels.includes(expectedLabel!)) {
+        if (plan.duplicates.length < max) {
+          plan.duplicates.push({
+            id: task.id,
+            title: task.title,
+            of: dup.id,
+            ofTitle: dup.title,
+            ...(stale.length > 0 ? { remove: stale } : {}),
+          });
+        }
+      } else if (stale.length > 0 && plan.cleanups.length < max) {
+        plan.cleanups.push({
+          id: task.id,
+          title: task.title,
+          remove: stale,
+          ...(dup ? { canonicalId: dup.id } : {}),
+        });
       }
     }
   }

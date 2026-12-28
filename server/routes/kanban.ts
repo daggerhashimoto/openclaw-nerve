@@ -31,6 +31,7 @@ import {
 } from '../lib/kanban-store.js';
 import { canonicalizeKanbanAssignee, InvalidKanbanAssigneeError, kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
 import {
+  DUPLICATE_LABEL_PREFIX,
   TRIAGE_ACTOR,
   TRIAGE_LABEL,
   duplicateLabel,
@@ -1546,6 +1547,9 @@ async function triageOnCreate(store: ReturnType<typeof getKanbanStore>, task: Ka
     if (task.assignee || task.run?.status === 'running' || !isTriageable(task)) return undefined;
     const rule = matchRule(loadTriageRules(config), task.title);
     if (!rule) return undefined;
+    // Keep the card editable: the update schema caps labels at 50, so never
+    // append the marker past the limit (skip the change instead).
+    if (!task.labels.includes(TRIAGE_LABEL) && task.labels.length >= 50) return undefined;
     const labels = task.labels.includes(TRIAGE_LABEL) ? task.labels : [...task.labels, TRIAGE_LABEL];
     const note = rule.why
       ? `Nerve triage: auto-assigned via rule /${rule.pattern}/ — ${rule.why}. Clear the assignee to undo.`
@@ -1602,9 +1606,15 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
     return c.json({ plan, applied: null });
   }
 
-  const applied: { assignments: Array<{ id: string; to: string }>; duplicates: Array<{ id: string; of: string }>; skipped: string[] } = {
+  const applied: {
+    assignments: Array<{ id: string; to: string }>;
+    duplicates: Array<{ id: string; of: string }>;
+    cleanups: Array<{ id: string; removed: string[] }>;
+    skipped: string[];
+  } = {
     assignments: [],
     duplicates: [],
+    cleanups: [],
     skipped: [],
   };
   for (const assignment of plan.assignments) {
@@ -1619,6 +1629,10 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
       }
       const rule = matchRule(effective.rules ?? [], task.title);
       if (!rule || rule.assignee !== assignment.to) {
+        applied.skipped.push(assignment.id);
+        continue;
+      }
+      if (!task.labels.includes(TRIAGE_LABEL) && task.labels.length >= 50) {
         applied.skipped.push(assignment.id);
         continue;
       }
@@ -1655,17 +1669,54 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
         continue;
       }
       const label = duplicateLabel(duplicate.of);
-      if (task.labels.includes(label)) continue;
-      const note = `Nerve triage: possible duplicate of '${duplicate.ofTitle}' (${duplicate.of}). Remove the label to undo.`;
+      // Drop stale duplicate labels while setting the current canonical label.
+      const stale = task.labels.filter((existing) =>
+        existing.startsWith(DUPLICATE_LABEL_PREFIX) && existing !== label);
+      if (task.labels.includes(label) && stale.length === 0) continue;
+      const nextLabels = [...task.labels.filter((existing) => !stale.includes(existing)), ...(task.labels.includes(label) ? [] : [label])];
+      if (nextLabels.length > 50) {
+        applied.skipped.push(duplicate.id);
+        continue;
+      }
+      const note = `Nerve triage: possible duplicate of '${duplicate.ofTitle}' (${duplicate.of}). Remove the label to undo.` +
+        (stale.length > 0 ? ` Removed obsolete duplicate labels: ${stale.join(', ')}.` : '');
       await store.updateTask(
         duplicate.id,
         task.version,
-        { labels: [...task.labels, label], feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }] },
+        { labels: nextLabels, feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }] },
         TRIAGE_ACTOR,
       );
       applied.duplicates.push({ id: duplicate.id, of: duplicate.of });
     } catch (err) {
       if (err instanceof VersionConflictError || err instanceof TaskNotFoundError) applied.skipped.push(duplicate.id);
+      else throw err;
+    }
+  }
+  for (const cleanup of plan.cleanups) {
+    try {
+      const task = await store.getTask(cleanup.id);
+      if (task.run?.status === 'running' || !isTriageable(task)) {
+        applied.skipped.push(cleanup.id);
+        continue;
+      }
+      // Recompute stale labels against the fresh card so a concurrent label
+      // edit is never clobbered; only duplicate markers not naming the current
+      // canonical are removed.
+      const expected = cleanup.canonicalId ? duplicateLabel(cleanup.canonicalId) : undefined;
+      const stale = task.labels.filter((label) =>
+        label.startsWith(DUPLICATE_LABEL_PREFIX) && label !== expected);
+      const keep = task.labels.filter((label) => !stale.includes(label));
+      if (stale.length === 0) continue;
+      const note = `Nerve triage: removed obsolete duplicate labels: ${stale.join(', ')}.`;
+      await store.updateTask(
+        cleanup.id,
+        task.version,
+        { labels: keep, feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }] },
+        TRIAGE_ACTOR,
+      );
+      applied.cleanups.push({ id: cleanup.id, removed: stale });
+    } catch (err) {
+      if (err instanceof VersionConflictError || err instanceof TaskNotFoundError) applied.skipped.push(cleanup.id);
       else throw err;
     }
   }

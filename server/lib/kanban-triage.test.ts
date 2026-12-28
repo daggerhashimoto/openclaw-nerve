@@ -190,6 +190,40 @@ describe('triage hardening regressions', () => {
   });
 });
 
+describe('triage review regressions', () => {
+  it('treats group prefixes as syntax, not repetition', () => {
+    expect(isValidTriagePatterns('^invoice(?:s)?$')).toBe(true);
+    expect(isValidTriagePatterns('receipt', ['receipt(?:-less)?'])).toBe(true);
+    expect(isValidTriagePatterns('(?<kind>invoice)(?:s)?')).toBe(true);
+    expect(isValidTriagePatterns('(?:a+)+')).toBe(false);
+    expect(isValidTriagePatterns('(?:a|a)+')).toBe(false);
+    expect(isValidTriagePatterns('(?=invoice)(a+)+')).toBe(false);
+  });
+
+  it('plans stale duplicate-label cleanup when the canonical changes', () => {
+    const a = task({ title: 'Same Thing', createdAt: 1, status: 'done' });
+    const b = task({ title: 'same thing', createdAt: 2, labels: [duplicateLabel(a.id)] });
+    const c = task({ title: 'same thing!', createdAt: 3, labels: [duplicateLabel(a.id)] });
+    const plan = planSweep([a, b, c], { rules });
+    expect(plan.cleanups).toEqual([{ id: b.id, title: b.title, remove: [duplicateLabel(a.id)] }]);
+    expect(plan.duplicates).toEqual([{
+      id: c.id,
+      title: c.title,
+      of: b.id,
+      ofTitle: b.title,
+      remove: [duplicateLabel(a.id)],
+    }]);
+  });
+
+  it('plans cleanup for a card whose twin ended', () => {
+    const a = task({ title: 'Same Thing', createdAt: 1, status: 'done' });
+    const b = task({ title: 'same thing', createdAt: 2, labels: [duplicateLabel(a.id)] });
+    const plan = planSweep([a, b], { rules });
+    expect(plan.cleanups).toEqual([{ id: b.id, title: b.title, remove: [duplicateLabel(a.id)] }]);
+    expect(plan.duplicates).toEqual([]);
+  });
+});
+
 describe('triageConfigOf', () => {
   it('reads the triage block and tolerates boards without one', () => {
     expect(triageConfigOf({ triage: { rules } })).toEqual({ rules });

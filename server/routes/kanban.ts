@@ -9,6 +9,7 @@
  * POST   /api/kanban/tasks/:id/reorder — Reorder / move a task
  * GET    /api/kanban/config         — Get board config
  * PUT    /api/kanban/config         — Update board config
+ * POST   /api/kanban/triage/sweep   — Plan (and optionally apply) auto-assign + dedupe
  * @module
  */
 
@@ -28,7 +29,16 @@ import {
   ProposalAlreadyResolvedError,
   matchesRunIdentifier,
 } from '../lib/kanban-store.js';
-import { InvalidKanbanAssigneeError, kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
+import { canonicalizeKanbanAssignee, InvalidKanbanAssigneeError, kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
+import {
+  TRIAGE_ACTOR,
+  TRIAGE_LABEL,
+  duplicateLabel,
+  matchRule,
+  planSweep,
+  triageConfigOf,
+  type TriageRule,
+} from '../lib/kanban-triage.js';
 import { invokeGatewayTool } from '../lib/gateway-client.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
 import { listPollSessions } from '../lib/list-poll-sessions.js';
@@ -1032,6 +1042,20 @@ const columnSchema = z.object({
   visible: z.boolean(),
 });
 
+const triageRuleSchema = z.object({
+  pattern: z.string().min(1).max(500),
+  not: z.array(z.string().min(1).max(500)).max(20).optional(),
+  assignee: taskActorSchema,
+  why: z.string().max(300).optional(),
+});
+
+const triageSchema = z.object({
+  rules: z.array(triageRuleSchema).max(200).optional(),
+  autoAssignOnCreate: z.boolean().optional(),
+  sweepMaxPerRun: z.number().int().min(1).max(200).optional(),
+  duplicateLabels: z.boolean().optional(),
+});
+
 const configSchema = z.object({
   columns: z.array(columnSchema).min(1).max(10).optional(),
   defaults: z.object({
@@ -1041,6 +1065,12 @@ const configSchema = z.object({
   proposalPolicy: z.enum(['confirm', 'auto']).optional(),
   defaultModel: z.string().max(100).optional(),
   defaultThinking: z.string().max(20).optional(),
+  triage: triageSchema.optional(),
+});
+
+const triageSweepSchema = z.object({
+  apply: z.boolean().optional(),
+  max: z.number().int().min(1).max(200).optional(),
 });
 
 // ── Proposal schemas ─────────────────────────────────────────────────
@@ -1254,7 +1284,8 @@ app.post('/api/kanban/tasks', rateLimitGeneral, async (c) => {
 
   try {
     const task = await store.createTask(parsed.data);
-    return c.json(task, 201);
+    const triaged = await triageOnCreate(store, task);
+    return c.json(triaged ?? task, 201);
   } catch (err) {
     const invalidStatusResponse = handleInvalidTaskStatusError(c, err);
     if (invalidStatusResponse) return invalidStatusResponse;
@@ -1475,6 +1506,127 @@ app.put('/api/kanban/config', rateLimitGeneral, async (c) => {
     if (invalidStatusResponse) return invalidStatusResponse;
     throw err;
   }
+});
+
+// ── Triage ───────────────────────────────────────────────────────────
+
+/** Rules with canonical assignees; entries that fail canonicalization are dropped. */
+function loadTriageRules(config: unknown): TriageRule[] {
+  const triage = triageConfigOf(config);
+  const rules: TriageRule[] = [];
+  for (const rule of triage?.rules ?? []) {
+    try {
+      const assignee = canonicalizeKanbanAssignee(rule.assignee);
+      if (!assignee || assignee === 'operator') continue;
+      rules.push({ ...rule, assignee });
+    } catch {
+      // An invalid rule must not break the whole sweep.
+    }
+  }
+  return rules;
+}
+
+/**
+ * Auto-assign a freshly created task when the board opts into triage and the
+ * title matches a rule. Best effort: any failure returns the untouched task.
+ */
+async function triageOnCreate(store: ReturnType<typeof getKanbanStore>, task: KanbanTask): Promise<KanbanTask | undefined> {
+  try {
+    const config = await store.getConfig();
+    const triage = triageConfigOf(config);
+    if (!triage || triage.autoAssignOnCreate === false) return undefined;
+    if (task.assignee || task.run?.status === 'running') return undefined;
+    const rule = matchRule(loadTriageRules(config), task.title);
+    if (!rule) return undefined;
+    const labels = task.labels.includes(TRIAGE_LABEL) ? task.labels : [...task.labels, TRIAGE_LABEL];
+    const note = rule.why
+      ? `Nerve triage: auto-assigned via rule /${rule.pattern}/ — ${rule.why}. Clear the assignee to undo.`
+      : `Nerve triage: auto-assigned via rule /${rule.pattern}/. Clear the assignee to undo.`;
+    return await store.updateTask(
+      task.id,
+      task.version,
+      { assignee: rule.assignee, labels, feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }] },
+      TRIAGE_ACTOR,
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+// POST /api/kanban/triage/sweep
+app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
+  const store = getKanbanStore();
+
+  let body: unknown = {};
+  try {
+    const text = await c.req.text();
+    if (text) body = JSON.parse(text);
+  } catch {
+    return c.json({ error: 'validation_error', details: 'Invalid JSON body' }, 400);
+  }
+
+  const parsed = triageSweepSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({
+      error: 'validation_error',
+      details: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+    }, 400);
+  }
+
+  const config = await store.getConfig();
+  const triage = triageConfigOf(config);
+  if (!triage) {
+    return c.json({ error: 'triage_disabled', details: 'Set triage in the board config (PUT /api/kanban/config) to enable the sweep.' }, 409);
+  }
+  const effective: typeof triage = { ...triage, rules: loadTriageRules(config), sweepMaxPerRun: parsed.data.max ?? triage.sweepMaxPerRun };
+  const { items } = await store.listTasks({ limit: 100_000 });
+  const plan = planSweep(items, effective);
+
+  if (!parsed.data.apply) {
+    return c.json({ plan, applied: null });
+  }
+
+  const applied: { assignments: Array<{ id: string; to: string }>; duplicates: Array<{ id: string; of: string }>; skipped: string[] } = {
+    assignments: [],
+    duplicates: [],
+    skipped: [],
+  };
+  for (const assignment of plan.assignments) {
+    try {
+      const task = await store.getTask(assignment.id);
+      const labels = task.labels.includes(TRIAGE_LABEL) ? task.labels : [...task.labels, TRIAGE_LABEL];
+      const note = `Nerve triage: auto-assigned via sweep — ${assignment.rule}. Clear the assignee to undo.`;
+      await store.updateTask(
+        assignment.id,
+        task.version,
+        { assignee: assignment.to, labels, feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }] },
+        TRIAGE_ACTOR,
+      );
+      applied.assignments.push({ id: assignment.id, to: assignment.to });
+    } catch (err) {
+      if (err instanceof VersionConflictError) applied.skipped.push(assignment.id);
+      else throw err;
+    }
+  }
+  for (const duplicate of plan.duplicates) {
+    try {
+      const task = await store.getTask(duplicate.id);
+      const label = duplicateLabel(duplicate.of);
+      if (task.labels.includes(label)) continue;
+      const note = `Nerve triage: possible duplicate of '${duplicate.ofTitle}' (${duplicate.of}). Remove the label to undo.`;
+      await store.updateTask(
+        duplicate.id,
+        task.version,
+        { labels: [...task.labels, label], feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }] },
+        TRIAGE_ACTOR,
+      );
+      applied.duplicates.push({ id: duplicate.id, of: duplicate.of });
+    } catch (err) {
+      if (err instanceof VersionConflictError) applied.skipped.push(duplicate.id);
+      else throw err;
+    }
+  }
+  return c.json({ plan, applied });
 });
 
 // ── Proposal routes ──────────────────────────────────────────────────

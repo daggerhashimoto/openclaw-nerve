@@ -1,41 +1,134 @@
-.workboard-section {
-  border-block: 1px solid var(--color-border);
-  margin-block: 0.75rem;
-  padding: 0.65rem 0.5rem;
-}
+/*
+ * The Workboard in Tasks: a part like a lane, with its name in the margin and its cards in the
+ * column of the lanes' cards. Each card shows its title, then its owner and status side by side.
+ */
+@layer components {
+  .workboard-section {
+    padding: calc(10 * var(--u)) var(--panel-side, calc(24 * var(--u)));
+    border-top: 1px solid var(--color-border);
+  }
 
-.workboard-section summary {
-  cursor: pointer;
-  font-weight: 600;
-}
+  .workboard-section > summary {
+    display: grid;
+    grid-template-columns: calc(120 * var(--u)) minmax(0, 1fr);
+    column-gap: calc(16 * var(--u));
+    align-items: baseline;
+    padding-block: calc(11 * var(--u)) calc(4 * var(--u));
+    list-style: none;
+    cursor: pointer;
+  }
+  .workboard-section > summary::-webkit-details-marker {
+    display: none;
+  }
+  .workboard-section > summary:focus-visible {
+    outline-offset: calc(4 * var(--u));
+  }
 
-.workboard-section[open] summary { margin-bottom: 0.65rem; }
-.workboard-section ul { margin-top: 0.65rem; }
+  .workboard-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(4 * var(--u));
+    justify-self: start;
+    color: var(--color-muted-foreground);
+    transition: color var(--motion-touch) var(--motion-ease);
+  }
+  .workboard-section > summary:is(:hover, :focus-visible) .workboard-toggle {
+    color: var(--color-heading);
+  }
+  .workboard-toggle > svg {
+    width: calc(14 * var(--u));
+    height: calc(14 * var(--u));
+    transition: transform var(--motion-touch) var(--motion-ease);
+  }
+  .workboard-section[open] .workboard-toggle > svg {
+    transform: rotate(90deg);
+  }
 
-.workboard-section li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.5rem 0.75rem;
-  padding-block: 0.5rem;
-  border-top: 1px solid var(--color-border);
-}
+  .workboard-body {
+    display: flex;
+    flex-direction: column;
+    gap: calc(8 * var(--u));
+    margin-inline-start: calc(136 * var(--u));
+    max-width: calc(620 * var(--u));
+    padding-block: calc(8 * var(--u)) calc(10 * var(--u));
+  }
 
-.workboard-section strong { flex: 1 1 12rem; overflow-wrap: anywhere; }
-.workboard-section label { max-width: 100%; }
-.workboard-section select, .workboard-section button {
-  max-width: 100%;
-  border: 1px solid var(--color-input);
-  border-radius: 0.25rem;
-  padding: 0.2rem 0.35rem;
-  background: var(--color-background);
-  color: var(--color-foreground);
-}
+  .workboard-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: calc(4 * var(--u)) calc(12 * var(--u));
+    padding-block: calc(2 * var(--u));
+    overflow-wrap: anywhere;
+  }
+  .workboard-retry {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(4 * var(--u));
+  }
+  .workboard-retry > svg {
+    width: calc(12 * var(--u));
+    height: calc(12 * var(--u));
+  }
 
-.task-board > .workboard-section {
-  flex: none;
-  max-height: min(42dvh, 24rem);
-  overflow: auto;
-  margin-block: 0;
-  padding-inline: calc(24 * var(--u));
+  .workboard-field {
+    display: flex;
+    flex-direction: column;
+    gap: calc(4 * var(--u));
+    min-width: 0;
+  }
+  .workboard-field > .select {
+    width: 100%;
+  }
+  .workboard-field > .select:focus-visible {
+    border-color: var(--color-info);
+  }
+  .workboard-board {
+    max-width: calc(320 * var(--u));
+  }
+
+  .workboard-cards {
+    display: flex;
+    flex-direction: column;
+  }
+  .workboard-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: calc(8 * var(--u)) calc(12 * var(--u));
+    padding-block: calc(12 * var(--u));
+    border-top: 1px solid var(--color-border);
+  }
+  .workboard-card-title {
+    grid-column: 1 / -1;
+    color: var(--color-heading);
+    overflow-wrap: anywhere;
+  }
+  .workboard-saving {
+    grid-column: 1 / -1;
+  }
+  .workboard-card[data-pending] .workboard-card-title {
+    color: var(--color-muted-foreground);
+  }
+
+  @container panel (width < 34.667rem) {
+    .workboard-section > summary {
+      grid-template-columns: minmax(0, 1fr) auto;
+      padding-top: calc(6 * var(--u));
+    }
+    .workboard-body {
+      margin-inline-start: 0;
+    }
+  }
+  @container panel (width < 22.667rem) {
+    .workboard-card {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .task-board > .workboard-section {
+    flex: none;
+    max-height: min(42dvh, 24rem);
+    overflow: auto;
+    padding-inline: calc(24 * var(--u));
+  }
 }

@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { ChevronRight, RotateCw } from 'lucide-react';
+import { WordButton } from '@/components/ui/WordButton';
 import { fetchGatewayRoute } from '@/lib/gatewayMethods';
 import type { WorkboardBoard, WorkboardCard, WorkboardCardList } from '../../../server/lib/workboard-client';
 import './workboard.css';
@@ -20,7 +22,14 @@ function message(error: unknown) {
 
 type Agents = readonly { id: string; name: string }[];
 
-function BoardCards({ boardId, agents }: { boardId: string; agents: Agents }) {
+function Failure({ text, retryWord, onRetry }: { text: string; retryWord: string; onRetry: () => void }) {
+  return <div className="workboard-note">
+    <p role="alert" className="type-small text-red-text">{text}</p>
+    <WordButton tone="ink" className="workboard-retry" title={retryWord} onClick={onRetry}><RotateCw aria-hidden="true" />{retryWord}</WordButton>
+  </div>;
+}
+
+function BoardCards({ boardId, boardName, agents }: { boardId: string; boardName: string; agents: Agents }) {
   const [list, setList] = useState<WorkboardCardList>();
   const [readError, setReadError] = useState('');
   const [attempt, retry] = useState(0);
@@ -52,22 +61,22 @@ function BoardCards({ boardId, agents }: { boardId: string; agents: Agents }) {
     }
   }
 
-  if (readError) return <div><p role="alert">{readError}</p><button type="button" onClick={() => { setReadError(''); retry(attempt + 1); }}>Retry cards</button></div>;
-  if (!list) return <p role="status">Loading cards…</p>;
-  if (!list.cards.length) return <p>No cards on this board.</p>;
+  if (readError) return <Failure text={readError} retryWord="Retry cards" onRetry={() => { setReadError(''); retry(attempt + 1); }} />;
+  if (!list) return <p role="status" className="workboard-note type-small text-muted-foreground">Loading cards…</p>;
+  if (!list.cards.length) return <p className="workboard-note type-small text-muted-foreground">No cards on {boardName}.</p>;
   return <>
-    {actionError && <p role="alert">{actionError}</p>}
-    {(list.nextCursor || (list.total ?? 0) > list.cards.length) ? <p>Showing the first {list.cards.length} cards.</p> : null}
-    <ul>
-      {list.cards.map((card) => <li key={card.id}>
-        <strong>{card.title}</strong>
-        <label>Owner <select aria-label={'Owner for ' + card.title} disabled={pending !== undefined} value={card.agentId ?? ''}
+    {(list.nextCursor || (list.total ?? 0) > list.cards.length) ? <p className="workboard-note type-small text-muted-foreground">Showing the first {list.cards.length} cards.</p> : null}
+    {actionError && <p role="alert" className="workboard-note type-small text-red-text">{actionError}</p>}
+    <ul className="workboard-cards" aria-label={'Cards on ' + boardName}>
+      {list.cards.map((card) => <li key={card.id} className="workboard-card" data-pending={pending === card.id ? '' : undefined}>
+        <p className="workboard-card-title type-text">{card.title}</p>
+        <label className="workboard-field"><span className="type-small text-muted-foreground">Owner</span><select className="select" aria-label={'Owner for ' + card.title} disabled={pending !== undefined} value={card.agentId ?? ''}
           onChange={(event) => void change(card, 'reassign', { agentId: event.target.value || null })}>
           <option value="">Unassigned</option>
           {card.agentId && !agents.some((agent) => agent.id === card.agentId) && <option value={card.agentId}>{card.agentId}</option>}
           {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
         </select></label>
-        <label>Status <select aria-label={'Status for ' + card.title} disabled={pending !== undefined} value={card.status}
+        <label className="workboard-field"><span className="type-small text-muted-foreground">Status</span><select className="select" aria-label={'Status for ' + card.title} disabled={pending !== undefined} value={card.status}
           onChange={(event) => {
             const status = statuses.find((item) => item === event.target.value);
             if (status) void change(card, 'move', { status });
@@ -75,7 +84,7 @@ function BoardCards({ boardId, agents }: { boardId: string; agents: Agents }) {
           {!statuses.includes(card.status) && <option value={card.status}>{card.status}</option>}
           {statuses.map((status) => <option key={status} value={status}>{status === 'todo' ? 'To do' : status[0].toUpperCase() + status.slice(1)}</option>)}
         </select></label>
-        {pending === card.id && <span role="status">Saving…</span>}
+        {pending === card.id && <span role="status" className="workboard-saving type-small text-muted-foreground">Saving…</span>}
       </li>)}
     </ul>
   </>;
@@ -94,21 +103,26 @@ function WorkboardList({ agents }: { agents: Agents }) {
     );
     return () => controller.abort();
   }, [attempt]);
-  if (error) return <div><p role="alert">{error}</p><button type="button" onClick={() => { setError(''); retry(attempt + 1); }}>Retry boards</button></div>;
-  if (!boards) return <p role="status">Loading boards…</p>;
-  if (!boards.length) return <p>No Workboard boards.</p>;
+  if (error) return <Failure text={error} retryWord="Retry boards" onRetry={() => { setError(''); retry(attempt + 1); }} />;
+  if (!boards) return <p role="status" className="workboard-note type-small text-muted-foreground">Loading boards…</p>;
+  if (!boards.length) return <p className="workboard-note type-small text-muted-foreground">No Workboard boards.</p>;
+  const picked = boards.find((board) => board.id === boardId);
   return <>
-    <label>Board <select aria-label="Workboard board" value={boardId} onChange={(event) => pick(event.target.value)}>
+    <label className="workboard-field workboard-board"><span className="type-small text-muted-foreground">Board</span><select className="select" aria-label="Workboard board" value={boardId} onChange={(event) => pick(event.target.value)}>
       {boards.map((board) => <option key={board.id} value={board.id}>{board.name || board.id}</option>)}
     </select></label>
-    {boardId && <BoardCards key={boardId} boardId={boardId} agents={agents} />}
+    {boardId && <BoardCards key={boardId} boardId={boardId} boardName={picked?.name || boardId} agents={agents} />}
   </>;
 }
 
 export function WorkboardSection({ agents }: { agents: Agents }) {
   const [open, setOpen] = useState(false);
+  const word = open ? 'Hide cards' : 'Show cards';
   return <details className="workboard-section" onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>Workboard</summary>
-    {open && <WorkboardList agents={agents} />}
+    <summary aria-label="Workboard" title={word + ' from the Workboard'}>
+      <span className="type-card">Workboard</span>
+      <span className="workboard-toggle type-small"><ChevronRight aria-hidden="true" />{word}</span>
+    </summary>
+    {open && <div className="workboard-body"><WorkboardList agents={agents} /></div>}
   </details>;
 }

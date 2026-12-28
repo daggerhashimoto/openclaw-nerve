@@ -247,6 +247,20 @@
     line-height: calc(27 * var(--u));
     letter-spacing: 0;
   }
+  .turn-ask blockquote {
+    margin: 0 0 calc(14 * var(--u));
+    padding: 0 0 0 calc(14 * var(--u));
+    border-left: 2px solid var(--color-edge);
+    color: var(--color-muted-foreground);
+    font-size: calc(16 * var(--u));
+    line-height: calc(24 * var(--u));
+  }
+  .turn-ask blockquote > * {
+    margin: 0 0 calc(6 * var(--u));
+  }
+  .turn-ask blockquote > :last-child {
+    margin-bottom: 0;
+  }
   .turn-voice {
     float: left;
     width: calc(16 * var(--u));

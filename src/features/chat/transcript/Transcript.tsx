@@ -9,6 +9,7 @@ import { daysFrom, formatDay } from '@/lib/timeWords';
 import { cn } from '@/lib/utils';
 import type { FailedTurn } from '../components/RetryTurn';
 import type { ChatMsg } from '../types';
+import type { QuotedMessage } from '../messageQuote';
 import { holdsQuery } from '../useMessageSearch';
 import { TranscriptEnvProvider, type TranscriptEnv } from './env';
 import { restOnceDrawn } from './rest';
@@ -49,8 +50,10 @@ export interface TurnListProps {
   /** The last turn failed and can be sent again. */
   failedTurn?: FailedTurn | null;
   pins?: ReadonlySet<string>;
-  /** Without it a turn has no tools (Copy, Pin). */
+  /** Without it a turn has no Pin tool. */
   onPin?: (turn: Turn) => void;
+  /** Without it a turn has no Quote tool. */
+  onQuote?: (quote: QuotedMessage) => void;
 }
 
 /** The last words of a run that just ended, until its answer is among the rows. They stay with the turn they were in. */
@@ -86,7 +89,7 @@ function turnOfPlan(turns: readonly Turn[], running: Turn | undefined, plan: Ses
   return before ?? settled.at(-1) ?? running;
 }
 
-export function TurnList({ turns: written, env, form = 'column', run = null, plan, waits, search, newFrom, failedTurn, pins = NO_KEYS, onPin }: TurnListProps) {
+export function TurnList({ turns: written, env, form = 'column', run = null, plan, waits, search, newFrom, failedTurn, pins = NO_KEYS, onPin, onQuote }: TurnListProps) {
   const [now] = useState(() => Date.now());
   const startedAt = run && !onlyAsks(run) ? run.startedAt ?? now : null;
   const turns = useMemo(() => {
@@ -139,6 +142,7 @@ export function TurnList({ turns: written, env, form = 'column', run = null, pla
       failedTurn={i === turns.length - 1 ? failedTurn : null}
       pinned={isPinned(turn, pins)}
       onPin={onPin}
+      onQuote={onQuote}
     />
   );
 

@@ -25,6 +25,7 @@ import { rowKey } from './transcript/rows';
 import { Ruler } from './transcript/Ruler';
 import { streamedText, type TranscriptRun, type TranscriptWaits } from './transcript/run';
 import { TurnList } from './transcript/Transcript';
+import type { QuotedMessage } from './messageQuote';
 import type { Turn } from './transcript/turns';
 import { isPinned, useMessagePins } from './transcript/useMessagePins';
 import { useReadingPlace } from './transcript/useReadingPlace';
@@ -173,6 +174,10 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       await inputBarRef.current?.addWorkspacePath(path, pathKind, targetAgentId);
     },
   }), []);
+
+  const handleQuoteMessage = useCallback((quote: QuotedMessage) => {
+    inputBarRef.current?.quoteMessage(quote);
+  }, []);
 
   // ─── The run on screen ────────────────────────────────────────────────────
   const [fallbackStart, setFallbackStart] = useState<{ roomKey: string | undefined; at: number } | null>(null);
@@ -449,6 +454,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
               failedTurn={failedTurn}
               pins={pins.keys}
               onPin={pins.toggle}
+              onQuote={handleQuoteMessage}
             />
           </div>
         </div>

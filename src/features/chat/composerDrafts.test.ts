@@ -91,6 +91,23 @@ describe('composer recovery', () => {
     expect(draft.read()).toMatchObject({ text: '', unknown: undefined });
   });
 
+  it('persists a quote beside its draft text and drops malformed saved quotes', async () => {
+    const quote = { id: 't-1', author: 'Ada', text: '原文', preview: '原文' };
+    composerDraftFor('quoted-room').update({ text: '回复', quote });
+    window.dispatchEvent(new Event('pagehide'));
+
+    vi.resetModules();
+    const restored = await import('./composerDrafts');
+    expect(restored.composerDraftFor('quoted-room').read().quote).toEqual(quote);
+    restored.clearComposerDrafts();
+
+    sessionStorage.setItem('nerve:chat-drafts', JSON.stringify([['bad-room', { text: 'ok', hadFiles: false, quote: { id: 'bad' } }]]));
+    vi.resetModules();
+    const guarded = await import('./composerDrafts');
+    expect(guarded.composerDraftFor('bad-room').read().quote).toBeUndefined();
+    guarded.clearComposerDrafts();
+  });
+
   it('forgets cleared text immediately and falls back to memory when tab storage is unavailable', () => {
     const draft = composerDraftFor('room');
     draft.update({ text: 'delete me' });

@@ -2,7 +2,7 @@ import {
   useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref,
 } from 'react';
-import { ArrowUp, Command, Mic, Paperclip, Sparkles, X } from 'lucide-react';
+import { ArrowUp, Command, Mic, Paperclip, Quote, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Keycap } from '@/components/ui/Keycap';
 import { Lamp } from '@/components/ui/Lamp';
@@ -35,6 +35,7 @@ import { useVoiceDraft } from './box/useVoiceDraft';
 import { clearComposerDrafts, composerDraftFor, type StagedAttachment } from './composerDrafts';
 import { fileMimeType } from './gatewayAttachments';
 import { UNKNOWN_DELIVERY, type GatewayUploadFile, type OutgoingUploadPayload, type SendResult, type UploadAttachmentDescriptor } from './types';
+import { formatQuotedReply, type QuotedMessage } from './messageQuote';
 
 export interface InputBarProps {
   ref?: Ref<InputBarHandle>;
@@ -66,6 +67,7 @@ export interface InputBarProps {
 export interface InputBarHandle {
   focus: () => void;
   injectText: (text: string, mode?: 'replace' | 'append') => void;
+  quoteMessage: (quote: QuotedMessage) => void;
   addWorkspacePath: (path: string, kind: 'file' | 'directory', agentId?: string) => Promise<void>;
 }
 
@@ -93,7 +95,7 @@ export function InputBar({
   const questionRef = useRef(question);
   const draft = useMemo(() => composerDraftFor(currentSession ?? ''), [currentSession]);
   const {
-    text: draftText, stagedAttachments, attachmentError, answering, recordings, unknown,
+    text: draftText, quote: quotedMessage, stagedAttachments, attachmentError, answering, recordings, unknown,
     sending: isPreparingInline, staging: stagingUploadCount,
   } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const { setAttachments: setStagedAttachments, setError: setAttachmentError } = draft;
@@ -312,9 +314,15 @@ export function InputBar({
     question.write('');
   }, [stagedAttachments, question, draft]);
 
+  const quoteMessage = useCallback((quote: QuotedMessage) => {
+    draft.update({ quote });
+    focusInput();
+  }, [draft, focusInput]);
+
   useImperativeHandle(ref, () => ({
     focus: focusInput,
     injectText: injectComposerText,
+    quoteMessage,
     addWorkspacePath: async (path: string, kind: 'file' | 'directory', agentId?: string) => {
       if (kind === 'directory') {
         injectComposerText(formatWorkspacePathAddToChat({ source: 'Workspace', kind, path }), 'append');
@@ -322,7 +330,7 @@ export function InputBar({
       }
       await stageWorkspaceFileReference(path, agentId);
     },
-  }), [focusInput, injectComposerText, stageWorkspaceFileReference]);
+  }), [focusInput, injectComposerText, quoteMessage, stageWorkspaceFileReference]);
 
   // ─── Better ───────────────────────────────────────────────────────────────
   // The button exists only when this Gateway listed the optional plugin's method at connect. The run
@@ -424,15 +432,18 @@ export function InputBar({
       return;
     }
 
+    const activeQuote = draft.read().quote;
+    const outgoingText = formatQuotedReply(activeQuote, text);
     draft.update({ sending: true });
     const written = draft.read().text;
     const sentIds = new Set(stagedAttachments.map((item) => item.id));
     let dispatched = false;
     const recover = (reason: string | null, sent?: Extract<SendResult, { ok: false }>) => {
-      const typed = draft.read().text;
+      const current = draft.read();
       draft.update({
-        text: [text, typed.trim() ? typed : ''].filter(Boolean).join('\n\n'),
+        text: [text, current.text.trim() ? current.text : ''].filter(Boolean).join('\n\n'),
         attachmentError: reason,
+        ...(!sent?.unconfirmed && activeQuote && !current.quote ? { quote: activeQuote } : {}),
         ...(sent?.unconfirmed ? { unknown: { sendKey: sent.sendKey ?? '', text, sentIds, voice: false } } : {}),
       });
     };
@@ -443,7 +454,7 @@ export function InputBar({
       // Reading the files took a moment. Words written on meanwhile stay, and so does a message beside a
       // question that came up. When only another chat was opened, it goes out to its own chat all the same.
       const here = currentVisitRef.current === visit;
-      if (draft.disposed || draft.read().text !== written || (here && questionRef.current?.id !== question?.id)) return;
+      if (draft.disposed || draft.read().text !== written || (here && (questionRef.current?.id !== question?.id || draft.read().quote?.id !== activeQuote?.id))) return;
       if (text) inputHistory.addToHistory(text);
 
       const input = inputRef.current;
@@ -451,7 +462,7 @@ export function InputBar({
         input.value = '';
         input.style.height = 'auto';
       }
-      draft.update({ text: '', answering: undefined, outgoing: { text, hadFiles: sentIds.size > 0 } });
+      draft.update({ text: '', quote: undefined, answering: undefined, outgoing: { text, hadFiles: sentIds.size > 0 } });
       if (here) {
         resetTabCompletion();
         setSlashCommandQuery(null);
@@ -462,7 +473,7 @@ export function InputBar({
 
       dispatched = true;
       if (delivery) draft.update({ unknown: undefined });
-      const sent = await onSend(text, undefined, uploadPayload);
+      const sent = await onSend(outgoingText, undefined, uploadPayload);
       if (draft.disposed) return;
       if (sent && sent.ok === false) {
         recover(sent.unconfirmed ? null : sendFailureText(sent), sent);
@@ -565,6 +576,12 @@ export function InputBar({
       if (mention.handleKeyDown(e)) return;
     }
 
+    if (e.key === 'Escape' && draft.read().quote) {
+      e.preventDefault();
+      draft.update({ quote: undefined });
+      return;
+    }
+
     if ((e.key === 'Tab' || e.key === 'Escape') && handleTabKey(e)) return;
 
     // Escape leaves history navigation and puts back the draft that was there before it
@@ -664,6 +681,16 @@ export function InputBar({
 
       {allowBetter && better.run && (
         <BetterCard run={better.run} onCancel={better.cancel} onDismiss={better.dismiss} onApply={better.apply} onUndo={better.undo} />
+      )}
+      {quotedMessage && asMessage && (
+        <BoxRow
+          label={`Quote from ${quotedMessage.author}`}
+          mark={<Quote aria-hidden="true" />}
+          actions={<ToolButton icon={X} label="Remove quote" title="Remove quote (Esc)" onClick={() => draft.update({ quote: undefined })} />}
+        >
+          <span className="box-quote-author">Replying to {quotedMessage.author}</span>
+          <span className="box-quote-preview" title={quotedMessage.text}>{quotedMessage.preview}</span>
+        </BoxRow>
       )}
       <AttachedFiles
         items={stagedAttachments}

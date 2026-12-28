@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react';
-import { Check, Copy, Pin } from 'lucide-react';
+import { Check, Copy, Pin, Quote } from 'lucide-react';
 import { AgentKey } from '@/components/ui/AgentKey';
 import { RuleNode } from '@/components/ui/Diamond';
 import { ToolButton } from '@/components/ui/ToolButton';
@@ -8,6 +8,7 @@ import type { PaneState } from '@/lib/paneState';
 import { formatClock, formatDay, formatDuration } from '@/lib/timeWords';
 import { RetryTurn, type FailedTurn } from '../components/RetryTurn';
 import type { ChatMsg } from '../types';
+import { buildQuotedTurn, canQuoteTurn, type QuotedMessage } from '../messageQuote';
 import { holdsQuery } from '../useMessageSearch';
 import { AskHead } from './AskHead';
 import { Answer, ArrivingAnswer } from './Answer';
@@ -41,6 +42,7 @@ interface TurnViewProps {
   failedTurn?: FailedTurn | null;
   pinned: boolean;
   onPin?: (turn: Turn) => void;
+  onQuote?: (quote: QuotedMessage) => void;
 }
 
 /** A row that is not marked as the end of a run, in a turn whose run goes on: words between two calls. */
@@ -111,7 +113,7 @@ function stateOf(turn: Turn, last: boolean, run: TranscriptRun | null | undefine
   return last && end?.kind === 'line' && end.row.role === 'system' && !end.row.isSystemNotification && reportsFailure(end.row) ? 'error' : 'off';
 }
 
-export const TurnView = memo(function TurnView({ turn, first, last, day, openedAt, run, plan, waits, search, newFrom, failedTurn, pinned, onPin }: TurnViewProps) {
+export const TurnView = memo(function TurnView({ turn, first, last, day, openedAt, run, plan, waits, search, newFrom, failedTurn, pinned, onPin, onQuote }: TurnViewProps) {
   const { agentName, agentLetters, agentId } = useTranscriptEnv();
   const { parts, live } = useMemo(() => (run ? partsWithRun(turn) : { parts: turn.parts, live: null }), [run, turn]);
   const queryFor = (row: ChatMsg) => (search && holdsQuery(row, search.query) ? search.query : undefined);
@@ -168,13 +170,13 @@ export const TurnView = memo(function TurnView({ turn, first, last, day, openedA
             {plan && (!run || plan.over) && <PausedPlan plan={plan} />}
           </div>
         )}
-        {onPin && <TurnTools turn={turn} pinned={pinned} onPin={onPin} busy={Boolean(run)} />}
+        {(onPin || onQuote) && <TurnTools turn={turn} agentName={agentName} pinned={pinned} onPin={onPin} onQuote={onQuote} busy={Boolean(run)} />}
       </article>
     </>
   );
 });
 
-function TurnTools({ turn, pinned, onPin, busy }: { turn: Turn; pinned: boolean; onPin: (turn: Turn) => void; busy: boolean }) {
+function TurnTools({ turn, agentName, pinned, onPin, onQuote, busy }: { turn: Turn; agentName: string; pinned: boolean; onPin?: (turn: Turn) => void; onQuote?: (quote: QuotedMessage) => void; busy: boolean }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -186,10 +188,21 @@ function TurnTools({ turn, pinned, onPin, busy }: { turn: Turn; pinned: boolean;
     }
   };
   const answered = turn.parts.some((part) => part.kind === 'answer');
+  const quotable = Boolean(onQuote && !busy && canQuoteTurn(turn));
   return (
     <div className="turn-tools" data-shown={copied || undefined}>
+      {onQuote && quotable && (
+        <ToolButton
+          icon={Quote}
+          label={answered ? 'Quote the reply' : 'Quote what was asked'}
+          onClick={() => {
+            const quote = buildQuotedTurn(turn, agentName);
+            if (quote) onQuote(quote);
+          }}
+        />
+      )}
       <ToolButton icon={copied ? Check : Copy} label={copied ? 'Copied' : answered ? 'Copy the reply' : 'Copy what was asked'} onClick={() => void copy()} />
-      {!busy && <ToolButton icon={Pin} label={pinned ? 'Unpin this' : 'Pin this'} pressed={pinned} onClick={() => onPin(turn)} />}
+      {onPin && !busy && <ToolButton icon={Pin} label={pinned ? 'Unpin this' : 'Pin this'} pressed={pinned} onClick={() => onPin(turn)} />}
     </div>
   );
 }

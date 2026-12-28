@@ -203,6 +203,18 @@
     min-width: 0;
     overflow-wrap: anywhere;
   }
+  .box-quote-author {
+    flex: 0 0 auto;
+    color: var(--color-foreground);
+  }
+  .box-quote-preview {
+    flex: 1 1 calc(120 * var(--u));
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-muted-foreground);
+  }
   .box-row-actions {
     display: flex;
     flex-wrap: wrap;

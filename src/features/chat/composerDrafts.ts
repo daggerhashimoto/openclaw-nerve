@@ -1,4 +1,5 @@
 import type { ChatMsg, UploadMode } from './types';
+import { isQuotedMessage, type QuotedMessage } from './messageQuote';
 
 export interface StagedAttachment {
   id: string;
@@ -31,6 +32,7 @@ interface Outgoing {
 
 interface Snapshot {
   text: string;
+  quote?: QuotedMessage;
   stagedAttachments: StagedAttachment[];
   attachmentError: string | null;
   answering?: string;
@@ -65,6 +67,7 @@ class ComposerDraft {
     if (saved) {
       const { sent } = saved;
       this.value.text = [sent?.text, saved.text].filter(Boolean).join('\n\n');
+      if (saved.quote) this.value.quote = saved.quote;
       this.missingFiles = saved.hadFiles;
       // The page went away while this was on its way. History says whether it arrived, by its key
       if (sent?.sendKey) this.value.unknown = { sendKey: sent.sendKey, text: sent.text, sentIds: new Set(), voice: false };
@@ -138,7 +141,7 @@ class ComposerDraft {
 const MAX_ROOMS = 12;
 const DRAFT_KEY = 'nerve:chat-drafts';
 const MAX_TEXT = 64 * 1024;
-interface SavedText { text: string; hadFiles: boolean; sent?: { text: string; sendKey?: string } }
+interface SavedText { text: string; hadFiles: boolean; quote?: QuotedMessage; sent?: { text: string; sendKey?: string } }
 let saved: Map<string, SavedText> | undefined;
 let pendingWrite: ReturnType<typeof setTimeout> | undefined;
 
@@ -155,6 +158,7 @@ function savedDrafts() {
           const { sent } = draft;
           saved.set(room, {
             text: draft.text, hadFiles: draft.hadFiles === true,
+            ...(isQuotedMessage(draft.quote) ? { quote: draft.quote } : {}),
             ...(typeof sent?.text === 'string' ? { sent: { text: sent.text, ...(typeof sent.sendKey === 'string' ? { sendKey: sent.sendKey } : {}) } } : {}),
           });
         }
@@ -206,6 +210,7 @@ function rememberDraft(room: string, draft: Snapshot, missingFiles: boolean) {
   drafts.delete(room);
   drafts.set(room, {
     text, hadFiles: missingFiles || draft.stagedAttachments.length > 0 || Boolean(outgoing?.hadFiles),
+    ...(draft.quote ? { quote: draft.quote } : {}),
     ...(sent?.text ? { sent: { text: sent.text, ...(sent.sendKey ? { sendKey: sent.sendKey } : {}) } } : {}),
   });
   // Where the page goes away next, nothing else may tell of it in time
@@ -229,7 +234,7 @@ export function composerDraftFor(room: string) {
     const inactive = [...rooms].filter(([, entry]) => !entry.visible && entry !== draft);
     const evicted = inactive.find(([, entry]) => {
       const snap = entry.read();
-      return !snap.text && !snap.recordings && !snap.stagedAttachments.length && !snap.unknown && !snap.sending && !snap.staging;
+      return !snap.text && !snap.quote && !snap.recordings && !snap.stagedAttachments.length && !snap.unknown && !snap.sending && !snap.staging;
     });
     if (evicted) {
       rooms.delete(evicted[0]);

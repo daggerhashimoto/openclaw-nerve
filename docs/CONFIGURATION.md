@@ -498,6 +498,16 @@ The Settings drawer has five sections: **Connection**, **Audio**, **Appearance**
 
 Pinned sessions are also stored per browser.
 
+### Quoting a message
+
+In a chat transcript, hover or keyboard-focus a reply (or an unanswered prompt) and choose **Quote** in the row's tools. Nerve shows a quote preview above the composer without changing any draft text you already typed. Dismiss the quote with its close button or `Esc` (after closing any open slash or mention menu). When you send, the quote is prepended as a Markdown blockquote above your reply; if the send is refused, both the reply and the quote return to the composer. Quote drafts are kept per room in the current tab.
+
+Quoting in a chat is local to Nerve: no Gateway setting is required.
+
+![A quote preview above the composer](./screenshots/composer-quote-preview.webp)
+
+![A sent quote rendered as a Markdown blockquote](./screenshots/composer-quote-sent.webp)
+
 ### Host tab
 
 The **Host** tab shows the machine Nerve runs on, not the browser's. It opens with the host's name, OS and uptime, then four vitals: CPU, memory, the main disk (the root, or the Data volume on a Mac) and network traffic in, each with its figure, about 15 minutes of history as a line (a meter for the disk) and one fact. The vitals are also tabs: picking one shows its detail underneath. A vital's state counts what is inside it: another mount or inodes for the disk, swap and RAM-backed mounts for memory, temperatures for CPU. A reading worse than the vital's own figure takes the cell's fact line in its colour (`/boot 96% critical`), and the tab opens on the vital in the worst state, so a full disk is what you see first. The detail covers CPU (total, per core, load average, iowait and steal where the platform has them), memory (used, available, buffers and cache, swap, RAM-backed mounts such as `/tmp`, and out-of-memory kills since boot on Linux), disks (each local filesystem with inodes, plus read and write rates; network mounts such as NFS, SMB and sshfs are left out, because reading one whose server has stopped answering would hold up Nerve), network rates per interface, Nerve's own process and the OpenClaw gateway with the busiest processes under CPU and the largest under memory (names and PIDs only), and temperatures under CPU. The kernel and Node versions close the tab.

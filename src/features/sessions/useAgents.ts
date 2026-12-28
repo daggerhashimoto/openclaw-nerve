@@ -30,9 +30,17 @@ export function knownAgents(
 }
 
 export function useAgents(): KnownAgent[] {
-  const { sessions, identityNames, agentName } = useSessionContext();
-  const next = useMemo(() => knownAgents(sessions, identityNames, agentName), [sessions, identityNames, agentName]);
-  return next;
+  // A transcript can be drawn on its own (outside SessionProvider): it then knows no agents.
+  let ctx: ReturnType<typeof useSessionContext> | null = null;
+  try {
+    ctx = useSessionContext();
+  } catch {
+    ctx = null;
+  }
+  const sessions = ctx?.sessions;
+  const identityNames = ctx?.identityNames;
+  const agentName = ctx?.agentName;
+  return useMemo(() => (sessions ? knownAgents(sessions, identityNames, agentName) : []), [sessions, identityNames, agentName]);
 }
 
 /** Whether `useAgents` names all of them. Before the first list is in, one that is missing may still come. */

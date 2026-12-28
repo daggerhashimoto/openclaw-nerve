@@ -29,21 +29,22 @@ import {
   ProposalAlreadyResolvedError,
   matchesRunIdentifier,
 } from '../lib/kanban-store.js';
-import { canonicalizeKanbanAssignee, InvalidKanbanAssigneeError, kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
+import { InvalidKanbanAssigneeError, kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
 import {
   DUPLICATE_LABEL_PREFIX,
   MAX_LABELS,
   TRIAGE_ACTOR,
   TRIAGE_LABEL,
+  createTriageOf,
   duplicateLabel,
   isEnded,
   isTriageable,
   isValidTriagePatterns,
+  loadTriageRules,
   matchRule,
   normalizeTitle,
   planSweep,
   triageConfigOf,
-  type TriageRule,
 } from '../lib/kanban-triage.js';
 import { invokeGatewayTool } from '../lib/gateway-client.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
@@ -1518,47 +1519,22 @@ app.put('/api/kanban/config', rateLimitGeneral, async (c) => {
 
 // ── Triage ───────────────────────────────────────────────────────────
 
-/** Rules with canonical assignees; entries that fail canonicalization are dropped. */
-function loadTriageRules(config: unknown): TriageRule[] {
-  const triage = triageConfigOf(config);
-  const rules: TriageRule[] = [];
-  for (const rule of triage?.rules ?? []) {
-    try {
-      // Skip rules persisted before syntax/safety validation existed.
-      if (!isValidTriagePatterns(rule.pattern, rule.not)) continue;
-      const assignee = canonicalizeKanbanAssignee(rule.assignee);
-      if (!assignee || assignee === 'operator') continue;
-      rules.push({ ...rule, assignee });
-    } catch {
-      // An invalid rule must not break the whole sweep.
-    }
-  }
-  return rules;
-}
-
 /**
  * Auto-assign a freshly created task when the board opts into triage and the
  * title matches a rule. Best effort: any failure returns the untouched task.
  */
 async function triageOnCreate(store: ReturnType<typeof getKanbanStore>, task: KanbanTask): Promise<KanbanTask | undefined> {
   try {
-    const config = await store.getConfig();
-    const triage = triageConfigOf(config);
-    if (!triage || triage.autoAssignOnCreate === false) return undefined;
-    if (task.assignee || task.run?.status === 'running' || !isTriageable(task)) return undefined;
-    const rule = matchRule(loadTriageRules(config), task.title);
-    if (!rule) return undefined;
-    // Keep the card editable: the update schema caps labels at 50, so never
-    // append the marker past the limit (skip the change instead).
-    if (!task.labels.includes(TRIAGE_LABEL) && task.labels.length >= MAX_LABELS) return undefined;
-    const labels = task.labels.includes(TRIAGE_LABEL) ? task.labels : [...task.labels, TRIAGE_LABEL];
-    const note = rule.why
-      ? `Nerve triage: auto-assigned via rule /${rule.pattern}/ — ${rule.why}. Clear the assignee to undo.`
-      : `Nerve triage: auto-assigned via rule /${rule.pattern}/. Clear the assignee to undo.`;
+    const decision = createTriageOf(task, await store.getConfig());
+    if (!decision) return undefined;
     return await store.updateTask(
       task.id,
       task.version,
-      { assignee: rule.assignee, labels, feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }] },
+      {
+        assignee: decision.assignee,
+        labels: decision.labels,
+        feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note: decision.note }],
+      },
       TRIAGE_ACTOR,
     );
   } catch {

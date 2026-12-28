@@ -263,6 +263,17 @@ describe('triage review regressions', () => {
     // 49 labels + triage:auto + duplicate marker = 51 -> skipped, no slot used.
     expect(plan.duplicates.map((entry) => entry.id)).toEqual([withRoom.id]);
   });
+
+  it('still plans stale-marker cleanup when the duplicate budget is spent', () => {
+    const a = task({ title: 'Same Thing', createdAt: 1 });
+    const first = task({ title: 'same thing', createdAt: 2, labels: [duplicateLabel('old')] });
+    const second = task({ title: 'same thing!', createdAt: 3, labels: [duplicateLabel('old')] });
+    const plan = planSweep([a, first, second], { rules, sweepMaxPerRun: 1 });
+    expect(plan.duplicates.map((entry) => entry.id)).toEqual([first.id]);
+    expect(plan.cleanups).toEqual([
+      { id: second.id, title: second.title, remove: [duplicateLabel('old')], canonicalId: a.id },
+    ]);
+  });
 });
 
 describe('triageConfigOf', () => {

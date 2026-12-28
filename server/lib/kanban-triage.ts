@@ -14,6 +14,7 @@
  * inner topic, not the pipeline, decides the owner.
  */
 import type { KanbanTask, TaskActor } from './kanban-store.js';
+import { canonicalizeKanbanAssignee } from './kanban-assignee.js';
 
 export interface TriageRule {
   /** Case-insensitive regex source tested against the wrapper-stripped title. */
@@ -345,6 +346,7 @@ export function planSweep(tasks: readonly KanbanTask[], config: KanbanTriageConf
       // changes or ends; cleanup keeps the card pointing at one canonical.
       const stale = task.labels.filter((label) =>
         label.startsWith(DUPLICATE_LABEL_PREFIX) && label !== expectedLabel);
+      let duplicatePlanned = false;
       if (dup && !task.labels.includes(expectedLabel!)) {
         // Capacity after removing stale markers and adding the current one. A
         // planned assignment adds the triage label first, so count it too: a
@@ -359,8 +361,13 @@ export function planSweep(tasks: readonly KanbanTask[], config: KanbanTriageConf
             ofTitle: dup.title,
             ...(stale.length > 0 ? { remove: stale } : {}),
           });
+          duplicatePlanned = true;
         }
-      } else if (stale.length > 0 && plan.cleanups.length < max) {
+      }
+      // Stale markers are cleaned independently of the duplicate budget: a
+      // card whose duplicate write lost the sweep slot must not keep pointing
+      // at an old canonical when the separate cleanup budget still has room.
+      if (!duplicatePlanned && stale.length > 0 && plan.cleanups.length < max) {
         plan.cleanups.push({
           id: task.id,
           title: task.title,
@@ -379,4 +386,50 @@ export function triageConfigOf(config: unknown): KanbanTriageConfig | undefined 
   const triage = (config as { triage?: unknown }).triage;
   if (triage == null || typeof triage !== 'object') return undefined;
   return triage as KanbanTriageConfig;
+}
+
+/** Rules with canonical assignees; entries that fail canonicalization are dropped. */
+export function loadTriageRules(config: unknown): TriageRule[] {
+  const triage = triageConfigOf(config);
+  const rules: TriageRule[] = [];
+  for (const rule of triage?.rules ?? []) {
+    try {
+      // Skip rules persisted before syntax/safety validation existed.
+      if (!isValidTriagePatterns(rule.pattern, rule.not)) continue;
+      const assignee = canonicalizeKanbanAssignee(rule.assignee);
+      if (!assignee || assignee === 'operator') continue;
+      rules.push({ ...rule, assignee });
+    } catch {
+      // An invalid rule must not break the whole sweep.
+    }
+  }
+  return rules;
+}
+
+export interface CreateTriage {
+  assignee: TaskActor;
+  labels: string[];
+  note: string;
+}
+
+/**
+ * Creation-time triage decision for a freshly created card: the assignee,
+ * labels and feedback note to apply, or undefined when the board opts out or
+ * the card does not qualify. Shared by direct creation and proposal-created
+ * cards (approved and auto-policy), so every new card is routed alike.
+ */
+export function createTriageOf(task: KanbanTask, config: unknown): CreateTriage | undefined {
+  const triage = triageConfigOf(config);
+  if (!triage || triage.autoAssignOnCreate === false) return undefined;
+  if (task.assignee || task.run?.status === 'running' || !isTriageable(task)) return undefined;
+  const rule = matchRule(loadTriageRules(config), task.title);
+  if (!rule) return undefined;
+  // Keep the card editable: the update schema caps labels at 50, so never
+  // append the marker past the limit (skip the change instead).
+  if (!task.labels.includes(TRIAGE_LABEL) && task.labels.length >= MAX_LABELS) return undefined;
+  const labels = task.labels.includes(TRIAGE_LABEL) ? [...task.labels] : [...task.labels, TRIAGE_LABEL];
+  const note = rule.why
+    ? `Nerve triage: auto-assigned via rule /${rule.pattern}/ — ${rule.why}. Clear the assignee to undo.`
+    : `Nerve triage: auto-assigned via rule /${rule.pattern}/. Clear the assignee to undo.`;
+  return { assignee: rule.assignee, labels, note };
 }

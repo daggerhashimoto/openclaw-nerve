@@ -5809,6 +5809,58 @@ describe('kanban triage', () => {
     expect(task.labels).not.toContain('triage:auto');
   });
 
+  it('applies creation-time triage when an approve-policy proposal creates a card', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut(triageConfig));
+    const res = await app.request('/api/kanban/proposals', json({
+      type: 'create',
+      payload: { title: 'Pay the invoice', status: 'todo' },
+      proposedBy: 'agent:codex',
+    }));
+    expect(res.status).toBe(201);
+    const proposal = await res.json() as { id: string; status: string };
+    expect(proposal.status).toBe('pending');
+    const approved = await app.request(`/api/kanban/proposals/${proposal.id}/approve`, { method: 'POST' });
+    expect(approved.status).toBe(200);
+    const { task } = await approved.json() as { task: KanbanTask };
+    expect(task.assignee).toBe('agent:ledger');
+    expect(task.labels).toContain('triage:auto');
+    expect(task.feedback.some((f) => f.note.includes('auto-assigned'))).toBe(true);
+  });
+
+  it('applies creation-time triage when an auto-policy proposal creates a card', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut({ ...triageConfig, proposalPolicy: 'auto' }));
+    const res = await app.request('/api/kanban/proposals', json({
+      type: 'create',
+      payload: { title: 'Pay the invoice', status: 'todo' },
+      proposedBy: 'agent:codex',
+    }));
+    expect(res.status).toBe(201);
+    const proposal = await res.json() as { status: string; resultTaskId?: string };
+    expect(proposal.status).toBe('approved');
+    const list = await (await app.request('/api/kanban/tasks')).json() as { items: KanbanTask[] };
+    const task = list.items.find((t) => t.id === proposal.resultTaskId);
+    expect(task?.assignee).toBe('agent:ledger');
+    expect(task?.labels).toContain('triage:auto');
+  });
+
+  it('respects an explicit assignee on proposal-created cards', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut({ ...triageConfig, proposalPolicy: 'auto' }));
+    const res = await app.request('/api/kanban/proposals', json({
+      type: 'create',
+      payload: { title: 'Pay the invoice', status: 'todo', assignee: 'agent:ledger' },
+      proposedBy: 'agent:codex',
+    }));
+    expect(res.status).toBe(201);
+    const proposal = await res.json() as { resultTaskId?: string };
+    const list = await (await app.request('/api/kanban/tasks')).json() as { items: KanbanTask[] };
+    const task = list.items.find((t) => t.id === proposal.resultTaskId);
+    expect(task?.assignee).toBe('agent:ledger');
+    expect(task?.labels).not.toContain('triage:auto');
+  });
+
   it('rejects an invalid triage rule block with 400', async () => {
     const app = await buildApp();
     const res = await app.request('/api/kanban/config', jsonPut({

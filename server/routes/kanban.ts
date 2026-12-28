@@ -1706,6 +1706,17 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
   // Re-read the board for cleanups: a twin can appear between planning and
   // the write, which turns a "stale" marker into the current canonical one.
   const cleanupItems = plan.cleanups.length > 0 ? await readAllKanbanTasks(store) : [];
+  // Index the refreshed board once by normalized title; each cleanup then
+  // checks its fresh target without rescanning and re-normalizing every card.
+  const cleanupByTitle = new Map<string, KanbanTask[]>();
+  for (const item of cleanupItems) {
+    if (isEnded(item)) continue;
+    const norm = normalizeTitle(item.title);
+    if (!norm) continue;
+    const group = cleanupByTitle.get(norm);
+    if (group) group.push(item);
+    else cleanupByTitle.set(norm, [item]);
+  }
   for (const cleanup of plan.cleanups) {
     try {
       const task = await store.getTask(cleanup.id);
@@ -1714,10 +1725,10 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
         continue;
       }
       const norm = normalizeTitle(task.title);
-      const board = cleanupItems.some((item) => item.id === cleanup.id) ? cleanupItems : [...cleanupItems, task];
-      const members = board
-        .filter((other) => other.id === cleanup.id ||
-          (norm !== '' && !isEnded(other) && normalizeTitle(other.title) === norm))
+      // The fresh card itself plus any non-ended twin from the refreshed board;
+      // a card missing from that snapshot is still matched against itself.
+      const twins = norm ? (cleanupByTitle.get(norm) ?? []).filter((other) => other.id !== task.id) : [];
+      const members = [task, ...twins]
         .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
       const currentCanonicalId = members[0] && members[0].id !== cleanup.id ? members[0].id : undefined;
       if (currentCanonicalId !== cleanup.canonicalId) {

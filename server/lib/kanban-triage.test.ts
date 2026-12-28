@@ -245,6 +245,24 @@ describe('triage review regressions', () => {
     const plan = planSweep([a, removable, blocked], { rules });
     expect(plan.duplicates.map((d) => d.id)).toEqual([removable.id]);
   });
+
+  it('counts a planned assignment label against the 50-label cap before planning a duplicate marker', () => {
+    const a = task({ title: 'Pay the invoice', createdAt: 1 });
+    const atCap = task({
+      title: 'pay the invoice',
+      createdAt: 2,
+      labels: Array.from({ length: 49 }, (_, i) => `l${i}`),
+    });
+    const withRoom = task({
+      title: 'pay the invoice',
+      createdAt: 3,
+      labels: Array.from({ length: 48 }, (_, i) => `l${i}`),
+    });
+    const plan = planSweep([a, atCap, withRoom], { rules });
+    expect(plan.assignments.map((entry) => entry.id)).toEqual([a.id, atCap.id, withRoom.id]);
+    // 49 labels + triage:auto + duplicate marker = 51 -> skipped, no slot used.
+    expect(plan.duplicates.map((entry) => entry.id)).toEqual([withRoom.id]);
+  });
 });
 
 describe('triageConfigOf', () => {

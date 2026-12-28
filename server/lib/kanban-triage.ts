@@ -325,6 +325,7 @@ export function planSweep(tasks: readonly KanbanTask[], config: KanbanTriageConf
       plan.skippedRunning++;
       continue;
     }
+    let assignedThisSweep = false;
     if (!task.assignee && isTriageable(task)) {
       const rule = matchRule(config.rules ?? [], task.title);
       // Never plan a write the 50-label schema cap will always reject: a full
@@ -332,6 +333,7 @@ export function planSweep(tasks: readonly KanbanTask[], config: KanbanTriageConf
       const hasRoom = task.labels.includes(TRIAGE_LABEL) || task.labels.length < MAX_LABELS;
       if (rule && hasRoom && plan.assignments.length < max) {
         plan.assignments.push({ id: task.id, title: task.title, to: rule.assignee, rule: rule.why ?? rule.pattern });
+        assignedThisSweep = true;
       }
     }
     if (config.duplicateLabels !== false && isTriageable(task)) {
@@ -344,8 +346,11 @@ export function planSweep(tasks: readonly KanbanTask[], config: KanbanTriageConf
       const stale = task.labels.filter((label) =>
         label.startsWith(DUPLICATE_LABEL_PREFIX) && label !== expectedLabel);
       if (dup && !task.labels.includes(expectedLabel!)) {
-        // Capacity after removing stale markers and adding the current one.
-        const nextCount = task.labels.length - stale.length + 1;
+        // Capacity after removing stale markers and adding the current one. A
+        // planned assignment adds the triage label first, so count it too: a
+        // duplicate write that would exceed the cap must not take a slot.
+        const assignmentLabel = assignedThisSweep && !task.labels.includes(TRIAGE_LABEL) ? 1 : 0;
+        const nextCount = task.labels.length + assignmentLabel - stale.length + 1;
         if (nextCount <= MAX_LABELS && plan.duplicates.length < max) {
           plan.duplicates.push({
             id: task.id,

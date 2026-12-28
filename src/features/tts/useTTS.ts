@@ -71,7 +71,11 @@ export function splitTTSChunks(text: string, maxChars = TTS_CHUNK_CHARS): string
   return chunks;
 }
 
-function bindMediaControls(getAudio: () => HTMLAudioElement | null, stop: () => void) {
+function bindMediaControls(
+  getAudio: () => HTMLAudioElement | null,
+  stop: () => void,
+  pauseIntent: { current: boolean },
+) {
   const session = navigator.mediaSession;
   if (!session?.setActionHandler || typeof MediaMetadata === 'undefined') return;
 
@@ -88,12 +92,18 @@ function bindMediaControls(getAudio: () => HTMLAudioElement | null, stop: () => 
     }
   };
   bind('pause', () => {
+    pauseIntent.current = true;
     getAudio()?.pause();
     if (session.metadata === metadata) session.playbackState = 'paused';
   });
   bind('play', async () => {
+    pauseIntent.current = false;
     const audio = getAudio();
-    if (!audio) return;
+    if (!audio) {
+      // A clip is still buffering; playChunk starts it once the blob resolves.
+      if (session.metadata === metadata) session.playbackState = 'playing';
+      return;
+    }
     try {
       await audio.play();
       if (session.metadata === metadata) session.playbackState = 'playing';
@@ -129,9 +139,11 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
   const abortControllerRef = useRef<AbortController | null>(null);
   const mediaControlsRef = useRef<ReturnType<typeof bindMediaControls>>(null);
   const generationRef = useRef(0);
+  const pauseIntentRef = useRef(false);
 
   const cleanupAudio = useCallback(() => {
     generationRef.current += 1;
+    pauseIntentRef.current = false;
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -177,7 +189,7 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const chunks = splitTTSChunks(text);
-    const controls = bindMediaControls(() => currentAudio.current?.audio ?? null, cleanupAudio);
+    const controls = bindMediaControls(() => currentAudio.current?.audio ?? null, cleanupAudio, pauseIntentRef);
     mediaControlsRef.current = controls ?? null;
     const releaseIfCurrent = () => {
       if (gen !== generationRef.current || mediaControlsRef.current !== controls) return;
@@ -213,15 +225,23 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
           console.error('[TTS] audio playback error');
         }, { once: true });
         try {
-          await audio.play();
-          if (currentAudio.current?.audio !== audio) return;
-          controls?.setState('playing');
+          if (!pauseIntentRef.current) {
+            await audio.play();
+            if (currentAudio.current?.audio !== audio) return;
+          }
+          controls?.setState(pauseIntentRef.current ? 'paused' : 'playing');
           if (index + 1 < chunks.length) {
             prefetched = fetchTTS(chunks[index + 1], provider, model, controller.signal);
             // The next clip may finish loading before this one ends.
             void prefetched.catch(() => {});
           }
         } catch (err) {
+          if (pauseIntentRef.current && err instanceof Error && err.name === 'AbortError') {
+            // Pausing a clip while it was starting rejects play(); keep the audio
+            // and controls registered so the user can resume it.
+            controls?.setState('paused');
+            return;
+          }
           revoke();
           throw err;
         }

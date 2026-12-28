@@ -21,6 +21,7 @@ import { NewTaskCard } from './NewTaskCard';
 import { Proposals } from './Proposals';
 import { Slides } from './Slides';
 import { TaskLane } from './TaskLane';
+import { WorkboardSection } from './WorkboardSection';
 import { SILENT, useKanbanDragDrop } from './hooks/useKanbanDragDrop';
 import { useProposals } from './hooks/useProposals';
 import { useStandingPage } from './hooks/useStandingPage';
@@ -242,6 +243,7 @@ export function TasksTab({ onOpenBoard, onOpenSession }: TasksTabProps) {
                 })}
               </Slides>
             )}
+            {active && <WorkboardSection agents={agents} />}
             <div ref={slot} className="board-slot paper-hatch" aria-hidden="true" />
           </div>
         </PanelScroll>

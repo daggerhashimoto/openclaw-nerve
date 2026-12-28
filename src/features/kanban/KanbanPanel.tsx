@@ -11,6 +11,7 @@ import { useBackHandler } from '@/hooks/useBackHandler';
 import { useToast } from '@/hooks/useToast';
 import type { KanbanCardProps } from './KanbanCard';
 import { KanbanBoard } from './KanbanBoard';
+import { WorkboardSection } from './WorkboardSection';
 import { KanbanHeader } from './KanbanHeader';
 import { NewTaskCard } from './NewTaskCard';
 import { NO_FILTERS, type KanbanFilters } from './hooks/useKanban';
@@ -173,6 +174,7 @@ export function KanbanPanel({
         taskTitles={taskTitles}
         highlightProposalId={initialProposalId}
       />
+      <WorkboardSection agents={agents} />
       {error && rows.length > 0 && (
         <p role="alert" className="board-note type-small">
           Showing the last available tasks. {error}{' '}

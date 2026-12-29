@@ -24,7 +24,7 @@ import { wasSeen } from '../failureKeys';
 import { buildDay, dayFacts, flattenChats, splitDeskChats, type ChatRow, type CronRunEntry, type DayRow, type DaySource } from './buildDay';
 import { doneRows } from './doneRows';
 import { useTodaySections, type TodaySection } from './todaySections';
-import { useDaySummary } from './useDaySummary';
+import { dayReading, useDaySummary } from './useDaySummary';
 
 /** The summaries route answers this many keys per request. */
 const MAX_SUMMARY_KEYS = 50;
@@ -121,7 +121,8 @@ export function useToday(input: TodayInput) {
     const unseen = day.failing.filter((row) => !(row.item && wasSeen(row.item, seen)));
     return dayFacts({ ...day, failing: unseen, chats: settled(day.chats) }, missing, [...asked, ...waiting], agentNames);
   }, [asks, sourcesReady, daySources, board, day, questions, agentNames]);
-  const summary = useDaySummary({ active: asks, facts, signal: `${refreshSignal}|${Math.floor(now / SUMMARY_REASK_MS)}` });
+  const generated = useDaySummary({ active: asks, facts, signal: `${refreshSignal}|${Math.floor(now / SUMMARY_REASK_MS)}` });
+  const summary = dayReading(generated, facts);
   const text = summary?.text;
   const sentence = useMemo<Sentence>(() => ({
     text: summarize ? text : undefined,

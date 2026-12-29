@@ -307,6 +307,9 @@ html[data-theme="light"] {
     height: calc(36 * var(--u));
     font-size: calc(18.4 * var(--u));
   }
+  .agent-key[data-icon="image"] {
+    border-radius: 50%;
+  }
   .agent-key[data-letters="2"] {
     font-size: calc(13 * var(--u));
   }

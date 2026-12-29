@@ -68,7 +68,7 @@ export function ReplyPanel({ reply, name = 'The agent', agentId, onDismiss, clas
   return (
     <div data-testid="inline-reply" className={cn('desk-reply', className)}>
       <div className="desk-reply-head type-small">
-        <AgentKey size={22} decorative name={name} letters={person(agentId)?.letters} state={working ? 'live' : failed ? 'error' : 'off'} />
+        <AgentKey size={22} decorative name={name} letters={person(agentId)?.letters} agentId={agentId} state={working ? 'live' : failed ? 'error' : 'off'} />
         <span className="type-card">{name}</span>
         {state}
         <LiveText text={working ? `${name} is ${reply.text ? 'writing' : 'working'}` : failed ? `${name} could not reply` : ''} />

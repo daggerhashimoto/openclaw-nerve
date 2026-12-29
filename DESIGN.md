@@ -328,7 +328,7 @@ Blue has two meanings, so the form tells them apart. Solid blue with white lette
 ### Named Rules
 **The Light Temperature Rule.** Blue is agent work or what is picked, orange is anything waiting for the operator, red is failure, and nothing else is colored. A surface that does not report one of these is grey.
 
-**The Identity Rule.** An agent has a letter key and no color of its own: the key shows who, its color shows what the agent does. Two agents with the same first letter get two letters each ("At", "Ar"). The name is always the key's label. Should agents get a color again, `agentKeyColor()` is the one place to add it.
+**The Identity Rule.** An agent has a letter key and no color of its own: the key shows who, its color shows what the agent does. Two agents with the same first letter get two letters each ("At", "Ar"). The name is always the key's label. Should agents get a color again, `agentKeyColor()` is the one place to add it. When an agent brings its own identity artwork (an OpenClaw emoji or avatar), that artwork may stand in the key in place of the letter; the key keeps its size, its state color and its accessible label, and any agent without artwork, or whose artwork is not yet loaded, falls back to the letter key exactly as before.
 
 **The Dark History Rule.** A list of finished work keeps every lamp dark or grey, and keys at rest. Only a row whose state still matters has a color: a cron that still fails, a run whose failure nobody has seen, a chat that waits. A failed run that was put off, or replaced by a newer run, stays dark and says how it ended ("Failed 13:40").
 

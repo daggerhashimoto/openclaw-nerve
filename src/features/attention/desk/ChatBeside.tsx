@@ -109,7 +109,7 @@ function Beside({ sessionKey, active, board, onClose, onAnswer }: ChatBesideProp
       <RuleNode className="left-[-0.5px] top-[-0.5px]" />
       <WorkingBar board={board} onClose={onClose} />
       <header className="desk-beside-head">
-        <AgentKey name={name} letters={agent?.letters} state={state} />
+        <AgentKey name={name} letters={agent?.letters} agentId={agentId} state={state} />
         <div>
           <h2 id={title} tabIndex={-1} data-chat-title="" className="type-title truncate">{names.title}</h2>
           <p className="type-small">{names.kind}</p>

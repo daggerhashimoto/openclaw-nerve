@@ -120,7 +120,7 @@ export const AskBox = memo(function AskBox({
 
   const key = target && (
     <>
-      <AgentKey size={22} decorative name={name ?? 'Agent'} letters={person(target.agentId)?.letters} />
+      <AgentKey size={22} decorative name={name ?? 'Agent'} letters={person(target.agentId)?.letters} agentId={target.agentId} />
       <span className="type-card">{name ?? 'Agent'}</span>
     </>
   );
@@ -158,7 +158,17 @@ export const AskBox = memo(function AskBox({
             </MenuTrigger>
             <MenuContent side="top">
               <MenuChoices label="Who gets it" value={ownerMissing ? '' : target?.sessionKey ?? ''} onValueChange={onSelectTarget}>
-                {targets.map((one) => <MenuChoice key={one.sessionKey} value={one.sessionKey}>{one.name ?? one.agentId ?? one.sessionKey}</MenuChoice>)}
+                {targets.map(({ sessionKey, agentId, name }) => {
+                  const recipient = name ?? agentId ?? sessionKey;
+                  return (
+                    <MenuChoice key={sessionKey} value={sessionKey} textValue={recipient}>
+                      <span className="flex items-center gap-[0.6667rem]">
+                        <AgentKey size={22} name={recipient} letters={person(agentId)?.letters} agentId={agentId} decorative />
+                        <span className="truncate">{recipient}</span>
+                      </span>
+                    </MenuChoice>
+                  );
+                })}
               </MenuChoices>
             </MenuContent>
           </Menu>

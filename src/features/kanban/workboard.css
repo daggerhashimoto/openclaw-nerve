@@ -123,6 +123,9 @@
     border-radius: calc(8 * var(--u));
   }
   .workboard-view {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(5 * var(--u));
     padding: calc(3 * var(--u)) calc(10 * var(--u));
     border-radius: calc(6 * var(--u));
     color: var(--color-muted-foreground);
@@ -131,8 +134,14 @@
   .workboard-view:hover {
     color: var(--color-heading);
   }
+  .workboard-view > svg {
+    flex: none;
+    width: calc(13 * var(--u));
+    height: calc(13 * var(--u));
+  }
   .workboard-view[aria-checked='true'] {
     background: var(--color-hover);
+    box-shadow: inset 0 0 0 1px var(--color-border);
     color: var(--color-heading);
   }
 
@@ -145,6 +154,7 @@
   }
   .workboard-dag-canvas {
     position: relative;
+    margin-inline: auto;
   }
   .workboard-dag-edges {
     position: absolute;
@@ -153,6 +163,7 @@
   }
   .workboard-dag-edges marker path {
     fill: var(--color-muted-foreground);
+    fill: context-stroke;
   }
   .workboard-dag-edge {
     fill: none;
@@ -169,6 +180,11 @@
   .workboard-dag-edge[data-dim] {
     opacity: 0.12;
   }
+  .workboard-dag-edge[data-lit] {
+    stroke: var(--color-info);
+    stroke-width: 1.75;
+    opacity: 1;
+  }
 
   .workboard-dag-node {
     --dot: var(--color-muted-foreground);
@@ -181,7 +197,7 @@
     border: 1px solid var(--color-border);
     border-inline-start: calc(3 * var(--u)) solid var(--dot);
     border-radius: calc(6 * var(--u));
-    background: var(--color-card);
+    background: linear-gradient(var(--color-card), var(--color-card)) var(--color-background);
     text-align: start;
     cursor: pointer;
     transition: opacity var(--motion-touch) var(--motion-ease), border-color var(--motion-touch) var(--motion-ease);
@@ -191,8 +207,16 @@
     border-color: var(--color-info);
     border-inline-start-color: var(--dot);
   }
+  .workboard-dag-node[aria-pressed='true'] {
+    box-shadow: 0 0 0 1px var(--color-info);
+    background: linear-gradient(color-mix(in srgb, var(--color-info) 10%, var(--color-card)), color-mix(in srgb, var(--color-info) 10%, var(--color-card))) var(--color-background);
+  }
+  /* Dim the words, not the card, so edges behind a dimmed card stay hidden. */
+  .workboard-dag-node[data-dim] > * {
+    opacity: 0.4;
+  }
   .workboard-dag-node[data-dim] {
-    opacity: 0.35;
+    border-inline-start-color: color-mix(in srgb, var(--dot) 40%, transparent);
   }
   .workboard-dag-node[data-status='running'] { --dot: var(--color-info); }
   .workboard-dag-node[data-status='review'] { --dot: var(--color-purple); }

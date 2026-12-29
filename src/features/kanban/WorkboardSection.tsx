@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronRight, RotateCw } from 'lucide-react';
+import { ChevronRight, List, Network, RotateCw } from 'lucide-react';
 import { WorkboardDag } from './WorkboardDag';
 import { WordButton } from '@/components/ui/WordButton';
 import { fetchGatewayRoute } from '@/lib/gatewayMethods';
@@ -117,7 +117,7 @@ function WorkboardList({ agents }: { agents: Agents }) {
       {boards.map((board) => <option key={board.id} value={board.id}>{board.name || board.id}</option>)}
     </select></label>
     <div className="workboard-views" role="radiogroup" aria-label="Workboard view">
-      {(['list', 'graph'] as const).map((item) => <button key={item} type="button" role="radio" aria-checked={view === item} className="workboard-view type-small" onClick={() => setView(item)}>{item === 'list' ? 'List' : 'Graph'}</button>)}
+      {(['list', 'graph'] as const).map((item) => <button key={item} type="button" role="radio" aria-checked={view === item} title={item === 'list' ? 'Show cards as a list' : 'Show linked cards as a graph'} className="workboard-view type-small" onClick={() => setView(item)}>{item === 'list' ? <List aria-hidden="true" /> : <Network aria-hidden="true" />}{item === 'list' ? 'List' : 'Graph'}</button>)}
     </div>
     {boardId && <BoardCards key={boardId} boardId={boardId} boardName={picked?.name || boardId} agents={agents} view={view} />}
   </>;

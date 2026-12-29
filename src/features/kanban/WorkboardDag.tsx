@@ -37,7 +37,7 @@ export function WorkboardDag({ cards, boardName, agents }: { cards: readonly Wor
         <svg className="workboard-dag-edges" width={width} height={height} aria-hidden="true">
           <defs>
             <marker id="workboard-dag-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 0 L 8 4 L 0 8 z" />
+              <path d="M 0 0 L 8 4 L 0 8 z" fill="context-stroke" />
             </marker>
           </defs>
           {layout.edges.map((edge) => {
@@ -49,6 +49,7 @@ export function WorkboardDag({ cards, boardName, agents }: { cards: readonly Wor
               className="workboard-dag-edge"
               data-running={from.card.status === 'running' || to.card.status === 'running' ? '' : undefined}
               data-dim={on === false ? '' : undefined}
+              data-lit={on ? '' : undefined}
               markerEnd="url(#workboard-dag-arrow)"
               d={edgePath(pad + from.x + dagSize.nodeWidth / 2, pad + from.y + dagSize.nodeHeight, pad + to.x + dagSize.nodeWidth / 2, pad + to.y - 2)}
             />;

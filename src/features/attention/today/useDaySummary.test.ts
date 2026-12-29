@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DAY_SUMMARY_MAX_POLLS,
   DAY_SUMMARY_POLL_DELAYS_MS,
-  dayReading,
   useDaySummary,
 } from './useDaySummary';
+import { dayReading } from './dayReading';
 
 const NOW = new Date(2026, 11, 7, 16, 0, 0).getTime();
 const MINUTE = 60_000;

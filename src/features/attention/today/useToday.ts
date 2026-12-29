@@ -24,7 +24,8 @@ import { wasSeen } from '../failureKeys';
 import { buildDay, dayFacts, flattenChats, splitDeskChats, type ChatRow, type CronRunEntry, type DayRow, type DaySource } from './buildDay';
 import { doneRows } from './doneRows';
 import { useTodaySections, type TodaySection } from './todaySections';
-import { dayReading, useDaySummary } from './useDaySummary';
+import { useDaySummary } from './useDaySummary';
+import { dayReading } from './dayReading';
 
 /** The summaries route answers this many keys per request. */
 const MAX_SUMMARY_KEYS = 50;

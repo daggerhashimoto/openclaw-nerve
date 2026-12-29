@@ -44,12 +44,16 @@
     transform: rotate(90deg);
   }
 
+  .workboard-body:has(.workboard-dag) {
+    max-width: none;
+  }
   .workboard-body {
     display: flex;
     flex-direction: column;
     gap: calc(8 * var(--u));
     margin-inline-start: calc(136 * var(--u));
     max-width: calc(620 * var(--u));
+    min-width: 0;
     padding-block: calc(8 * var(--u)) calc(10 * var(--u));
   }
 
@@ -108,6 +112,132 @@
   }
   .workboard-card[data-pending] .workboard-card-title {
     color: var(--color-muted-foreground);
+  }
+
+  .workboard-views {
+    display: inline-flex;
+    align-self: start;
+    gap: calc(2 * var(--u));
+    padding: calc(2 * var(--u));
+    border: 1px solid var(--color-border);
+    border-radius: calc(8 * var(--u));
+  }
+  .workboard-view {
+    padding: calc(3 * var(--u)) calc(10 * var(--u));
+    border-radius: calc(6 * var(--u));
+    color: var(--color-muted-foreground);
+    cursor: pointer;
+  }
+  .workboard-view:hover {
+    color: var(--color-heading);
+  }
+  .workboard-view[aria-checked='true'] {
+    background: var(--color-hover);
+    color: var(--color-heading);
+  }
+
+  .workboard-dag {
+    overflow: auto;
+    max-height: min(70dvh, 40rem);
+    border: 1px solid var(--color-border);
+    border-radius: calc(8 * var(--u));
+    background: var(--color-background);
+  }
+  .workboard-dag-canvas {
+    position: relative;
+  }
+  .workboard-dag-edges {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+  }
+  .workboard-dag-edges marker path {
+    fill: var(--color-muted-foreground);
+  }
+  .workboard-dag-edge {
+    fill: none;
+    stroke: var(--color-muted-foreground);
+    stroke-width: 1.25;
+    opacity: 0.6;
+    transition: opacity var(--motion-touch) var(--motion-ease);
+  }
+  .workboard-dag-edge[data-running] {
+    stroke: var(--color-info);
+    stroke-dasharray: 5 4;
+    opacity: 0.9;
+  }
+  .workboard-dag-edge[data-dim] {
+    opacity: 0.12;
+  }
+
+  .workboard-dag-node {
+    --dot: var(--color-muted-foreground);
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: calc(4 * var(--u));
+    padding: calc(8 * var(--u)) calc(10 * var(--u));
+    border: 1px solid var(--color-border);
+    border-inline-start: calc(3 * var(--u)) solid var(--dot);
+    border-radius: calc(6 * var(--u));
+    background: var(--color-card);
+    text-align: start;
+    cursor: pointer;
+    transition: opacity var(--motion-touch) var(--motion-ease), border-color var(--motion-touch) var(--motion-ease);
+  }
+  .workboard-dag-node:hover,
+  .workboard-dag-node[aria-pressed='true'] {
+    border-color: var(--color-info);
+    border-inline-start-color: var(--dot);
+  }
+  .workboard-dag-node[data-dim] {
+    opacity: 0.35;
+  }
+  .workboard-dag-node[data-status='running'] { --dot: var(--color-info); }
+  .workboard-dag-node[data-status='review'] { --dot: var(--color-purple); }
+  .workboard-dag-node[data-status='blocked'] { --dot: var(--color-red); }
+  .workboard-dag-node[data-status='done'] { --dot: var(--color-green); }
+  .workboard-dag-node[data-status='done'] .workboard-dag-title {
+    color: var(--color-muted-foreground);
+  }
+  .workboard-dag-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    color: var(--color-heading);
+    line-height: 1.25;
+  }
+  .workboard-dag-meta {
+    display: flex;
+    align-items: center;
+    gap: calc(5 * var(--u));
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--color-muted-foreground);
+  }
+  .workboard-dag-dot {
+    flex: none;
+    width: calc(6 * var(--u));
+    height: calc(6 * var(--u));
+    border-radius: 50%;
+    background: var(--dot);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .workboard-dag-edge[data-running] {
+      animation: workboard-dag-flow 0.9s linear infinite;
+    }
+    .workboard-dag-node[data-status='running'] .workboard-dag-dot {
+      animation: workboard-dag-pulse 1.6s ease-in-out infinite;
+    }
+  }
+  @keyframes workboard-dag-flow {
+    to { stroke-dashoffset: -9; }
+  }
+  @keyframes workboard-dag-pulse {
+    50% { opacity: 0.35; }
   }
 
   @container panel (width < 34.667rem) {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ChevronRight, RotateCw } from 'lucide-react';
+import { WorkboardDag } from './WorkboardDag';
 import { WordButton } from '@/components/ui/WordButton';
 import { fetchGatewayRoute } from '@/lib/gatewayMethods';
 import type { WorkboardBoard, WorkboardCard, WorkboardCardList } from '../../../server/lib/workboard-client';
@@ -21,6 +22,7 @@ function message(error: unknown) {
 }
 
 type Agents = readonly { id: string; name: string }[];
+type View = 'list' | 'graph';
 
 function Failure({ text, retryWord, onRetry }: { text: string; retryWord: string; onRetry: () => void }) {
   return <div className="workboard-note">
@@ -29,7 +31,7 @@ function Failure({ text, retryWord, onRetry }: { text: string; retryWord: string
   </div>;
 }
 
-function BoardCards({ boardId, boardName, agents }: { boardId: string; boardName: string; agents: Agents }) {
+function BoardCards({ boardId, boardName, agents, view }: { boardId: string; boardName: string; agents: Agents; view: View }) {
   const [list, setList] = useState<WorkboardCardList>();
   const [readError, setReadError] = useState('');
   const [attempt, retry] = useState(0);
@@ -66,6 +68,7 @@ function BoardCards({ boardId, boardName, agents }: { boardId: string; boardName
   if (!list.cards.length) return <p className="workboard-note type-small text-muted-foreground">No cards on {boardName}.</p>;
   return <>
     {(list.nextCursor || (list.total ?? 0) > list.cards.length) ? <p className="workboard-note type-small text-muted-foreground">Showing the first {list.cards.length} cards.</p> : null}
+    {view === 'graph' ? <WorkboardDag cards={list.cards} boardName={boardName} agents={agents} /> : <>
     {actionError && <p role="alert" className="workboard-note type-small text-red-text">{actionError}</p>}
     <ul className="workboard-cards" aria-label={'Cards on ' + boardName}>
       {list.cards.map((card) => <li key={card.id} className="workboard-card" data-pending={pending === card.id ? '' : undefined}>
@@ -87,12 +90,14 @@ function BoardCards({ boardId, boardName, agents }: { boardId: string; boardName
         {pending === card.id && <span role="status" className="workboard-saving type-small text-muted-foreground">Saving…</span>}
       </li>)}
     </ul>
+    </>}
   </>;
 }
 
 function WorkboardList({ agents }: { agents: Agents }) {
   const [boards, setBoards] = useState<WorkboardBoard[]>();
   const [boardId, pick] = useState('');
+  const [view, setView] = useState<View>('list');
   const [error, setError] = useState('');
   const [attempt, retry] = useState(0);
   useEffect(() => {
@@ -111,7 +116,10 @@ function WorkboardList({ agents }: { agents: Agents }) {
     <label className="workboard-field workboard-board"><span className="type-small text-muted-foreground">Board</span><select className="select" aria-label="Workboard board" value={boardId} onChange={(event) => pick(event.target.value)}>
       {boards.map((board) => <option key={board.id} value={board.id}>{board.name || board.id}</option>)}
     </select></label>
-    {boardId && <BoardCards key={boardId} boardId={boardId} boardName={picked?.name || boardId} agents={agents} />}
+    <div className="workboard-views" role="radiogroup" aria-label="Workboard view">
+      {(['list', 'graph'] as const).map((item) => <button key={item} type="button" role="radio" aria-checked={view === item} className="workboard-view type-small" onClick={() => setView(item)}>{item === 'list' ? 'List' : 'Graph'}</button>)}
+    </div>
+    {boardId && <BoardCards key={boardId} boardId={boardId} boardName={picked?.name || boardId} agents={agents} view={view} />}
   </>;
 }
 

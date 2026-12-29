@@ -61,4 +61,29 @@ describe('Workboard in Tasks', () => {
     expect(status).toHaveValue('todo');
     expect(status).toBeEnabled();
   });
+
+  it('draws linked cards as a graph and traces one chain', async () => {
+    const linked = [
+      { id: 'root', title: 'Ship the feature', status: 'running', agentId: 'nexus', metadata: { links: [{ type: 'child', targetCardId: 'leaf' }] } },
+      { id: 'leaf', title: 'Write the tests', status: 'todo', metadata: { links: [{ type: 'parent', targetCardId: 'root' }] } },
+      { id: 'side', title: 'Unrelated chore', status: 'todo', metadata: { links: [{ type: 'blocks', targetCardId: 'other' }] } },
+      { id: 'other', title: 'Waiting chore', status: 'blocked', metadata: { links: [] } },
+      card,
+    ];
+    fetchRoute.mockImplementation(async (path) => Response.json({ ok: true, ...(path.endsWith('/boards') ? { boards: [{ id: 'ops', name: 'Operations' }] } : { cards: linked }) }));
+    await open();
+    fireEvent.click(screen.getByRole('radio', { name: 'Graph' }));
+    const graph = screen.getByRole('group', { name: 'Card graph for Operations' });
+    expect(graph.querySelectorAll('.workboard-dag-edge')).toHaveLength(2);
+    expect(screen.queryByText(card.title)).not.toBeInTheDocument();
+    expect(screen.getByText(/4 linked cards, 1 without links not shown/)).toBeInTheDocument();
+    const root = screen.getByRole('button', { name: /Ship the feature/ });
+    expect(root).toHaveTextContent('Running · Nexus');
+    fireEvent.click(root);
+    expect(root).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /Unrelated chore/ })).toHaveAttribute('data-dim');
+    expect(screen.getByRole('button', { name: /Write the tests/ })).not.toHaveAttribute('data-dim');
+    fireEvent.click(screen.getByRole('radio', { name: 'List' }));
+    expect(await screen.findByText(card.title)).toBeInTheDocument();
+  });
 });

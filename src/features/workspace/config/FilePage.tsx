@@ -1,5 +1,5 @@
 /**
- * A file as a page to read: its name, what it says first in serif, and its parts with their headings in
+ * A file as a page to read: its name, what it says first in the heading face, and its parts with their headings in
  * the margin. Edit stands in the bar and under every heading, and opens the editor at that place.
  */
 

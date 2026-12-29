@@ -47,8 +47,8 @@ export function ThemePicker({ value, onChange }: ThemePickerProps) {
             <span className="theme-sample" style={own} aria-hidden="true">
               <AgentKey name="Nerve" letters="N" size={22} decorative />
               <span className="theme-sample-lines"><i /><i /></span>
-              <span className="theme-sample-foot">
-                <Lamp state="live" /><Lamp state="operator" /><Lamp state="error" /><b />
+              <span className="theme-sample-lamps">
+                <Lamp state="live" /><Lamp state="operator" /><Lamp state="error" />
               </span>
             </span>
             <span className="theme-pick-name">{label}</span>

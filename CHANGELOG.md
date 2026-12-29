@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Highlights
 
-**One look for all of Nerve.** Every screen is drawn anew on one sheet with thin rules. Color only says who has to act: blue works or is picked, orange waits for you, red failed. The main button is blue, an agent is a letter on a key, and the words are plain. Night, Daylight, Workbench Night and Workbench Paper now have the same layout, each in its own colors.
+**One look for all of Nerve.** Night, Daylight, Workbench Night and Workbench Paper share native-style typography, calm surfaces, softer controls and a consistent layout. Color still says who has to act: blue works or is picked, orange waits for you, red failed. Saved theme, font and text-size choices stay yours.
 
 **Act where you are.** Questions and commands open inside the message box, on the Desk and on a task's page. Notes, cron schedules, task titles and agent files are changed where you read them, and most actions show Undo for 6 seconds.
 

@@ -60,6 +60,7 @@ import callsRoutes from './routes/calls.js';
 import nativeRoutes from './routes/native.js';
 import scratchpadRoutes from './routes/scratchpad.js';
 import notesRoutes from './routes/notes.js';
+import agentAvatarRoutes from './routes/agent-avatar.js';
 // activity routes removed — tab dropped from workspace panel
 
 const app = new Hono();
@@ -109,6 +110,7 @@ const routes = [
   nativeRoutes,
   scratchpadRoutes,
   notesRoutes,
+  agentAvatarRoutes,
 ];
 for (const route of routes) app.route('/', route);
 

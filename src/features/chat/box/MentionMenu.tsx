@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MentionAgent } from './mentions';
 import './box.css';
 
 interface MentionMenuProps {
   id: string;
   /** The agents that answer to what was typed, in the order of the list. */
-  options: MentionAgent[];
+  options: readonly MentionAgent[];
   selected: number;
   /** Which row was pressed, as the caller keeps the choice by index. */
   onPick: (index: number) => void;
@@ -57,11 +57,31 @@ export function MentionMenu({ id, options, selected, onPick }: MentionMenuProps)
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => onPick(index)}
           >
+            <Avatar agent={agent} />
             <span className="slash-name">@{agent.id}</span>
             <span className="type-small truncate">{agent.name}</span>
           </button>
         ))}
       </div>
     </div>
+  );
+}
+
+/** The agent's picture over its letter; the letter shows until the picture has loaded. */
+function Avatar({ agent }: { agent: MentionAgent }) {
+  const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading');
+  return (
+    <span className="slash-avatar" aria-hidden="true">
+      {state !== 'failed' && (
+        <img
+          src={`/api/agent-avatar/${encodeURIComponent(agent.id)}`}
+          alt=""
+          loading="lazy"
+          onLoad={() => setState('loaded')}
+          onError={() => setState('failed')}
+        />
+      )}
+      <span hidden={state === 'loaded'}>{(agent.name || agent.id).trim().slice(0, 1).toUpperCase() || '?'}</span>
+    </span>
   );
 }

@@ -5,14 +5,16 @@ import './box.css';
 interface PillTextProps {
   text: string;
   agentIds: ReadonlySet<string>;
+  /** The skill names that wear a pill, lowercased; absent where no skills are known. */
+  skills?: ReadonlySet<string>;
   source: RefObject<HTMLTextAreaElement | null>;
   className: string;
 }
 
 /** Backgrounds only: the native textarea owns every glyph, caret, selection and clipboard byte. */
-export function PillText({ text, agentIds, source, className }: PillTextProps) {
+export function PillText({ text, agentIds, skills, source, className }: PillTextProps) {
   const mirror = useRef<HTMLDivElement>(null);
-  const segments = pillSegments(text, agentIds);
+  const segments = pillSegments(text, agentIds, skills);
   const hasPills = segments.some((segment) => segment.kind === 'pill');
 
   useLayoutEffect(() => {

@@ -104,6 +104,7 @@ export function DeskTextField({
       input.current?.focus();
     },
   });
+  const { reset: resetMention } = mention;
   // Completing a word may only advance the caret, without changing the controlled value.
   useLayoutEffect(() => {
     const at = pendingCaret.current;
@@ -114,13 +115,13 @@ export function DeskTextField({
   const open = enabled && mention.open;
   // A send or cancel clears the field, so the menu and any put-away query go with it
   useEffect(() => {
-    if (!draft) mention.reset();
-  }, [draft, mention.reset]);
+    if (!draft) resetMention();
+  }, [draft, resetMention]);
   useBackHandler(open, mention.dismiss);
   useEscapeWithin(form ?? input, () => onCancel?.(), Boolean(onCancel) && !open);
   const sync = (field: HTMLTextAreaElement) => {
     if (!enabled) return;
-    if (field.selectionStart !== field.selectionEnd) mention.reset();
+    if (field.selectionStart !== field.selectionEnd) resetMention();
     else mention.sync(field.value, field.selectionStart);
   };
   const className = form ? 'desk-field' : 'desk-ask-text';
@@ -134,11 +135,11 @@ export function DeskTextField({
         aria-label={label}
         aria-autocomplete={enabled ? 'list' : undefined}
         aria-controls={open ? mention.id : undefined}
-        aria-activedescendant={open && mention.options.length ? `${mention.id}-${mention.selected}` : undefined}
+        aria-activedescendant={open && mention.options.length && mention.selected >= 0 ? `${mention.id}-${mention.selected}` : undefined}
         maxLength={20000}
         onChange={({ currentTarget }) => { setDraft(currentTarget.value); sync(currentTarget); }}
         onSelect={({ currentTarget }) => sync(currentTarget)}
-        onBlur={mention.reset}
+        onBlur={resetMention}
         onKeyDown={(event) => {
           if (!isComposing(event) && open && mention.handleKeyDown(event)) return;
           onKeyDown(event);

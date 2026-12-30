@@ -679,7 +679,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const names = readAgentIdentityNames(answer);
         const icons = readAgentIdentityIcons(answer);
         if (!cancelled) {
-          if (identityEpochRef.current !== connectionEpoch) {
+          const reconnected = identityEpochRef.current !== connectionEpoch;
+          if (reconnected) {
             identityEpochRef.current = connectionEpoch;
             // Names from workspace files may be another gateway's: read them again.
             identityAttemptedAtRef.current = {};
@@ -687,7 +688,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           }
           setDefaultSessionKey(readDefaultSessionKey(answer));
           setGatewayIdentityNames((prev) => (sameIdentityNames(prev, names) ? prev : names));
-          setGatewayIdentityIcons((prev) => (sameIdentityIcons(prev, icons) ? prev : icons));
+          // A new line brings new icons even when they read the same, so a picture that failed is tried again
+          setGatewayIdentityIcons((prev) => (!reconnected && sameIdentityIcons(prev, icons) ? prev : icons));
         }
       } catch (err) {
         // Only the gateway's own refusal says these names are not its own. A line that dropped again

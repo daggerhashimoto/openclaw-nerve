@@ -6,7 +6,7 @@ import { useVoiceLanguage } from '@/features/voice/useVoiceLanguage';
 import { isVoiceCallActive, subscribeVoiceCallActive } from '@/features/voice-call/voiceCallActive';
 import type { composerDraftFor } from '../composerDrafts';
 import type { SendResult } from '../types';
-import { sendFailureText, type FieldQuestion, type SendMessage } from './field';
+import { sendFailureText, withReply, type FieldQuestion, type SendMessage } from './field';
 
 type Draft = ReturnType<typeof composerDraftFor>;
 
@@ -21,8 +21,8 @@ interface VoiceDraftInput {
 }
 
 /**
- * Speech for the message box. A spoken message goes out by itself and leaves the draft alone. A
- * spoken answer lands in the question to be checked. What cannot go where it was meant for is kept.
+ * Speech for the message box. A spoken message goes out by itself, with the reply it was meant for,
+ * and leaves the written draft alone. A spoken answer lands in the question to be checked. What cannot go where it was meant for is kept.
  */
 export function useVoiceDraft({ draft, visit, room, question, onSend, agentName }: VoiceDraftInput) {
   const { liveTranscriptionPreview, sttInputMode, sttProvider } = useSettings();
@@ -35,7 +35,7 @@ export function useVoiceDraft({ draft, visit, room, question, onSend, agentName 
   // operator changes rooms, even when they come back to this room before transcription finishes.
   const voice = useVoiceInput((text) => {
     if (draft.disposed) return;
-    const hold = (reason: string | null, sent?: Extract<SendResult, { ok: false }>) => {
+    const hold = (reason: string | null, sent?: Extract<SendResult, { ok: false }>, context?: ReturnType<Draft['read']>['reply']) => {
       if (draft.disposed) return;
       const prior = draft.read();
       // A late answer never joins text intended for a different prompt.
@@ -51,7 +51,9 @@ export function useVoiceDraft({ draft, visit, room, question, onSend, agentName 
         text: [prior.text.trim() ? prior.text : '', text].filter(Boolean).join('\n\n'),
         answering: prior.answering ?? question?.id,
         attachmentError: reason,
-        ...(sent?.unconfirmed ? { unknown: { sendKey: sent.sendKey ?? '', text, sentIds: new Set<string>(), voice: true } } : {}),
+        // The reply left with the message: what comes back brings it along
+        ...(context ? { reply: context } : {}),
+        ...(sent?.unconfirmed ? { unknown: { sendKey: sent.sendKey ?? '', text, reply: context, sentIds: new Set<string>(), voice: true } } : {}),
       });
     };
     const active = latest.current.question;
@@ -64,13 +66,14 @@ export function useVoiceDraft({ draft, visit, room, question, onSend, agentName 
       if (active.busy || !active.take(text)) hold('The question is busy or closed. Your voice draft is here.');
       return;
     }
-    draft.update({ sending: true, outgoing: { text, hadFiles: false } });
+    const context = draft.read().reply;
+    draft.update({ sending: true, reply: undefined, outgoing: { text, reply: context, hadFiles: false } });
     void (async () => {
       try {
-        const sent = await latest.current.onSend('[voice] ' + text);
-        if (sent && sent.ok === false) hold(sent.unconfirmed ? null : sendFailureText(sent), sent);
+        const sent = await latest.current.onSend('[voice] ' + withReply(text, context));
+        if (sent && sent.ok === false) hold(sent.unconfirmed ? null : sendFailureText(sent), sent, context);
       } catch {
-        hold('Could not send your voice message. Your words are saved here.');
+        hold('Could not send your voice message. Your words are saved here.', undefined, context);
       } finally {
         draft.update({ sending: false, outgoing: undefined });
       }

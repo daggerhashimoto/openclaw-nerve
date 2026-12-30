@@ -15,7 +15,8 @@ export function useMentionMenu({ agents, agentId, enabled = true, read, apply }:
   const id = useId();
   const [query, setQuery] = useState<MentionQuery | null>(null);
   const [dismissed, setDismissed] = useState(false);
-  const [index, setIndex] = useState(0);
+  // Null until a row was chosen by letters, an arrow or the button that opened the menu
+  const [index, setIndex] = useState<number | null>(null);
   const kind = query?.kind ?? '@';
   const active = enabled && query !== null && !dismissed;
   const catalog = useSkills(agentId ?? '', { active: active && kind === '$' && Boolean(agentId) });
@@ -25,7 +26,9 @@ export function useMentionMenu({ agents, agentId, enabled = true, read, apply }:
     .map(skill => ({ id: skill.name, name: skill.description })) : [], [showSkills, catalog.skills]);
   const options = useMemo(() => active ? filterMentions(query.query, kind === '@' ? agents : skills) : [],
     [active, agents, kind, query, skills]);
-  const selected = Math.min(index, Math.max(0, options.length - 1));
+  // A dollar alone is as likely a price as a skill, so no row is chosen for it yet
+  const undecided = kind === '$' && !query?.query && index === null;
+  const selected = undecided ? -1 : Math.min(index ?? 0, Math.max(0, options.length - 1));
   const open = active && (kind === '$' || options.length > 0 || !query.query);
   const status = options.length ? undefined : kind === '@' ? 'No agents available'
     : !agentId || catalog.unavailable || catalog.error ? 'Skills unavailable'
@@ -35,7 +38,7 @@ export function useMentionMenu({ agents, agentId, enabled = true, read, apply }:
   const reset = useCallback(() => {
     setQuery(null);
     setDismissed(false);
-    setIndex(0);
+    setIndex(null);
   }, []);
   const dismiss = useCallback(() => setDismissed(true), []);
   const sync = useCallback((text: string, caret: number, reopen = false) => {
@@ -43,7 +46,7 @@ export function useMentionMenu({ agents, agentId, enabled = true, read, apply }:
     if (!reopen && query?.kind === next?.kind && query?.start === next?.start && query?.query === next?.query) return;
     setQuery(next);
     setDismissed(false);
-    setIndex(0);
+    setIndex(reopen ? 0 : null);
   }, [enabled, query]);
 
   const pick = (at: number) => {
@@ -57,7 +60,7 @@ export function useMentionMenu({ agents, agentId, enabled = true, read, apply }:
     // A comma directly after a completed token leaves the caret at its end, still in that token.
     setQuery({ ...current, query: option.id });
     setDismissed(true);
-    setIndex(0);
+    setIndex(null);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -77,12 +80,15 @@ export function useMentionMenu({ agents, agentId, enabled = true, read, apply }:
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       event.preventDefault();
       const count = liveOptions.length || options.length;
-      if (count) setIndex((selected + (event.key === 'ArrowUp' ? -1 : 1) + count) % count);
+      if (count) setIndex(event.key === 'ArrowUp' ? (Math.max(selected, 0) - 1 + count) % count : (selected + 1) % count);
       return true;
     }
     if (event.key !== 'Enter' && event.key !== 'Tab') return false;
+    // Nothing chosen, or a word that is no skill (`$path`): Enter sends what is written
+    const settled = kind === '$' && catalog.known && !catalog.isLoading && !options.length && Boolean(query?.query);
+    if (event.key === 'Enter' && (settled || (undecided && options.length > 0))) return false;
     event.preventDefault();
-    if (!event.repeat) pick(selected);
+    if (!event.repeat) pick(Math.max(selected, 0));
     return true;
   };
 

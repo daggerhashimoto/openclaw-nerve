@@ -95,4 +95,34 @@ describe('Desk composer references', () => {
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(close).toHaveBeenCalledOnce();
   });
+
+  it('completes with the current roster without sending or changing the selected destination', async () => {
+    render(<Composer />);
+    const input = screen.getByLabelText('Ask Ada') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'ask @ad, please' } });
+    fireEvent.select(input, { target: { selectionStart: 7, selectionEnd: 7 } });
+    fireEvent.click(await screen.findByRole('option', { name: '@ada' }));
+    expect(input.value).toBe('ask @ada, please');
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(send).toHaveBeenCalledWith('agent:ada:main', 'ask @ada, please', 'board'));
+  });
+
+  it('does not expose agent names or pill mirrors while writing a private answer', () => {
+    const { container } = render(<Composer secret />);
+    fireEvent.change(screen.getByLabelText('Ask Ada'), { target: { value: '@ada' } });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(container.querySelector('.pill-mirror')).not.toBeInTheDocument();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('names an agent the roster knows even when no destination reaches it', async () => {
+    render(<Composer />);
+    const input = screen.getByLabelText('Ask Ada') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'ask @b' } });
+    fireEvent.select(input, { target: { selectionStart: 6, selectionEnd: 6 } });
+    fireEvent.click(await screen.findByRole('option', { name: '@bo' }));
+    expect(input.value).toBe('ask @bo ');
+    expect(send).not.toHaveBeenCalled();
+  });
 });

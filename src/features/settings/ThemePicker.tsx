@@ -29,7 +29,7 @@ function Swatch({ background, foreground, accent, scheme }: Pick<LocalPalette, '
   const Scheme = scheme === 'light' ? Sun : Moon;
   return (
     <span className="theme-sample" aria-hidden="true" style={{ backgroundColor: background, color: foreground }}>
-      <span className="type-card">Aa</span>
+      <span className="type-card" style={{ color: 'inherit' }}>Aa</span>
       <span className="theme-sample-lines"><i /><i style={{ backgroundColor: accent }} /></span>
       <Scheme size={14} />
     </span>

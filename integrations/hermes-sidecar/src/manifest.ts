@@ -99,6 +99,16 @@ export const METHODS: readonly MethodEntry[] = [
   // skills
   m('skills.status', 'operator.read', 'implemented', 'skills'),
 
+  // Workboard plugin (called by Nerve's server directly; the Hermes sidecar does not proxy it)
+  m('workboard.boards.list', 'operator.read', 'unsupported', 'v1-out', 'OpenClaw Workboard plugin; Nerve calls the Gateway directly'),
+  m('workboard.cards.bulk', 'operator.write', 'unsupported', 'v1-out', 'OpenClaw Workboard plugin; Nerve calls the Gateway directly'),
+  m('workboard.cards.comment', 'operator.write', 'unsupported', 'v1-out', 'OpenClaw Workboard plugin; Nerve calls the Gateway directly'),
+  m('workboard.cards.create', 'operator.write', 'unsupported', 'v1-out', 'OpenClaw Workboard plugin; Nerve calls the Gateway directly'),
+  m('workboard.cards.list', 'operator.read', 'unsupported', 'v1-out', 'OpenClaw Workboard plugin; Nerve calls the Gateway directly'),
+  m('workboard.cards.move', 'operator.write', 'unsupported', 'v1-out', 'OpenClaw Workboard plugin; Nerve calls the Gateway directly'),
+  m('workboard.cards.stats', 'operator.read', 'unsupported', 'v1-out', 'OpenClaw Workboard plugin; Nerve calls the Gateway directly'),
+  m('workboard.cards.update', 'operator.write', 'unsupported', 'v1-out', 'OpenClaw Workboard plugin; Nerve calls the Gateway directly'),
+
   // Left out of v1
   m('agents.create', 'operator.admin', 'unsupported', 'v1-out', 'Hermes profiles are created with its CLI; one sidecar fronts one profile'),
   m('agents.delete', 'operator.admin', 'unsupported', 'v1-out', 'Hermes profiles are removed with its CLI'),

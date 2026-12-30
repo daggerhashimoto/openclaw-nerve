@@ -1,6 +1,6 @@
 ---
 name: nerve-workboard
-description: Read and control OpenClaw Workboard cards from the Nerve dashboard's unified view over its REST API. List boards and cards, create cards, patch them, move them between statuses, reassign their owner agent, and comment. All endpoints are under /api/workboard on the Nerve server. Use this when a task lives on the OpenClaw Workboard (the Gateway plugin) rather than Nerve's own Kanban board.
+description: Read and control OpenClaw Workboard cards over Nerve's REST API. List boards and cards, create, update, move, reassign, and comment.
 ---
 
 # Nerve Workboard API skill

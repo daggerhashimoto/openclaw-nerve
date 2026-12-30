@@ -7,8 +7,8 @@ export interface InferredDep extends DagEdge {
 }
 
 const STEP = /\b(?:step|phase|part|stage|pass|milestone|wave)\s*#?(\d{1,2})\b|\((\d{1,2})\s*\/\s*\d{1,2}\)|\b(\d{1,2})\s*\/\s*\d{1,2}\b|^\s*(\d{1,2})[.)]\s/i;
-const AFTER = /\b(?:after|depends on|dependent on|blocked by|waits? (?:on|for)|once|requires|needs|following|builds on|follow-?up (?:to|of|on))\b/i;
-const PHRASE = /\b(?:after|depends on|dependent on|blocked by|waits? (?:on|for)|once|requires|needs|following|builds on|follow up (?:to|of|on)|blocks|before|unblocks|prerequisite (?:for|of))\b/gi;
+const AFTER = /\b(?:after|depends on|dependent on|blocked by|waits? (?:on|for)|once|requires|needs|following|builds on|follow[- ]?up (?:to|of|on))\b/i;
+const PHRASE = /\b(?:after|depends on|dependent on|blocked by|waits? (?:on|for)|once|requires|needs|following|builds on|follow ?up (?:to|of|on)|blocks|before|unblocks|prerequisite (?:for|of))\b/gi;
 const BEFORE = /\b(?:blocks|before|unblocks|prerequisite (?:for|of))\b/i;
 
 function stepOf(title: string): number | undefined {
@@ -73,7 +73,7 @@ function inferOnBoard(cards: readonly WorkboardCard[]): InferredDep[] {
     const hits = cards.filter((c) => c.id === token || (token.length >= 8 && c.id.startsWith(token)));
     return hits.length === 1 ? hits[0] : undefined;
   };
-  // Titles indexed by their first three words, with a leading "the" dropped.
+  // Titles indexed by their first three words, or all of a shorter one, with a leading "the" dropped.
   const titled = new Map<string, { card: WorkboardCard; key: string }[]>();
   for (const c of cards) {
     const key = norm(c.title).replace(/^the\s+/, '');
@@ -84,8 +84,9 @@ function inferOnBoard(cards: readonly WorkboardCard[]): InferredDep[] {
 
   for (const card of cards) {
     const text = `${card.title}\n${(card.notes ?? '').slice(0, 6000)}`;
-    // Explicit card ids or id prefixes (8+ hex characters).
-    for (const m of text.matchAll(/(?:^|[^\w-])#?([0-9a-f]{8}(?:-[0-9a-f]{4}){0,3}(?:-[0-9a-f]{12})?)\b/gi)) {
+    // Explicit card ids or id prefixes (8+ hex characters), read as far as they go: cut short,
+    // one could fit two cards, or a card it does not name.
+    for (const m of text.matchAll(/(?:^|[^\w-])#?([0-9a-f]{8}(?:-[0-9a-f]+)*)\b/gi)) {
       const target = byPrefix(m[1].toLowerCase());
       if (!target || target.id === card.id) continue;
       // A bare mention ("stalled card 1234abcd", "automation (5fad3675)") is not a
@@ -101,11 +102,17 @@ function inferOnBoard(cards: readonly WorkboardCard[]): InferredDep[] {
       for (const m of lower.matchAll(PHRASE)) {
         const way = BEFORE.test(m[0]) && !AFTER.test(m[0]) ? 'before' : 'after';
         const rest = lower.slice((m.index ?? 0) + m[0].length).replace(/^\s*(?:the\s+)?/, '');
-        for (const other of titled.get(rest.split(' ', 3).join(' ')) ?? []) {
-          if (other.card.id === card.id || !rest.startsWith(other.key)) continue;
-          if (way === 'before') add(card.id, other.card.id, 'title');
-          else add(other.card.id, card.id, 'title');
-        }
+        const words = rest.split(' ', 3);
+        const named = words
+          .flatMap((_, i) => titled.get(words.slice(0, i + 1).join(' ')) ?? [])
+          .filter(({ key }) => rest === key || rest.startsWith(key + ' '));
+        // The longest title is the one meant. Two cards that share it, this one included,
+        // leave open which.
+        const longest = Math.max(...named.map(({ key }) => key.length));
+        const [other, twin] = named.filter(({ key }) => key.length === longest);
+        if (!other || twin || other.card.id === card.id) continue;
+        if (way === 'before') add(card.id, other.card.id, 'title');
+        else add(other.card.id, card.id, 'title');
       }
     }
   }

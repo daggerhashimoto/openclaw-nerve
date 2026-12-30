@@ -99,7 +99,7 @@ export function useSkills(agentId: string = 'main', { active = true }: { active?
     if (gatewayRouteUnsupportedNow(SKILLS_URL)) return;
     setLoadingFor(agentId);
     const result = await loadSkills(agentId);
-    setLoadingFor(null);
+    setLoadingFor((current) => current === agentId ? null : current);
     setAnswer((now) => (now.agentId === agentId ? { agentId, list: result.list ?? now.list, error: result.error } : now));
   }, [agentId]);
 

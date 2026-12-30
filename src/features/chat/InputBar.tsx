@@ -211,8 +211,8 @@ export function InputBar({
   const chatAgentId = currentSession ? getRootAgentId(currentSession) : null;
   const { skills: agentSkills } = useSkills(chatAgentId ?? 'main', { active: chatAgentId !== null });
   const eligibleSkills = useMemo(
-    () => agentSkills.filter((skill) => skill.eligible && !skill.disabled),
-    [agentSkills],
+    () => chatAgentId === null ? [] : agentSkills.filter((skill) => skill.eligible && !skill.disabled),
+    [agentSkills, chatAgentId],
   );
   const skillNames = useMemo(
     () => new Set(eligibleSkills.map((skill) => skill.name.toLowerCase())),

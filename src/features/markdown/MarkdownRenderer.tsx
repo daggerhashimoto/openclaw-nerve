@@ -306,14 +306,13 @@ function processChildren(
     prefixes: pathLinkPrefixes,
     aliases: pathLinkAliases,
     onOpenPath: onOpenWorkspacePath,
-    renderPlainText,
+    renderPlainText: agentChips || skillChips
+      ? (plain) => renderInlineChips(plain, { agents: agentChips, skills: skillChips, renderPlainText, renderChipText: renderPlainText })
+      : renderPlainText,
   });
 
   return React.Children.map(children, (child) => {
     if (typeof child === 'string') {
-      if (agentChips || skillChips) {
-        return renderInlineChips(child, { agents: agentChips, skills: skillChips, renderPlainText: renderPlainWords, renderChipText: renderPlainText });
-      }
       return renderPlainWords(child);
     }
 

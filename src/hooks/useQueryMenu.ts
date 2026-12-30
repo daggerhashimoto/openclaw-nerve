@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useLayoutEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 
 export interface QueryMenuQuery {
   query: string;
@@ -42,11 +42,14 @@ export function useQueryMenu<T>({ kernel, read, apply }: UseQueryMenuParams<T>) 
   const [selected, setSelected] = useState(0);
   const selectedRef = useRef(0);
   const latest = useRef({ kernel, read, apply });
-  useEffect(() => {
-    latest.current = { kernel, read, apply };
-  });
 
   const options = useMemo(() => kernel.filter(query?.query ?? ''), [query, kernel]);
+  const lastIndex = Math.max(0, options.length - 1);
+  if (selected > lastIndex) setSelected(lastIndex);
+  useLayoutEffect(() => {
+    latest.current = { kernel, read, apply };
+    selectedRef.current = selected;
+  });
   const key = query ? `${query.start}:${query.query}` : null;
   const open = query !== null && options.length > 0 && key !== dismissed;
 

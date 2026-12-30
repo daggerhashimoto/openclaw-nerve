@@ -70,6 +70,20 @@ describe('useSkills', () => {
     });
   });
 
+  it('keeps the new agent loading when the previous request finishes first', async () => {
+    const first = deferred<FetchResponse>();
+    const second = deferred<FetchResponse>();
+    globalThis.fetch = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const { result, rerender } = renderHook((id) => useSkills(id), { initialProps: 'alpha' });
+    await waitFor(() => expect(result.current.isLoading).toBe(true));
+    rerender('bravo');
+    await waitFor(() => expect(result.current.isLoading).toBe(true));
+    await act(async () => { first.resolve(jsonResponse({ ok: true, skills: [] })); });
+    expect(result.current.isLoading).toBe(true);
+    await act(async () => { second.resolve(jsonResponse({ ok: true, skills: [] })); });
+    expect(result.current.isLoading).toBe(false);
+  });
+
   it('refreshes on agent changes and ignores stale responses from the previous agent', async () => {
     const alphaLoad = deferred<FetchResponse>();
     const bravoLoad = deferred<FetchResponse>();

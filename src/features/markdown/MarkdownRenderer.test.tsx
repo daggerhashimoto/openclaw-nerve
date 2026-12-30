@@ -117,6 +117,19 @@ describe('MarkdownRenderer', () => {
     expect(screen.queryByTitle('Google Maps')).not.toBeInTheDocument();
   });
 
+  it('links sigil aliases before rendering standalone skill chips', () => {
+    const { container } = render(
+      <MarkdownRenderer
+        content="Open $workspace/notes.md with $workspace"
+        skills={[{ name: 'workspace' }]}
+        pathLinkAliases={{ '$workspace/': '/workspace/' }}
+        onOpenWorkspacePath={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('link', { name: '$workspace/notes.md' })).toHaveAttribute('href', '/workspace/notes.md');
+    expect(container.querySelectorAll('.md-chip-skill')).toHaveLength(1);
+  });
+
   it('linkifies configured inline /workspace paths', () => {
     const onOpenWorkspacePath = vi.fn();
     render(

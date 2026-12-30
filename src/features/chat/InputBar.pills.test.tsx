@@ -17,6 +17,10 @@ vi.mock('@/contexts/SessionContext', () => ({
   useSessionContext: () => sessionMock,
 }));
 
+vi.mock('@/features/workspace/hooks/useSkills', () => ({
+  useSkills: () => ({ skills: [{ name: 'cached', eligible: true, disabled: false }] }),
+}));
+
 vi.mock('@/hooks/useTabCompletion', () => ({
   useTabCompletion: () => ({ handleKeyDown: vi.fn(() => false), reset: vi.fn() }),
 }));
@@ -51,6 +55,18 @@ function type(text: string, caret = text.length) {
 describe('InputBar mention pills', () => {
   beforeEach(() => {
     resetInputBarComposerSnapshotForTests();
+  });
+
+  it('hides cached main skills until a chat agent resolves', () => {
+    const previous = sessionMock.currentSession;
+    try {
+      sessionMock.currentSession = '';
+      render(<InputBar onSend={vi.fn()} />);
+      type('$ca');
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    } finally {
+      sessionMock.currentSession = previous;
+    }
   });
 
   it('opens the mention menu on @, filters by id and name, and picking one keeps the text around it', async () => {

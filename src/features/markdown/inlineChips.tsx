@@ -47,13 +47,15 @@ interface InlineChipOptions {
   searchQuery?: string;
   /** What `carryLine` kept of the line the text goes on with: after a letter, a link or within a URL its first word is no reference. */
   before?: string;
+  /** What `peekLine` saw of the line after the text: a name that goes on there is not the one the text ends with. */
+  after?: string;
 }
 
 /** The @ and $ references of a text from parsed Markdown, found by the rules of the message box, with the words between them left as they are. */
-export function renderInlineChips(text: string, { renderText, searchQuery = '', before = '' }: InlineChipOptions): ReactNode {
-  let found = [...mentionTokens(before + text, { parsed: true })]
+export function renderInlineChips(text: string, { renderText, searchQuery = '', before = '', after = '' }: InlineChipOptions): ReactNode {
+  let found = [...mentionTokens(before + text + after, { parsed: true })]
     .map(({ start, end }) => ({ start: start - before.length, end: end - before.length }))
-    .filter(({ start, end }) => start >= 0 && end > start + 1);
+    .filter(({ start, end }) => start >= 0 && end > start + 1 && end <= text.length);
   if (found.length > 0 && searchQuery.trim()) {
     // A match that runs over the edge of a reference is marked in one piece, so that reference stays plain
     const matches = [...text.matchAll(new RegExp(escapeRegex(searchQuery), 'gi'))].map((match) => ({ from: match.index, to: match.index + match[0].length }));

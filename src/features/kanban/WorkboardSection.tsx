@@ -83,7 +83,7 @@ function BoardCards({ boardId, boardName, agents }: { boardId: string; boardName
   return <>
     {(list.nextCursor || (list.total ?? 0) > list.cards.length) ? <p className="workboard-note type-small text-muted-foreground">
       Showing the first {list.cards.length} cards.
-      {list.nextCursor && <WordButton tone="ink" className="workboard-more" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? 'Loading…' : 'Load more cards'}</WordButton>}
+      {Boolean(list.nextCursor) && <WordButton tone="ink" className="workboard-more" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? 'Loading…' : 'Load more cards'}</WordButton>}
     </p> : null}
     {actionError && <p role="alert" className="workboard-note type-small text-red-text">{actionError}</p>}
     <ul className="workboard-cards" aria-label={'Cards on ' + boardName}>

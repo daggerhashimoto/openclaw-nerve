@@ -26,6 +26,17 @@ function edgePath(a: { x: number; y: number }, b: { x: number; y: number }) {
   return `M ${x1} ${ay} C ${x1 + bend} ${ay}, ${x2 - bend} ${by}, ${x2} ${by}`;
 }
 
+function showFullTitle(node: HTMLButtonElement) {
+  const title = node.querySelector<HTMLElement>('.workboard-dag-title');
+  // The DOM library predates the source option for implicit CSS anchoring.
+  const preview = node.querySelector<HTMLElement & { showPopover(options: { source: HTMLElement }): void }>('.workboard-dag-title-preview');
+  if (title && title.scrollHeight > title.clientHeight) preview?.showPopover?.({ source: node });
+}
+
+function hideFullTitle(node: HTMLButtonElement) {
+  node.querySelector<HTMLElement>('.workboard-dag-title-preview')?.hidePopover?.();
+}
+
 /** Linked Workboard cards as a top-down dependency graph, laid out automatically. */
 export function WorkboardDag({ cards, boardName, agents, suggested = [] }: { cards: readonly WorkboardCard[]; boardName: string; agents: Agents; suggested?: readonly DagEdge[] }) {
   const layout = useMemo(() => layoutDag(cards, dagSize, suggested), [cards, suggested]);
@@ -35,15 +46,19 @@ export function WorkboardDag({ cards, boardName, agents, suggested = [] }: { car
   const owner = (id: string | null | undefined) => (id ? agents.find((agent) => agent.id === id)?.name ?? id : 'Unassigned');
 
   if (!layout.nodes.length) {
-    return <p className="workboard-note type-small text-muted-foreground">No linked cards on {boardName}. Parent, child and blocking links show up here.</p>;
+    return <p className="workboard-dag-caption type-small text-muted-foreground">No linked cards on {boardName}. Parent, child and blocking links show up here.</p>;
   }
   const width = layout.width + pad * 2;
   const height = layout.height + pad * 2;
   return <>
-    <p className="workboard-note type-small text-muted-foreground">
+    <p className="workboard-dag-caption type-small text-muted-foreground">
       {layout.nodes.length} linked cards{layout.unlinked.length ? `, ${layout.unlinked.length} without links not shown` : ''}{layout.suggested.length ? `, ${layout.suggested.length} inferred links dashed` : ''}{layout.dropped.length ? `, ${layout.dropped.length} circular links left out` : ''}. Select a card to trace its chain.
     </p>
-    <div className="workboard-dag" role="group" aria-label={'Card graph for ' + boardName} onKeyDown={(event) => { if (event.key === 'Escape') setFocus(undefined); }}>
+    <div className="workboard-dag" role="group" aria-label={'Card graph for ' + boardName} onKeyDown={(event) => {
+      if (event.key !== 'Escape') return;
+      event.currentTarget.querySelectorAll<HTMLElement>('.workboard-dag-title-preview').forEach((preview) => preview.hidePopover?.());
+      setFocus(undefined);
+    }}>
       <div className="workboard-dag-canvas" style={{ width, height }}>
         <svg className="workboard-dag-edges" width={width} height={height} aria-hidden="true">
           <defs>
@@ -70,16 +85,20 @@ export function WorkboardDag({ cards, boardName, agents, suggested = [] }: { car
         {layout.nodes.map((node) => <button
           key={node.card.id}
           type="button"
-          className="workboard-dag-node"
+          className="workboard-dag-node type-small"
           data-status={node.card.status}
           data-dim={lit && !lit.has(node.card.id) ? '' : undefined}
           aria-pressed={focus === node.card.id}
-          title={node.card.title}
           style={{ left: pad + node.x, top: pad + node.y, width: dagSize.nodeWidth, height: dagSize.nodeHeight }}
           onClick={() => setFocus((current) => (current === node.card.id ? undefined : node.card.id))}
+          onMouseEnter={(event) => showFullTitle(event.currentTarget)}
+          onMouseLeave={(event) => { if (!event.currentTarget.matches(':focus-visible')) hideFullTitle(event.currentTarget); }}
+          onFocus={(event) => { if (event.currentTarget.matches(':focus-visible')) showFullTitle(event.currentTarget); }}
+          onBlur={(event) => { if (!event.currentTarget.matches(':hover')) hideFullTitle(event.currentTarget); }}
         >
-          <span className="workboard-dag-title type-small">{node.card.title}</span>
-          <span className="workboard-dag-meta type-small"><span className="workboard-dag-dot" aria-hidden="true" />{statusWord(node.card.status)} · {owner(node.card.agentId)}</span>
+          <span className="workboard-dag-title">{node.card.title}</span>
+          <span className="workboard-dag-meta"><span className="workboard-dag-dot" aria-hidden="true" />{statusWord(node.card.status)} · {owner(node.card.agentId)}</span>
+          <span className="workboard-dag-title-preview type-small" popover="manual" aria-hidden="true">{node.card.title}</span>
         </button>)}
       </div>
     </div>

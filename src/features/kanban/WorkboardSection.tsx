@@ -32,7 +32,15 @@ function Failure({ text, retryWord, onRetry }: { text: string; retryWord: string
   </div>;
 }
 
-function BoardCards({ boardId, boardName, agents, view }: { boardId: string; boardName: string; agents: Agents; view: View }) {
+function BoardCards({ boardId, boardName, agents, view, setView, showDone, setShowDone }: {
+  boardId: string;
+  boardName: string;
+  agents: Agents;
+  view: View;
+  setView: (view: View) => void;
+  showDone: boolean;
+  setShowDone: (show: boolean) => void;
+}) {
   const [list, setList] = useState<WorkboardCardList>();
   const [readError, setReadError] = useState('');
   const [attempt, retry] = useState(0);
@@ -92,13 +100,34 @@ function BoardCards({ boardId, boardName, agents, view }: { boardId: string; boa
 
   if (readError) return <Failure text={readError} retryWord="Retry cards" onRetry={() => { setReadError(''); retry(attempt + 1); }} />;
   if (!list) return <p role="status" className="workboard-note type-small text-muted-foreground">Loading cards…</p>;
-  if (!list.cards.length) return <p className="workboard-note type-small text-muted-foreground">No cards on {boardName}.</p>;
+  const doneCount = list.cards.filter((card) => card.status === 'done').length;
+  const cards = showDone ? list.cards : list.cards.filter((card) => card.status !== 'done');
+  const partial = Boolean(list.nextCursor) || (list.total ?? 0) > list.cards.length;
   return <>
-    {(list.nextCursor || (list.total ?? 0) > list.cards.length) ? <p className="workboard-note type-small text-muted-foreground">Showing the first {list.cards.length} cards.</p> : null}
-    {view === 'graph' ? <WorkboardDag cards={list.cards} boardName={boardName} agents={agents} suggested={deps} /> : <>
+    <div className="workboard-views">
+      <div className="workboard-views" role="radiogroup" aria-label="Workboard view" onKeyDown={(event) => {
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        event.preventDefault();
+        setView(view === 'list' ? 'graph' : 'list');
+        event.currentTarget.querySelector<HTMLButtonElement>('[aria-checked="false"]')?.focus();
+      }}>
+        {(['list', 'graph'] as const).map((item) => <button key={item} type="button" role="radio" aria-checked={view === item}
+          tabIndex={view === item ? 0 : -1} title={item === 'list' ? 'Show cards as a list' : 'Show linked cards as a graph'}
+          className="workboard-view type-small" onClick={() => setView(item)}>
+          {item === 'list' ? <List aria-hidden="true" /> : <Network aria-hidden="true" />}{item === 'list' ? 'List' : 'Graph'}
+        </button>)}
+      </div>
+      <button type="button" className="workboard-view type-small" aria-pressed={showDone} onClick={() => setShowDone(!showDone)}>
+        Done <span className="tabular-nums">{doneCount}</span>
+      </button>
+    </div>
+    {partial && <p className="workboard-note type-small text-muted-foreground">Showing the first {list.cards.length} cards.</p>}
     {actionError && <p role="alert" className="workboard-note type-small text-red-text">{actionError}</p>}
+    {!cards.length ? <p className="workboard-note type-small text-muted-foreground">
+      {partial ? 'No matching cards in the loaded results.' : doneCount ? `All cards on ${boardName} are done.` : `No cards on ${boardName}.`}
+    </p> : view === 'graph' ? <WorkboardDag cards={cards} boardName={boardName} agents={agents} suggested={deps} /> : (
     <ul className="workboard-cards" aria-label={'Cards on ' + boardName}>
-      {list.cards.map((card) => <li key={card.id} className="workboard-card" data-pending={pending === card.id ? '' : undefined}>
+      {cards.map((card) => <li key={card.id} className="workboard-card" data-pending={pending === card.id ? '' : undefined}>
         <p className="workboard-card-title type-text">{card.title}</p>
         <label className="workboard-field"><span className="type-small text-muted-foreground">Owner</span><select className="select" aria-label={'Owner for ' + card.title} disabled={pending !== undefined} value={card.agentId ?? ''}
           onChange={(event) => void change(card, 'reassign', { agentId: event.target.value || null })}>
@@ -117,7 +146,7 @@ function BoardCards({ boardId, boardName, agents, view }: { boardId: string; boa
         {pending === card.id && <span role="status" className="workboard-saving type-small text-muted-foreground">Saving…</span>}
       </li>)}
     </ul>
-    </>}
+    )}
   </>;
 }
 
@@ -125,6 +154,7 @@ function WorkboardList({ agents }: { agents: Agents }) {
   const [boards, setBoards] = useState<WorkboardBoard[]>();
   const [boardId, pick] = useState('');
   const [view, setView] = useState<View>('list');
+  const [showDone, setShowDone] = useState(false);
   const [error, setError] = useState('');
   const [attempt, retry] = useState(0);
   useEffect(() => {
@@ -143,10 +173,8 @@ function WorkboardList({ agents }: { agents: Agents }) {
     <label className="workboard-field workboard-board"><span className="type-small text-muted-foreground">Board</span><select className="select" aria-label="Workboard board" value={boardId} onChange={(event) => pick(event.target.value)}>
       {boards.map((board) => <option key={board.id} value={board.id}>{board.name || board.id}</option>)}
     </select></label>
-    <div className="workboard-views" role="radiogroup" aria-label="Workboard view">
-      {(['list', 'graph'] as const).map((item) => <button key={item} type="button" role="radio" aria-checked={view === item} title={item === 'list' ? 'Show cards as a list' : 'Show linked cards as a graph'} className="workboard-view type-small" onClick={() => setView(item)}>{item === 'list' ? <List aria-hidden="true" /> : <Network aria-hidden="true" />}{item === 'list' ? 'List' : 'Graph'}</button>)}
-    </div>
-    {boardId && <BoardCards key={boardId} boardId={boardId} boardName={picked?.name || boardId} agents={agents} view={view} />}
+    {boardId && <BoardCards key={boardId} boardId={boardId} boardName={picked?.name || boardId} agents={agents}
+      view={view} setView={setView} showDone={showDone} setShowDone={setShowDone} />}
   </>;
 }
 

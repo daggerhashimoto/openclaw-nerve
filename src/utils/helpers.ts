@@ -235,7 +235,7 @@ function withProject(desc: string, project: string | null): string {
 
 /** The command a call ran, from a string or an argument list such as `['bash', '-lc', 'cat x']`. */
 export function commandText(p: Record<string, unknown>): string {
-  const raw = p.command ?? p.cmd;
+  const raw = p.command ?? p.cmd ?? p.CommandLine;
   if (Array.isArray(raw)) {
     const parts = raw.map(String);
     if (parts.length >= 3 && /(^|\/)(ba|z)?sh$/.test(parts[0]) && /^-l?c$/.test(parts[1])) return parts[2];
@@ -417,6 +417,8 @@ export function describeToolUse(toolName: string, input: Record<string, unknown>
   switch (tn) {
     case 'bash':
     case 'exec':
+    case 'execute':
+    case 'run_command':
     case 'exec_command': {
       let cmd = unwrapShell(commandText(p).trim());
       if (!cmd) {
@@ -459,9 +461,9 @@ export function describeToolUse(toolName: string, input: Record<string, unknown>
       }
       return project ? `${project}: ${short}` : 'exec: ' + short;
     }
-    case 'read': return 'reading ' + sanitizePath(String(p.path || p.file_path || 'file'));
-    case 'write': return 'writing ' + sanitizePath(String(p.path || p.file_path || 'file'));
-    case 'edit': return 'editing ' + sanitizePath(String(p.path || p.file_path || 'file'));
+    case 'read': return 'reading ' + sanitizePath(String(p.path || p.file_path || p.Path || 'file'));
+    case 'write': return 'writing ' + sanitizePath(String(p.path || p.file_path || p.Path || 'file'));
+    case 'edit': return 'editing ' + sanitizePath(String(p.path || p.file_path || p.Path || 'file'));
     case 'apply_patch': {
       // Codex harness edits: one call may touch several files; name them with their line counts
       const changes = Array.isArray(p.changes) ? (p.changes as Array<Record<string, unknown>>) : [];

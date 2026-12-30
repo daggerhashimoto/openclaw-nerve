@@ -43,7 +43,7 @@ Nerve is a **local-first** web cockpit for an AI agent. Its security model assum
 | **Gateway token exfiltration** | Server-side injection never sends the token to the browser (a user can still type it in as the login password or in the connect dialog). The server injects it only for trusted clients and only toward the gateway named in `GATEWAY_URL`, and fetches gateway media for trusted clients only. |
 | **Spoofed client IPs** | The rate limiter uses the TCP socket address and honours `X-Forwarded-For` only from `TRUSTED_PROXIES`. |
 | **MIME sniffing** | `X-Content-Type-Options: nosniff` on every response. |
-| **Active content in served files** | `/api/files` forces SVG downloads; `/api/files/raw` sends SVG under a sandboxing Content-Security-Policy; `/api/chat-media` and `/api/sessions/media` pass only raster images; `/api/chat-attachment` sends an uploaded file only as an `attachment` download of unknown type, so uploaded HTML or SVG never renders from Nerve's origin. |
+| **Active content in served files** | `/api/files` forces SVG downloads; `/api/files/raw` sends SVG under a sandboxing Content-Security-Policy; `/api/chat-media` and `/api/sessions/media` pass only raster images; `/api/chat-attachment` sends an uploaded file as an `attachment` download of unknown type, and inline (`view=image`) only when its bytes are a raster image, so uploaded HTML or SVG never renders from Nerve's origin. |
 | **CSP directive injection** | `CSP_CONNECT_EXTRA` is sanitised: semicolons and newlines are stripped, and only `http(s)://` and `ws(s)://` sources are kept. |
 | **Malformed CORS origins** | `ALLOWED_ORIGINS` entries are normalised with `new URL()`. Malformed entries and `null` are ignored. |
 
@@ -308,7 +308,8 @@ Downloads a file that came with a chat prompt, read from the Gateway's `media/in
 
 - Only trusted clients (an authenticated session, or loopback with auth off) are served; others get 403.
 - The reference must be `media://inbound/<id>` with `<id>` one file name. The file must be a regular file whose real path is directly inside the inbound directory; symbolic links, directories and anything outside are answered 404.
-- The response is always `Content-Disposition: attachment` with `Content-Type: application/octet-stream`, `nosniff` and a sandboxing `Content-Security-Policy`, whatever the file is, so an uploaded HTML or SVG file cannot run in Nerve's origin. The download name is cleaned of control characters, quotes and separators.
+- Without `view` the response is `Content-Disposition: attachment` with `Content-Type: application/octet-stream`, `nosniff` and a sandboxing `Content-Security-Policy`, whatever the file is, so an uploaded HTML or SVG file cannot run in Nerve's origin. The download name is cleaned of control characters, quotes and separators.
+- `view=image` sends a file to be drawn in the chat, after the same checks. The type is read from the file's first bytes: only PNG, JPEG, GIF, WebP and AVIF pass, with `nosniff`. Anything else is answered 415.
 - Nothing is served when the Gateway is on another host, unless `NERVE_INBOUND_MEDIA_DIR` names the directory.
 - Client-side size checks against the Gateway's attachment limits are a convenience; the Gateway's own answer decides.
 

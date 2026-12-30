@@ -75,6 +75,9 @@
   .workboard-details dt {
     color: var(--color-muted-foreground);
   }
+  .workboard-details .select {
+    width: min(100%, calc(240 * var(--u)));
+  }
   .workboard-details .agent-key {
     vertical-align: middle;
   }

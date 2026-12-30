@@ -12,7 +12,12 @@ export interface ShellCommand {
   serving: boolean;
   /** The file its output goes to. */
   writes?: string;
+  /** Start of the first here-document body fed to this command, if any. */
+  heredoc?: string;
 }
+
+/** Enough of a here-document to inspect its purpose without copying megabytes. */
+const HEREDOC_LIMIT = 4096;
 
 /** The command being read, and what to go back to when the `$(...)` around it closes. */
 interface Scope {
@@ -22,6 +27,7 @@ interface Scope {
   /** What the next word is, when it is not an argument. */
   next: 'output' | 'here-document' | 'skipped' | null;
   writes?: string;
+  heredocTags: string[];
   piped: boolean;
   /** Everything in here serves the command around it. */
   inner: boolean;
@@ -29,23 +35,23 @@ interface Scope {
 }
 
 function newScope(closes: Scope['closes'], inner: boolean, piped = false): Scope {
-  return { words: [], word: null, quote: '', next: null, piped, inner, closes };
+  return { words: [], word: null, quote: '', next: null, heredocTags: [], piped, inner, closes };
 }
 
 /** `2>&1`, `>&-` and `>/dev/null` send output nowhere worth naming. */
 const NO_FILE = /^(?:\d|-|\/dev\/.+)$/;
 const REDIRECT = /^(?:<<<|<<-?|<[&>]?|>>|>[&|]?)/;
 
-/** Where the last line of a here-document ends, from the end of the line before its first. */
-function hereDocumentEnd(script: string, lineEnd: number, tag: string): number {
+/** Where the body and closing line of a here-document end, from the newline before its first line. */
+function readHereDocument(script: string, lineEnd: number, tag: string): { bodyEnd: number; end: number } {
   let start = lineEnd + 1;
   while (start < script.length) {
     const found = script.indexOf('\n', start);
     const end = found < 0 ? script.length : found;
-    if (script.slice(start, end).trim() === tag) return end;
+    if (script.slice(start, end).trim() === tag) return { bodyEnd: Math.max(lineEnd + 1, start - 1), end };
     start = end + 1;
   }
-  return script.length;
+  return { bodyEnd: script.length, end: script.length };
 }
 
 /** The bracket that closes the first one from here on, or the end of the script. */
@@ -61,7 +67,7 @@ function closingBracket(script: string, from: number): number {
 export function readShellCommands(script: string): ShellCommand[] {
   const found: ShellCommand[] = [];
   const around: Scope[] = [];
-  const hereDocuments: string[] = [];
+  const pendingHeredocs: { cmd: ShellCommand | null; tag: string }[] = [];
   const functions = new Set<string>();
   let scope = newScope('', false);
 
@@ -74,13 +80,18 @@ export function readShellCommands(script: string): ShellCommand[] {
     scope.word = null;
     scope.next = null;
     if (next === null) scope.words.push(word);
-    else if (next === 'here-document') hereDocuments.push(word);
+    else if (next === 'here-document') scope.heredocTags.push(word);
     else if (next === 'output' && !NO_FILE.test(word)) scope.writes = word;
   };
   const endCommand = (pipesOn = false) => {
     endWord();
-    const { words, writes, inner, piped } = scope;
-    if (words.length > 0) found.push({ words, serving: inner || piped, ...(writes && { writes }) });
+    const { words, writes, heredocTags, inner, piped } = scope;
+    let cmd: ShellCommand | null = null;
+    if (words.length > 0) {
+      cmd = { words, serving: inner || piped, ...(writes && { writes }) };
+      found.push(cmd);
+    }
+    for (const tag of heredocTags) pendingHeredocs.push({ cmd, tag });
     scope = newScope(scope.closes, inner, pipesOn);
   };
   const open = (closes: Scope['closes'], inner: boolean) => {
@@ -144,8 +155,16 @@ export function readShellCommands(script: string): ShellCommand[] {
     }
     if (ch === '\n') {
       // A line that ends in a pipe goes on in the next one
-      if (scope.word !== null || scope.words.length > 0) endCommand();
-      for (const tag of hereDocuments.splice(0)) i = hereDocumentEnd(script, i, tag);
+      if (scope.word !== null || scope.words.length > 0 || scope.heredocTags.length > 0) endCommand();
+      for (const { cmd, tag } of pendingHeredocs.splice(0)) {
+        const start = i + 1;
+        const { bodyEnd, end } = readHereDocument(script, i, tag);
+        if (cmd && cmd.heredoc === undefined) {
+          const body = script.slice(start, Math.min(bodyEnd, start + HEREDOC_LIMIT));
+          if (body.trim()) cmd.heredoc = body;
+        }
+        i = end;
+      }
       continue;
     }
     if (/\s/.test(ch)) {

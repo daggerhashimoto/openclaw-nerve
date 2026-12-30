@@ -8,6 +8,7 @@ import type { PaneState } from '@/lib/paneState';
 import { formatClock, formatDay, formatDuration } from '@/lib/timeWords';
 import { RetryTurn, type FailedTurn } from '../components/RetryTurn';
 import { replyContext, selectedWords } from '../messageActions';
+import { isSubagentSessionKey } from '@/features/sessions/sessionKeys';
 import type { ChatMsg } from '../types';
 import { holdsQuery } from '../useMessageSearch';
 import { AgentAttribution } from './AgentAttribution';
@@ -104,8 +105,14 @@ function stateOf(turn: Turn, last: boolean, run: TranscriptRun | null | undefine
   return last && end?.kind === 'line' && end.row.role === 'system' && !end.row.isSystemNotification && reportsFailure(end.row) ? 'error' : 'off';
 }
 
+/** Written by the person at this screen. Crons, other agents and the task a helper starts with stand on the left. */
+function isOwn(ask: ChatMsg | null | undefined, first: boolean, sessionKey: string | undefined): boolean {
+  if (!ask || ask.agentMessage || askOf(ask).cron) return false;
+  return !(first && sessionKey && isSubagentSessionKey(sessionKey));
+}
+
 export const TurnView = memo(function TurnView({ turn, first, last, day, openedAt, run, plan, waits, search, newFrom, failedTurn, pinned, onPin }: TurnViewProps) {
-  const { agentName, agentLetters, agentId } = useTranscriptEnv();
+  const { agentName, agentLetters, agentId, sessionKey } = useTranscriptEnv();
   const { parts, live } = useMemo(() => (run ? partsWithRun(turn) : { parts: turn.parts, live: null }), [run, turn]);
   const queryFor = (row: ChatMsg) => (search && holdsQuery(row, search.query) ? search.query : undefined);
   const revealAt = (row: ChatMsg) => (search?.at === row ? search.reveal : null);
@@ -146,7 +153,7 @@ export const TurnView = memo(function TurnView({ turn, first, last, day, openedA
   return (
     <>
       {day ? <DividerLine label={day} day under={!first} /> : !first && <div className="turn-rule"><RuleNode className="center-node turn-node" /></div>}
-      <article ref={restOnceDrawn} className="turn" data-turn={turn.key}>
+      <article ref={restOnceDrawn} className="turn" data-turn={turn.key} data-own={isOwn(ask, first, sessionKey) ? '' : undefined}>
         <div className="turn-side">
           <time className="type-mono turn-time" dateTime={turn.at.toISOString()} title={when}>{formatClock(time)}</time>
           {ask?.pending && <span className="type-small">Sending</span>}

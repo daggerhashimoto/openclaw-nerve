@@ -13,7 +13,7 @@
     min-height: 0;
     box-sizing: border-box;
     width: 100%;
-    max-width: var(--chat-canvas, calc(880 * var(--u)));
+    max-width: var(--chat-canvas, calc(1200 * var(--u)));
     margin-inline: auto;
     padding: calc(10 * var(--u)) calc(56 * var(--u)) calc(18 * var(--u)) calc(72 * var(--u));
   }
@@ -325,7 +325,6 @@
     gap: calc(10 * var(--u));
     white-space: normal;
     overflow-wrap: anywhere;
-    font-weight: 500;
   }
   .box-model-line .box-model-icon,
   .tool .box-model-icon {
@@ -361,73 +360,110 @@
 
   /* === Files === */
   .box-files {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    /* Side by side where there is room, and one below the other on a phone */
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(256 * var(--u))), 1fr));
     gap: calc(8 * var(--u));
-    max-height: calc(190 * var(--u));
+    max-height: min(40dvh, calc(290 * var(--u)));
     margin: 0;
-    padding: calc(12 * var(--u)) calc(14 * var(--u)) 0;
+    padding: calc(10 * var(--u)) calc(10 * var(--u)) 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
     list-style: none;
+    scrollbar-width: thin;
   }
-  .file-chip {
+  /* As high while it is on its way as when it is ready, so that nothing moves in between */
+  .file-tile {
     display: flex;
     align-items: center;
-    gap: calc(8 * var(--u));
+    gap: calc(10 * var(--u));
     box-sizing: border-box;
-    max-width: min(100%, calc(300 * var(--u)));
-    min-height: calc(40 * var(--u));
-    padding: calc(3 * var(--u)) calc(3 * var(--u)) calc(3 * var(--u)) calc(5 * var(--u));
-    border: 1px solid var(--color-edge-soft);
+    min-width: 0;
+    min-height: calc(62 * var(--u));
+    padding: calc(7 * var(--u));
+    border: 1px solid var(--color-border);
     border-radius: var(--r-md);
-    background-color: var(--color-sheet);
-
+    background-color: var(--color-background);
+    transition: border-color var(--motion-state) var(--motion-ease);
   }
-  .file-chip[data-attachment-state='error'] {
+  .file-tile[data-attachment-state='error'] {
     border-color: var(--color-red);
   }
-  .file-chip > img,
-  .file-chip-icon {
+  .file-tile-picture {
     display: flex;
     flex: none;
     align-items: center;
     justify-content: center;
-    width: calc(28 * var(--u));
-    height: calc(28 * var(--u));
-    border-radius: calc(2 * var(--u));
+    width: calc(48 * var(--u));
+    height: calc(44 * var(--u));
+    border-radius: calc(6 * var(--u));
+    background-color: var(--color-sheet);
     object-fit: cover;
     color: var(--color-muted-foreground);
   }
-  .file-chip-icon > svg {
-    width: calc(14 * var(--u));
-    height: calc(14 * var(--u));
+  .file-tile-picture > svg {
+    width: calc(18 * var(--u));
+    height: calc(18 * var(--u));
   }
-  .file-chip-words {
+  .file-tile-kind {
+    font-family: var(--font-mono);
+    font-size: calc(11 * var(--u));
+    letter-spacing: 0;
+  }
+  .file-tile-words {
     display: flex;
+    flex: 1;
     flex-direction: column;
     min-width: 0;
     font-size: calc(13 * var(--u));
-    line-height: calc(16 * var(--u));
+    line-height: calc(18 * var(--u));
   }
-  .file-chip-name {
+  .file-tile-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--color-heading);
   }
-  .file-chip-facts,
-  .file-chip-facts > .type-mono {
+  .file-tile-state {
     font-size: calc(12 * var(--u));
     line-height: calc(16 * var(--u));
+    overflow-wrap: anywhere;
     color: var(--color-muted-foreground);
   }
-  .file-chip-error {
-    font-size: calc(12 * var(--u));
+  .file-tile-state > .type-mono {
+    font-size: inherit;
+    line-height: inherit;
+    color: inherit;
+  }
+  .file-tile-state > svg {
+    display: inline-block;
+    width: calc(12 * var(--u));
+    height: calc(12 * var(--u));
+    margin-right: calc(4 * var(--u));
+    vertical-align: -0.15em;
+  }
+  .file-tile-state[data-tone='work'] {
+    color: var(--color-operator-text);
+  }
+  .file-tile-state[data-tone='ready'] {
+    /* Green alone is too faint for small words on the light themes */
+    color: color-mix(in srgb, var(--color-green) 70%, var(--color-heading));
+  }
+  .file-tile-state[data-tone='failed'] {
     color: var(--color-red-text);
   }
-  .file-chip > .tool {
-    width: calc(28 * var(--u));
-    height: calc(28 * var(--u));
+  .file-tile-bar {
+    margin-top: calc(4 * var(--u));
+  }
+  .file-tile > .tool {
+    font-size: calc(12 * var(--u));
+  }
+  .file-tile > .file-tile-retry {
+    background-color: var(--color-sheet);
+    color: var(--color-operator-text);
+  }
+  .file-tile > .file-tile-retry:is(:hover, :focus-visible) {
+    background-color: var(--color-hover);
   }
 
   /* === The field === */
@@ -452,11 +488,16 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    border: 1px dashed var(--color-picked-edge);
+    gap: calc(8 * var(--u));
+    border: 1px dashed var(--color-operator);
     border-radius: var(--r-md);
     background-color: var(--color-plate);
-    color: var(--color-live-text);
+    color: var(--color-operator-text);
     pointer-events: none;
+  }
+  .box-drop > svg {
+    width: calc(16 * var(--u));
+    height: calc(16 * var(--u));
   }
   .box-text {
     display: block;
@@ -556,6 +597,13 @@
     border-color: var(--color-operator);
     background-color: color-mix(in srgb, var(--color-operator) 90%, var(--color-heading));
     box-shadow: none;
+  }
+  /* Held by a file: grey, with the reason beside it */
+  .btn.box-main[aria-disabled='true']:not([aria-busy='true'], :disabled) {
+    border-color: var(--color-border);
+    background-color: var(--color-border);
+    color: var(--color-muted-foreground);
+    opacity: 1;
   }
   .btn.box-main[data-refused] {
     border-color: var(--color-red);
@@ -707,7 +755,8 @@
 
   /* === Less room === */
   @container chat (width < 68rem) {
-    .box-hint {
+    /* Why a message cannot go yet stays, however little room there is */
+    .box-hint:not([data-hold]) {
       display: none;
     }
   }
@@ -757,6 +806,18 @@
     .live-horizon {
       right: calc(12 * var(--u));
       left: calc(12 * var(--u));
+    }
+    /* What holds the message stands in the place of the shortcuts, so that Send stays where it is */
+    .box-bar:has(.box-hint[data-hold]) > .box-shortcuts {
+      display: none;
+    }
+    .file-tile {
+      gap: calc(6 * var(--u));
+      padding: calc(5 * var(--u));
+    }
+    .file-tile-picture {
+      width: calc(38 * var(--u));
+      height: calc(40 * var(--u));
     }
     /* No margin is left to stand in */
     .box-lamp {

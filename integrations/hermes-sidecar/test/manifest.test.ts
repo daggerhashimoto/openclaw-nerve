@@ -108,6 +108,14 @@ describe('manifest', () => {
         expect(published).toBeUndefined();
         continue;
       }
+      // The pinned plugin contract holds the board's reads only. The methods Nerve's
+      // Workboard controls call are registered by the same plugin, not by the core schema.
+      if (entry.name.startsWith('workboard.')) {
+        expect(published, entry.name).toBeUndefined();
+        expect(entry).toMatchObject({ status: 'unsupported', owner: 'v1-out' });
+        expect(implementedMethods()).not.toContain(entry.name);
+        continue;
+      }
       expect(entry.scope, entry.name).toBe(published);
     }
   });

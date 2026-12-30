@@ -15,10 +15,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Agent keys show the icon or emoji configured in OpenClaw, with letters when none is available. Identity artwork stays separate from the agent's working, waiting or failed status
+- **Task triage:** a board with a `triage` config block auto-assigns unassigned cards to agents by ordered rules (with veto guards) and labels exact-duplicate titles `triage:duplicate-of:<id>`; a `POST /api/kanban/triage/sweep` plans the same for existing cards and applies on request. Every change lands as a card note that says how to undo it
 - **Composer references:** type `@` to find an agent by name or ID, or `/` for a command. Known agent references and commands appear as editable pills. Picking one does not send the message; mentions stay as text in the current conversation and do not notify or route to another agent
 - The top bar counts for the whole fleet: how many wait on you, failed and work. The first opens the Desk, the others the agents they count. No other place repeats these numbers
 - **Desk:** what waits longest and matters most stands large, with everything needed to decide; the rest are rows with one button each. Three or more of a kind from one agent are one row with one button for all. An action takes effect at once, is sent after 6 seconds and can be undone until then. Later sets something aside for an hour, until this evening, until tomorrow or until it changes. What arrives while you read waits behind "2 new". `v` opens a chat beside the list, `h` is Later and `e` is Dismiss
-- **Tasks:** the full board and the side panel open Workboard by default when available. Pick a board to see unfinished tasks, live status and assigned agents' avatars. Turn on Done to include finished tasks. Workboard is read-only; the local Nerve board stays separate
+- **Tasks:** the full board and the side panel open Workboard by default when available. Pick a board to see unfinished tasks, live status and assigned agents' avatars. Turn on Done to include finished tasks. Open a task to change its status or agent; a change somebody else made in the meantime is shown, not written over. On a gateway that takes no changes Workboard is read-only. The local Nerve board stays separate
+- **Workboard API:** agents and scripts can list boards and cards, create, change, move, reassign and comment through new `/api/workboard` routes, with a bundled `nerve-workboard` skill. The routes call the gateway's Workboard plugin; on a gateway without it they answer the shared `gateway_unsupported` body (200 for reads, 501 for actions)
 - **Nerve board:** cards without labels or a priority badge no longer leave a gap above the title. Pick up a card by mouse, touch or keyboard, and a label says what a drop does before you let go, such as starting the agent. A move can be undone. Each task has a page beside the board, where title, text, column, agent, priority and labels are changed in place, and where you answer its question or its command
 - **Nerve in the Tasks side panel:** the same cards in one column beside the chat, what needs you on top, and the same page
 - **Memory:** everything an agent remembers on one page, with a strip of the last five weeks to open a day. Press a line to change it, add a line to any section, or forget one and take it back. A search looks through notes and days together
@@ -36,6 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Find files by name. A search in the head of the Files column lists every file and folder in the workspace that matches, best match first, each with the folder it is in. Enter or a click opens a file and shows where it is in the tree, and a folder opens in the tree. More words narrow the list down, and a path copied from a chat works too. It searches names, not what is inside the files, and includes hidden files only while the tree shows them
 - Messages between agents say who wrote them. A message another agent sent is headed with its name, which leads to that agent's chat while it exists, instead of appearing as yours, and a message this chat's agent sent is shown instead of hiding among the tool calls. A sent message says when it was not delivered, when that is unknown, or when no answer came back. Subagent reports and automation results look as before
 - Try again under a message whose turn failed, in the tab you sent it from. It sends the message once more with its files, as a new turn. If a file can no longer be had, Nerve names it before anything is sent
+- Files in the message box show how they stand. A pasted, dropped or picked file is there at once with its picture, name, size and Cancel, says when it is ready to send, and keeps Retry and Remove when it failed. The design is adapted from [TUFFUI](https://tuffui.com) (MIT, see `public/licenses/tuffui.txt`)
 
 
 ### Changed
@@ -46,6 +49,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Desk:** a flat background, tighter spacing and compact cards. Working cards show an independent agent's name first, then the session title. Only child agents are labeled “subagent”. Three dots pulse while an agent thinks, writes, runs a command or uses another tool. They show activity, not a completion estimate
 - Questions take less space on the Desk. The daily summary shimmers only while a request is pending. If it takes more than a minute, you can retry
 - **Explorer:** Nerd Fonts icons distinguish file types and folders
+- **Chat width:** your messages stand on the right, and the chat uses more of a wide window: tables, code and the message box grow with it, sentences keep a comfortable length
 - **Chat:** messages between agents show the sender's avatar. Use Reply or Quote on a message to start a response in the composer
 - **Composer:** the model chooser puts the model name first in each row and shows the provider's icon. Search the recipient menu by agent name or ID. Each agent's identity icon appears beside their name
 - Answers on the Desk use the same reading size and line spacing as Chat. Keyboard focus makes tabs as clear as hovering them, and compact controls keep a 44px touch target even at small text sizes. Saved font and text-size choices stay unchanged
@@ -66,6 +70,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Crons go by the name OpenClaw keeps for people (`displayName`) wherever Nerve shows them, when they have one: the Crons tab, the Desk and Models. A cron that runs a command or a script says so instead of Private session.
 
 ### Fixed
+
+- Files pasted while the previous message is sending stay with the next draft. A refused or missing file holds Send until you replace it or choose to continue without it. Large files are checked before they are read.
+- Screenshots recorded as inbound attachments can be viewed again after reload. Retry checks the latest failure and asks before sending without a missing file.
+- Reconnecting keeps distinct replies and screenshots in their own turns. A pause before a tool call no longer ends a Desk or chat reply early.
+- Tool steps distinguish attempted work from successful work, keep commands available inside a plan and preserve open details while other steps group.
+- Mentions recognize Unicode names without treating links and code as people. The skills list updates in open composers.
+- On phones, Tasks loads over the Desk as well as Chat. Reconnecting keeps the chosen Workboard.
 
 - A message goes to the chat you wrote it in, also when you open another chat before it is out, and it survives a reload in that moment. On the Desk, what you decided for a chat goes out before a message to it
 - Pins set in two windows of the same chat no longer overwrite each other
@@ -96,6 +107,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A dropped connection no longer takes the screen apart. When the line went for a moment, the agents list said "No active sessions", the workspace and the open file closed, the Desk lost its counts, and a chat with any agent but the main one carried the main agent's name. Everything now stays as it was until the new list is in, and a message goes out as soon as the line is back. Renaming, resetting and deleting wait for that list and say so
 - A half-written answer to an agent's question survives a dropped connection. What you typed or picked, and the step you had reached, came back empty after every drop, in the chat and on the Desk. It now returns with the question, unless the question ended or changed meanwhile. The answer to a private question is still not kept
 - While a model provider is overloaded or down, Nerve says so. The chat said "Thinking" for a minute or more and flickered to "Writing" without a word; it now shows what OpenClaw reports, such as "Provider temporarily unavailable. Retrying in 12s (5/8)", counting down in the chat, the agents list and on the Desk. A model that hangs without an error is named too: "Still working, last update 35s ago" never appeared before
+- A message no longer goes out without a file that was still on its way, had failed or was too large. Send waits and says why beside the button, whichever way it is pressed, and an early press is not sent later
 
 ## [1.7.0] - 2026-12-19
 

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { outcomeOf, refusalWords } from './callOutcome';
+import { commandEndOf, outcomeOf, refusalWords } from './callOutcome';
 
 it.each([
   ['Exec denied (gateway id=ap-1, user-denied): git push --force\nThe operator said no.', 'refused'],
@@ -23,4 +23,13 @@ it.each([
   ['exec denied: allowlist miss', 'not allowed'],
 ])('says of %j that %s', (result, words) => {
   expect(refusalWords(result)).toBe(words);
+});
+
+it('reads how a command ended only where OpenClaw writes it', () => {
+  expect(commandEndOf('! [rejected]\n\n(Command exited with code 1)')).toEqual({ exitCode: 1 });
+  expect(commandEndOf('(Command exited with code 137)\n\n(took 1m 3s)')).toEqual({ exitCode: 137 });
+  expect(commandEndOf('A warning\n\nCommand still running (session a-b, pid 7), times out in 5m. Use process.')).toEqual({ stillRuns: true });
+  for (const result of ['ok', '', undefined, '(Command exited with code 0)', '(Command exited with code 1)\nand then it went on', 'it says "Command still running (session x)"']) {
+    expect(commandEndOf(result)).toEqual({});
+  }
 });

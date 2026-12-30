@@ -1,22 +1,34 @@
+import { MAX_ATTACHMENTS } from '@/lib/constants';
 import type { GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
 import type { StagedAttachment } from '../composerDrafts';
 import { checkFileAgainstPolicy, checkRequestAgainstPolicy } from '../gatewayAttachments';
 import type { FileUploadReference } from '../types';
 
+export const TOO_MANY_FILES = `Only ${MAX_ATTACHMENTS} files are allowed per message.`;
+
+/** The files of the message being written, as they stand now. A message that came back can bring more than fit beside the newer ones. */
+export function markFiles(items: StagedAttachment[], text: string, policy: GatewayAttachmentPolicy | null): StagedAttachment[] {
+  const over = items.slice(MAX_ATTACHMENTS).map((item): StagedAttachment => ({ ...item, stage: 'refused', error: TOO_MANY_FILES }));
+  const marked = markGatewayFiles(over.length > 0 ? items.slice(0, MAX_ATTACHMENTS) : items, text, policy);
+  return over.length > 0 ? [...marked, ...over] : marked;
+}
+
 /**
- * The staged files marked again for the message they would go in now, as staging marks them:
- * each alone, then with the files before it that fit, beside the text. A mark says what a file
- * costs next to the text of the moment, so it is only good for that text.
+ * The files as they stand for the message they would go in now. One the Gateway would not take is refused:
+ * each is checked alone, then with the files before it that fit, beside the text. What a file costs
+ * depends on that text and those files, so the mark is worked out again each time and never kept.
  */
-export function markGatewayFiles(items: StagedAttachment[], textBytes: number, policy: GatewayAttachmentPolicy): StagedAttachment[] {
+export function markGatewayFiles(items: StagedAttachment[], text: string, policy: GatewayAttachmentPolicy | null): StagedAttachment[] {
+  if (!policy || !items.some((item) => item.mode === 'gateway_attachment')) return items;
+  const textBytes = new TextEncoder().encode(text).length;
   const okSizes: number[] = [];
   return items.map((item) => {
-    if (item.mode !== 'gateway_attachment') return item;
+    if (item.mode !== 'gateway_attachment' || item.stage === 'refused') return item;
     const error = checkFileAgainstPolicy(item.file, policy)
       ?? checkRequestAgainstPolicy([...okSizes, item.file.size], textBytes, policy);
-    if (!error) okSizes.push(item.file.size);
-    if ((error ?? undefined) === item.error) return item;
-    return { ...item, error: error ?? undefined };
+    if (error) return { ...item, stage: 'refused', error };
+    okSizes.push(item.file.size);
+    return item;
   });
 }
 
@@ -117,36 +129,97 @@ export function hasResolvableLocalPath(file: File): boolean {
   return Boolean(fileWithPath.path || fileWithPath.webkitRelativePath);
 }
 
-export async function importBrowserUploadsToCanonicalReferences(files: File[]): Promise<CanonicalUploadReference[]> {
-  const formData = new FormData();
-  files.forEach((file) => formData.append('files', file, file.name));
+/** A file no second try can bring through. */
+export class FileRefused extends Error {}
 
-  const response = await fetch('/api/upload-reference/resolve', {
-    method: 'POST',
-    body: formData,
+const stopped = () => new DOMException('Stopped', 'AbortError');
+
+/**
+ * Uploads one file to the workspace of the agent. `fetch` cannot say how much of a request is out, so this
+ * is an XMLHttpRequest: `onSent` gets the share in percent, and is never called when nothing was measured.
+ */
+export function uploadBrowserFile(
+  file: File,
+  { signal, onSent }: { signal: AbortSignal; onSent: (percent: number) => void },
+): Promise<CanonicalUploadReference> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(stopped());
+      return;
+    }
+    const request = new XMLHttpRequest();
+    const stop = () => request.abort();
+    const over = () => signal.removeEventListener('abort', stop);
+    request.upload.onprogress = ({ lengthComputable, loaded, total }) => {
+      if (lengthComputable && total > 0) onSent(Math.floor((loaded / total) * 100));
+    };
+    request.onload = () => {
+      over();
+      // The server's body limit answers 413 with plain text, so there is no JSON to read an error from
+      if (request.status === 413) {
+        reject(new FileRefused(`"${file.name}" is too large to upload (about 13 MB per file).`));
+        return;
+      }
+      let payload: UploadReferenceResolveResponse | null = null;
+      try {
+        payload = JSON.parse(request.responseText) as UploadReferenceResolveResponse | null;
+      } catch {
+        // Not an answer of this server: the check below says that the upload failed
+      }
+      const item = Array.isArray(payload?.items) ? payload.items[0] : undefined;
+      if (request.status < 200 || request.status >= 300 || payload?.ok !== true || !item) {
+        reject(new Error(payload?.error ? `Upload failed: ${payload.error}` : 'Upload failed'));
+        return;
+      }
+      resolve(item);
+    };
+    request.onerror = () => {
+      over();
+      reject(new Error('Upload failed'));
+    };
+    request.onabort = () => {
+      over();
+      reject(stopped());
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    const form = new FormData();
+    form.append('files', file, file.name);
+    request.open('POST', '/api/upload-reference/resolve');
+    request.send(form);
   });
+}
 
-  // The server's body limit answers 413 with plain text, so there is no JSON to read an error from
-  if (response.status === 413) {
-    throw new Error(`"${files[0].name}" is too large to upload (about 13 MB per file).`);
-  }
-
-  const payload = await response.json().catch(() => null) as UploadReferenceResolveResponse | null;
-  if (!response.ok || payload?.ok !== true || !Array.isArray(payload.items)) {
-    throw new Error(payload?.error || 'Failed to import browser uploads.');
-  }
-
-  return payload.items;
+/**
+ * Reads a file to its end and keeps nothing of it. A folder, a file that was moved, or one that is still in
+ * the cloud fails here, where it can be seen, and not when the message goes out.
+ */
+export function checkReadable(file: File, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(stopped());
+      return;
+    }
+    const reader = new FileReader();
+    const stop = () => reader.abort();
+    reader.onload = () => resolve();
+    reader.onerror = () => reject(new Error('This file could not be read'));
+    reader.onabort = () => reject(stopped());
+    reader.onloadend = () => signal.removeEventListener('abort', stop);
+    signal.addEventListener('abort', stop, { once: true });
+    reader.readAsArrayBuffer(file);
+  });
 }
 
 export async function resolveWorkspacePathToCanonicalReference(
   targetPath: string,
   agentId?: string,
+  signal?: AbortSignal,
 ): Promise<CanonicalUploadReference> {
   const response = await fetch('/api/upload-reference/resolve', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: targetPath, ...(agentId ? { agentId } : {}) }),
+    signal,
   });
 
   const payload = await response.json().catch(() => null) as UploadReferenceResolveResponse | null;

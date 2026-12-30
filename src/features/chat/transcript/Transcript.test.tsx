@@ -62,6 +62,22 @@ describe('where every message goes', () => {
     expect(second).toHaveClass('is-long');
   });
 
+  it('puts only what you wrote on the right, not a cron, another agent or the task of a helper', () => {
+    const rows = [
+      reply('Please check it.', { agentMessage: { direction: 'received', sessionKey: 'agent:bo:main' } }), reply('Checked.'),
+      ask('[cron:job-1 Morning check] Look at the inbox.'), reply('Empty.'),
+      ask('Thanks, that is all'), reply('Good.'),
+    ];
+    const { unmount } = show(rows);
+    const own = () => [...document.querySelectorAll('.turn[data-own] .turn-ask')].map((item) => item.textContent);
+    expect(document.querySelectorAll('.turn')).toHaveLength(3);
+    expect(own()).toEqual(['Thanks, that is all']);
+    unmount();
+
+    show([ask('The task from above'), reply('Done.'), ask('And one from me'), reply('Done too.')], { env: { ...env, sessionKey: 'agent:bo:subagent:1' } });
+    expect(own()).toEqual(['And one from me']);
+  });
+
   it('says who asked when it was not typed here', () => {
     show([
       reply('Please check it.', { agentMessage: { direction: 'received', sessionKey: 'agent:bo:main' } }),
@@ -226,17 +242,21 @@ describe('where every message goes', () => {
 });
 
 describe('finished work', () => {
-  it('says 40 calls in one sentence, and opens to every one of them', () => {
+  it('says 40 calls in one sentence, groups read bursts, and opens to every step', () => {
     const calls = Array.from({ length: 40 }, (_, i) => call(i % 4 ? 'read' : 'exec', i % 4 ? { path: `src/f${i}.ts` } : { command: `make t${i}` }, { toolResult: `out ${i}`, toolError: i === 21 }));
     const { container } = show([ask('go', { timestamp: new Date(NOW - 700_000) }), ...calls, reply('Done.', { timestamp: new Date(NOW - 588_000) })]);
     const line = screen.getByRole('button', { name: 'Ran 10 commands, read 29 files, 1 failed, 1m 52s' });
     expect(container.querySelectorAll('.work-line .diamond')).toHaveLength(5);
     expect(container.querySelectorAll('.work-line .diamond[data-state="failed"]')).toHaveLength(1);
     fireEvent.click(line);
+    // 10 make commands + 9 grouped 3-read milestones + 1 failed read + 2 reads around the failure = 22 top-level rows
     const steps = screen.getAllByRole('listitem');
-    expect(steps).toHaveLength(40);
-    fireEvent.click(within(steps[4]).getByRole('button', { name: 'Ran' }));
-    expect(within(steps[4]).getByText('out 4')).toBeInTheDocument();
+    expect(steps).toHaveLength(22);
+    fireEvent.click(within(steps[2]).getByRole('button', { name: 'Ran make t4' }));
+    expect(within(steps[2]).getByText('out 4')).toBeInTheDocument();
+    // Opening a grouped milestone reveals the 3 reads inside it
+    fireEvent.click(within(steps[1]).getByRole('button', { name: 'Read 3 files' }));
+    expect(screen.getAllByRole('listitem')).toHaveLength(25);
     fireEvent.click(line);
     expect(screen.queryAllByRole('listitem')).toHaveLength(0);
   });
@@ -253,7 +273,7 @@ describe('finished work', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Changed a\.ts/ }));
     expect(screen.getByRole('group', { name: 'Changes in a.ts' })).toHaveTextContent('+1-1');
     expect(screen.queryByText(/not bold/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Ran' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Built the project' }));
     expect(screen.getByLabelText('Result')).toHaveTextContent('**not bold** <b>x</b>');
   });
 
@@ -276,7 +296,7 @@ describe('finished work', () => {
     show([ask('go'), call('read', { path: 'a.ts' }), call('exec', { command: 'fetch mail' }, { toolError: true, toolResult: 'no answer within 30 s' }), reply('It timed out.')]);
     const failed = screen.getAllByRole('listitem')[1];
     expect(failed).toHaveAttribute('data-state', 'failed');
-    expect(failed).toHaveTextContent('Failed: Ran fetch mail no answer within 30 s');
+    expect(failed).toHaveTextContent('Failed: Ran fetch no answer within 30 s');
   });
 
   it('tells a message to another agent as a step, with what became of it', async () => {
@@ -315,24 +335,59 @@ describe('the running turn', () => {
     vi.setSystemTime(NOW);
   });
 
-  it('shows the last five calls and counts the ones before, with what runs now', () => {
-    const calls = Array.from({ length: 16 }, (_, i) => call('read', { path: `f${i}.ts` }, { callId: `c${i}` }));
-    show([ask('go'), ...calls], { run: running({ stage: 'tool_use', activityLog: [live('c16')] }) });
-    expect(screen.getByRole('button', { name: '12 earlier steps' })).toHaveAttribute('aria-expanded', 'false');
+  it('shows the last five items and counts the ones before, grouping probe bursts while running', () => {
+    const edits = Array.from({ length: 10 }, (_, i) => call('edit', { path: `f${i}.ts` }, { callId: `c${i}` }));
+    show([ask('go'), ...edits], { run: running({ stage: 'tool_use', activityLog: [live('c10')] }) });
+    expect(screen.getByRole('button', { name: '6 earlier steps' })).toHaveAttribute('aria-expanded', 'false');
     const steps = screen.getAllByRole('listitem');
     expect(steps).toHaveLength(5);
     expect(steps[4]).toHaveAttribute('data-state', 'now');
-    expect(steps[4]).toHaveTextContent('Now: Running the tests make test');
-    expect(steps[4]).toHaveTextContent('0:05');
-    fireEvent.click(screen.getByRole('button', { name: '12 earlier steps' }));
-    expect(screen.getAllByRole('listitem')).toHaveLength(17);
+    expect(steps[4]).toHaveTextContent('Now: Running the tests0:05');
+    expect(steps[4]).not.toHaveTextContent('make test');
+    fireEvent.click(screen.getByRole('button', { name: '6 earlier steps' }));
+    expect(screen.getAllByRole('listitem')).toHaveLength(11);
+  });
+
+  it('folds consecutive read-only probes and thoughts into a clean milestone above the active titled step', () => {
+    const py1 = call('exec', { command: "python3 - <<'PY'\nprint(open('/home/u/.openclaw/auth-profiles.json').read())\nPY" }, { callId: 'c1', toolResult: '{}' });
+    const thought = reply('Checking why the Codex CLI session is not picking up the profile.', { isThinking: true });
+    const grep = call('exec', { command: 'timeout 90 grep -ln "prepareSessionPatchRuntime" dist' }, { callId: 'c2', toolResult: 'dist/a.js' });
+    const py2 = call('exec', { command: "python3 - <<'PY'\nimport glob\nprint(glob.glob('/home/u/.openclaw/agents/main/agent/codex-home/*'))\nPY" }, { callId: 'c3', toolResult: '[]' });
+    const active = live('c4', {
+      toolName: 'Bash',
+      input: { command: 'cd /home/ubuntu && timeout 30 openclaw codex --help 2>&1 | head -30', description: 'Check Codex CLI and login state' },
+      description: 'Check Codex CLI and login state',
+      explanation: 'Check Codex CLI and login state',
+    });
+
+    const view = show([ask('go'), py1, thought, grep, py2], { run: running({ stage: 'tool_use', activityLog: [active] }) });
+    const rows = screen.getAllByRole('listitem');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent('Inspected 2 files and searched for “prepareSessionPatchRuntime” · 4 steps');
+    expect(rows[1]).toHaveTextContent('Now: Check Codex CLI and login state');
+    expect(rows[1]).not.toHaveTextContent('timeout 30 openclaw');
+
+    // Expand the milestone to inspect the 4 clean single-line steps, with quiet plain Thought
+    fireEvent.click(within(rows[0]).getByRole('button', { name: /Inspected 2 files/ }));
+    const inner = within(rows[0]).getAllByRole('listitem');
+    expect(inner).toHaveLength(4);
+    expect(inner[0]).toHaveTextContent('Inspected auth-profiles.json');
+    expect(inner[1]).toHaveTextContent(/^Thought$/);
+    expect(inner[2]).toHaveTextContent('Searched the files for “prepareSessionPatchRuntime”');
+    expect(inner[3]).toHaveTextContent('Inspected codex-home');
+
+    // Once the active titled call completes, its imperative title shifts to past tense
+    const finishedActive = call('Bash', { command: 'cd /home/ubuntu && timeout 30 openclaw codex --help 2>&1 | head -30', description: 'Check Codex CLI and login state' }, { callId: 'c4', toolResult: 'usage: openclaw codex' });
+    view.rerender(<Transcript messages={[ask('go'), finishedActive, reply('All checked.')]} env={env} run={null} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Ran openclaw codex/ }));
+    expect(screen.getByRole('button', { name: 'Checked Codex CLI and login state' })).toBeInTheDocument();
   });
 
   it('shows a plan’s steps with the tool in use beside the current one', () => {
     show([ask('go')], { run: running({ activityLog: [live('c1')] }), plan: planOf({ card: { revision: 1, steps: planOf().card!.steps, note: 'Nearly there', measure: { label: 'files', value: 340, max: 1200 } } }) });
     const steps = screen.getAllByRole('listitem');
     expect(steps.map((step) => step.getAttribute('data-state'))).toEqual(['done', 'now', 'next']);
-    expect(steps[1]).toHaveTextContent('Change it make test');
+    expect(steps[1]).toHaveTextContent('Change it Running the tests');
     expect(screen.getByText('340 of 1,200 files')).toBeInTheDocument();
     expect(screen.getByText('Nearly there')).toBeInTheDocument();
   });
@@ -406,7 +461,7 @@ describe('the running turn', () => {
     view.unmount();
 
     const opened = show(messages, { run: running() });
-    fireEvent.click(screen.getByRole('button', { name: 'Ran' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Built the project' }));
     opened.rerender(<Transcript messages={done} env={env} run={null} />);
     expect(screen.getByRole('button', { name: /^Ran make/ })).toHaveAttribute('aria-expanded', 'true');
   });
@@ -443,7 +498,7 @@ describe('the running turn', () => {
     show([ask('go'), call('exec', { command: 'git status --short && rm -rf ./cache' }, { toolResult: 'M a.ts' }), call('web_search', { query: 'when the tests ran' }, { toolResult: '3 hits' }), reply('Done.')]);
     fireEvent.click(screen.getByRole('button', { name: /^Ran git status --short …, searched the web,/ }));
     const [first, second] = screen.getAllByRole('listitem');
-    fireEvent.click(within(first).getByRole('button', { name: 'Ran' }));
+    fireEvent.click(within(first).getByRole('button', { name: 'Deleted cache' }));
     expect(within(first).getByRole('group', { name: 'Result' }).textContent).toBe('git status --short && rm -rf ./cacheM a.ts');
     fireEvent.click(within(second).getByRole('button', { name: 'Searched the web' }));
     expect(within(second).getByLabelText('What it was given')).toHaveTextContent('when the tests ran');
@@ -493,6 +548,187 @@ describe('the running turn', () => {
     fireEvent.click(within(paused).getByRole('button', { name: 'Dismiss the plan' }));
     expect(plan.ask?.send).toHaveBeenCalled();
     expect(plan.dismiss).toHaveBeenCalled();
+  });
+});
+
+describe('what a step claims', () => {
+  const step = (name: RegExp | string) => screen.getByRole('button', { name }).closest('li')!;
+
+  it('does not say of a failed push that it pushed, whichever way the failure came', () => {
+    show([
+      ask('go'), call('read', { path: 'a.ts' }, { toolResult: 'x' }),
+      call('exec', { command: 'git push' }, { toolError: true, toolResult: 'error: failed to push some refs' }),
+      call('exec', { command: 'git push --force' }, { toolResult: '! [remote rejected]\n\n(Command exited with code 1)' }),
+      reply('It was refused.'),
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: /^Read a\.ts, ran 2 commands, 1 failed/ }));
+    expect(step('Tried to push changes')).toHaveAttribute('data-state', 'failed');
+    expect(step('Tried to push changes')).toHaveTextContent('error: failed to push some refs');
+    expect(step('Tried to force-push changes')).toHaveTextContent('exit code 1');
+    expect(screen.queryByText(/^(?:Force-p|P)ushed changes/)).toBeNull();
+  });
+
+  it('keeps a command that only asked for an OK out of the reads, and hollow', () => {
+    show([
+      ask('go'), ...['a', 'b', 'c'].map((name) => call('read', { path: `${name}.ts` }, { toolResult: 'x' })),
+      call('exec', { command: 'git status' }, { toolResult: 'Approval required (id 1a, full 1a2b).' }), reply('It waits.'),
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: /^Read 3 files, asked to run git status/ }));
+    expect(screen.getAllByRole('listitem').map((item) => item.dataset.state)).toEqual(['done', 'nothing']);
+    expect(step(/^Asked to run/)).toHaveTextContent(/^Asked to run git status$/);
+  });
+});
+
+describe('what the operator opened, while the steps move', () => {
+  const read = (name: string, more: Partial<ChatMsg> = {}) => call('read', { path: `${name}.ts` }, { callId: `c-${name}`, toolResult: `text of ${name}`, ...more });
+  const reading = (name: string) => live(`c-${name}`, { toolName: 'read', description: `reading ${name}.ts`, explanation: `Reading ${name}.ts`, input: { path: `${name}.ts` } });
+  const page = (messages: ChatMsg[], run: TranscriptRun | null, plan?: SessionPlan) => <Transcript messages={messages} env={env} run={run} plan={plan} />;
+  const button = (name: RegExp | string) => screen.getByRole('button', { name });
+  const press = (control: HTMLElement) => {
+    act(() => control.focus());
+    fireEvent.click(control);
+    return control;
+  };
+  const open = (name: RegExp | string) => press(button(name));
+  /** The control of the step that read a file; the file beside it is a link of its own. */
+  const readOf = (name: string) => within(button(`${name}.ts`).closest('li')!).getByRole('button', { name: 'Read' });
+
+  it('leaves an opened read in place, with its text and the keyboard, when more reads come back', () => {
+    const start = [ask('go'), read('a')];
+    const { rerender } = render(page(start, running()));
+    const first = press(readOf('a'));
+    rerender(page([...start, read('b')], running()));
+    expect(readOf('a')).toBe(first);
+    expect(first).toHaveFocus();
+    expect(first).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('text of a')).toBeInTheDocument();
+    rerender(page([...start, read('b'), read('c')], running()));
+    expect(button('Read 2 files')).toHaveAttribute('aria-expanded', 'false');
+    expect(first).toHaveFocus();
+  });
+
+  it('leaves a read in place that only has the keyboard', () => {
+    const start = [ask('go'), read('a')];
+    const { rerender } = render(page(start, running()));
+    act(() => readOf('a').focus());
+    rerender(page([...start, read('b'), read('c')], running()));
+    expect(readOf('a')).toHaveFocus();
+    expect(readOf('a')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('leaves the keyboard on the file a step names', () => {
+    const start = [ask('go'), read('a')];
+    const { rerender } = render(page(start, running()));
+    act(() => button('a.ts').focus());
+    rerender(page([...start, read('b'), read('c')], running()));
+    expect(button('a.ts')).toHaveFocus();
+  });
+
+  it('keeps a call open while it runs, comes back and gets its row', () => {
+    const start = [ask('go')];
+    const { rerender } = render(page(start, running({ activityLog: [reading('a')] })));
+    const row = open('Reading a.ts');
+    rerender(page(start, running({ activityLog: [{ ...reading('a'), phase: 'completed', completedAt: NOW }] })));
+    rerender(page([...start, read('a')], running({ activityLog: [reading('b')] })));
+    expect(readOf('a')).toBe(row);
+    expect(row).toHaveFocus();
+    expect(screen.getByText('text of a')).toBeInTheDocument();
+  });
+
+  it('does not count an opened step among the earlier ones', () => {
+    const start = [ask('go'), call('exec', { command: 'make' }, { callId: 'm', toolResult: 'built' })];
+    const { rerender } = render(page(start, running()));
+    const made = open('Built the project');
+    rerender(page([...start, ...Array.from({ length: 9 }, (_, i) => call('edit', { path: `f${i}.ts` }, { callId: `e${i}`, toolResult: 'ok' }))], running()));
+    expect(button('4 earlier steps')).toBeInTheDocument();
+    expect(made).toHaveFocus();
+    expect(screen.getByText('built')).toBeInTheDocument();
+  });
+
+  it('keeps the group, the step in it and the keyboard when the run ends', () => {
+    const rows = [ask('go'), read('a'), read('b'), read('c'), call('exec', { command: 'make' }, { callId: 'm', toolResult: 'built' })];
+    const { rerender } = render(page(rows, running()));
+    open('Read 3 files');
+    press(readOf('b'));
+    rerender(page([...rows, reply('Done.')], null));
+    expect(button(/^Read 3 files, ran make/)).toHaveAttribute('aria-expanded', 'true');
+    expect(button('Read 3 files')).toHaveAttribute('aria-expanded', 'true');
+    expect(readOf('b')).toHaveFocus();
+    expect(screen.getByText('text of b')).toBeInTheDocument();
+    expect(screen.queryByText('text of a')).toBeNull();
+  });
+
+  it('keeps a group shut that the operator shut over an open step', () => {
+    const rows = [ask('go'), read('a'), read('b'), read('c'), call('exec', { command: 'make' }, { callId: 'm', toolResult: 'built' })];
+    const { rerender } = render(page(rows, running()));
+    open('Read 3 files');
+    press(readOf('b'));
+    open('Read 3 files');
+    rerender(page([...rows, reply('Done.')], null));
+    expect(button('Read 3 files')).toHaveAttribute('aria-expanded', 'false');
+    expect(button('Read 3 files')).toHaveFocus();
+    expect(screen.queryByText('text of b')).toBeNull();
+  });
+
+  it('opens what takes an opened step in, when the agent writes a plan meanwhile', () => {
+    const start = [ask('go'), read('a')];
+    const { rerender } = render(page(start, running()));
+    press(readOf('a'));
+    rerender(page(start, running(), planOf()));
+    expect(button('1 earlier step')).toHaveAttribute('aria-expanded', 'true');
+    expect(readOf('a')).toHaveFocus();
+    expect(screen.getByText('text of a')).toBeInTheDocument();
+  });
+
+  it('hands the keyboard to the line when the steps fold away, but never takes it from elsewhere', () => {
+    vi.useFakeTimers();
+    const rows = [ask('go'), read('a')];
+    const done = [...rows, reply('Done.')];
+    const { rerender, unmount } = render(page(rows, running()));
+    act(() => readOf('a').focus());
+    rerender(page(done, null));
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+    expect(button(/^Read a\.ts/)).toHaveFocus();
+    unmount();
+
+    const again = render(page(rows, running()));
+    act(() => readOf('a').focus());
+    act(() => readOf('a').blur());
+    again.rerender(page(done, null));
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(document.body).toHaveFocus();
+  });
+
+  it('opens a plan’s step to the command that runs for it, by a button, and keeps it open when that ends', () => {
+    const start = [ask('go')];
+    const plan = planOf();
+    const { rerender } = render(page(start, running({ activityLog: [live('c1')] }), plan));
+    expect(button('Change it')).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button('Change it'));
+    const test = open('Running the tests');
+    expect(screen.getByText('make test')).toBeInTheDocument();
+
+    rerender(page(start, running({ activityLog: [{ ...live('c1'), phase: 'completed', completedAt: NOW }] }), { ...plan, seen: [{ at: NOW - 9000, steps: plan.card!.steps }] }));
+    expect(button('Ran the tests')).toBe(test);
+    expect(test).toHaveFocus();
+    expect(screen.getByText('make test')).toBeInTheDocument();
+
+    // The words of a recovery take the place of the step's own, not of its button
+    rerender(page(start, running({ stream: { html: '', isRecovering: true }, activityLog: [live('c1')] }), plan));
+    expect(button('Resyncing transcript')).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('keeps the open step of a plan open when the agent puts another one before it', () => {
+    const rows = [ask('go')];
+    const run = running({ activityLog: [live('c1')] });
+    const plan = planOf();
+    const { rerender } = render(page(rows, run, plan));
+    const change = open('Change it');
+    rerender(page(rows, run, { ...plan, card: { ...plan.card!, steps: [{ step: 'Ask first', status: 'completed' }, ...plan.card!.steps] } }));
+    expect(button('Change it')).toBe(change);
+    expect(change).toHaveAttribute('aria-expanded', 'true');
+    expect(change).toHaveFocus();
   });
 });
 

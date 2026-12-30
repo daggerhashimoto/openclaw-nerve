@@ -4,6 +4,7 @@ import type { ExecApproval } from '@/features/attention/execApprovals';
 import { pendingForSession } from '@/features/questions/questionModel';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { questionGateway } from '@/features/questions/testQuestions';
+import { xhrThroughFetch } from '@/test/xhrThroughFetch';
 import { FRESH } from '@/lib/freshPress';
 import type { ChatNeeds } from './box/needs';
 import { RunClock } from './components/RunClock';
@@ -95,7 +96,10 @@ beforeEach(() => {
   mocks.voice.state = 'idle';
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false })));
 });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => {
+  act(() => clearComposerDrafts());
+  vi.unstubAllGlobals();
+});
 
 const running = (more: Partial<Intervention> = {}): Intervention => ({
   rows: [], canStop: true, actions: () => [], act: vi.fn(), refresh: vi.fn(), hideNotice: vi.fn(), steered: new Set<string>(), ...more,
@@ -437,9 +441,66 @@ describe('a question in the box', () => {
     const { gateway } = await show({}, [asks([size])]);
     act(() => mocks.voice.spoken!('something in between'));
     expect(field()).toHaveValue('something in between');
-    expect(screen.getByRole('status')).toHaveTextContent('Your words are in the answer below. Check them, then submit.');
+    expect(screen.getByText('Your words are in the answer below. Check them, then submit.').closest('[role="status"]')).toBeInTheDocument();
     expect(onSend).not.toHaveBeenCalled();
     expect(gateway.sent()).toEqual([]);
+  });
+});
+
+describe('a file that is not ready', () => {
+  const pickSlowly = () => {
+    xhrThroughFetch();
+    vi.stubGlobal('fetch', vi.fn((url: string) => (url.includes('upload-config') ? Promise.resolve({ ok: false }) : new Promise(() => {}))));
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:shot', revokeObjectURL: () => {} }));
+    return () => fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], 'shot.png', { type: 'image/png' })] } });
+  };
+
+  it('holds a message to an agent that is working, and queues nothing for later', async () => {
+    const pick = pickSlowly();
+    await show({ isGenerating: true, intervention: running() });
+    write('and look at this');
+    pick();
+    press('Enter');
+    press('Enter', field(), { metaKey: true });
+    fireEvent.click(button('Send message'));
+    await settle();
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.click(button('Cancel shot.png'));
+    await settle();
+    expect(onSend).not.toHaveBeenCalled();
+    press('Enter');
+    await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith('and look at this', undefined, undefined));
+  });
+
+  it('does not deny the command that waits, because no message goes out in its place', async () => {
+    const pick = pickSlowly();
+    await show({ needs: { approvals: [wants(command())] } });
+    write('do this instead');
+    pick();
+    press('Enter');
+    await settle();
+    expect(onSend).not.toHaveBeenCalled();
+    expect(mocks.gateway.rpc.mock.calls.filter(([method]) => method.includes('approval'))).toEqual([]);
+  });
+
+  it('takes no Enter for the open question in the moment a file comes in', async () => {
+    pickSlowly();
+    const { gateway } = await show({}, [asks([size])]);
+    write('Medium');
+    const file = new File(['x'], 'shot.png', { type: 'image/png' });
+    const paste = Object.assign(new Event('paste', { bubbles: true, cancelable: true }), {
+      clipboardData: { items: [{ kind: 'file', type: file.type, getAsFile: () => file }], getData: () => '' },
+    });
+    // Both happen before anything is drawn again
+    act(() => {
+      document.dispatchEvent(paste);
+      press('Enter');
+    });
+    expect(screen.getByText('shot.png')).toBeInTheDocument();
+    await settle();
+    expect(gateway.sent()).toEqual([]);
+    expect(onSend).not.toHaveBeenCalled();
+    expect(field()).toHaveValue('Medium');
   });
 });
 

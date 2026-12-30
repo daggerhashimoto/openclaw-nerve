@@ -47,7 +47,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
   useSettings: () => ({ sttProvider: 'local', sttInputMode: 'hybrid' }),
 }));
 
-function Shell({ palette = false }: { palette?: boolean }) {
+function Shell({ palette = false, onStageNote }: { palette?: boolean; onStageNote?: (id: string, sessionKey?: string) => Promise<boolean> }) {
   const scratchpad = useScratchpad();
   return (
     <>
@@ -59,7 +59,7 @@ function Shell({ palette = false }: { palette?: boolean }) {
       )}
       <button type="button" onClick={scratchpad.toggleCapture}>Shortcut</button>
       <ScratchpadButton scratchpad={scratchpad} />
-      <ScratchpadPad scratchpad={scratchpad} columns={608} />
+      <ScratchpadPad scratchpad={scratchpad} columns={608} onStageNote={onStageNote} recipients={[{ sessionKey: 'agent:atlas:main', name: 'Atlas' }]} />
       <ScratchpadCapture scratchpad={scratchpad} agentName="Kim" />
     </>
   );
@@ -297,6 +297,45 @@ describe('scratchpad', () => {
   });
 
   describe('pad', () => {
+    it('stages a saved note in the current chat', async () => {
+      const note = makeNote({ text: 'A saved note' });
+      server.reset([note]);
+      const stage = vi.fn(async () => true);
+      render(<Shell onStageNote={stage} />);
+      const pad = await openPad();
+      fireEvent.click(await within(pad).findByRole('button', { name: 'Attach as context' }));
+      expect(stage).toHaveBeenCalledExactlyOnceWith(note.id, undefined);
+      await waitFor(() => expect(pad).not.toBeInTheDocument());
+      expect(server.sent('POST')).toEqual([]);
+    });
+
+    it('waits for an explicit recipient choice and keeps the note open if staging fails', async () => {
+      const note = makeNote({ text: 'A saved note' });
+      server.reset([note]);
+      const stage = vi.fn(async () => { throw new Error('This chat is waiting for an answer.'); });
+      render(<Shell onStageNote={stage} />);
+      const pad = await openPad();
+      const send = await within(pad).findByRole('button', { name: 'Send to agent' });
+      fireEvent.keyDown(send, { key: 'Enter' });
+      const recipient = await screen.findByRole('menuitemradio', { name: 'Atlas' });
+      expect(stage).not.toHaveBeenCalled();
+      fireEvent.click(recipient);
+      expect(await within(pad).findByRole('alert')).toHaveTextContent('This chat is waiting for an answer.');
+      expect(stage).toHaveBeenCalledExactlyOnceWith(note.id, 'agent:atlas:main');
+      expect(server.sent('POST')).toEqual([]);
+    });
+
+    it('offers no chat actions for a note that is being edited', async () => {
+      server.reset([makeNote({ text: 'A saved note' })]);
+      const stage = vi.fn(async () => true);
+      render(<Shell onStageNote={stage} />);
+      const pad = await openPad();
+      fireEvent.click(await within(pad).findByRole('button', { name: 'Edit' }));
+      expect(within(pad).queryByRole('button', { name: 'Attach as context' })).toBeNull();
+      expect(within(pad).queryByRole('button', { name: 'Send to agent' })).toBeNull();
+      expect(stage).not.toHaveBeenCalled();
+    });
+
     it('lists, finds and archives notes, and restores them', async () => {
       server.reset([makeNote({ text: 'Old' }), makeNote({ text: 'New' }), makeNote({ text: 'Top', pinned: true, createdAt: 0 })]);
       render(<Shell />);

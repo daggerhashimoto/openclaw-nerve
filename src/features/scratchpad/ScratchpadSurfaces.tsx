@@ -2,6 +2,7 @@ import { lazy, Suspense, useState, type ComponentProps } from 'react';
 import { NotebookPen } from 'lucide-react';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
 import { CaptureDialog } from './CaptureDialog';
+import type { NoteChatActionsProps } from './NoteChatActions';
 import { saveNotice, useNotes } from './notesStore';
 import { ToolButton } from '@/components/ui/ToolButton';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
@@ -38,7 +39,7 @@ export function ScratchpadButton({ scratchpad }: { scratchpad: Scratchpad }) {
  * there is not. `columns` is what stands beside the chat already, in design pixels, and 0 in a view
  * without columns: the chat keeps its least width.
  */
-export function ScratchpadPad({ scratchpad, columns }: { scratchpad: Scratchpad; columns: number }) {
+export function ScratchpadPad({ scratchpad, columns, recipients, onStageNote }: { scratchpad: Scratchpad; columns: number } & NoteChatActionsProps) {
   const { phone, padOpen, closePad, openCapture, returnFocusRef } = scratchpad;
   const beside = useMediaQuery(`(min-width: ${columns > 0 ? Math.max(1600, columns + 480 + 360) : 1200}px)`);
   if (!padOpen) return null;
@@ -50,6 +51,12 @@ export function ScratchpadPad({ scratchpad, columns }: { scratchpad: Scratchpad;
         callActive={scratchpad.callHasPriority}
         onClose={closePad}
         onNewNote={openCapture}
+        recipients={recipients}
+        onStageNote={onStageNote && (async (id, key) => {
+          const staged = await onStageNote(id, key);
+          if (staged) closePad();
+          return staged;
+        })}
         returnFocusRef={returnFocusRef}
       />
     </PanelErrorBoundary>

@@ -100,6 +100,7 @@ import { buildCallBackOpening, buildIncomingCallOpening } from '@/features/calls
 
 import type { CallRequest } from '@/features/calls/types';
 import { notesStore, ScratchpadButton, ScratchpadCapture, ScratchpadPad, useScratchpad } from '@/features/scratchpad';
+import { readableNote, stageNoteInChat } from '@/features/scratchpad/noteToChat';
 import type { ServerEvent } from '@/hooks/useServerEvents';
 import { useAskedQuestions } from '@/features/questions/QuestionsContext';
 import { questionTranscript } from '@/features/questions/questionSummaryRows';
@@ -1308,8 +1309,9 @@ export default function App({ onLogout }: AppProps) {
     setActiveTab('chat');
   }, [currentSession, workspaceAgentId, setActiveTab]);
 
-  const switchSession = useCallback((key: string, showChat = true) => (
+  const switchSession = useCallback((key: string, showChat = true, beforeOpen?: () => void) => (
     requestWorkspaceTransition(key, getWorkspaceSwitchLabel(key), async () => {
+      beforeOpen?.();
       // A chat that was opened must be seen
       if (showChat) setWholePanel(false);
       const sameWorkspace = getWorkspaceAgentId(key) === workspaceAgentId;
@@ -1318,6 +1320,43 @@ export default function App({ onLogout }: AppProps) {
       setCurrentSession(key);
     })
   ), [getWorkspaceSwitchLabel, requestWorkspaceTransition, setCurrentSession, setActiveTab, setWholePanel, workspaceAgentId]);
+
+  const noteRecipients = useMemo(() => {
+    if (!scratchpad.padOpen || !sessionsReady || sessionsStale || sessionsError) return [];
+    const roots = getTopLevelAgentSessions(sessions).map(getSessionKey);
+    if (!roots.length && defaultSessionKey && isTopLevelAgentSessionKey(defaultSessionKey)) roots.push(defaultSessionKey);
+    const names = new Map(knownAgents.map(({ id, name }) => [id, name]));
+    return roots.map((sessionKey) => ({ sessionKey, name: names.get(getRootAgentId(sessionKey) ?? '') ?? agentName }));
+  }, [scratchpad.padOpen, sessionsReady, sessionsStale, sessionsError, sessions, defaultSessionKey, agentName, knownAgents]);
+  const latestNoteChat = useRef({ currentSession, noteRecipients, awaitingSessions });
+  useLayoutEffect(() => { latestNoteChat.current = { currentSession, noteRecipients, awaitingSessions }; }, [currentSession, noteRecipients, awaitingSessions]);
+  const noteChatFocus = useRef<string | null>(null);
+  const stageNote = useCallback(async (id: string, recipient?: string) => {
+    const room = recipient ?? currentSession;
+    if (!room) throw new Error('Open a chat before attaching a note.');
+    const note = readableNote(notesStore.getState(), id);
+    if (!note) throw new Error('This note is no longer available to attach.');
+    const switched = await switchSession(room, true, () => {
+      const latest = latestNoteChat.current;
+      if (recipient ? !latest.noteRecipients.some(({ sessionKey }) => sessionKey === room) : latest.currentSession !== room) {
+        throw new Error('This chat is no longer available. Pick a chat and try again.');
+      }
+      const currentNote = readableNote(notesStore.getState(), id);
+      if (!currentNote || currentNote.text !== note.text) throw new Error('The note changed. Review it before trying again.');
+      stageNoteInChat(room, note.text, Boolean(latest.awaitingSessions[room]));
+      noteChatFocus.current = room;
+    });
+    if (switched) {
+      closePreview();
+      if (viewMode !== 'chat') chooseViewMode('chat');
+    }
+    return switched;
+  }, [currentSession, switchSession, closePreview, viewMode, chooseViewMode]);
+  useEffect(() => {
+    if (scratchpad.padOpen || viewMode !== 'chat' || activeTab !== 'chat' || noteChatFocus.current !== currentSession) return;
+    noteChatFocus.current = null;
+    chatPanelRef.current?.focusInput();
+  }, [activeTab, currentSession, scratchpad.padOpen, viewMode]);
 
   // Rows of the transcript keep this one, so it stays the same when the session list changes.
   const switchSessionRef = useRef(switchSession);
@@ -2221,6 +2260,8 @@ export default function App({ onLogout }: AppProps) {
         </SessionPlanProvider>
         <ScratchpadPad
           scratchpad={scratchpad}
+          recipients={noteRecipients}
+          onStageNote={stageNote}
           columns={viewMode === 'chat' ? (panelOpen ? sidePanel.width : AGENTS_WIDTH) + (filesBeside ? filesWidth : 0) : 0}
         />
       </main>

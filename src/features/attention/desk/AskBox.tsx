@@ -2,7 +2,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { ChevronDown } from 'lucide-react';
 import { AgentKey } from '@/components/ui/AgentKey';
 import { Button } from '@/components/ui/button';
-import { Menu, MenuChoice, MenuChoices, MenuContent, MenuTrigger } from '@/components/ui/Menu';
+import { Menu, MenuContent, MenuTrigger } from '@/components/ui/Menu';
+import { AgentRecipientChoices } from '@/features/sessions/AgentRecipientChoices';
 import { WordButton } from '@/components/ui/WordButton';
 import { SecretField } from '@/features/questions/SecretField';
 import { useAgents } from '@/features/sessions/useAgents';
@@ -157,9 +158,7 @@ export const AskBox = memo(function AskBox({
               </button>
             </MenuTrigger>
             <MenuContent side="top">
-              <MenuChoices label="Who gets it" value={ownerMissing ? '' : target?.sessionKey ?? ''} onValueChange={onSelectTarget}>
-                {targets.map((one) => <MenuChoice key={one.sessionKey} value={one.sessionKey}>{one.name ?? one.agentId ?? one.sessionKey}</MenuChoice>)}
-              </MenuChoices>
+              <AgentRecipientChoices targets={targets} value={ownerMissing ? '' : target?.sessionKey ?? ''} onPick={onSelectTarget} />
             </MenuContent>
           </Menu>
         ) : key && <span className="desk-ask-who">{key}</span>}

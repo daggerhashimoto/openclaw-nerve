@@ -514,6 +514,60 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   aspect-ratio: 4 / 3;
   min-height: 240px;
 }
+
+/* The words that name an agent, a command or a skill lie on a plate of tinted glass, the same in the message
+   box and in the messages: a clear fill, light along the upper edge, a fine rim and the shadow of what rests.
+   Nothing lies behind the plate but the flat ground, so there is nothing to blur. */
+.pill,
+.md-chip {
+  border-radius: 999px;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--color-primary-foreground) 14%, transparent), transparent 60%) color-mix(in srgb, var(--token-color) 20%, transparent);
+  box-shadow:
+    inset 0 1px 0 0 color-mix(in srgb, var(--color-primary-foreground) 30%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--token-color) 48%, transparent),
+    0 1px 2px var(--color-plate-shadow);
+}
+.md-chip {
+  display: inline-block;
+  max-width: 100%;
+  padding-inline: 0.45em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.md-chip-agent {
+  --token-color: var(--color-operator);
+}
+.md-chip-skill {
+  --token-color: var(--color-green);
+}
+.md-chip-face {
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  margin-inline: -0.15em 0.25em;
+  overflow: hidden;
+  border-radius: 50%;
+  object-fit: cover;
+  vertical-align: -0.24em;
+}
+.md-chip-face[data-mark] {
+  text-align: center;
+}
+.md-chip-face[data-mark]::before {
+  content: attr(data-mark);
+  display: block;
+  font-size: 0.72em;
+  font-weight: 600;
+  line-height: 1.6;
+}
+.md-chip-skill .md-chip-face[data-mark]::before {
+  font-size: 0.9em;
+  line-height: 1.28;
+}
+.md-chip-agent .md-chip-face[data-mark] {
+  background-color: color-mix(in srgb, var(--token-color) 26%, transparent);
+}
+
 /* A ```bars fence (BarsBlock): a ranked list of labelled bars. Label left, value right in mono, a thin
  * track under them filled to value/max. The highest is lit and the others stand back, as in the other
  * charts; an item's own colour replaces both. The list resets the markdown list rules above (ul, li and

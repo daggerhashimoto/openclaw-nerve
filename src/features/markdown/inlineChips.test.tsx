@@ -1,0 +1,97 @@
+import { act, fireEvent, render } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { AgentIdentityProvider } from '@/features/identity/agentIdentity';
+import { References, type KnownReferences } from './chipReferences';
+import { MarkdownRenderer } from './MarkdownRenderer';
+
+const known = (over: Partial<KnownReferences> = {}): KnownReferences => ({
+  agents: new Map([['designer', { id: 'designer', name: 'Dana', letters: 'Da' }], ['main', { id: 'main', name: 'Atlas' }]]),
+  skills: new Map([['web-search', { name: 'web-search', emoji: '🔎', description: 'Search the web' }], ['plain', { name: 'plain' }]]),
+  wantSkills: vi.fn(),
+  ...over,
+});
+
+const drawn = (content: string, { references = known(), ...props }: { references?: KnownReferences | null; searchQuery?: string; pathLinkPrefixes?: string[]; pathLinkAliases?: Record<string, string>; onOpenWorkspacePath?: () => void } = {}) => {
+  const ui = (value: KnownReferences | null, children: ReactNode) => <References.Provider value={value}>{children}</References.Provider>;
+  const view = render(ui(references, <MarkdownRenderer references content={content} {...props} />));
+  const chips = () => [...view.container.querySelectorAll('.md-chip')].map((chip) => chip.textContent);
+  return { ...view, chips, text: () => view.container.querySelector('p, li')?.textContent };
+};
+
+describe('references in a message', () => {
+  it('draws a chip for an agent and a skill it knows, and leaves the words exactly as written', () => {
+    const written = 'Ask @designer, then use $web-search (or $plain) now.';
+    const { container, chips, text } = drawn(written);
+    expect(chips()).toEqual(['@designer', '$web-search', '$plain']);
+    expect(text()).toBe(written);
+    expect(container.querySelector('.md-chip-agent')).toHaveAttribute('title', 'Dana');
+    expect(container.querySelector('.md-chip-agent .md-chip-face')).toHaveAttribute('data-mark', 'Da');
+    expect(container.querySelector('.md-chip-skill .md-chip-face')).toHaveAttribute('data-mark', '🔎');
+  });
+
+  it('leaves unknown names, prices, variables, addresses, links and code plain', () => {
+    const { container, chips } = drawn('@ghost $unknown $5 $PATH me@designer https://x.com/@designer `@designer` [@designer](https://x.com) **bold**@designer');
+    expect(chips()).toEqual([]);
+    expect(container).toHaveTextContent('@ghost $unknown $5 $PATH me@designer');
+  });
+
+  it('draws no chip where nobody says who is known, or where a text did not ask for them', () => {
+    expect(drawn('Ask @designer', { references: null }).chips()).toEqual([]);
+    const { container } = render(<References.Provider value={known()}><MarkdownRenderer content="Ask @designer" /></References.Provider>);
+    expect(container.querySelector('.md-chip')).toBeNull();
+  });
+
+  it('draws one chip, not one in another, inside lists and emphasis', () => {
+    const { chips, container } = drawn('- loose item with **@designer**\n\n- and $web-search');
+    expect(chips()).toEqual(['@designer', '$web-search']);
+    expect(container.querySelector('.md-chip .md-chip')).toBeNull();
+  });
+
+  it('keeps a link to a file that begins like an agent', () => {
+    const { chips, getByRole } = drawn('See @main/notes.md and @main', {
+      pathLinkPrefixes: ['/workspace/'], pathLinkAliases: { '@main/': '/workspace/main/' }, onOpenWorkspacePath: vi.fn(),
+    });
+    expect(getByRole('link')).toHaveTextContent('@main/notes.md');
+    expect(chips()).toEqual(['@main']);
+  });
+
+  it('marks a match inside a chip, and one that runs over its edge in one piece', () => {
+    const inside = drawn('Ask @designer now', { searchQuery: 'design' });
+    expect(inside.container.querySelector('.md-chip mark')).toHaveTextContent('design');
+    const across = drawn('Ask @designer now', { searchQuery: 'ask @designer' });
+    expect(across.container.querySelector('mark')?.textContent).toBe('Ask @designer');
+    expect(across.chips()).toEqual([]);
+  });
+
+  it('asks for the skills only once a text may name one', () => {
+    const without = known();
+    drawn('Ask @designer about $5', { references: without });
+    expect(without.wantSkills).not.toHaveBeenCalled();
+    const naming = known({ skills: new Map() });
+    expect(drawn('Use $web-search', { references: naming }).chips()).toEqual([]);
+    expect(naming.wantSkills).toHaveBeenCalled();
+  });
+
+  it('keeps the rest of a message on the page when news of agents and skills comes in', () => {
+    const message = <MarkdownRenderer references content="First **words**, then $web-search" />;
+    const { container, rerender } = render(<References.Provider value={known({ skills: new Map() })}>{message}</References.Provider>);
+    const words = container.querySelector('strong');
+    rerender(<References.Provider value={known()}>{message}</References.Provider>);
+    expect(container.querySelector('.md-chip-skill')).toHaveTextContent('$web-search');
+    expect(container.querySelector('strong')).toBe(words);
+  });
+
+  it('shows the picture the gateway holds, then the emoji, when it does not load', () => {
+    const icons = { designer: { avatarUrl: '/api/agent-avatar?path=%2Favatar%2Fdesigner', emoji: '🎨' } };
+    const { container } = render(
+      <AgentIdentityProvider value={icons}>
+        <References.Provider value={known()}><MarkdownRenderer references content="Ask @designer" /></References.Provider>
+      </AgentIdentityProvider>,
+    );
+    const picture = container.querySelector('img.md-chip-face')!;
+    expect(picture).toHaveAttribute('src', icons.designer.avatarUrl);
+    act(() => { fireEvent.error(picture); });
+    expect(container.querySelector('.md-chip-face')).toHaveAttribute('data-mark', '🎨');
+  });
+});

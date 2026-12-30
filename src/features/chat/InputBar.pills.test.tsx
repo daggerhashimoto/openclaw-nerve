@@ -109,13 +109,14 @@ describe('InputBar mention pills', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(onSend).not.toHaveBeenCalled();
     await act(async () => resolve(Response.json({ ok: true, skills: [
-      { name: 'review-pr', description: 'Review changes', eligible: true },
+      { name: 'review-pr', description: 'Review changes', emoji: '🔍', eligible: true },
       { name: 'secret', description: 'Not allowed', eligible: true, blockedByAllowlist: true },
       { name: 'disabled', description: 'Turned off', eligible: true, disabled: true },
       { name: 'missing', description: 'Missing binaries', eligible: false },
     ] })));
     expect(screen.getAllByRole('option')).toHaveLength(1);
     expect(screen.getByRole('option', { name: '$review-pr' })).toBeVisible();
+    expect(screen.getByRole('option', { name: '$review-pr' }).querySelector('.mention-emblem')).toHaveTextContent('🔍');
     fireEvent.keyDown(input, { key: 'Tab' });
     expect(input.value).toBe('check $review-pr, please');
     expect(input.selectionStart).toBe('check $review-pr'.length);

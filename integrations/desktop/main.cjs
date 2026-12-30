@@ -92,6 +92,7 @@ function openWindow() {
       detail: 'Leaving now will discard them.',
     });
     if (leave === 0) event.preventDefault();
+    else navigation++;
   });
   win.on('closed', () => {
     navigation++;

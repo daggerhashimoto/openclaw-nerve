@@ -111,8 +111,15 @@ export function normalizeTitle(title: string): string {
 /** Upper bound on explicit repetition counts ({n,m}) accepted in a rule pattern. */
 const MAX_REPETITION = 200;
 
+/** Longest text a rule is matched against. The API accepts no longer title. */
+const MAX_MATCH_TEXT = 500;
+
+/** Most steps a pattern may take to fail on a text of that length: tens of milliseconds. */
+const MAX_MATCH_STEPS = 10_000_000;
+
 interface Quantifier {
   end: number;
+  min: number;
   max: number;
 }
 
@@ -121,92 +128,166 @@ function braceQuantifierAt(source: string, start: number): Quantifier | undefine
   if (!m) return undefined;
   const min = Number(m[1]);
   const max = m[2] === undefined ? min : m[2] === '' ? Infinity : Number(m[2]);
-  return { end: start + m[0].length, max: Math.max(min, max) };
+  return { end: start + m[0].length, min, max: Math.max(min, max) };
 }
 
+/** The quantifier at `start`, with the `?` that makes it lazy. */
 function quantifierAt(source: string, start: number): Quantifier | undefined {
   const ch = source[start];
-  if (ch === '*' || ch === '+') return { end: start + 1, max: Infinity };
-  if (ch === '?') return { end: start + 1, max: 1 };
-  if (ch === '{') return braceQuantifierAt(source, start);
-  return undefined;
+  let q: Quantifier | undefined;
+  if (ch === '*') q = { end: start + 1, min: 0, max: Infinity };
+  else if (ch === '+') q = { end: start + 1, min: 1, max: Infinity };
+  else if (ch === '?') q = { end: start + 1, min: 0, max: 1 };
+  else if (ch === '{') q = braceQuantifierAt(source, start);
+  if (q && source[q.end] === '?') q.end++;
+  return q;
+}
+
+/** In how many ways a part of a pattern can match from one offset, and the steps to try them all. */
+interface MatchCost {
+  ways: number;
+  steps: number;
+}
+
+interface PatternGroup {
+  hasQuantifier: boolean;
+  hasAlternation: boolean;
+  /** The engine never goes back into a lookaround that matched, so it counts as one way. */
+  isLookaround: boolean;
+  /** Inside a lookbehind, which the engine reads from its end to its start. */
+  isBackward: boolean;
+  /** Offsets a branch is tried from: all of the text for the pattern itself, one for a group in it. */
+  entries: number;
+  /** The branch being read. */
+  branch: MatchCost;
+  /** The literal the branch starts with, or '' for anything else. */
+  lead: string;
+  /** Finished branches, summed by lead. */
+  branches: Map<string, MatchCost>;
+}
+
+function openGroup(entries: number, isLookaround = false, isBackward = false): PatternGroup {
+  return {
+    hasQuantifier: false,
+    hasAlternation: false,
+    isLookaround,
+    isBackward,
+    entries,
+    branch: { ways: entries, steps: 0 },
+    lead: '',
+    branches: new Map(),
+  };
+}
+
+function closeBranch(group: PatternGroup): void {
+  const same = group.branches.get(group.lead) ?? { ways: 0, steps: 0 };
+  group.branches.set(group.lead, {
+    ways: same.ways + group.branch.ways,
+    steps: same.steps + group.branch.steps + group.entries,
+  });
+  group.branch = { ways: group.entries, steps: 0 };
+  group.lead = '';
 }
 
 /**
- * Static check against exponential backtracking. Rules are operator config
- * evaluated synchronously on the server event loop, so nested repetition
+ * Branches that start with different literals exclude each other at any one
+ * offset, so only the dearest lead counts, plus every branch with an open start.
+ */
+function closeGroup(group: PatternGroup): MatchCost {
+  closeBranch(group);
+  const cost = group.branches.get('') ?? { ways: 0, steps: 0 };
+  const leads = [...group.branches].filter(([lead]) => lead !== '').map(([, branch]) => branch);
+  const ways = cost.ways + Math.max(0, ...leads.map((branch) => branch.ways));
+  const steps = cost.steps + Math.max(0, ...leads.map((branch) => branch.steps)) + leads.length * group.entries;
+  return { ways: group.isLookaround ? 1 : ways, steps };
+}
+
+/** Add the next part to the branch: every way to get there tries every way through it. */
+function append(group: PatternGroup, part: MatchCost, q?: Quantifier, literal = ''): void {
+  const { branch, isBackward } = group;
+  if (branch.steps === 0 && q?.min !== 0 && !isBackward) group.lead = literal;
+  const repeats = q ? Math.min(q.max, MAX_MATCH_TEXT) : 0;
+  const ways = part.ways * (q ? repeats - q.min + 1 : 1);
+  // Read backward, this part comes first and what is before it runs once per way.
+  if (isBackward) branch.steps *= ways;
+  branch.steps += branch.ways * part.steps * (repeats + 1);
+  branch.ways *= ways;
+  if (q) group.hasQuantifier = true;
+}
+
+/**
+ * Static check that a rule pattern cannot backtrack for long. Rules are operator
+ * config evaluated synchronously on the server event loop, so nested repetition
  * (`(a+)+`), quantified alternation (`(a|a)+`) and huge repetition counts are
- * rejected. Compilation in try/catch alone does not stop this. A long chain of
- * plain repetitions (`.*.*.*.*!`) still passes and can be slow on a long title.
+ * rejected. So is a flat pattern whose choices multiply past the step budget,
+ * such as `.*.*!` or a long run of `a?`: one open wildcard fits, and two do when
+ * the pattern starts with `^`. Compilation in try/catch alone does not stop this.
  */
 export function isSafePattern(source: string): boolean {
-  interface Group { hasQuantifier: boolean; hasAlternation: boolean }
-  const groups: Group[] = [{ hasQuantifier: false, hasAlternation: false }];
-  const current = (): Group => groups[groups.length - 1];
-  for (let i = 0; i < source.length; i++) {
+  const groups: PatternGroup[] = [openGroup(MAX_MATCH_TEXT + 1)];
+  let i = 0;
+  while (i < source.length) {
+    const group = groups[groups.length - 1];
     const ch = source[i];
-    if (ch === '\\') { i++; continue; }
-    if (ch === '[') {
+    if (ch === '|') {
+      group.hasAlternation = true;
+      closeBranch(group);
       i++;
-      while (i < source.length && source[i] !== ']') {
-        if (source[i] === '\\') i++;
-        i++;
-      }
       continue;
     }
     if (ch === '(') {
-      groups.push({ hasQuantifier: false, hasAlternation: false });
+      let isLookaround = false;
+      let { isBackward } = group;
+      i++;
       // Group prefixes such as (?:...), (?=...), (?<!...) and (?<name>...) use
       // `?` as syntax, not repetition, so skip the prefix instead of treating it
       // as a quantifier on the new group.
-      if (source[i + 1] === '?') {
-        const kind = source[i + 2];
-        if (kind === ':' || kind === '=' || kind === '!') {
-          i += 2;
-        } else if (kind === '<') {
-          if (source[i + 3] === '=' || source[i + 3] === '!') {
-            i += 3;
-          } else {
-            const end = source.indexOf('>', i + 3);
-            if (end === -1) return false;
-            i = end;
-          }
-        } else {
-          return false;
-        }
+      if (source[i] === '?') {
+        const prefix = /^\?(?::|<?[=!]|<[^>]*>)/.exec(source.slice(i));
+        if (!prefix) return false;
+        isLookaround = /[=!]$/.test(prefix[0]);
+        if (isLookaround) isBackward = prefix[0].includes('<');
+        i += prefix[0].length;
       }
+      groups.push(openGroup(1, isLookaround, isBackward));
       continue;
     }
     if (ch === ')') {
-      const g = groups.pop();
-      if (!g) return false;
-      const parent = current();
+      // The pattern itself is no group: a `)` with nothing open is a syntax error.
+      if (groups.length === 1) return false;
+      groups.pop();
+      const parent = groups[groups.length - 1];
       const q = quantifierAt(source, i + 1);
-      if (q) {
-        if (g.hasQuantifier || g.hasAlternation || q.max > MAX_REPETITION) return false;
-        i = q.end - 1;
-        parent.hasQuantifier = true;
-      } else if (g.hasQuantifier || g.hasAlternation) {
-        parent.hasQuantifier = parent.hasQuantifier || g.hasQuantifier;
-        parent.hasAlternation = parent.hasAlternation || g.hasAlternation;
-      }
+      if (q && (group.hasQuantifier || group.hasAlternation || q.max > MAX_REPETITION)) return false;
+      append(parent, closeGroup(group), q);
+      parent.hasQuantifier ||= group.hasQuantifier;
+      parent.hasAlternation ||= group.hasAlternation;
+      i = q ? q.end : i + 1;
       continue;
     }
-    if (ch === '|') { current().hasAlternation = true; continue; }
-    if (ch === '*' || ch === '+' || ch === '?') {
-      current().hasQuantifier = true;
-      continue;
+
+    let end = i + 1;
+    let literal = '';
+    let steps = 1;
+    if (ch === '\\') {
+      // A backreference compares as much text as its group matched.
+      if (/[1-9k]/.test(source[end] ?? '')) steps = MAX_MATCH_TEXT;
+      end++;
+    } else if (ch === '[') {
+      while (end < source.length && source[end] !== ']') end += source[end] === '\\' ? 2 : 1;
+      end++;
+    } else if (!'.^$'.includes(ch)) {
+      literal = ch.toUpperCase();
     }
-    if (ch === '{') {
-      const q = braceQuantifierAt(source, i);
-      if (!q) continue;
-      if (q.max > MAX_REPETITION) return false;
-      current().hasQuantifier = true;
-      i = q.end - 1;
-      continue;
-    }
+    const q = quantifierAt(source, end);
+    if (q && source[end] === '{' && q.max > MAX_REPETITION) return false;
+    const isFirst = group.branch.steps === 0;
+    append(group, { ways: 1, steps }, q, literal);
+    // Anchored: every offset but the first fails right here.
+    if (ch === '^' && isFirst) group.branch.ways = 1;
+    i = q ? q.end : end;
   }
-  return true;
+  return groups.length === 1 && closeGroup(groups[0]).steps <= MAX_MATCH_STEPS;
 }
 
 /** True when every pattern in the rule compiles and passes the safety check. */
@@ -246,7 +327,7 @@ function ruleMatches(rule: TriageRule, text: string): boolean {
 
 /** First matching rule for a title, or undefined. */
 export function matchRule(rules: readonly TriageRule[], text: string): TriageRule | undefined {
-  const inner = stripWrappers(text);
+  const inner = stripWrappers(text).slice(0, MAX_MATCH_TEXT);
   return rules.find((rule) => ruleMatches(rule, inner));
 }
 

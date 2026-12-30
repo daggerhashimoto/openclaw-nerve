@@ -191,6 +191,63 @@ describe('triage hardening regressions', () => {
   });
 });
 
+describe('rule pattern bounds', () => {
+  const longest = 'a'.repeat(500);
+
+  it('rejects a closing group with nothing open instead of throwing', () => {
+    for (const pattern of [')', 'a)', 'a+)', '(a)b+)', 'a|b)', 'a)(b', 'a?)+']) {
+      expect(isValidTriagePatterns(pattern), pattern).toBe(false);
+      expect(isValidTriagePatterns('invoice', [pattern]), pattern).toBe(false);
+      expect(matchRule([{ pattern, assignee: 'agent:ledger' }, rules[0]], 'Pay the invoice'), pattern).toBe(rules[0]);
+    }
+  });
+
+  it('rejects flat patterns whose choices multiply', () => {
+    for (const pattern of [
+      '.*.*!',
+      '.*.*.*.*!',
+      'a*?a*?!',
+      'a{0,200}a{0,200}!',
+      `${'a?'.repeat(30)}!`,
+      `${'(a|a)'.repeat(30)}!`,
+      `${'(a|ab)'.repeat(30)}!`,
+      `(?=${'(?:a|a)'.repeat(30)}!)`,
+      `(?<=!${'(a|a)'.repeat(30)})`,
+      '(.*)\\1!',
+    ]) {
+      expect(isValidTriagePatterns(pattern), pattern).toBe(false);
+    }
+  });
+
+  it('keeps the patterns operators write', () => {
+    for (const pattern of [
+      'deploy.*prod',
+      '^deploy.*prod.*fail',
+      '\\b(fix|pay)\\b.*\\b(invoice|receipt)\\b',
+      '^(?=.*invoice)(?=.*overdue)',
+      '(?<!re)deploy',
+      'e-?mail|sign-?in|log-?in|check-?out',
+      '\\d{1,3}\\.\\d{1,3}',
+      'deploy.+?(prod|staging)',
+      '\\(draft\\)|[()]',
+    ]) {
+      expect(isValidTriagePatterns(pattern), pattern).toBe(true);
+    }
+  });
+
+  it('fails fast on the longest title with the dearest shapes it accepts', () => {
+    const patterns = ['a.*!', '^a.*a.*!', `${'a?'.repeat(12)}!`, 'a{0,60}a{0,60}!', '(?=.*!)a'];
+    for (const pattern of patterns) expect(isValidTriagePatterns(pattern), pattern).toBe(true);
+    const started = performance.now();
+    expect(matchRule(patterns.map((pattern) => ({ pattern, assignee: 'agent:ledger' })), longest)).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
+
+  it('matches no further than the longest title the API accepts', () => {
+    expect(matchRule([{ pattern: 'invoice', assignee: 'agent:ledger' }], `${longest} invoice`)).toBeUndefined();
+  });
+});
+
 describe('triage review regressions', () => {
   it('treats group prefixes as syntax, not repetition', () => {
     expect(isValidTriagePatterns('^invoice(?:s)?$')).toBe(true);

@@ -5776,3 +5776,222 @@ describe('the completion report to the parent agent', () => {
     expect(message).not.toContain('Also mention the moon');
   });
 });
+
+// ── Triage: create hook + sweep ──────────────────────────────────────
+
+describe('kanban triage', () => {
+  const financeRule = { pattern: '\\b(invoice|receipt|payment)\\b', assignee: 'agent:ledger', why: 'finance' };
+  const triageConfig = { triage: { rules: [financeRule] } };
+
+  it('auto-assigns a matching unassigned card at creation when triage is configured', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut(triageConfig));
+    const res = await app.request('/api/kanban/tasks', json({ title: 'Pay the invoice', status: 'todo' }));
+    expect(res.status).toBe(201);
+    const task = await res.json() as KanbanTask;
+    expect(task.assignee).toBe('agent:ledger');
+    expect(task.labels).toContain('triage:auto');
+    expect(task.feedback.some((f) => f.note.includes('auto-assigned'))).toBe(true);
+  });
+
+  it('leaves creation untouched when no triage config exists', async () => {
+    const app = await buildApp();
+    const task = await createTask(app, { title: 'Pay the invoice', status: 'todo' });
+    expect(task.assignee).toBeUndefined();
+    expect(task.labels).not.toContain('triage:auto');
+  });
+
+  it('keeps an explicit assignee from creation', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut(triageConfig));
+    const task = await createTask(app, { title: 'Pay the invoice', status: 'todo', assignee: 'agent:ledger' });
+    expect(task.assignee).toBe('agent:ledger');
+    expect(task.labels).not.toContain('triage:auto');
+  });
+
+  it('applies creation-time triage when an approve-policy proposal creates a card', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut(triageConfig));
+    const res = await app.request('/api/kanban/proposals', json({
+      type: 'create',
+      payload: { title: 'Pay the invoice', status: 'todo' },
+      proposedBy: 'agent:codex',
+    }));
+    expect(res.status).toBe(201);
+    const proposal = await res.json() as { id: string; status: string };
+    expect(proposal.status).toBe('pending');
+    const approved = await app.request(`/api/kanban/proposals/${proposal.id}/approve`, { method: 'POST' });
+    expect(approved.status).toBe(200);
+    const { task } = await approved.json() as { task: KanbanTask };
+    expect(task.assignee).toBe('agent:ledger');
+    expect(task.labels).toContain('triage:auto');
+    expect(task.feedback.some((f) => f.note.includes('auto-assigned'))).toBe(true);
+  });
+
+  it('applies creation-time triage when an auto-policy proposal creates a card', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut({ ...triageConfig, proposalPolicy: 'auto' }));
+    const res = await app.request('/api/kanban/proposals', json({
+      type: 'create',
+      payload: { title: 'Pay the invoice', status: 'todo' },
+      proposedBy: 'agent:codex',
+    }));
+    expect(res.status).toBe(201);
+    const proposal = await res.json() as { status: string; resultTaskId?: string };
+    expect(proposal.status).toBe('approved');
+    const list = await (await app.request('/api/kanban/tasks')).json() as { items: KanbanTask[] };
+    const task = list.items.find((t) => t.id === proposal.resultTaskId);
+    expect(task?.assignee).toBe('agent:ledger');
+    expect(task?.labels).toContain('triage:auto');
+  });
+
+  it('respects an explicit assignee on proposal-created cards', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut({ ...triageConfig, proposalPolicy: 'auto' }));
+    const res = await app.request('/api/kanban/proposals', json({
+      type: 'create',
+      payload: { title: 'Pay the invoice', status: 'todo', assignee: 'agent:ledger' },
+      proposedBy: 'agent:codex',
+    }));
+    expect(res.status).toBe(201);
+    const proposal = await res.json() as { resultTaskId?: string };
+    const list = await (await app.request('/api/kanban/tasks')).json() as { items: KanbanTask[] };
+    const task = list.items.find((t) => t.id === proposal.resultTaskId);
+    expect(task?.assignee).toBe('agent:ledger');
+    expect(task?.labels).not.toContain('triage:auto');
+  });
+
+  it('rejects an invalid triage rule block with 400', async () => {
+    const app = await buildApp();
+    const res = await app.request('/api/kanban/config', jsonPut({
+      triage: { rules: [{ pattern: 'x', assignee: 'not-an-actor' }] },
+    }));
+    expect(res.status).toBe(400);
+  });
+
+  it('sweep is disabled without a triage config', async () => {
+    const app = await buildApp();
+    const res = await app.request('/api/kanban/triage/sweep', json({}));
+    expect(res.status).toBe(409);
+    const body = await res.json() as { error: string };
+    expect(body.error).toBe('triage_disabled');
+  });
+
+  it('sweep dry-run plans without writing', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut({ triage: { rules: [financeRule], autoAssignOnCreate: false } }));
+    await createTask(app, { title: 'Pay the invoice', status: 'todo' });
+    const res = await app.request('/api/kanban/triage/sweep', json({}));
+    expect(res.status).toBe(200);
+    const body = await res.json() as { plan: { assignments: Array<{ to: string }> }; applied: null };
+    expect(body.plan.assignments).toHaveLength(1);
+    expect(body.plan.assignments[0].to).toBe('agent:ledger');
+    expect(body.applied).toBeNull();
+    const list = await (await app.request('/api/kanban/tasks')).json() as { items: KanbanTask[] };
+    expect(list.items.find((t) => t.title === 'Pay the invoice')?.assignee).toBeUndefined();
+  });
+
+  it('sweep apply assigns cards and labels duplicates', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut({ triage: { rules: [financeRule], autoAssignOnCreate: false } }));
+    const dupA = await createTask(app, { title: 'Fix Login Bug', status: 'todo' });
+    const dupB = await createTask(app, { title: 'fix login bug!', status: 'todo' });
+    const invoice = await createTask(app, { title: 'Pay the invoice', status: 'todo' });
+    const res = await app.request('/api/kanban/triage/sweep', json({ apply: true }));
+    expect(res.status).toBe(200);
+    const body = await res.json() as {
+      applied: {
+        assignments: Array<{ id: string; to: string }>;
+        duplicates: Array<{ id: string; of: string }>;
+      };
+    };
+    expect(body.applied.assignments).toEqual([{ id: invoice.id, to: 'agent:ledger' }]);
+    expect(body.applied.duplicates).toEqual([{ id: dupB.id, of: dupA.id }]);
+    const after = await (await app.request('/api/kanban/tasks')).json() as { items: KanbanTask[] };
+    const assigned = after.items.find((t) => t.id === invoice.id);
+    expect(assigned?.assignee).toBe('agent:ledger');
+    expect(assigned?.labels).toContain('triage:auto');
+    const duplicate = after.items.find((t) => t.id === dupB.id);
+    expect(duplicate?.labels).toContain(`triage:duplicate-of:${dupA.id}`);
+    expect(duplicate?.feedback.some((f) => f.note.includes('possible duplicate'))).toBe(true);
+  });
+
+  it('sweep honours a per-call max override', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut({ triage: { rules: [financeRule], autoAssignOnCreate: false } }));
+    await createTask(app, { title: 'Pay invoice one', status: 'todo' });
+    await createTask(app, { title: 'Pay invoice two', status: 'todo' });
+    const res = await app.request('/api/kanban/triage/sweep', json({ apply: true, max: 1 }));
+    const body = await res.json() as { applied: { assignments: unknown[] } };
+    expect(body.applied.assignments).toHaveLength(1);
+  });
+
+  it('rejects invalid or unsafe regex patterns when saving config', async () => {
+    const app = await buildApp();
+    for (const triage of [
+      { rules: [{ pattern: '[', assignee: 'agent:ledger' }] },
+      { rules: [{ pattern: 'invoice', not: ['['], assignee: 'agent:ledger' }] },
+      { rules: [{ pattern: '^(a+)+$', assignee: 'agent:ledger' }] },
+    ]) {
+      const res = await app.request('/api/kanban/config', jsonPut({ triage }));
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it('does not triage cards created in protected statuses', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut(triageConfig));
+    const task = await createTask(app, { title: 'Pay the invoice', status: 'review' });
+    expect(task.assignee).toBeUndefined();
+    expect(task.labels).not.toContain('triage:auto');
+  });
+
+  it('skips create triage when the card already has 50 labels', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut(triageConfig));
+    const labels = Array.from({ length: 50 }, (_, i) => `label-${i}`);
+    const created = await app.request('/api/kanban/tasks', json({ title: 'Pay the invoice', status: 'todo', labels }));
+    expect(created.status).toBe(201);
+    const task = await created.json() as KanbanTask;
+    expect(task.assignee).toBeUndefined();
+    expect(task.labels).toEqual(labels);
+  });
+
+  it('does not let a card blocked by the 50-label limit consume a sweep slot', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut({ triage: { rules: [financeRule], autoAssignOnCreate: false } }));
+    const fullLabels = Array.from({ length: 50 }, (_, i) => `label-${i}`);
+    await createTask(app, { title: 'Pay the invoice one', status: 'todo', labels: fullLabels });
+    const open = await createTask(app, { title: 'Pay the invoice two', status: 'todo' });
+    const res = await app.request('/api/kanban/triage/sweep', json({ apply: true, max: 1 }));
+    const body = await res.json() as {
+      plan: { assignments: Array<{ id: string }> };
+      applied: { assignments: Array<{ id: string; to: string }>; skipped: string[] };
+    };
+    expect(body.plan.assignments.map((a) => a.id)).toEqual([open.id]);
+    expect(body.applied.assignments).toEqual([{ id: open.id, to: 'agent:ledger' }]);
+    expect(body.applied.skipped).toEqual([]);
+  });
+
+  it('reconciles stale duplicate labels when the canonical moves to done', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut({ triage: { rules: [financeRule], autoAssignOnCreate: false } }));
+    const a = await createTask(app, { title: 'Same Thing', status: 'todo' });
+    const b = await createTask(app, { title: 'same thing', status: 'todo' });
+    const c = await createTask(app, { title: 'same thing!', status: 'todo' });
+    await app.request('/api/kanban/triage/sweep', json({ apply: true }));
+    const done = await app.request(`/api/kanban/tasks/${a.id}`, jsonPatch({ version: a.version, status: 'done' }));
+    expect(done.status).toBe(200);
+    const res = await app.request('/api/kanban/triage/sweep', json({ apply: true }));
+    expect(res.status).toBe(200);
+    const body = await res.json() as {
+      plan: { cleanups: Array<{ id: string; remove: string[] }> };
+      applied: { cleanups: Array<{ id: string; removed: string[] }> };
+    };
+    expect(body.plan.cleanups).toEqual([{ id: b.id, title: 'same thing', remove: [`triage:duplicate-of:${a.id}`] }]);
+    expect(body.applied.cleanups).toEqual([{ id: b.id, removed: [`triage:duplicate-of:${a.id}`] }]);
+    const after = await (await app.request('/api/kanban/tasks')).json() as { items: KanbanTask[] };
+    expect(after.items.find((t) => t.id === b.id)?.labels).not.toContain(`triage:duplicate-of:${a.id}`);
+    expect(after.items.find((t) => t.id === c.id)?.labels).toEqual([`triage:duplicate-of:${b.id}`]);
+  });
+});

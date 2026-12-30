@@ -3,7 +3,7 @@ import { ChevronLeft, RefreshCw, SquareKanban } from 'lucide-react';
 import { AgentKey, PersonKey } from '@/components/ui/AgentKey';
 import { ToolButton } from '@/components/ui/ToolButton';
 import { WordButton } from '@/components/ui/WordButton';
-import { useAgents } from '@/features/sessions/useAgents';
+import { useAgents, type KnownAgent } from '@/features/sessions/useAgents';
 import { PanelBar, PanelScroll, PanelSearch } from '@/features/workspace/panel';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { useMinute } from '@/hooks/useMinute';
@@ -11,7 +11,7 @@ import { formatClock, formatDate } from '@/lib/timeWords';
 import { LaneNames } from './LaneNames';
 import { useWorkboard, type Workboard } from './hooks/useWorkboard';
 import { People } from './lib/people';
-import { NERVE_BOARD, type WorkboardCard, type WorkboardStatus } from './lib/workboard';
+import { NERVE_BOARD, WORKBOARD_STATUSES, type CardChange, type WorkboardCard, type WorkboardStatus } from './lib/workboard';
 import './board.css';
 import './workboard.css';
 
@@ -48,7 +48,7 @@ interface WorkboardViewProps {
   children: (source: ReactNode) => ReactNode;
 }
 
-/** Mount just the selected source. Workboard cards never enter the local edit, proposal or drag paths. */
+/** Mount just the selected source. Workboard cards never enter the local edit, proposal or drag paths: their owner and status are written to the gateway that holds them. */
 export function WorkboardView({ active = true, stacked = false, onOpenBoard, localRequest, children }: WorkboardViewProps) {
   const board = useWorkboard(active);
   const { available, boardId, setBoardId, scopeKey } = board;
@@ -71,6 +71,7 @@ export function WorkboardView({ active = true, stacked = false, onOpenBoard, loc
 }
 
 interface CardList {
+  agents: readonly KnownAgent[];
   names: ReadonlyMap<string, string>;
   people: People;
 }
@@ -91,9 +92,9 @@ interface RemoteBoardProps {
 }
 
 function RemoteBoard({ active, board, stacked, onOpenBoard }: RemoteBoardProps) {
-  const { boards, cards, boardId, showDone, setShowDone, doneCount, unfinishedCount, waiting, loading, progress, refreshing, error, refresh } = board;
+  const { boards, cards, all, boardId, showDone, setShowDone, doneCount, unfinishedCount, waiting, loading, progress, refreshing, error, refresh, canMove, canAssign, change } = board;
   const agents = useAgents();
-  const list = useMemo(() => ({ names: new Map(boards.map(({ id, name }) => [id, name])), people: new People(agents) }), [boards, agents]);
+  const list = useMemo(() => ({ agents, names: new Map(boards.map(({ id, name }) => [id, name])), people: new People(agents) }), [boards, agents]);
   const [search, setSearch] = useState('');
   const query = search.trim().toLowerCase();
   const lanes = useMemo(() => {
@@ -111,13 +112,27 @@ function RemoteBoard({ active, board, stacked, onOpenBoard }: RemoteBoardProps) 
   }, [cards, query, list]);
 
   const [selection, setSelection] = useState<Pick<WorkboardCard, 'boardId' | 'id'> | null>(null);
-  const selected = selection && cards.find((card) => card.id === selection.id && card.boardId === selection.boardId);
+  // One moved to Done stays open, though the list no longer shows it
+  const selected = selection && all.find((card) => card.id === selection.id && card.boardId === selection.boardId);
   // A failed or cut first read withdraws its partial cards. Reveal what the list says, not a missing-task page.
   if ((error || waiting) && selection && !selected) setSelection(null);
+  /* One change at a time. What came of it is told here, so it is not lost with the page of the task. */
+  const [saving, setSaving] = useState<Saving | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const save = async (card: WorkboardCard, next: CardChange) => {
+    if (saving) return;
+    setSaving({ id: card.id, ...next });
+    setProblem(null);
+    const why = await change(card, next);
+    setSaving(null);
+    if (why) setProblem(`${card.title}: ${why}`);
+  };
+
   const opener = useRef<HTMLButtonElement | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const open = useCallback(({ id, boardId }: WorkboardCard, button: HTMLButtonElement) => {
     opener.current = button;
+    setProblem(null);
     setSelection({ id, boardId });
   }, []);
   const close = useCallback(() => setSelection(null), []);
@@ -147,7 +162,7 @@ function RemoteBoard({ active, board, stacked, onOpenBoard }: RemoteBoardProps) 
           <ToolButton icon={RefreshCw} label="Refresh Workboard" disabled={refreshing || loading || waiting} onClick={refresh} />
         </header>
         <p className="workboard-summary type-small">
-          OpenClaw Workboard · Read-only
+          OpenClaw Workboard{!canMove && !canAssign && ' · Read-only'}
           {!error && !waiting && <span role="status" className="tabular-nums">
             {progress ? ` · Read ${progress.read} of ${progress.total} · ${unfinishedCount} open so far`
               : loading ? ' · Loading…' : ` · ${unfinishedCount} open`}
@@ -155,6 +170,7 @@ function RemoteBoard({ active, board, stacked, onOpenBoard }: RemoteBoardProps) 
         </p>
         {error && <p role="alert" className="board-note type-small">{cards.length > 0 && 'Showing the last available tasks. '}{error}{' '}
           <WordButton disabled={refreshing} onClick={refresh}>Retry</WordButton></p>}
+        {!selection && problem && <p role="alert" className="board-note type-small text-red-text">{problem}</p>}
         {waiting && <p role="status" className="board-note type-text">Not connected. These tasks load once the line is back.</p>}
         {lanes.length === 0 && !waiting && !loading && !progress && !error && (
           <p role="status" className="board-note type-text">
@@ -170,7 +186,10 @@ function RemoteBoard({ active, board, stacked, onOpenBoard }: RemoteBoardProps) 
           </div>
         )}
       </div>
-      {selection && <WorkboardDetails card={selected ?? undefined} list={list} onClose={close} />}
+      {selection && (
+        <WorkboardDetails card={selected ?? undefined} list={list} onClose={close} problem={problem} saving={saving}
+          onMove={canMove ? save : undefined} onAssign={canAssign ? save : undefined} />
+      )}
     </div>
   );
 }
@@ -222,11 +241,28 @@ function WorkboardLane({ status, cards, list, onOpen }: {
   );
 }
 
-function WorkboardDetails({ card, list, onClose }: { card?: WorkboardCard; list: CardList; onClose: () => void }) {
+type Saving = { id: string } & CardChange;
+type Save = (card: WorkboardCard, change: CardChange) => Promise<void>;
+
+interface WorkboardDetailsProps {
+  card?: WorkboardCard;
+  list: CardList;
+  onClose: () => void;
+  saving: Saving | null;
+  problem: string | null;
+  /** Left out while the gateway does not take the change: the page then only says how it stands. */
+  onMove?: Save;
+  onAssign?: Save;
+}
+
+function WorkboardDetails({ card, list, onClose, saving, problem, onMove, onAssign }: WorkboardDetailsProps) {
   const now = useMinute();
   const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { back.current?.focus(); }, []);
   const person = card?.agentId ? list.people.agent(card.agentId) : null;
+  const mine = saving?.id === card?.id ? saving : null;
+  const status = mine && 'status' in mine ? mine.status : card?.status;
+  const owner = (mine && 'agentId' in mine ? mine.agentId : card?.agentId) ?? '';
   const when = (at: number) => `${formatDate(at, now)} at ${formatClock(at)}`;
   return (
     <aside className="board-aside" aria-label={card?.title ?? 'Task details'} data-owns-escape="" onKeyDown={(event) => {
@@ -241,15 +277,29 @@ function WorkboardDetails({ card, list, onClose }: { card?: WorkboardCard; list:
           <>
             <h2 className="type-title">{card.title}</h2>
             <dl className="type-text">
-              <dt>Status</dt><dd>{LANES[card.status]}</dd>
+              <dt>Status</dt><dd>{onMove ? (
+                <select className="select" aria-label="Status" value={status} disabled={saving !== null && !mine}
+                  onChange={(event) => void onMove(card, { status: event.target.value as WorkboardStatus })}>
+                  {WORKBOARD_STATUSES.map((value) => <option key={value} value={value}>{LANES[value]}</option>)}
+                </select>
+              ) : LANES[card.status]}</dd>
               <dt>Board</dt><dd>{list.names.get(card.boardId) ?? card.boardId}</dd>
-              <dt>Agent</dt><dd>{person ? <><AgentKey decorative size={22} agentId={card.agentId} name={person.name} letters={person.letters} /> {person.name} ({card.agentId})</> : 'Unassigned'}</dd>
+              <dt>Agent</dt><dd>{onAssign ? (
+                <select className="select" aria-label="Agent" value={owner} disabled={saving !== null && !mine}
+                  onChange={(event) => void onAssign(card, { agentId: event.target.value || null })}>
+                  <option value="">Unassigned</option>
+                  {person && !list.agents.some(({ id }) => id === card.agentId) && <option value={card.agentId}>{person.name}</option>}
+                  {list.agents.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                </select>
+              ) : person ? <><AgentKey decorative size={22} agentId={card.agentId} name={person.name} letters={person.letters} /> {person.name} ({card.agentId})</> : 'Unassigned'}</dd>
               <dt>Priority</dt><dd>{card.priority}</dd>
               {card.labels.length > 0 && <><dt>Labels</dt><dd>{card.labels.join(', ')}</dd></>}
               <dt>Task ID</dt><dd>{card.id}</dd>
               {card.createdAt > 0 && <><dt>Created</dt><dd>{when(card.createdAt)}</dd></>}
               {card.updatedAt > 0 && <><dt>Updated</dt><dd>{when(card.updatedAt)}</dd></>}
             </dl>
+            {mine && <p role="status" className="type-small">Saving…</p>}
+            {problem && <p role="alert" className="type-small text-red-text">{problem}</p>}
             {card.notes && <><h3 className="type-card">Notes</h3><p className="type-text whitespace-pre-wrap">{card.notes}</p></>}
           </>
         )}

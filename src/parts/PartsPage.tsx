@@ -11,6 +11,7 @@ import { PartsBox } from './PartsBox';
 import { PartsSheet } from './PartsSheet';
 import { PartsPanel } from './PartsPanel';
 import { PartsStates } from './PartsStates';
+import { PartsAgentIcons } from './PartsAgentIcons';
 import './parts-page.css';
 
 const SIZES = ['10', '15', '24'] as const;
@@ -49,6 +50,7 @@ export function PartsPage() {
         <Switch checked={still} onCheckedChange={setStill} aria-label="Hold still" />
       </div>
       <PartsStates />
+      <PartsAgentIcons />
       <PartsPanel />
       <PartsBox />
     </div>

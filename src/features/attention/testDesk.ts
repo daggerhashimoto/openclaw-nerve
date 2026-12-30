@@ -15,7 +15,7 @@ export function countsInTopBar(): string {
 /** Picks who the box writes to, from its menu. */
 export function pickAgent(name: string): void {
   fireEvent.keyDown(screen.getByTestId('attention-ask-target'), { key: 'Enter' });
-  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitemradio', { name }));
+  fireEvent.click(within(screen.getByRole('listbox', { name: 'Who gets it' })).getByRole('option', { name }));
 }
 
 /** Opens Later on an item and picks a time. */

@@ -68,15 +68,68 @@ describe('the work under way', () => {
     expect(runs()).toHaveLength(6);
   });
 
-  it('says what a run does now, and nothing once the line is down', () => {
-    const one = board([group('forge', 'Forge', [slot('Audit', 20, { gist: 'Reads the signups.' })])]);
+  it.each([
+    [{ status: 'THINKING' }, 'thinking'],
+    [{ status: 'STREAMING' }, 'writing'],
+    [{ status: 'THINKING', toolName: 'exec', toolDescription: 'running command' }, 'running command'],
+    [{ status: 'THINKING', toolName: 'read', toolCall: 'reading notes' }, 'reading notes'],
+  ] as const)('shows activity beside %s in open and closed runs', (status, words) => {
+    const work = board([group('forge', 'Forge', [slot('Audit', 20), slot('Notes', 5)])]);
+    render(view({ board: work, statusOf: () => ({ ...status, since: NOW }) }));
+    for (const run of runs()) {
+      const line = within(run).getByTestId('run-doing');
+      expect(line).toHaveTextContent(words);
+      expect(line.querySelector('.desk-run-dots')).toHaveAttribute('aria-hidden', 'true');
+    }
+  });
+
+  it('keeps the dots outside a long command’s ellipsis and reveals the whole command when opened', () => {
+    const command = `npm test ${'very-long-path/'.repeat(30)}spec.ts`;
+    const work = board([group('forge', 'Forge', [slot('Audit', 20), slot('Notes', 5)])]);
+    render(view({ board: work, statusOf: () => ({ status: 'THINKING', toolName: 'exec', toolCall: command, since: NOW }) }));
+    const closed = within(runs()[1]);
+    expect(closed.getByText(command)).toHaveClass('truncate');
+    expect(closed.getByText(command).nextElementSibling).toHaveClass('desk-run-dots');
+    fireEvent.click(closed.getByRole('button', { name: /Notes/ }));
+    expect(closed.getByText(command)).not.toHaveClass('truncate');
+    expect(closed.getByText(command).nextElementSibling).toHaveClass('desk-run-dots');
+  });
+
+  it('stops signaling activity on a retry, a terminal frame with stale tool data, or a quiet run', () => {
+    const work = board([group('forge', 'Forge', [slot('Audit', 20)])]);
+    const tool = { status: 'THINKING' as const, since: NOW, toolName: 'exec', toolDescription: 'running command' };
+    const { rerender } = render(view({ board: work, statusOf: () => tool }));
+    expect(document.querySelector('.desk-run-dots')).toBeInTheDocument();
+    rerender(view({ board: work, statusOf: () => ({ ...tool, retry: { message: 'Waiting to retry' } }) }));
+    expect(document.querySelector('.desk-run-dots')).toBeNull();
+    for (const status of ['IDLE', 'DONE', 'ERROR'] as const) {
+      rerender(view({ board: work, statusOf: () => ({ ...tool, status }) }));
+      expect(document.querySelector('.desk-run-dots')).toBeNull();
+    }
+    const quiet = board([group('forge', 'Forge', [slot('Audit', 20, { state: 'quiet' })])]);
+    rerender(view({ board: quiet, statusOf: () => tool }));
+    expect(document.querySelector('.desk-run-dots')).toBeNull();
+  });
+
+  it('shows one connection note, preserves summaries and resumes live activity on reconnect', () => {
+    const one = board([group('forge', 'Forge', [slot('Audit', 20, { gist: 'running command' })])]);
     const status = () => ({ status: 'THINKING' as const, toolName: 'exec', toolCall: 'npm test', since: NOW });
     const { rerender } = render(view({ board: one, statusOf: status }));
     expect(screen.getByTestId('run-doing')).toHaveTextContent('npm test');
     rerender(view({ board: one }));
-    expect(screen.getByTestId('run-doing')).toHaveTextContent('Reads the signups.');
-    rerender(view({ board: one, statusOf: status }, testEnv({ actions: { kanbanEnabled: true, onDone: vi.fn(), connected: false } })));
-    expect(screen.getByTestId('run-doing')).toHaveTextContent('Not connected. This is what was last known.');
+    expect(screen.getByTestId('run-doing')).toHaveTextContent('running command');
+    expect(document.querySelector('.desk-run-dots')).toBeNull();
+    const two = board([group('forge', 'Forge', [slot('Audit', 20, { gist: 'Checking the release.' }), slot('Notes', 5)])]);
+    rerender(view({ board: two, statusOf: status }, testEnv({ actions: { kanbanEnabled: true, onDone: vi.fn(), connected: false } })));
+    expect(screen.getByRole('status')).toHaveTextContent('Not connected. Showing last known work.');
+    expect(screen.getByTestId('run-doing')).toHaveTextContent('Checking the release.');
+    expect(screen.queryByText('npm test')).toBeNull();
+    expect(document.querySelector('.desk-run-dots')).toBeNull();
+    expect(document.querySelector('.desk-run-clock')).toBeNull();
+    rerender(view({ board: two, statusOf: status }));
+    expect(screen.queryByText(/Not connected/)).toBeNull();
+    expect(screen.getAllByText('npm test')).toHaveLength(2);
+    expect(document.querySelectorAll('.desk-run-dots')).toHaveLength(2);
   });
 
   it('steers its agent, shows its chat, and opens where it lives', () => {
@@ -105,15 +158,28 @@ describe('a run that ends under the pointer', () => {
   const two = board([group('forge', 'Forge', [slot('Audit', 20), slot('Notes', 5)])]);
   const left = board([group('forge', 'Forge', [slot('Notes', 5)])]);
 
-  it('stays as a line, and no other run opens by itself until the pointer has left', () => {
+  it('drops ended runs even on idle hover and keeps focus on the surviving row', () => {
     const { rerender } = render(view({ board: two, held: true }));
+    const kept = within(runs()[1]).getByRole('button', { name: /Notes/ });
+    kept.focus();
     rerender(view({ board: left, held: true }));
-    expect(screen.getByText('Ended.')).toBeInTheDocument();
+    expect(screen.queryByText('Ended.')).toBeNull();
+    expect(kept).toHaveFocus();
     expect(openRuns()).toEqual([]);
     rerender(view({ board: left }));
-    act(() => { vi.advanceTimersByTime(1_000); });
-    expect(screen.queryByText('Ended.')).toBeNull();
     expect(openRuns()).toEqual(['Notes']);
+  });
+
+  it.each(['pointerup', 'pointercancel', 'blur'])('retains the agent, not an opaque chat id, only until %s', (event) => {
+    const initial = board([group('forge', 'Forge', [slot('paperclip:issue:123', 20, { kind: 'chat' }), slot('Notes', 5)])]);
+    const { rerender } = render(view({ board: initial, held: true }));
+    fireEvent.pointerDown(within(runs()[1]).getByRole('button', { name: /Notes/ }));
+    rerender(view({ board: left, held: true }));
+    expect(screen.getByText('Ended.')).toHaveTextContent('Forge Ended.');
+    expect(screen.queryByText(/paperclip:issue/)).toBeNull();
+    fireEvent(window, new Event(event));
+    expect(screen.queryByText('Ended.')).toBeNull();
+    expect(titles()).toEqual(['Notes']);
   });
 
   it('is forgotten when the list starts over, so that the first run is open', () => {
@@ -124,8 +190,8 @@ describe('a run that ends under the pointer', () => {
 });
 
 describe('a run that is stopped', () => {
-  it('leaves a line as high as it stood, so that nothing comes up under the pointer', async () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function height(this: HTMLElement) {
+  it('reserves height during a press, not during the undo window or idle hover', async () => {
+    const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function height(this: HTMLElement) {
       return { height: this.querySelector('[data-open]') ? 320 : 69 } as DOMRect;
     });
     const stopItem: AttentionItem = {
@@ -138,18 +204,18 @@ describe('a run that is stopped', () => {
     const { rerender } = render(view({ board: runsNow, held: true }, env));
     const place = () => screen.getByText(/Audit/).closest<HTMLElement>('[data-held-key]')!;
 
+    fireEvent.pointerDown(within(runs()[1]).getByRole('button', { name: /Notes/ }));
     act(() => { deferred.commit(stopItem, 'stop'); });
     expect(place()).toHaveTextContent('Stopped. Forge ends its run of Audit.');
     expect(place().style.minHeight).toBe('320px');
-
-    // Sent, and the run is gone from the list: still the same line, in its place
+    fireEvent.pointerUp(window);
+    expect(place().style.minHeight).toBe('');
+    expect(screen.getByRole('button', { name: /Undo/ })).toBeInTheDocument();
     await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS); });
     rerender(view({ board: board([group('forge', 'Forge', [slot('Notes', 5)])]), held: true }, env));
-    expect(place()).toHaveTextContent('Stopped. Audit');
-    expect(place().style.minHeight).toBe('320px');
-    // It lets go of its height once the pointer has left
-    rerender(view({ board: board([group('forge', 'Forge', [slot('Notes', 5)])]) }, env));
-    expect(place().style.minHeight).toBe('0');
+    expect(screen.queryByText('Stopped.')).toBeNull();
+    expect(titles()).toEqual(['Notes']);
+    bounds.mockRestore();
   });
 });
 

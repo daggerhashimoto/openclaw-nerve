@@ -49,7 +49,6 @@ colors:
   cell-off: "rgba(142, 169, 255, 0.09)"
   hatch: "rgba(142, 169, 255, 0.22)"
   graph: "rgba(110, 150, 255, 0.07)"
-  wash: "rgba(40, 80, 220, 0.1)"
   scrollbar: "#2A2F38"
   scrollbar-hover: "#4A505C"
   chart-1: "#8EA9FF"
@@ -126,7 +125,6 @@ colors:
   paper-cell-off: "rgba(19, 72, 220, 0.08)"
   paper-hatch: "rgba(19, 72, 220, 0.2)"
   paper-graph: "rgba(19, 72, 220, 0.05)"
-  paper-wash: "rgba(219, 234, 254, 0.4)"
   paper-scrollbar: "#CBCFD4"
   paper-scrollbar-hover: "#A7ACB4"
   paper-chart-1: "#1348DC"
@@ -164,53 +162,53 @@ typography:
     lineHeight: 1
     letterSpacing: "-0.02em"
   display:
-    fontFamily: "IBM Plex Serif, Georgia, serif"
+    fontFamily: "system-ui, sans-serif"
     fontSize: "2.1333rem"
-    fontWeight: 400
+    fontWeight: 600
     lineHeight: "2.5333rem"
     letterSpacing: "0"
   heading:
-    fontFamily: "IBM Plex Serif, Georgia, serif"
+    fontFamily: "system-ui, sans-serif"
     fontSize: "1.7067rem"
-    fontWeight: 400
+    fontWeight: 600
     lineHeight: "2.1333rem"
     letterSpacing: "0"
   question:
-    fontFamily: "IBM Plex Serif, Georgia, serif"
+    fontFamily: "system-ui, sans-serif"
     fontSize: "1.44rem"
-    fontWeight: 400
+    fontWeight: 500
     lineHeight: "2rem"
-    letterSpacing: "0.005em"
+    letterSpacing: "0"
   title:
-    fontFamily: "IBM Plex Serif, Georgia, serif"
+    fontFamily: "system-ui, sans-serif"
     fontSize: "1.2267rem"
-    fontWeight: 400
+    fontWeight: 600
     lineHeight: "1.6rem"
     letterSpacing: "0"
   card:
-    fontFamily: "IBM Plex Serif, Georgia, serif"
+    fontFamily: "system-ui, sans-serif"
     fontSize: "1rem"
-    fontWeight: 400
+    fontWeight: 500
     lineHeight: "1.4667rem"
     letterSpacing: "0"
   reading:
-    fontFamily: "iA Writer Quattro S, IBM Plex Sans, Helvetica Neue, Arial, sans-serif"
+    fontFamily: "system-ui, sans-serif"
     fontSize: "1.0667rem"
     fontWeight: 400
     lineHeight: "1.7333rem"
-    letterSpacing: "-0.012em"
+    letterSpacing: "0"
   text:
-    fontFamily: "iA Writer Quattro S, IBM Plex Sans, Helvetica Neue, Arial, sans-serif"
+    fontFamily: "system-ui, sans-serif"
     fontSize: "0.9333rem"
     fontWeight: 400
     lineHeight: "1.3333rem"
-    letterSpacing: "-0.025em"
+    letterSpacing: "0"
   small:
-    fontFamily: "iA Writer Quattro S, IBM Plex Sans, Helvetica Neue, Arial, sans-serif"
+    fontFamily: "system-ui, sans-serif"
     fontSize: "0.8667rem"
     fontWeight: 400
     lineHeight: "1.3333rem"
-    letterSpacing: "-0.025em"
+    letterSpacing: "0"
   mono:
     fontFamily: "IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
     fontSize: "0.8rem"
@@ -270,14 +268,16 @@ components:
 
 **Creative North Star: "The Working Drawing"**
 
-Nerve is a console for a fleet of agents, drawn as a working drawing: one sheet, thin rules, a diamond where two rules cross. It stays open for hours, so it is quiet. Almost everything is grey, and color appears only where it says who has to act: blue works or is picked, orange waits for the operator, red failed. Because color never decorates, the whole fleet can be read in a glance.
+Nerve is a console for a fleet of agents, drawn as a quiet layered desktop workspace. It stays open for hours, so compact matte chrome and rounded inset selections leave the work to read clearly. Almost everything is grey, and color appears only where it says who has to act: blue works or is picked, orange waits for the operator, red failed. Because color never decorates, the whole fleet can be read in a glance.
 
-Size, face and color carry the order, never weight. A serif asks and names, a writer's face reads and runs the controls, a mono measures. Surfaces do not float in soft light; they are printed. What rests on the sheet has a pressed lower edge and a hard shadow of 2, what is in the hand has a hard shadow far to the right and down, and nothing is blurred.
+The system's own interface face runs the UI and the headings (SF on the Mac, the platform's fallback elsewhere); a mono measures. Size, face, weight and color carry the order: headings and titles take the system face at its semibold, running text its regular. Surfaces are calm and near-neutral, and depth falls as a soft blurred shadow, never a hard offset: what rests on the sheet sits with a hairline shadow, what is in the hand rises under a wide one.
 
-There are four palettes, Workbench Night (the default), Workbench Paper, Night and Daylight, and one of everything else: the same layout, faces, sizes, shapes and motion. A theme changes values, never a measure.
+The 18 built-in palettes are Workbench Night (the default), Workbench Paper, Night, Daylight, Nord, Dracula, Catppuccin Mocha, Tokyo Night, GitHub Light, Solarized Light, Ayu Dark, Ayu Mirage, Ayu Light, Aura, Gruvbox Dark, Gruvbox Light, Rosé Pine and One Dark. They share the same layout, faces, sizes, shapes and motion. A theme changes values, never a measure.
+
+In Appearance, search the gallery to add a theme or download it as VS Code JSON. Imported themes use colors from VS Code theme JSON or the light and dark `cssVars` in tweakcn registry JSON. Added themes stay in this browser and can be removed. No extensions run.
 
 **In ten lines**
-1. One weight. Size, face and color carry the order.
+1. The system face carries the order: size, weight and color, with mono for measures.
 2. Blue works or is picked, orange waits for you, red failed. Everything else is grey.
 3. One filled button at a time: blue, and orange for Send.
 4. One sheet with thin rules, and a diamond where rules cross. No boxes around boxes.
@@ -289,17 +289,17 @@ There are four palettes, Workbench Night (the default), Workbench Paper, Night a
 10. Color is never the only sign: words stand beside it, or it has a label.
 
 **Where it lives in the code**
-- `src/lib/themes.ts`: every color, for all four themes. No component and no other stylesheet holds a color value.
+- `src/lib/themes.ts`: every color, for every theme. No component and no other stylesheet holds a color value.
 - `src/styles/type.css`: the type table, one class per name.
 - `src/styles/motion.css`, `src/lib/motion.ts`: times, and the rules for reduced motion and performance mode.
 - `src/styles/parts.css`, `src/components/ui`: the parts below.
 - `src/styles/frame.css`: the top bar, the columns with their rules, the status bar. Every other screen has its stylesheet beside its components.
 - `src/lib/timeWords.ts`, `src/lib/text/lists.ts`, `src/lib/agentKeys.ts`: how times, durations, counts and lists are written, and the letters on agent keys.
-- `/parts` in a build shows every part in every state, in all four themes and three text sizes. Nothing in the app links to it.
+- `/parts` in a build shows every part in every state, in all themes and three text sizes. Nothing in the app links to it.
 
 ## Colors
 
-The frontmatter holds the values of Workbench Night, and of Workbench Paper with the prefix `paper-`. Night and Daylight have values of their own for every role in `themes.ts`. All words reach 4.8:1 on the ground, on cards and on floating surfaces, in every theme; `themes.contrast.test.ts` holds them to it. The orange lamp reaches only 1.8:1 on paper, so it never stands without words or a label.
+The frontmatter holds the values of Workbench Night, and of Workbench Paper with the prefix `paper-`. Each palette has values of its own for every role in `themes.ts`. All words reach 4.8:1 on the ground, on cards and on floating surfaces, in every theme; `themes.contrast.test.ts` holds them to it. The orange lamp reaches only 1.8:1 on paper, so it never stands without words or a label.
 
 ### What a color means
 
@@ -319,16 +319,16 @@ Blue has two meanings, so the form tells them apart. Solid blue with white lette
 - **Words:** `foreground` is ink, `heading` is for titles, names and what is picked, `muted-foreground` for second lines, labels and times. `live-text`, `operator-text` and `red-text` are words about a state. `info` is for links and blue words that are not a state, and for the line of a field in use; `info-line` is the line under a link.
 - **Lines:** `border` for rules, `input` for fields and the message box, `edge` for diamonds, list marks and lines of steps, `edge-soft` for outlined buttons, keys and chips. `pane-off` and `pane-edge` fill and outline hollow lamps, diamonds and nodes.
 - **State lamps:** `live`, `operator`, `red`.
-- **What you press:** `primary` is the main button and a switch that is on, `primary-hover` the same under the pointer, `primary-foreground` the words on anything solid blue, `primary-edge` the lower edge of anything solid blue. What is picked (a key, a chip, a number) is solid `live`. `ring` is the focus ring.
-- **Print:** `control-edge` is the lower edge of outlined buttons, keys and chips; `plate-edge` and `plate-glint` are the lower edge of a card and the light line inside its top. `plate-shadow` is the hard shadow of what rests, `lift-shadow` of what is lifted, `frame-shadow` of a frame on the bare sheet. `red-edge` outlines a warning about stopping an agent.
-- **Paper:** `graph`, `hatch`, `wash`, and `cell-off` for empty cells of a day and unlit lamps.
+- **What you press:** `primary` is the main button and a switch that is on, `primary-hover` the same under the pointer, `primary-foreground` the words on anything solid blue. What is picked (a key, a chip, a number) is solid `live`. `ring` is the focus ring.
+- **Elevation:** `plate-edge` is the state line at the lower inside edge of a card (`data-edge`); `plate-shadow` is the blurred shadow of what rests, `lift-shadow` of what is lifted or floats, `frame-shadow` of a frame on the bare sheet. `red-edge` outlines a warning about stopping an agent.
+- **Paper:** `graph`, `hatch`, and `cell-off` for empty cells of a day and unlit lamps.
 - **Code:** `code-*` is dark in every theme, with `code-added` and `code-removed` and their grounds. `editor-*` follows the theme.
 - **Charts:** `chart-1` to `chart-5` for the series of a chart, `green` for a rise, and `green` and `purple` for the steps of a flow that names them. They stand in charts and drawings only.
 
 ### Named Rules
 **The Light Temperature Rule.** Blue is agent work or what is picked, orange is anything waiting for the operator, red is failure, and nothing else is colored. A surface that does not report one of these is grey.
 
-**The Identity Rule.** An agent has a letter key and no color of its own: the key shows who, its color shows what the agent does. Two agents with the same first letter get two letters each ("At", "Ar"). The name is always the key's label. Should agents get a color again, `agentKeyColor()` is the one place to add it.
+**The Identity Rule.** An agent has a letter key and no color of its own: the key shows who, its color shows what the agent does. Two agents with the same first letter get two letters each ("At", "Ar"). The name is always the key's label. Should agents get a color again, `agentKeyColor()` is the one place to add it. When an agent brings its own identity artwork (an OpenClaw emoji or avatar), that artwork may stand in the key in place of the letter; the key keeps its size, its state color and its accessible label, and any agent without artwork, or whose artwork is not yet loaded, falls back to the letter key exactly as before.
 
 **The Dark History Rule.** A list of finished work keeps every lamp dark or grey, and keys at rest. Only a row whose state still matters has a color: a cron that still fails, a run whose failure nobody has seen, a chat that waits. A failed run that was put off, or replaced by a newer run, stays dark and says how it ended ("Failed 13:40").
 
@@ -336,18 +336,18 @@ Blue has two meanings, so the form tells them apart. Solid blue with white lette
 
 ## Typography
 
-**Serif:** IBM Plex Serif. **Reading and controls:** iA Writer Quattro S, self-hosted. **Mono:** IBM Plex Mono. All at weight 400, upright and italic, in every theme. A face picked in Settings replaces Quattro only, and brings its own tracking.
+**UI and headings:** the system's own interface face (`--font-sans`, `--font-heading`): SF Pro on the Mac, Segoe UI, Roboto or the platform's fallback elsewhere; nothing is fetched for it. **Mono:** IBM Plex Mono for times, paths and commands. A face picked in Settings replaces the system face only, and brings no tracking of its own beyond 0.
 
 | Class | Face | Size on line | Color | For |
 | --- | --- | --- | --- | --- |
-| `type-display` | Serif | 32 on 38 | Heading | The one large thing on a page |
-| `type-heading` | Serif | 25.6 on 32 | Heading | The title of an opened page in a panel |
-| `type-question` | Serif | 21.6 on 30 | Heading | What was asked in a chat, the day's sentence |
-| `type-title` | Serif | 18.4 on 24 | Heading | Chats, runs, parts of a page |
-| `type-card` | Serif | 15 on 22 | Heading | Cards, agent names, column heads |
-| `type-reading` | Quattro | 16 on 26 | Ink | Answers, notes, results |
-| `type-text` | Quattro | 14 on 20 | Ink | Everything else, and the default |
-| `type-small` | Quattro | 13 on 20 | Muted | Second lines, labels |
+| `type-display` | System, 600 | 32 on 38 | Heading | The one large thing on a page |
+| `type-heading` | System, 600 | 25.6 on 32 | Heading | The title of an opened page in a panel |
+| `type-question` | System, 500 | 21.6 on 30 | Heading | What was asked in a chat, the day's sentence |
+| `type-title` | System, 600 | 18.4 on 24 | Heading | Chats, runs, parts of a page |
+| `type-card` | System, 500 | 15 on 22 | Heading | Cards, agent names, column heads |
+| `type-reading` | System | 16 on 26 | Ink | Answers, notes, results |
+| `type-text` | System | 14 on 20 | Ink | Everything else, and the default |
+| `type-small` | System | 13 on 20 | Muted | Second lines, labels |
 | `type-mono` | Mono | 12 on 20 | Muted | Times, durations, models, paths, commands |
 
 Measures are pixels at a text size of 15, the size everything is drawn at; the code has them in rem, divided by 15. The default is 13, so what is written here as 15 is 13 on a fresh screen. People set the text size from 10 to 24, and everything grows with it, lamps, diamonds and column widths too. Only lines of 1 and shadows stay in px.
@@ -355,24 +355,24 @@ Measures are pixels at a text size of 15, the size everything is drawn at; the c
 The wordmark, lowercase `nerve` in IBM Plex Mono at 1.333rem and -0.02em, is the same in every theme and on nerve.zone and the docs.
 
 ### Named Rules
-**The One Weight Rule.** Weight 400 only. Bold words in an answer take the heading color instead of a heavier face. No face is loaded above 400, and the browser may not fake one.
+**The Weight Rule.** The system face carries the weights itself: 600 for display, heading and title, 500 for question and card, 400 everywhere else. Words the writer bolds (`b`, `strong`) take 600 and the heading color. Plex Mono is loaded at 400 only, and the browser may not fake a heavier one.
 
-**The Names Rule.** The serif is for titles, asks, cards and names. Controls, labels and running text are Quattro; anything measured or typed as a command is mono.
+**The Names Rule.** The system face is for everything read and pressed, headings and titles included. Anything measured or typed as a command is mono. The named faces in Settings still cover the whole UI, headings included, when one is picked.
 
 **The Sentence Case Rule.** Sentence case everywhere, buttons included. No labels in capitals, no eyebrows above headings, and no run-in label ahead of a text ("Result:", "What happened:"); the place it sits says what it is.
 
-**The Tight Hand Rule.** Quattro is tracked at -0.025em, and Reading at -0.012em. Serif and mono are not tracked; only the question size opens by 0.005em. Numbers that change or stand in columns are tabular. Titles of up to three lines use `text-wrap: balance` or `pretty`.
+**The Tight Hand Rule.** The system face is not tracked; headings and mono are not tracked either. Numbers that change or stand in columns are tabular. Titles of up to three lines use `text-wrap: balance` or `pretty`.
 
 ## Layout
 
-Everything lies on one ground with a faint grain. Columns and parts are divided by rules of 1px, never by boxes, gaps or an outer frame. Where a column's rule meets a rule that crosses it stands a node: a diamond 10 across with a light line, filled as a hollow lamp is (`pane-off`).
+Everything lies on quiet opaque grounds, separated by thin rules and subtle surface steps. The navigation selects with an inset rounded fill, the same grammar on the desk, side panel and sidebars of the reference desktop apps. Selection never relies on a rule or a diamond alone. Where a column's rule meets a rule that crosses it, or a step graph connects steps, a node keeps its meaning; purely decorative shell marks are omitted.
 
 Controls are at least 28 high, options 44 or 50, the bar of a panel 56.
 
 ### Named Rules
-**The One Sheet Rule.** One sheet with rules, no frame around the window and no panels in boxes. A box is for a thing you can pick up, write in or press.
+**The Layered Sheet Rule.** The navigation is a quiet matte rail with inset selections; the work stays on a calm stage. Rules carry alignment and drop targets, not page decoration. A card or rounded plate marks something you can inspect, write in or act on; not every row is a card.
 
-**The Row Rule.** Rows that belong together share one height: files and chats 30, headers 60, rows with two lines 69. One line runs across the window under all column headers.
+**The Row Rule.** Rows that belong together share one height: files and chats 30, agent rows 44, rows with two lines 69. The top bar, column heads and panel heads share `max(48 * --u, 44px)`; phone view tabs and controls keep the 44px physical target. One line runs across the window under all column heads. Compact chrome leaves more space for reading and work.
 
 **The Touch Rule.** On touch screens (`pointer: coarse`) every control answers over at least 44px. Buttons, fields, options and menu rows grow to it; small marks (keys, switches, words) keep their size and reach further than they show. Swipes and drags always have a button or a key that does the same.
 
@@ -380,28 +380,28 @@ Controls are at least 28 high, options 44 or 50, the bar of a panel 56.
 
 ## Elevation & Depth
 
-Depth is printed. Shadows are hard, never blurred, and they say how far a thing is from the sheet.
+Depth is quiet and blurred. A shadow says how far a thing is from the sheet, and nothing is stamped with a hard offset.
 
 | Surface | Class | Shadow |
 | --- | --- | --- |
-| A card at rest | `surface-plate` | 2 down |
-| A card under the pointer, risen by 2 | `data-lift="near"` | 5 down |
-| A card in the hand | `data-lift="hand"` | 14 right, 16 down |
-| The message box | `data-line="field"` | 3 down |
+| A card at rest | `surface-plate` | hairline, 1 down, 2 of blur |
+| A card under the pointer, risen by 2 | `data-lift="near"` | 6 down, 14 of blur |
+| A card in the hand | `data-lift="hand"` | 20 down, 44 of blur |
+| The message box | `data-line="field"` | 1 down, 3 of blur |
 | A finished card | `data-rest` | none, darker and flat |
-| Toasts, menus, windows | `surface-float` | 6 right, 6 down |
-| A question's frame on the bare sheet | `OptionList print` | 6 right, 6 down, a tint |
+| Toasts, menus, windows | `surface-float` | 12 down, 32 of blur |
+| A question's frame on the bare sheet | `OptionList print` | a soft tint of the frame shadow |
 
-A plate has a line, a light line inside its top edge and a pressed lower edge of 2. That lower edge lights in the color of its state: `data-edge="live"`, `"operator"` or `"error"`. Outlined buttons, keys and chips have a pressed lower edge of 2 as well, and lose it under the pointer.
+A plate has a line and a state line of 1 inside its lower edge: `data-edge="live"`, `"operator"` or `"error"`. Buttons, keys and chips have no pressed lower edge; their fill, line and words carry their state.
 
-Paper: `paper-ground` is the ground with its grain (2.5% on dark themes, 3% on light ones, none in performance mode), `paper-graph` the graph paper under a board with lines 10 apart, `paper-hatch` the place where a card will land, `paper-wash` the blue wash at the top of the Desk. `panel-ground` is what a tab of the side panel stands on: the same paper beside the chat, the ground of what floats under the top bar of a phone. A part of a tab that stays in place while others scroll under it takes that.
+`paper-ground` and `paper-graph` are flat matte grounds without grain, gradients or graph texture. `paper-hatch` marks the place where a card will land. `panel-ground` is the ground of a side-panel tab beside the chat, or the floating surface beneath the top bar on a phone. A part of a tab that stays in place while others scroll under it shares that ground.
 
 ### Named Rules
-**The Printed Rule.** Nothing is lit: no glow, no bloom, no blur, not even on a scrim. A surface that rests has a shadow of 2 or 3 straight down, and only what floats or is lifted prints to the right.
+**The Matte Depth Rule.** Every shadow is a blurred, downward one. Nothing is stamped with a hard offset to the side, frosted or translucent over the work. Depth comes from restrained surface steps, bounded shadows and ordinary state borders; nothing glows or blooms. A running state may animate and keeps its still fallback.
 
 ## Shapes
 
-Corners: 1 for lamps, 2 for tables, 3 for small keys (keycaps, number keys, the agent key of 22), 4 for everything else. The larger radius steps clamp to 4, so no class can round a panel. Lamps are upright rectangles, never dots. Steps, list marks, the open tab and nodes are diamonds.
+Corners: 2px for lamps, 4 for small keys (keycaps, number keys, the agent key of 22), 8 for compact controls — buttons, fields, chips, choices, navigation selections and tables — and 16 for generous outer surfaces such as the composer, dialogs, menus and ordinary cards. The larger radius steps clamp to 16. Lamps are upright rectangles, never dots. A rendered agent portrait is a circle at its existing key size, with the state border preserved. Steps, list marks and step-graph nodes remain diamonds; text tabs use their rounded selection and do not need a second indicator.
 
 ## Motion
 
@@ -421,28 +421,27 @@ Corners: 1 for lamps, 2 for tables, 3 for small keys (keycaps, number keys, the 
 
 Every part is in `src/components/ui`, with its states, keys, labels and tests. If a part lacks something, extend it; do not draw a copy.
 
-- **Button:** 36 high, 32 in rows, 28 where there is no room. Padding 10, radius 4. Outlined is the default: soft line, faint fill, pressed lower edge. Main is solid blue with white words. Danger is outlined with red words. A keycap inside stands 6 from the edge. Busy keeps the width, the name and the focus.
+- **Button:** 36 high, 32 in rows, 28 where there is no room. Padding 10, radius 8. Outlined is the default: soft line, faint fill. Main is solid blue with white words. Danger is outlined with red words. A keycap inside stands 6 from the edge. Busy keeps the width, the name and the focus.
 - **Tool:** 32 by 32 with an icon of 14, or with a word beside it. Muted, heading color under the pointer. A bare icon always has a label and a tooltip.
 - **Word that acts:** underlined, 4 below the letters. Muted for Deny, Open, Skip, Undo; blue for a link.
-- **Keycap:** 18 high, mono 10, radius 3.
-- **Agent key (signature):** 28 square, 22 and 36 as other sizes, the letter in serif 15, 12 or 18.4. At rest: faint fill, soft line, heading color. Works, waits, failed: 22% of the lamp's color over the ground (16% on light themes), the line and the letter in that color. Picked as a filter: solid blue, white letter. In a row of filters the keys that are not picked have muted letters; keys stand 4 apart.
+- **Keycap:** 18 high, mono 10, radius 4.
+- **Agent key (signature):** 28 square, 22 and 36 as other sizes, the letter in the system face at 15, 12 or 18.4. At rest: faint fill, soft line, heading color. Works, waits, failed: 22% of the lamp's color over the ground (16% on light themes), the line and the letter in that color. Picked as a filter: solid blue, white letter. In a row of filters the keys that are not picked have muted letters; keys stand 4 apart. An agent's own identity artwork may stand in the key instead of the letter, with the letter as the fallback (the Identity Rule).
 - **Lamp (signature):** 8 by 12, radius 1. Blue, orange, red, grey for something that ran, hollow at rest. It does not change shape; the words beside it say what the work is.
 - **Diamond and node (signature):** 7 square, turned by 45 degrees; 5 as a list mark; the node where rules cross has the same size, 10 across.
 - **Steps:** a line of 1 with a diamond per step. Standing: 29 to 32 apart, what was done in ink, on what in muted or mono, the time at the right. Lying: 12 apart, 10 on a card. Done is grey, now is blue and pulses, needs you is orange, failed is red, still to come and stopped are hollow.
 - **Options:** rows of 50, 44 in the message box, in one frame. Number key of 22, label up to 220, description. The picked key is blue and its row is tinted. In a narrow frame the description stands under its label. Arrows move, Space and Enter pick, the keys 1 to 9 pick unless someone is typing.
 - **Chip:** 28 high, padding 10. Picked is solid blue, dashed adds something new.
-- **Choice:** one frame, parts 30 high with padding 13. The picked part has a tint, heading color and a blue edge of 2 below. One Tab press reaches it, the arrows pick.
-- **Switch:** 30 by 18, radius 4, a square knob of 10. Solid blue when on.
-- **Tab strip:** words that stand on a rule, with a diamond on it under the open one. Left, Right, Home and End move through them. Where they have no room the row scrolls sideways.
+- **Choice:** one frame, parts 30 high with padding 13. The picked part has a tint, heading color and a blue edge below. One Tab press reaches it, the arrows pick.
+- **Switch:** 30 by 18, radius 4, a round knob of 10. Solid blue when on.
+- **Tab strip:** a segmented row of inset rounded selections. The open tab has a quiet fill and clearer words; Left, Right, Home and End move through them. Where they have no room the row scrolls sideways.
 - **Meter:** a line of 3 with a part of it filled: grey for a share, blue for how much, orange when it runs short, red when it is nearly gone. The number stands beside it in words.
 - **Range:** a line of 3 with a lamp on it that slides, blue, and grey at 0.
 - **Setting in a sentence:** a word with a blue line under it, in the face and size of the sentence. It opens a menu, or is typed over; Up and Down step a time or a number.
 - **Field:** 32 or 36 high, on the faint fill, with an icon before the text and something at its end if needed. Wrong: the line is red, and words say what is wrong. A box to write in is a plate with reading text.
 - **Select:** a field that opens a menu, for a value outside a sentence.
-- **Table:** 13 on 20, cells 10 by 14, rules between rows, radius 2. It scrolls sideways inside its own frame.
+- **Table:** 13 on 20, cells 10 by 14, rules between rows, radius 8. It scrolls sideways inside its own frame.
 - **Toast:** padding 10, 16 and 12, 20 above the lower edge of its place, in the middle. One at a time, for 6 seconds, with Undo at its right when there is a way back. It waits while the pointer or the focus is on it, and what it held back is sent when it goes.
-- **Menu, popover, window:** the floating surface, 6 right and 6 down. Fields on it have no fill of their own, so quiet words stay readable. Escape closes the topmost one and stops there; surfaces that use Escape carry `data-owns-escape`. When something closes, the focus returns to what opened it.
-- **Menu, popover, window:** the floating surface. Escape closes the topmost one and stops there; surfaces that use Escape carry `data-owns-escape`. When something closes, the focus returns to what opened it.
+- **Menu, popover, window:** the floating surface, rising under a soft blurred shadow. Fields on it have no fill of their own, so quiet words stay readable. Escape closes the topmost one and stops there; surfaces that use Escape carry `data-owns-escape`. When something closes, the focus returns to what opened it.
 - **What answers something:** a press belongs to what stood there when somebody decided to press. Whatever can be allowed, denied, approved, answered or stopped names itself with `data-stands` (what it is and in which state), inside a part that uses `useFreshPress`. A press counts once the same name has stood under it for 0.8 seconds; the second press of a double press and a held key never answer something new. Keys that are heard elsewhere ask `isFresh`. A button inside of it that only shows something has `data-stands=""` and takes every press.
 - **A command counts as read** only when its beginning and its end were on screen (`onceOnScreen`): not in a hidden view, not under a window, not further down than anybody scrolled. The same goes for several that are allowed together.
 - **Code:** `surface-code`, dark in every theme.
@@ -473,12 +472,12 @@ How the screens use the parts. An entry describes its screen as it is built, and
 
 ### The frame
 
-One sheet from edge to edge: the top bar, Files, the chat or the open view, the side panel, and the status bar. The bars and heads have a tone of their own (`bar`), and everything between them, the lists as well as the chat, stays on the sheet. The heads of all columns are 60 high, so one rule runs across the window, with a node wherever a column's rule meets it.
+A quiet matte shell holds the top bar, Files, the chat or the open view, the side panel, and the status bar. Navigation uses the compact common bar height and inset rounded selections; the chat is a calm stage, not a sequence of ruled blocks. All column heads align across the window.
 
-- **Top bar:** 57 with its rule. The mark and the name, then Desk, Chat and Tasks, with a diamond on the rule under the open one, which slides to the next. Then the only counts in the app, each a lamp and words: "3 waiting on you" opens the Desk, "1 failed" and "3 working" open Agents with only those. With nothing waiting the first says so with a hollow lamp, and the other two are left out at zero. After a short rule come Notes, Usage and Settings, and missed calls while there are any. The bar goes by its own width: first the words of the tools go, then the name, then the words of the counts, so the numbers always stay. Without a column for it, the side panel opens from the bar as well: a window under the bar on a tablet, and on a phone a page, as Usage is there. A page has everything under the bar, down to the edge of the screen; no view is marked while it is open, and Desk, Chat, Tasks or the same button lead back.
+- **Top bar:** compact with its rule. The mark and the name, then the segmented Desk, Chat and Tasks selections, with a quiet filled active tab instead of a decorative marker. Then the only counts in the app, each a lamp and words: "3 waiting on you" opens the Desk, "1 failed" and "3 working" open Agents with only those. With nothing waiting the first says so with a hollow lamp, and the other two are left out at zero. After a short rule come Notes, Usage and Settings, and missed calls while there are any. The bar goes by its own width: first the words of the tools go, then the name, then the words of the counts, so the numbers always stay. Without a column for it, the side panel opens from the bar as well: a window under the bar on a tablet, and on a phone a page, as Usage is there. A page has everything under the bar, down to the edge of the screen; no view is marked while it is open, and Desk, Chat, Tasks or the same button lead back.
 - **Files:** 248 at first, 160 to 400 by dragging. The head has the word Files, Search, Refresh and Hide. Rows are 30: a name starts at 42 and moves in by 18 per level, with an arrow before a folder. The open file is tinted, and a blue lamp at the right end marks what the running agent changed last. Files step aside below 1240 wide, and below 1600 while a wide tab of the panel is open. One press brings them back, over the chat's edge where it would have less than 480 beside them. On a compact layout they are a drawer that a swipe from the left edge opens too.
 - **File search:** the search opens a row under the head, and its results cover the tree: the name with the match lit, and its folder under it. Below them stands only what the list cannot show: that these are the best 100 of more, that the workspace was too large, or that hidden files were left out.
-- **Open files** are tabs 40 high above the chat, Chat first, with the diamond under the open one. Under them a bar has the path of the file and what can be done with it.
+- **Open files** are tabs above the chat, Chat first, with an inset rounded active selection. Under them a bar has the path of the file and what can be done with it.
 - **Status bar:** 33 with its rule, at 13: the connection, with a lamp only while it is not there and the last heartbeat in its tooltip; how full the open chat's context is, as a line of 96 and in words, blue, orange from 75% and red from 90%; the host when it is turned on in Appearance, orange from 85% and red from 95% with the word; an update that is ready, and the version. It counts no agents.
 - **About the connection:** a floating line with a lamp, in the middle below the heads of the columns, so it covers neither a title nor a tool. What was known when the line dropped stays readable, and what would change something is dimmed.
 - **Compact layout:** at 900 and below, or sooner with large text, one column at a time. Files and the side panel keep their look and open over the chat, which stays as it is, with its place and the focus, when a window crosses that width. The status bar is left out while the Desk is open.
@@ -490,15 +489,15 @@ One sheet from edge to edge: the top bar, Files, the chat or the open view, the 
 What needs the operator now, the work under way, and a chat that opens in place (`src/features/attention/`). `AttentionView.tsx` holds what the Desk knows and does; the parts that draw it are in `desk/`.
 
 - **One count everywhere:** one board (`buildBoard`), the runs (`buildWorkingSlots`) and the questions agents ask outright feed the page, and the top bar, the lamp of Tasks and its headline read the same numbers. While another view is open a reader without a face (`BoardFleetReader`) reads the sources in the background and runs the same derivation. It judges no chats, since that is a model run each: a question the Desk had read is carried until its chat moves. What was set aside with Later or dismissed counts nowhere. Before anything is known the top bar says "Checking what waits", never that nothing does.
-- **The head** lies on the paper wash: the date at 13, the day in one or two sentences in serif at 21.6, and at the right "as of 14:05", Refresh and the keys. Back after half an hour or more, the sentence gives way to what changed ("Since 18:40: Forge sent 4 reviews, 2 tasks done."); each clause leads to its rows and lights them, and Done or any action brings the sentence back. A sentence that is being written again stays, muted. It can be put away, and then the head is one line. What could not be read is one line under it, each source named with its reason. Offline or not connected is one line for all of them, with since when.
+- **The head** sits on the flat matte ground: the date at 13, the day in one or two sentences in the heading face at 21.6, and at the right "as of 14:05", Refresh and the keys. Back after half an hour or more, the sentence gives way to what changed ("Since 18:40: Forge sent 4 reviews, 2 tasks done."); each clause leads to its rows and lights them, and Done or any action brings the sentence back. A sentence that is being written again stays, muted. It can be put away, and then the head is one line. What could not be read is one line under it, each source named with its reason. Offline or not connected is one line for all of them, with since when.
 - **Two columns** under a rule: what needs you and what is done on the left, the runs and Up next on the right at 40%. Both are cells of one grid, so that the rules meet and carry their nodes. The page scrolls as one, and the box to ask an agent stays at the foot.
-- **The first thing is large:** who asks and where, one line in serif (32, 25.6 or 21.6 by its length), what one needs to know, and the one blue button of the page. A question shows its options, a command all of itself with its place and its warning, a review what its run says, a proposal what would change, a question from a chat its field, a failure its reason and when it runs next. Order: questions first, then commands, reviews, proposals and questions from chats by age, failures last. A failure is large only when nothing else waits.
-- **Everything else is a row of 69:** key, title and one line, then a muted word and one outlined button. Later, Dismiss, Mark seen and Pause come forward while the pointer or the focus is on the row. A press beside the buttons opens the row in place to all the large form shows. A command may be allowed from its row only while every letter of it, and of its warning, is in view; otherwise the button is Open, and Allow waits until the end of the command was seen.
+- **The first thing is large:** who asks and where, a heading at 28, 25.6 or 21.6 by length (at most 25.6 on phones), what one needs to know, and the one blue button of the page. A question shows its options, a command all of itself with its place and its warning, a review what its run says, a proposal what would change, a question from a chat its field, a failure its reason and when it runs next. Order: questions first, then commands, reviews, proposals and questions from chats by age, failures last. A failure is large only when nothing else waits.
+- **Everything else is a row at least 56 high:** key, title and one line, then a muted word and one outlined button. Later, Dismiss, Mark seen and Pause come forward while the pointer or the focus is on the row. A press beside the buttons opens the row in place to all the large form shows. A command may be allowed from its row only while every letter of it, and of its warning, is in view; otherwise the button is Open, and Allow waits until the end of the command was seen.
 - **An action takes effect at once and is sent after 6 seconds.** The row becomes one line that says what happened, with Undo ("Approved. Retry fix is done."). A group has 2 seconds more for each of its items, 20 at most. An answer waits too, unless its question has less than 30 seconds left. What was sent from here stays listed under Done today. A screen reader hears each action, how many are left and what is next.
 - **Nothing moves under the pointer.** While it is over a column no row leaves, arrives or changes its height; lines of what is gone leave once the pointer has left. What comes in while the Desk is open waits behind "2 new" at the right end of the first rule (`n`), and is counted all the same. Shown, it stands at its place and says New; only a question takes the large place from what had it.
 - **Three or more of one kind from one agent** are one row ("Forge has 6 tasks to review") with one button for all ("Approve 6"). Commands fold only within one plain program, and are allowed together only once each was in view whole.
 - **Later** (`h`): in 1 hour, this evening, tomorrow morning, or when it changes. **Dismiss** (`e`) takes a question from a chat, a review or a proposal off for good; a command has Deny, a question Skip, and a failure Mark seen. Both are kept on the server, and stand folded under the list ("Later, 2 · Dismissed, 1") with Bring back. A new question or a new result is a new thing. A failed chat, run or task stays for seven days or until it is marked as seen, a chat also until its next run ends well.
-- **Working:** every run under a rule, quiet ones first, then the longest. The first is open: the steps of its plan, what it does now in mono under the current one, and Steer, Open and Stop, which asks once more. The others are a title, who and for how long, and their plan as a lying line. From the seventh on they are "4 more". Agents at rest are one line, on phones a list with Give work. Under it stand the next three crons, and at the foot New cron and All crons.
+- **Working:** each run has a card, quiet ones first, then the longest. An independent agent's name comes first, then the session title. Only child agents are labeled “subagent”. The first card is open: the steps of its plan, what it does now in mono under the current one, and Steer, Open and Stop, which asks once more. The others show the elapsed time and their plan as a lying line. Three blue dots pulse in sequence beside the current activity while the agent thinks, writes, runs a command or uses another tool. They show activity, not a completion estimate. From the seventh on they are "4 more". Agents at rest are one line, on phones a list with Give work. Under it stand the next three crons, and at the foot New cron and All crons.
 - **Done today:** a line of 32 for each task that was finished and each cron that ran, newest first, five and then the rest. Every run of the day is behind "12 cron runs, all fine", the day's chats behind "Chats today, 7", and what finished before the day began behind "Since you looked, 1". The day starts at 04:00; before that it is called by its weekday.
 - **A chat beside** (`v`, or Show the chat) takes the place of the right column, half and half in 180ms, with one line for the runs above it. It is the transcript as a pane with a field of its own, and it never touches the chat that is open in Chat. While a question waits there, the field answers it. Escape closes it, and the focus goes back to where it was.
 - **The box to ask** writes to one agent, picked from its menu, and says "Reply to Forge" while that agent's question waits: then what is typed is the answer. What the agent says appears above it.
@@ -506,10 +505,10 @@ What needs the operator now, the work under way, and a chat that opens in place 
 
 ### Conversation
 
-A chat is a ruled transcript (`src/features/chat/transcript/`). A rule with a node on the column's edge stands above every turn.
+A chat is a calm centered reading canvas (`src/features/chat/transcript/`). The user's prompt sits in a quiet rounded bubble; answers stay open on the matte stage.
 
-- **Head:** 60 high: the chat's name in Title, what kind of chat it is at 13, and at the right what runs in the background, Search, Call and Reset. A tool the gateway does not offer is not there. While Files are put away, the button that brings them back stands first. It holds no model and no state: those are with the message box and in the turn itself.
-- **A turn** has two columns: 64 for the time in mono and the agent's key, then up to 648 for the text (52 in a narrow column, 44 on phones). What was asked heads it in serif at 21.6, or 18.4 when it is long. The answer is plain text at 16 on 26.
+- **Head:** compact common bar height: the chat's name in Title, what kind of chat it is at 13, and at the right what runs in the background, Search, Call and Reset. A tool the gateway does not offer is not there. While Files are put away, the button that brings them back stands first. It holds no model and no state: those are with the message box and in the turn itself.
+- **A turn** has a narrow time and agent-key gutter beside a bounded reading column, centered in the stage. The prompt sits in a rounded tinted bubble at readable body size; the answer is plain text with generous line height. Narrow screens shorten the gutter and padding without hiding the time, key or actions.
 - **The work** behind an answer is one line at 13: up to five diamonds, one sentence made from the calls ("Read signup.ts, changed 2 files"), how long it took, and an arrow. It opens to the steps, and each step to its result. A failed step says its error on its line.
 - **The running turn** shows its steps bare: the plan's when the agent keeps one, else the last five calls under "12 earlier steps". The tool in use stands beside the current step in mono, and the step's own clock at the right. Text arrives below with a blue block at its true end. When the answer is complete, the steps fold into the line in 160ms.
 - **Waiting, stopped, failed:** a step that "needs your OK" or "asks you" is orange, a stop is a hollow diamond with "You stopped it", a failure is red with Try again under it. While the gateway waits to ask a model again, its own sentence stands at the current step with the seconds counting down ("Retrying in 12s"), and the work stays blue. Try again stands only in the tab that sent the message, and names a file of it that can no longer be had before anything is sent. An unfinished plan of a run that is over stays with its turn as one line, "Paused".
@@ -522,25 +521,29 @@ A chat is a ruled transcript (`src/features/chat/transcript/`). A rule with a no
 
 One box at the foot of every chat (`src/features/chat/MessageBox.tsx`, its parts in `chat/box/`). Whatever the agent needs opens inside it, above the field, so there is one place to look, one field to type in and one filled button.
 
-- **Frame.** As wide as the transcript above it, with no rule between them: 88 at both sides, where the transcript's words begin (48 and 24 in a chat column under 860, 12 and 12 on phones), 14 below. A plate with a thin line. On top the field, 16 on 26, from one line to seven, with 11 above and 14 at the sides; under a hairline one row of tools. At rest it is 88 high.
+- **Frame.** A generous rounded matte composer centered with the transcript, with the writing field above a compact tool row rather than a sheet divided by a page-wide rule. The field grows from one line up to seven with 11 above and 14 at the sides; the tools keep their order and hit regions. On narrow screens the same composer uses the available width without covering the transcript.
 - **The row.** Quiet tools on the left: attach, dictate, Prompts, Commands, model, effort. On the right one hint ("⌘K commands", "⇧ Enter new line", "2 attached", "Answer the question"), Better, the clock and Stop while the agent works, and Send with its arrow, always in the same place. Under 1020 the hint goes, under 860 the word Prompts, in a column of 620 Commands and effort move behind three dots, on phones the model too, and Send is its arrow.
+- **Composer menus.** Each row in the model chooser puts the model name first and shows the provider's icon. Search the recipient menu by agent name or ID.
+- **References.** In chat, use `@` for an agent, `/` for a command at the start of the message, or `$` for a skill. Type the symbol or press its shortcut. Click a choice or use the arrow keys and Tab or Enter to insert it without sending. Escape closes the list. In chat and on the Desk, pills highlight the words without changing the text you edit, copy or send. Mentioning an agent does not change the recipient.
 - **Yours is warm.** While the operator is in the field, or words stand in it, the field and its row turn `written`, the line turns orange, and the lamp in the margin lights. Send is orange with `send-ink` on it. Before that the lamp is hollow. It lights as well when something waits, and is red after a failed run.
 - **State.** `boxState()` says what the box is for: an OK before a question, a question before the work under way, then a task to review, then a failed run. The state sets the lamp in the margin, the words in the empty field, and the main button: Send, Submit answer or Next, Send back. Where another button of the box is the filled one, the main button is outlined. One need is open at a time; the others stand as one line of 44. A failed run has a cross at the end of its line: it was seen then, as with Mark seen on the Desk, and is told nowhere again, neither in the box nor in the list of agents nor on the Desk.
 - **Questions.** A thin orange line along the upper edge, the question in Title, the time left in Mono, Back and Skip. Options are rows of 44, and the field is the own answer. A draft that was there before stays a draft until somebody says otherwise. Escape folds the question. A private answer has a masked field of its own, and its text never enters the page's markup, a draft, the history or storage.
 - **OKs.** The whole command in a dark block that wraps and scrolls above eight lines. Allow once stays locked until the end of the command was in view. Always allow stands behind an arrow. Writing something else denies the command first.
 - **Lines above the field,** each with a mark in the first column and its words at the right end: messages that wait (48), Better (48), files as chips of 40, and at 13 what became of a message, a recording, a change of model.
 - **Prompts.** A list of what was asked in this chat, the latest first, with the pinned ones above it. Picking one goes there, as a mark on the ruler does; on a phone it is the only way.
-- **Live horizon.** While the agent works, a segmented equalizer rises from the floor of the chat over its whole width, behind the box and under the transcript's words (`box/LiveHorizon.tsx`): bars of 10, 14 apart, cut into cells of 10, up to eight cells above the box, however high that is, in `live` at 24% (16% on the light themes), fading out upward. The bars step from height to height without easing. It is off while something waits for the operator. Decoration, so it is not drawn in performance mode or under reduced motion.
+- **Live horizon.** While the agent works, a restrained quiet strip of blue activity can sit behind and just above the composer (`box/LiveHorizon.tsx`). It stays secondary to the task and its actions, never changes the layout and is absent while the operator's answer is required. Reduced motion and performance mode keep it still; waits still use the semantic orange.
 - **Bar.** Microphone, Commands, Better once there is text, model, effort, main button. In a column of 620 or less Commands and effort move behind three dots, below 440 the model too. Widths are measured in design pixels, so larger text counts as less room.
 
 The controls for a question (`questions/QuestionControls`) and an OK (`approvals/ApprovalControls`) are the same on the Desk and on a task's page, where options are 50 high.
 
 ### Tasks
 
-One card and one page, on the board, in the side panel, on the Desk and in the chat (`src/features/kanban`).
+Tasks opens **Workboard** when available, both on the full board and in the side panel. Pick a board to see unfinished tasks with live status and the assigned agents' avatars. Turn on **Done** to include finished work. Workboard is read-only here.
+
+Choose **Nerve** for the separate, editable local board. Its cards leave no empty row above the title when there are no labels or priority to show. The same card and page appear on the board, in the side panel, on the Desk and in the chat (`src/features/kanban`).
 
 - **Tasks board:** a strip of 84 in the tone of the bars (the title, search 240 wide, the priority filter, Proposals, New task), then lanes side by side on graph paper: equal, each at least 236 wide, scrolling together in one place, with heads of 48 that stay in view and a node where a lane's rule meets the rule under the heads. Cards stand 10 apart and 10 from the lane's edge. A configured column title is shown exactly as typed.
-- **Task card (`KanbanCard`):** one component in two forms. *Tall*, on the board: labels in mono and the priority when it is not normal, the title in serif 15 on 22, two lines at 13, the steps of the run as diamonds, then the key of 22, the name, and a note, a clock or a button. *Low*, in lists: the key of 28, the title with one line under it, then the same at the right. The lower edge and the key carry the state: blue while its agent works, orange while it asks or waits in Review, red after a failure, nothing otherwise. A question or a reason stands in place of the text, and in Review the start of the result. There is one button at most: Answer, Approve, Try again, or Read it again (Open, where a command waits for an OK in the chat). A finished card is flat and dark.
+- **Task card (`KanbanCard`):** one component in two forms. *Tall*, on the board: labels in mono and the priority when it is not normal, the title in the heading face, 15 on 22, two lines at 13, the steps of the run as diamonds, then the key of 22, the name, and a note, a clock or a button. *Low*, in lists: the key of 28, the title with one line under it, then the same at the right. The lower edge and the key carry the state: blue while its agent works, orange while it asks or waits in Review, red after a failure, nothing otherwise. A question or a reason stands in place of the text, and in Review the start of the result. There is one button at most: Answer, Approve, Try again, or Read it again (Open, where a command waits for an OK in the chat). A finished card is flat and dark.
 - **A card in the hand:** picked up by mouse anywhere but on a button, by touch only at its grip, by keyboard with Space on the grip. It leans 1.4°, and up to 5° more with speed, prints 14 right and 16 down, and stays under the pointer; the others make room in 150 ms and a hatched mark holds its place. A label under it says what the drop does ("Dropping here starts Ada"), and the card lights up or goes dark with it. Moved by keys it floats beside its place, and every step is read out.
 - **A task's page (`TaskPage`):** over the right 578 of the board on the panel's surface with a tint at its edge, and in the side panel. It is a panel page: a bar, the title with one sentence on where the task stands, then parts with their names in the margin, each there only while it applies. Title and text are changed where they stand; Column, Assigned to, Priority and Labels are underlined words. While it is open its button is the only blue one.
 - **Tasks in the side panel (`TasksTab`):** the board in one column, what needs you on top: Review, In progress, To do, the board's own columns, then Backlog and Done, folded to two titles and "Show three". Each lane is a part of a panel page with its name in the margin and low cards 8 apart beside it. The headline counts what needs you ("One to review, one to answer"), the same count that lights the lamp on the tab; proposals from agents count too, with their button beside it. A card is carried as on the board, up and down only: the lane under the middle of the card takes it, grows, and moves the ones below as blocks, while the lane it left keeps its height. It leans 0.9° there, and up to 4° more. Whatever changes its place slides there in 150 ms. A task opens as a page in place of the list; from 940 up both stand side by side, with the task that needs you first, which stays while it is read. A field somebody types in stays on its place on screen, whatever changes above it.
@@ -548,7 +551,7 @@ One card and one page, on the board, in the side panel, on the Desk and in the c
 ### Side panel
 
 - **Side panel** (`features/workspace`): one panel at the right of the chat holds Agents, Memory, Crons, Tasks and Config behind five tabs. Agents is 360 wide and fixed. The other four share one width, 608 at first, which is what Files and Agents take up together, so opening a panel leaves the chat its width. Its left edge drags from 440 to what leaves the chat 520, and a button gives it the whole window. Its parts are in `features/workspace/panel` and shown at `/parts`.
-  - *Header:* 60 with its rule. The open tab is in heading color, and a diamond on the rule slides to the next one. A tab has a lamp and never a number: red on Crons while one stands failed, orange on Tasks while something needs you, none while its list is not known.
+  - *Header:* compact common bar height. The open tab has an inset rounded selection in heading color; other tabs stay quiet. A tab has a lamp and never a number: red on Crons while one stands failed, orange on Tasks while something needs you, none while its list is not known.
   - *A page:* a bar of 56 (agent keys, search, one action), a headline in Title with one line under it, then parts: a rule, the name in a margin of 120, the content 16 further right. A page opens over its list and leads back to the same place; from 940 wide the two stand side by side, with a page always open. Under 520 names stand above their content. Steps go by the panel's own width, in container queries.
   - *States:* the headline says it, in the same place and type: loading (after 300 ms, with a light running along unlit cells), did not load and why, not offered, or not connected since when. Without a connection everything stays readable, and whatever would change something is dimmed to 42% and says so when pressed. There is no spinner and no red box.
 - **Agents list** (`features/sessions`): an agent is a row of 44 with its key, its name in Card and its model at the right; its chats are rows of 30 below it, with a lamp under the key. A row says one thing at its right end, the first that applies: failed with the time, asks you, to approve, a running clock, to review, new reply. A chat at rest says nothing. A simple question opens under its row, with its options as numbered buttons. Under the pointer and the focus the row's actions stand in place of its note, on touch screens in a menu; the reply, the tokens and the step are on a card beside the panel. Chats below chats stand 16 further in, up to five levels. What is hidden here (all subagents, the chats of one messenger, crons one by one) leaves this list only, takes along what stands below it, and never hides the open chat. The button for it in the head says how many are hidden. Old subagents can also be deleted together, from the menu of their agent or from that window: whose, how long not used (an hour, a day, a week), their names with the last time, and one red-worded button with the number. What stays is said with its reason.
@@ -581,19 +584,19 @@ Every model and effort in the fleet (`src/features/models`), as the second tab o
 
 ### Windows
 
-Settings, Notes and the setter of Models come in at the right edge: the page's ground, a rule, and a hard shadow of 6 to the left. The command palette, Connect, a new note, an update and every question stand in the middle or near the top on the floating surface. A call has the whole screen of a phone.
+Settings, Notes and the setter of Models come in at the right edge: the page's ground, a rule, and a soft shadow to the left. The command palette, Connect, a new note, an update and every question stand in the middle or near the top on the floating surface. A call has the whole screen of a phone.
 
-- A window has one title in serif, one blue main button at most, and a head, a body that scrolls and a foot divided by rules. It never has a box in a box.
+- A window has one title in the heading face, one blue main button at most, and a head, a body that scrolls and a foot divided by rules. It never has a box in a box.
 - Something about a setting is a line with a lamp and words under it, never a colored box.
 - Escape closes what is on top and stops there. The focus goes back to what opened it.
 - On a phone a window keeps clear of the safe areas, and keycaps are not drawn.
-- **Settings:** six tabs on a rule: Connection, Models, Audio, Appearance, App and Host. Under them parts with a serif name, and rows: a name and one line on what it does at the left, the control at the right, or below where there is no room. A pick of theme, font or text size applies at once and can be undone for 6 seconds. Themes are four samples in their own colors. Who reads and who transcribes is a row of chips. Host shows four readings with a line of the last minutes each; a press on one shows what is behind it. Orange and red stand only where a reading is high or critical, with the word. The foot has Sign out and the version.
+- **Settings:** six tabs on a rule: Connection, Models, Audio, Appearance, App and Host. Under them parts with a heading-face name, and rows: a name and one line on what it does at the left, the control at the right, or below where there is no room. A pick of theme, font or text size applies at once and can be undone for 6 seconds. Each theme has a sample in its own colors. Who reads and who transcribes is a row of chips. Host shows four readings with a line of the last minutes each; a press on one shows what is behind it. Orange and red stand only where a reading is high or critical, with the word. The foot has Sign out and the version.
 - **Usage:** opens from the top bar. What was spent stands under the title in one line, with who estimates it and for which days. Limits of a plan come first, because they are what stops work: a name, how much is used, when it starts again, and a meter that turns orange from 80% ("high") and red from 95% ("nearly used up", then "used up"). A reading that is held over says how old it is, and a plan that could not be read says why. Under them the days to look at, then a row for each provider that opens to its tokens, messages and errors, and one line that sums everything.
 - **Notes:** a new note is a small window near the top, on a touch screen in the middle of what the keyboard leaves free: the text, the microphone, and Save as the main button. The list is a column of 360 at the right end, beside the room where there is width for both, over it where there is not, and the whole screen on a phone. It has a search, a choice of Current and Archived, and for each note the text and one line: when it was written, pinned or waiting to be sent, then Pin, Archive and Edit. Editing turns the note into a plate; deleting asks in the row itself.
 - **Command palette:** 608 wide near the top: the search, a sentence on what it looks through, then rows under small headings, each with what it is under its name. The picked row has a tint and a blue edge. Keys are named at the foot where there is a keyboard.
 - **Questions before something happens:** a title that asks ("Restart the OpenClaw gateway?"), one line on what follows, then Cancel and a button with the verb. What cannot be undone has the red words.
 - **Calls:** a ringing call comes in under the top bar, on a phone at the foot, with the key of the agent, what it wants, and Answer and Decline; its lower edge is orange while it rings. Missed calls are a list in the top bar. During a call the window shows who speaks in a margin, what is happening in one line with a lamp, and Mute and End call.
-- **Sign-in page:** the ground, the mark at rest with the name, a title in serif, one line under it, then the password with Sign in beside it. No box. What went wrong is a line with a red lamp and words. The page while Nerve starts, the page after a crash and the page of an installed Nerve that is offline have the same form.
+- **Sign-in page:** the ground, the mark at rest with the name, a title in the heading face, one line under it, then the password with Sign in beside it. No box. What went wrong is a line with a red lamp and words. The page while Nerve starts, the page after a crash and the page of an installed Nerve that is offline have the same form.
 
 ## Do's and Don'ts
 
@@ -603,15 +606,15 @@ Settings, Notes and the setter of Models come in at the right edge: the page's g
 - **Do** set times, counts, durations, models, paths and commands in mono with tabular figures.
 - **Do** keep lamps dark in lists of finished work (The Dark History Rule).
 - **Do** give a list item's main action an outlined button, and every other action a muted underlined word (The Action Tier Rule).
-- **Do** check a change in all four themes, at text sizes 10, 13, 15 and 24, on a phone too, where what a finger presses stays at 44 while the words get smaller, with the keyboard alone, and with reduced motion.
+- **Do** check a change in every theme, at text sizes 10, 13, 15 and 24, on a phone too, where what a finger presses stays at 44 while the words get smaller, with the keyboard alone, and with reduced motion.
 
 ### Don't:
 - **Don't** write a color value outside `themes.ts`, or a time outside `motion.css`.
-- **Don't** use a heavier weight, faux bold, or capitals to give words more importance.
+- **Don't** use a weight or capitals outside the type table (600 and 500 there, 400 everywhere else), and never faux bold.
 - **Don't** color anything that does not report work, waiting, failure or a pick; links and code are the only other colored words.
 - **Don't** give an agent a color of its own.
-- **Don't** blur, glow, or soften a shadow, and don't print a shadow to the right under something that rests.
+- **Don't** glow or bloom, and don't stamp a hard, unblurred shadow or one to the side under something that rests.
 - **Don't** put a box around a column, a panel or another box.
 - **Don't** replace a lamp with a dot, a badge or a glyph icon, and never make color the only signal.
 - **Don't** pulse or loop anything beyond the signs of work (The Switch Rule), and don't let a component decide about reduced motion by itself.
-- **Don't** round a surface beyond 4.
+- **Don't** round a surface beyond 8, and never round a panel of the frame.

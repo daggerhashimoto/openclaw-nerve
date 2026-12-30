@@ -57,7 +57,7 @@ describe('while a model provider fails', () => {
 describe('RetryTurn', () => {
   it('says which file is gone, then sends what is left only on a second click', async () => {
     const send = vi.fn(async (withoutMissing?: boolean) => (withoutMissing ? { ok: true as const } : { ok: false as const, missing: ['report.pdf'], rest: true }));
-    render(<RetryTurn turn={{ key: 'k', send }} />);
+    render(<RetryTurn turn={{ sessionKey: 'agent:ada:main', key: 'k', send }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Nothing was sent: report.pdf is no longer available.');
     fireEvent.click(screen.getByRole('button', { name: 'Send without it' }));
@@ -66,7 +66,7 @@ describe('RetryTurn', () => {
   });
 
   it('offers nothing to send when the message was only the files', async () => {
-    render(<RetryTurn turn={{ key: 'k', send: async () => ({ ok: false, missing: ['a.png', 'b.png'], rest: false }) }} />);
+    render(<RetryTurn turn={{ sessionKey: 'agent:ada:main', key: 'k', send: async () => ({ ok: false, missing: ['a.png', 'b.png'], rest: false }) }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Nothing was sent: a.png, b.png are no longer available. Attach them to a new message.');
     expect(screen.queryByRole('button')).toBeNull();
@@ -74,7 +74,7 @@ describe('RetryTurn', () => {
 
   it('shows why the gateway refused and can be pressed again', async () => {
     const send = vi.fn(async () => ({ ok: false as const, error: 'agent is busy' }));
-    render(<RetryTurn turn={{ key: 'k', send }} />);
+    render(<RetryTurn turn={{ sessionKey: 'agent:ada:main', key: 'k', send }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Not sent: agent is busy');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));

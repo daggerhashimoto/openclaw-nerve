@@ -1,0 +1,25 @@
+@font-face {
+  font-family: 'Nerve Explorer';
+  src: url('/fonts/explorer/SymbolsNerdFont-Explorer.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+}
+
+@layer components {
+  .explorer-icon {
+    flex: none;
+    width: calc(16 * var(--u));
+    height: calc(16 * var(--u));
+    text-align: center;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  /* Keep private-use characters out of filenames, clipboard text and fallback fonts. */
+  [data-explorer-icons] .explorer-icon::before {
+    display: block;
+    content: attr(data-glyph);
+    font: 400 calc(16 * var(--u)) / 1 'Nerve Explorer';
+  }
+}

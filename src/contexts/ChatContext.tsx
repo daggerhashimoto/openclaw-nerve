@@ -167,7 +167,7 @@ interface ChatContextValue {
    * the names of the files that can no longer be had, and then nothing went out; `withoutMissing` sends
    * what is left. `refused` is what the gateway said to the last try.
    */
-  failedTurn?: { key: string; refused?: string; send: (withoutMissing?: boolean) => Promise<RetryResult> } | null;
+  failedTurn?: { sessionKey: string; key: string; refused?: string; send: (withoutMissing?: boolean) => Promise<RetryResult> } | null;
   /** Reset confirmation dialog state — rendered by the consumer, not the provider */
   showResetConfirm: boolean;
   confirmReset: () => Promise<void>;
@@ -286,12 +286,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, []);
   // The last message sent from this tab in each room, with its files, until its run ends well.
   const sentRef = useRef(new Map<string, SentPrompt>());
-  /** A run ended. One that ends well settles its own message, and any that had failed before it: the chat went on. */
-  const noteSentEnd = useCallback((room: string, runId: string, well: boolean) => {
+  const [sentRevision, setSentRevision] = useState(0);
+  /** An error for a different or unidentified run supersedes any earlier offer, even one recovered
+   * solely from history. Two consecutive errors may leave the same notice and no new message. */
+  const noteSentEnd = useCallback((room: string, runId: string | undefined, well: boolean) => {
     const sent = sentRef.current.get(room);
     if (!sent) return;
-    if (well && (sent.key === runId || sent.failed)) sentRef.current.delete(room);
-    else if (!well && sent.key === runId) sentRef.current.set(room, { ...sent, failed: true });
+    if (well && sent.key !== runId && !sent.failed) return;
+    if (!well && sent.key === runId) sentRef.current.set(room, { ...sent, failed: true });
+    else sentRef.current.delete(room);
+    if (currentSessionRef.current === room) setSentRevision(revision => revision + 1);
   }, []);
   // Stop was pressed in this tab for the run on screen.
   const stopPressedRef = useRef(false);
@@ -1009,7 +1013,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const resetRoom = classified.runId && resetRunsRef.current.get(classified.runId);
       if (resetRoom && isFrameOfRoom(room, resetRoom)) return;
       if (!isFrameOfRoom(classified.sessionKey, currentSk)) {
-        if (room && classified.runId && (classified.type === 'chat_final' || classified.type === 'chat_error')) {
+        if (room && (classified.type === 'chat_final' || classified.type === 'chat_error')) {
           for (const key of roomKeysForFrame(room)) noteSentEnd(key, classified.runId, classified.type === 'chat_final');
         }
         // The unread mark can be clicked before history catches up. Only keep
@@ -1476,7 +1480,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         // transcript row at all. Keep the reason on screen as a system line (its "Error:" opening
         // lights the pane red) instead of letting it vanish with the run.
         const errorText = chatErrorText(cp);
-        noteSentEnd(currentSk, runId, false);
+        // The run chosen for display can be a fallback; only the gateway's own key proves a failure.
+        noteSentEnd(currentSk, classified.runId, false);
         if (errorText && !noticedErrorRunsRef.current.has(runId)) {
           noticedErrorRunsRef.current.add(runId);
           while (noticedErrorRunsRef.current.size > 64) {
@@ -1562,9 +1567,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // `sendSession`: the chat the message was written in. Something may have to be waited for between the
   // press and this call, and the operator may have opened another chat meanwhile: the message still goes
   // where it was written for, and the chat on screen hears nothing of it.
-  // `quiet`: a refused send leaves no "Not sent" copy in the transcript, because its message is not in
-  // the composer and the caller offers it again.
-  const sendPrompt = useCallback(async (sendSession: string, text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload, quiet = false): Promise<SendResult> => {
+  // A retry belongs to its original turn, not to the draft. A refusal restores that offer, not a
+  // "Not sent" copy in the transcript.
+  const sendPrompt = useCallback(async (sendSession: string, text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload, retryOf?: SentPrompt): Promise<SendResult> => {
     // Before the session list has answered no chat is open, and the gateway refuses a send without
     // one: the message stays with the operator and nothing goes into the transcript.
     if (!sendSession) return { ok: false, error: 'No chat is open yet. Send it again in a moment.' };
@@ -1596,8 +1601,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, userMsg]);
       setIsGenerating(true);
     }
+    const sessionId = sessionsRef.current.find(row => getSessionKey(row) === sendSession)?.sessionId;
+    const sending = { key: tempId, sessionId, text, images, uploadPayload };
     sentRef.current.delete(sendSession);
-    sentRef.current.set(sendSession, { key: tempId, text, images, uploadPayload });
+    sentRef.current.set(sendSession, sending);
     if (sentRef.current.size > MAX_SENT_KEPT) sentRef.current.delete(sentRef.current.keys().next().value as string);
     if (onScreen && !runOnScreen) {
       setLastFrameAt(Date.now());
@@ -1611,7 +1618,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     // The bubble's tempId is the send key: the gateway records the prompt under it, so a
     // history read can tell its recorded copy apart from another prompt with the same text.
     const idempotencyKey = tempId;
-    noteSendKey(sendSession, idempotencyKey);
+    if (!retryOf) noteSendKey(sendSession, idempotencyKey);
     try {
       const ack = await sendChatMessage({
         rpc,
@@ -1742,7 +1749,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         voiceRunRef.current = null;
       }
 
-      if (quiet && !unconfirmed && sendSession === currentSessionRef.current) {
+      if (retryOf && !unconfirmed && sentRef.current.get(sendSession) === sending) {
+        sentRef.current.set(sendSession, { ...retryOf, refused: errMsg });
+      }
+      if (retryOf && !unconfirmed && sendSession === currentSessionRef.current) {
         const others = (m: ChatMsg) => m.tempId !== tempId;
         msgHook.setAllMessages(prev => prev.filter(others));
         msgHook.setMessages((prev: ChatMsg[]) => prev.filter(others));
@@ -1788,37 +1798,42 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   // ─── Send a failed turn again ─────────────────────────────────────────────
   const idle = !isGenerating && connectionState === 'connected' && !sessionsStale
-    && !(session && (isSessionLive(session) || !writable(session)))
+    && session && writable(session) && !isSessionLive(session) && !session.hasActiveRun && !session.activeRunIds?.length
     // A queued message still runs; one that was withdrawn does not.
     && !intervention?.rows.some(row => row.state !== 'cancelled' && row.state !== 'revoked');
-  // `sentRef` changes with the frames that change the messages, and with a refusal.
-  const [refusals, setRefusals] = useState(0);
-  const sendAgain = useCallback(async (key: string, withoutMissing = false): Promise<RetryResult> => {
-    const room = currentSessionRef.current;
-    /** The message, while it is still the one to send: something may run by now, or another chat be open. */
-    const current = () => {
-      const sent = sentRef.current.get(room);
-      return room === currentSessionRef.current && !isGeneratingRef.current && sent?.key === key && canSendAgain(getAllMessages(), sent) ? sent : null;
-    };
-    const sent = current();
-    if (!sent) return { ok: false, error: 'The chat has moved on.' };
-    const { uploadPayload, missing } = await filesToSendAgain(sent, getSessionAgentId(room));
-    const rest = Boolean(sent.text.trim() || sent.images?.length || uploadPayload);
-    if (missing.length && !(withoutMissing && rest)) return { ok: false, missing, rest };
-    if (!current()) return { ok: false, error: 'The chat has moved on.' };
-    const result = await sendPrompt(room, sent.text, sent.images, uploadPayload, true);
-    if (result.ok || result.unconfirmed) return { ok: true };
-    // Not taken: the message waits as before, with its files and the reason.
-    sentRef.current.set(room, { ...sent, refused: result.error });
-    setRefusals(count => count + 1);
-    return { ok: false, error: result.error };
-  }, [getAllMessages, sendPrompt]);
-  const failedTurn = useMemo(() => {
-    void refusals;
+  const eligible = useMemo(() => {
+    void sentRevision;
     const sent = sentRef.current.get(currentSession);
-    return idle && canSendAgain(msgHook.messages, sent)
-      ? { key: sent.key, refused: sent.refused, send: (withoutMissing?: boolean) => sendAgain(sent.key, withoutMissing) } : null;
-  }, [idle, msgHook.messages, currentSession, sendAgain, refusals]);
+    return idle && sent && (!sent.sessionId || sent.sessionId === session?.sessionId) && canSendAgain(msgHook.messages, sent) ? sent : null;
+  }, [idle, session?.sessionId, msgHook.messages, currentSession, sentRevision]);
+  const eligibleRef = useRef<SentPrompt | null>(null);
+  useLayoutEffect(() => {
+    eligibleRef.current = eligible;
+    return () => { eligibleRef.current = null; };
+  }, [eligible]);
+  const failedTurn = useMemo(() => {
+    if (!eligible) return null;
+    const sent = eligible;
+    const room = currentSession;
+    return {
+      sessionKey: room, key: sent.key, refused: sent.refused,
+      async send(withoutMissing = false): Promise<RetryResult> {
+        // Both the banner and transcript hold this offer. Recheck it after reading files: the first
+        // send consumes it synchronously, and even a refused send restores a different offer.
+        const epoch = getRunEpoch();
+        const current = () => eligibleRef.current === sent && sentRef.current.get(room) === sent
+          && currentSessionRef.current === room && !activeRunIdRef.current && epoch === getRunEpoch()
+          && canSendAgain(getAllMessages(), sent);
+        if (!current()) return { ok: false, error: 'The chat has moved on.' };
+        const { uploadPayload, missing } = await filesToSendAgain(sent, getSessionAgentId(room));
+        if (!current()) return { ok: false, error: 'The chat has moved on.' };
+        const rest = Boolean(sent.text.trim() || sent.images?.length || uploadPayload);
+        if (missing.length && !(withoutMissing && rest)) return { ok: false, missing, rest };
+        const result = await sendPrompt(room, sent.text, sent.images, uploadPayload, sent);
+        return result.ok || result.unconfirmed ? { ok: true } : { ok: false, error: result.error };
+      },
+    };
+  }, [eligible, currentSession, getRunEpoch, getAllMessages, sendPrompt]);
 
   const resetTarget = useRef<{ key: string; id?: string; epoch: number } | null>(null);
   const guarded = (interventionAccess?.guarded ?? Boolean(session?.sessionId)) || Array.isArray(session?.activeRunIds);

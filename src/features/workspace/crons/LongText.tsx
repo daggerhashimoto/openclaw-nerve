@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { WordButton } from '@/components/ui/WordButton';
 import { cn } from '@/lib/utils';
 
-/** Up to this many letters a task is a sentence or two, and stands in serif. */
+/** Up to this many letters a task is a sentence or two, and stands in the heading face. */
 const SAID = 280;
 /** Beyond this many lines or letters the rest folds away. */
 const MOST_LINES = 14;

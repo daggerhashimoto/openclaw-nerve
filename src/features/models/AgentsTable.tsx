@@ -66,7 +66,7 @@ export const AgentsTable = memo(function AgentsTable({ shows }: { shows: (settin
                 title={`Select everything ${nameOf(id)} runs on`}
                 onClick={() => pick(COLUMNS.map(({ kind }) => settingKey(kind, id)), { who: nameOf(id), what: 'All its settings', agentId: id })}
               >
-                <AgentKey name={nameOf(id)} letters={lettersOf(id)} state={live ? 'live' : 'off'} decorative />
+                <AgentKey name={nameOf(id)} letters={lettersOf(id)} agentId={id} state={live ? 'live' : 'off'} decorative />
                 <span className="type-card truncate">{nameOf(id)}</span>
               </button>
             )}

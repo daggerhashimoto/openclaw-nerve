@@ -2,8 +2,8 @@
  * Sending the message of a failed turn again.
  *
  * Sending is not undone, so this offers only what is certain: a message this tab sent, whose own run this
- * tab saw fail, while it is still the last one in its chat. The transcript cannot tell as much. There the
- * words of a channel, of another agent and of the operator all carry a send key.
+ * tab saw fail live or in a keyed terminal reply, while it is still the last one in its chat. A transcript
+ * alone cannot say whose words they were: a channel, another agent and the operator all carry a send key.
  *
  * A run can have done part of the work before it failed, so it is always a new turn: a new prompt under a
  * new key, with the words and files of the old one.
@@ -14,6 +14,8 @@ import type { ChatMsg, ImageAttachment, OutgoingUploadPayload } from '@/features
 export interface SentPrompt {
   /** The key it went out under, which is also the id of the run it began. */
   key: string;
+  /** A reset can replace the chat under the same key. */
+  sessionId?: string;
   text: string;
   images?: ImageAttachment[];
   uploadPayload?: OutgoingUploadPayload;
@@ -32,11 +34,23 @@ function promptKey(prompt: ChatMsg): string | null {
 
 /** Whether the message this tab last sent in a chat failed and is still the last prompt there. */
 export function canSendAgain(messages: readonly ChatMsg[], sent: SentPrompt | undefined): sent is SentPrompt {
-  if (!sent?.failed) return false;
-  const prompt = messages.filter((msg) => msg.role === 'user' && !msg.isSystemNotification).at(-1);
-  return prompt !== undefined && promptKey(prompt) === sent.key
-    // Another run has reported since, such as an automation: the chat went on.
-    && !messages.slice(messages.indexOf(prompt) + 1).some((msg) => msg.role === 'assistant' && msg.terminalRunId !== undefined && msg.terminalRunId !== sent.key);
+  if (!sent) return false;
+  let failed = sent.failed === true;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (msg.role === 'user' && !msg.isSystemNotification) {
+      return failed && !msg.failed && !msg.pending && !msg.unconfirmed && promptKey(msg) === sent.key;
+    }
+    if (msg.stopped || (msg.delivery && msg.delivery.from !== 'post')) return false;
+    if (msg.role !== 'assistant') continue;
+    if (msg.liveFinal && msg.liveFinal.runId !== sent.key) return false;
+    if (msg.terminalRunId !== undefined) {
+      if (msg.terminalRunId !== sent.key) return false;
+      // A dropped connection can cost us the error frame. Never infer it from text or session status.
+      if (msg.terminalError) failed = true;
+    }
+  }
+  return false;
 }
 
 /** A picked file can have been moved, changed or deleted since: the browser then refuses to read it. */

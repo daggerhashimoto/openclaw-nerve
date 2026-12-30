@@ -17,6 +17,7 @@ import { TOOL_HANDLERS } from '../src/tools/invoke.js';
 import { schema } from './helpers/schema.js';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const workboard = JSON.parse(fs.readFileSync(new URL('./fixtures/workboard-contract.json', import.meta.url), 'utf8')) as { methods: Record<string, { scope: string }>; events: Record<string, { scope: string }> };
 
 /**
  * Gateway methods named as the first argument of an RPC call in some source text: a string literal,
@@ -88,6 +89,13 @@ describe('manifest', () => {
 
   it('gives each method the scope the published schema gives it', () => {
     for (const entry of METHODS) {
+      const plugin = workboard.methods[entry.name];
+      if (plugin) {
+        expect(schema.methods[entry.name], entry.name).toBeUndefined();
+        expect(entry).toMatchObject({ scope: plugin.scope, status: 'unsupported', owner: 'v1-out' });
+        expect(implementedMethods()).not.toContain(entry.name);
+        continue;
+      }
       const published = schema.methods[entry.name]?.scope;
       // The pinned 2026.12.2 release predates viewer-only recovery. Pin its
       // newer scope explicitly and still compare any schema that includes it.
@@ -101,6 +109,13 @@ describe('manifest', () => {
         continue;
       }
       expect(entry.scope, entry.name).toBe(published);
+    }
+  });
+
+  it('keeps Workboard plugin events unsupported and unadvertised', () => {
+    for (const name of Object.keys(workboard.events)) {
+      expect(EVENTS.find((entry) => entry.name === name)).toMatchObject({ status: 'unsupported', owner: 'v1-out' });
+      expect(implementedEvents()).not.toContain(name);
     }
   });
 

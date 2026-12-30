@@ -13,7 +13,7 @@ const SESSIONS = ['agent:ada:main', 'agent:bo:main', 'agent:ada:subagent:1'].map
 vi.mock('@/contexts/SessionContext', () => ({
   useSessionContext: () => ({ sessions: SESSIONS, agentStatus: {}, agentName: 'Agent', identityNames: { ada: 'Ada', bo: 'Bo' }, currentSession: world.currentSession }),
 }));
-vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => ({ methods: world.methods, connectionState: 'connected' }) }));
+vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => ({ methods: world.methods, connectionState: 'connected' }), useGatewayOptional: () => null }));
 vi.mock('@/features/questions/QuestionsContext', () => ({
   useAskedQuestions: () => ({ prompts: world.prompts, known: world.prompts, historyRedactions: [], canResolve: true }),
   useQuestionsContext: () => ({ state: { prompts: world.prompts, drafts: {}, steps: {}, submitting: {}, errors: {}, notices: {} }, toggleOption: vi.fn(), setFreeText: vi.fn(), setStep: vi.fn(), submit: vi.fn(), skip: vi.fn(), dismissNotice: vi.fn() }),

@@ -53,6 +53,21 @@ describe('a failed run, in its chat', () => {
     expect(show(CHAT).result.current).toBeNull();
   });
 
+  it('never borrows the failed turn across chats, even when they failed at the same time', () => {
+    const other = 'agent:ben:main';
+    world.sessions = [failed(CHAT, AT), failed(other, AT), failed(RUN, AT)];
+    world.jobs = [{ id: 'job-1', name: 'Inbox triage', lastStatus: 'error', lastRun: new Date(AT).toISOString() }];
+    const failedTurn = { sessionKey: CHAT, key: 'r1', send: vi.fn(async () => ({ ok: true as const })) };
+    const { result, rerender } = renderHook((key) => useRunFailure(key, { active: true, running: false, failedTurn }), { initialProps: CHAT });
+    expect(result.current?.retry).toBe(failedTurn);
+    rerender(other);
+    expect(result.current?.retry).toBeNull();
+    rerender(RUN);
+    expect(result.current?.retry).toBeUndefined();
+    expect(result.current?.again?.label).toBe('Run');
+    expect(failedTurn.send).not.toHaveBeenCalled();
+  });
+
   it('of a cron is dismissed for the cron, and for its row in the list', () => {
     world.sessions = [failed(RUN, AT + 500)];
     world.jobs = [{ id: 'job-1', name: 'Inbox triage', enabled: true, lastStatus: 'error', lastRun: new Date(AT).toISOString() }];

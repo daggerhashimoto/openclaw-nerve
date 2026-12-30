@@ -22,6 +22,7 @@ export const WORKBOARD_METHODS = {
   stats: 'workboard.cards.stats',
   createCard: 'workboard.cards.create',
   updateCard: 'workboard.cards.update',
+  linkDependency: 'workboard.cards.linkDependency',
   moveCard: 'workboard.cards.move',
   commentCard: 'workboard.cards.comment',
   bulk: 'workboard.cards.bulk',
@@ -111,6 +112,7 @@ export interface CreateCardInput {
 }
 
 export interface UpdateCardPatch {
+  parents?: string[];
   title?: string;
   notes?: string;
   status?: WorkboardCardStatus;
@@ -192,7 +194,15 @@ export async function createWorkboardCard(input: CreateCardInput): Promise<Workb
 
 /** Patch a card (title, notes, priority, labels, owner, and more). */
 export async function updateWorkboardCard(id: string, patch: UpdateCardPatch): Promise<WorkboardCard | undefined> {
-  return readCard(await callWorkboard(WORKBOARD_METHODS.updateCard, { id, patch }));
+  const { parents, ...fields } = patch;
+  let card: WorkboardCard | undefined;
+  if (Object.keys(fields).length) {
+    card = readCard(await callWorkboard(WORKBOARD_METHODS.updateCard, { id, patch: fields }));
+  }
+  for (const parentId of new Set(parents)) {
+    card = readCard(await callWorkboard(WORKBOARD_METHODS.linkDependency, { parentId, childId: id }));
+  }
+  return card;
 }
 
 /** Reassign a card to another agent (or clear it with null). */

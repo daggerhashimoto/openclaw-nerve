@@ -21,6 +21,13 @@ describe('inferred Workboard dependencies', () => {
     expect(inferDeps(cards).map((edge) => edge.from)).toEqual(['a', 'c']);
   });
 
+  it('uses only the unique longest title per phrase', () => {
+    const cards = [card('a', 'Database migration'), card('b', 'Database migration rollback'),
+      card('c', 'Deploy', { notes: 'After Database migration rollback lands.' })];
+    expect(inferDeps(cards)).toEqual([{ from: 'b', to: 'c', reason: 'title' }]);
+    expect(inferDeps([...cards, card('d', 'The database migration rollback')])).toEqual([]);
+  });
+
   it('chains numbered steps of one series', () => {
     const cards = [card('c1', 'Graph view: step 2 energy layout'), card('c0', 'Graph view: step 1 read links'), card('c2', 'Graph view: step 3 PR'), card('x', 'Other: step 1')];
     expect(inferDeps(cards).map(({ from, to }) => [from, to])).toEqual([['c0', 'c1'], ['c1', 'c2']]);

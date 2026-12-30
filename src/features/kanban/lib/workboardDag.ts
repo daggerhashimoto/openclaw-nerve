@@ -54,6 +54,10 @@ function cardLinks(card: WorkboardCard): CardLink[] {
   return [...links, ...parents].filter((link): link is CardLink => !!link && typeof link === 'object');
 }
 
+export function hasParent(card: WorkboardCard, parentId: string) {
+  return cardLinks(card).some((link) => link.targetCardId === parentId && typeof link.type === 'string' && upstream.has(link.type));
+}
+
 /** Dependency edges among the given cards, deduplicated, from upstream to downstream. */
 export function dagEdges(cards: readonly WorkboardCard[]): DagEdge[] {
   const ids = new Set(cards.map((card) => card.id));

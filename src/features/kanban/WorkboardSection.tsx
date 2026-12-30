@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { ChevronRight, List, Network, RotateCw } from 'lucide-react';
 import { WorkboardDag } from './WorkboardDag';
+import { hasParent } from './lib/workboardDag';
 import { inferDeps, triagePatches } from './lib/workboardDeps';
 import { WordButton } from '@/components/ui/WordButton';
 import { fetchGatewayRoute } from '@/lib/gatewayMethods';
@@ -95,18 +96,22 @@ function BoardCards({ boardId, boardName, agents, view, setView, showDone, setSh
     for (const pair of attempted.current) skipped.add(pair);
     const next = triagePatches(list.cards, deps, skipped)[0];
     if (!next) return;
-    const { card, parents, added } = next;
-    const pairs = added.map((from) => from + '>' + card.id);
-    for (const pair of pairs) attempted.current.add(pair);
+    const { card, added: [parentId] } = next;
+    const pair = parentId + '>' + card.id;
+    attempted.current.add(pair);
     writing.current = true;
     void (async () => {
       try {
-        await request('cards/' + encodeURIComponent(card.id), {
-          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parents }),
+        const { card: saved } = await request<{ card?: WorkboardCard }>('cards/' + encodeURIComponent(card.id), {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parents: [parentId] }),
         });
-        setList((previous) => previous && ({ ...previous, cards: previous.cards.map((row) => row.id === card.id ? { ...row, parents } : row) }));
+        if (saved?.id !== card.id || !hasParent(saved, parentId)) {
+          throw new Error('The gateway did not confirm the dependency.');
+        }
+        setList((previous) => previous && ({ ...previous, cards: previous.cards.map((row) => row.id === card.id
+          ? { ...row, parents: saved.parents, metadata: saved.metadata } : row) }));
         const applied = readApplied();
-        for (const pair of pairs) applied.add(pair);
+        applied.add(pair);
         try {
           localStorage.setItem(appliedKey, JSON.stringify([...applied].slice(-2000)));
         } catch {

@@ -119,6 +119,19 @@ describe('Workboard in Tasks', () => {
     expect(screen.getByRole('combobox', { name: 'Status for ' + card.title })).toHaveValue('done');
   });
 
+  it('does not remember a successful PATCH when the child lacks the requested parent', async () => {
+    const parent = { ...card, id: 'p', title: 'Plan: step 1' };
+    const child = { ...card, id: 'c', title: 'Plan: step 2', status: 'triage' };
+    fetchRoute.mockImplementation(async (path, init) => Response.json({ ok: true, ...(
+      init?.method === 'PATCH' ? { card: { ...child, parents: ['other'] } }
+        : path.endsWith('/boards') ? { boards: [{ id: 'ops' }] } : { cards: [card, parent, child] }
+    ) }));
+    await open();
+    expect(await screen.findByRole('alert')).toHaveTextContent('did not confirm the dependency');
+    expect(localStorage.getItem('nerve.workboard.triageDeps.applied')).toBeNull();
+    expect(fetchRoute.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1);
+  });
+
   it('serializes parent writes, preserves concurrent storage and retries failures on remount', async () => {
     const key = 'nerve.workboard.triageDeps.applied';
     const steps = ['a', 'b', 'c', 'd'].map((id, i) => ({ id, title: 'Plan: step ' + (i + 1), status: 'triage' }));
@@ -134,16 +147,16 @@ describe('Workboard in Tasks', () => {
     await open();
     await waitFor(() => expect(writes).toEqual(['b']));
     localStorage.setItem(key, JSON.stringify(['other>board']));
-    pending.shift()!(Response.json({ ok: true }));
+    pending.shift()!(Response.json({ ok: true, card: { ...steps[1], parents: ['a'] } }));
     await waitFor(() => expect(writes).toEqual(['b', 'c']));
     pending.shift()!(Response.json({ ok: false }, { status: 503 }));
     await waitFor(() => expect(writes).toEqual(['b', 'c', 'd']));
-    pending.shift()!(Response.json({ ok: true }));
+    pending.shift()!(Response.json({ ok: true, card: { ...steps[3], parents: ['c'] } }));
     await waitFor(() => expect(JSON.parse(localStorage.getItem(key)!)).toEqual(['other>board', 'a>b', 'c>d']));
     cleanup();
     await open();
     await waitFor(() => expect(writes).toEqual(['b', 'c', 'd', 'c']));
-    pending.shift()!(Response.json({ ok: true }));
+    pending.shift()!(Response.json({ ok: true, card: { ...steps[2], parents: ['b'] } }));
     await waitFor(() => expect(localStorage.getItem(key)).toContain('b>c'));
   });
 
@@ -153,7 +166,8 @@ describe('Workboard in Tasks', () => {
     const completed = { ...card, id: 'complete', title: 'Previous release', status: 'done' };
     fetchRoute.mockImplementation(async (path) => Response.json({ ok: true, ...(
       path.endsWith('/boards') ? { boards: [{ id: 'ops', name: 'Operations' }] }
-        : path.includes('boardId=ops') ? { cards: [card, parent, child, completed] } : {}
+        : path.includes('boardId=ops') ? { cards: [card, parent, child, completed] }
+          : { card: { ...child, metadata: { links: [{ type: 'parent', targetCardId: parent.id }] } } }
     ) }));
     await open();
     expect(screen.getByRole('button', { name: 'Done 1' })).toHaveAttribute('aria-pressed', 'false');

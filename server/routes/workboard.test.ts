@@ -116,6 +116,18 @@ describe('workboard routes', () => {
     expect(gatewayRpcCallMock).toHaveBeenCalledWith('workboard.cards.update', { id: 'c1', patch: { title: 'Renamed' } }, expect.any(Number));
   });
 
+  it('links parents through the dependency RPC instead of the field update', async () => {
+    const card = { id: 'c1', metadata: { links: [{ type: 'parent', targetCardId: 'p' }] } };
+    gatewayRpcCallMock.mockResolvedValue({ card });
+    const app = await buildApp();
+    const res = await app.request('/api/workboard/cards/c1', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parents: ['p'] }),
+    });
+    expect(await res.json()).toEqual({ ok: true, card });
+    expect(gatewayRpcCallMock).toHaveBeenCalledTimes(1);
+    expect(gatewayRpcCallMock).toHaveBeenCalledWith('workboard.cards.linkDependency', { parentId: 'p', childId: 'c1' }, expect.any(Number));
+  });
+
   it('rejects an empty patch', async () => {
     const app = await buildApp();
     const res = await app.request('/api/workboard/cards/c1', {

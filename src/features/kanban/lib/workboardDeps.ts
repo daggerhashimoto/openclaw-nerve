@@ -91,11 +91,12 @@ export function inferDeps(cards: readonly WorkboardCard[]): InferredDep[] {
         const rest = lower.slice((m.index ?? 0) + m[0].length).replace(/^\s*(?:the\s+)?/, '');
         const words = rest.split(' ', 3);
         const candidates = words.flatMap((_, i) => titled.get(words.slice(0, i + 1).join(' ')) ?? []);
-        for (const other of candidates) {
-          if (other.card.id === card.id || (rest !== other.key && !rest.startsWith(other.key + ' '))) continue;
-          if (way === 'before') add(card.id, other.card.id, 'title');
-          else add(other.card.id, card.id, 'title');
-        }
+        const matches = candidates.filter(({ key }) => rest === key || rest.startsWith(key + ' '))
+          .sort((a, b) => b.key.length - a.key.length);
+        const [other, runnerUp] = matches;
+        if (!other || runnerUp?.key === other.key) continue;
+        if (way === 'before') add(card.id, other.card.id, 'title');
+        else add(other.card.id, card.id, 'title');
       }
     }
   }

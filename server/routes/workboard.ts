@@ -69,7 +69,7 @@ const patchSchema = z.object({
   agentId: z.string().trim().min(1).nullable().optional(),
   labels: z.array(z.string().max(40)).max(12).optional(),
   /** Cards this card waits on; the Gateway holds it until they are done. */
-  parents: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
+  parents: z.array(z.string().trim().min(1).max(80)).min(1).max(50).optional(),
 }).refine((patch) => Object.keys(patch).length > 0, { message: 'Provide at least one field to change.' });
 
 const moveSchema = z.object({

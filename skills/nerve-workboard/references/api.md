@@ -85,7 +85,7 @@ Create a card.
 
 Patch a card. Send only the fields to change.
 
-**Request body:** any subset of `title`, `notes`, `status`, `priority`, `agentId` (null clears the owner) and `labels`.
+**Request body:** any subset of `title`, `notes`, `status`, `priority`, `agentId` (null clears the owner), `labels` and `parents` (1–50 parent IDs, each at most 80 characters). Parent IDs add dependencies via `workboard.cards.linkDependency`; omitted links are not removed. Fields are updated first, then links are added individually, so a failure can leave earlier changes saved.
 
 **Response (200):** `{ "ok": true, "card": { ... } }`
 

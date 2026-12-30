@@ -5,7 +5,7 @@ _Extracted from docs/API.md so the skill is self-contained after install._
 ## Workboard
 
 The Workboard plugin is an optional OpenClaw plugin that keeps agent-owned cards
-in its own Gateway store. It is separate from the Kanban board above: the Kanban
+in its own Gateway store. It is separate from the Kanban board: the Kanban
 store is Nerve's own, while Workboard cards live on the Gateway. These routes are
 Nerve's native view onto that store, so the dashboard can read cards and set,
 reassign, move or comment on them without a second local copy.
@@ -13,8 +13,8 @@ reassign, move or comment on them without a second local copy.
 Nerve reaches Workboard through the Gateway's WebSocket RPC
 (`workboard.cards.list`, `workboard.cards.move`, and so on). When the connected
 Gateway does not have the plugin, every route answers with the shared
-`gateway_unsupported` body: reads answer **200**, actions answer **501** (see
-[Error handling](#error-handling)). The routes never fall back to a local store.
+`gateway_unsupported` body: reads answer **200**, actions answer **501**. Check
+`code` for `gateway_unsupported` even on a successful HTTP read. The routes never fall back to a local store.
 
 **Rate limit:** `GET /api/workboard/cards` and `GET /api/workboard/boards` use the
 Polling limiter (150/min); the rest use the General limiter (60/min).

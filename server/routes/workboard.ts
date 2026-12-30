@@ -111,7 +111,7 @@ function matchesCard(
 ): boolean {
   if (filters.status && card.status !== filters.status) return false;
   if (filters.agentId && card.agentId !== filters.agentId) return false;
-  if (!filters.includeArchived && card.archivedAt) return false;
+  if (!filters.includeArchived && (card.metadata?.archivedAt != null || card.archivedAt != null)) return false;
   return true;
 }
 
@@ -164,7 +164,10 @@ app.get('/api/workboard/cards', rateLimitPolling, async (c) => {
       const result = await listWorkboardCards({ boardId, after });
       revision = result.revision ?? revision;
       if (!filtered && result.total !== undefined) total = result.total;
-      const matching = result.cards.filter((card) => matchesCard(card, { status, agentId, includeArchived }));
+      // Older Gateways ignore after and return the full board in display order.
+      const resumeId = after?.id;
+      const start = resumeId ? result.cards.findIndex((card) => card.id === resumeId) + 1 : 0;
+      const matching = result.cards.slice(start).filter((card) => matchesCard(card, { status, agentId, includeArchived }));
       const remaining = limit - cards.length;
       if (matching.length > remaining) {
         cards.push(...matching.slice(0, remaining));

@@ -71,6 +71,7 @@ describe('Workboard in Tasks', () => {
     await open();
     fireEvent.click(screen.getByRole('button', { name: 'Load more cards' }));
     expect(await screen.findByText('Next page card')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more cards' })).not.toBeInTheDocument();
     expect(screen.getByText(card.title)).toBeInTheDocument();
     expect(fetchRoute).toHaveBeenCalledWith(
       '/api/workboard/cards?boardId=ops&limit=200&after=%7B%22position%22%3A0%2C%22createdAt%22%3A1%2C%22id%22%3A%22card%2F1%22%7D',

@@ -54,7 +54,7 @@ function BoardCards({ boardId, boardName, agents }: { boardId: string; boardName
     try {
       const query = new URLSearchParams({ boardId, limit: String(limit), after: JSON.stringify(list.nextCursor) });
       const data = await request<WorkboardCardList>('cards?' + query);
-      setList((previous) => previous && ({ ...previous, ...data, cards: [...previous.cards, ...data.cards] }));
+      setList((previous) => previous && ({ ...data, cards: [...previous.cards, ...data.cards] }));
     } catch (error) {
       setActionError(message(error));
     } finally {

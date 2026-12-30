@@ -57,6 +57,28 @@ describe('workboard routes', () => {
     expect(gatewayRpcCallMock).toHaveBeenCalledWith('workboard.cards.list', { boardId: 'default' }, expect.any(Number));
   });
 
+  it('hides metadata archives unless explicitly included', async () => {
+    const archived = { id: 'old', title: 'Old', status: 'done', metadata: { archivedAt: 10 } };
+    gatewayRpcCallMock.mockResolvedValue({ cards: [archived] });
+    const app = await buildApp();
+    const normal = await app.request('/api/workboard/cards');
+    await expect(normal.json()).resolves.toEqual({ ok: true, cards: [] });
+    const all = await app.request('/api/workboard/cards?includeArchived=true');
+    await expect(all.json()).resolves.toEqual({ ok: true, cards: [archived] });
+  });
+
+  it('resumes locally when an older Gateway ignores after', async () => {
+    const cards = Array.from({ length: 201 }, (_, position) => ({
+      id: String(position), title: 'Card', status: 'todo', position, createdAt: 100,
+    }));
+    gatewayRpcCallMock.mockResolvedValue({ cards });
+    const app = await buildApp();
+    const first = await app.request('/api/workboard/cards?limit=200');
+    const { nextCursor } = await first.json();
+    const second = await app.request('/api/workboard/cards?limit=200&after=' + encodeURIComponent(JSON.stringify(nextCursor)));
+    await expect(second.json()).resolves.toEqual({ ok: true, cards: [cards[200]] });
+  });
+
   it('bounds the page with limit and returns a resume cursor', async () => {
     gatewayRpcCallMock.mockResolvedValue({ cards: [
       { id: 'c1', title: 'One', status: 'todo', position: 1, createdAt: 100 },

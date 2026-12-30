@@ -69,6 +69,7 @@ export interface WorkboardCard {
   createdAt?: number;
   updatedAt?: number;
   archivedAt?: number | null;
+  metadata?: { archivedAt?: number | null; [field: string]: unknown };
   [field: string]: unknown;
 }
 

@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { canonicalizeKanbanAssignee, InvalidKanbanAssigneeError } from './kanban-assignee.js';
 import { createMutex } from './mutex.js';
 import { createTriageOf, TRIAGE_ACTOR } from './kanban-triage.js';
-import type { KanbanTriageConfig } from './kanban-triage.js';
+import type { KanbanTriageConfig, TriageLabelRecord } from './kanban-triage.js';
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -202,6 +202,8 @@ export interface KanbanTask {
   estimateMin?: number;
   actualMin?: number;
   feedback: TaskFeedback[];
+  /** Written by the triage sweep only, so it can tell when the operator undid one of its duplicate labels. */
+  triageLabels?: TriageLabelRecord;
 }
 
 export interface KanbanBoardConfig {
@@ -862,6 +864,7 @@ export class KanbanStore {
         | 'resultAt'
         | 'run'
         | 'feedback'
+        | 'triageLabels'
         | 'prerequisiteIds'
       >
     >,

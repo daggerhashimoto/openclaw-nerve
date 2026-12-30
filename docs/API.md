@@ -3407,6 +3407,7 @@ Task lists and board summaries include `unresolvedPrerequisiteCount` for linked 
 | `estimateMin` | `number` | Estimated minutes |
 | `actualMin` | `number` | Actual minutes |
 | `feedback` | `array` | Feedback entries `{ at, by, note }`, added by approve (with a note), reject, and abort (with a note). A reject's entry also keeps the result it sent back as `result` (up to 4000 characters) |
+| `triageLabels` | `object` | What the triage sweep last did with each duplicate label on this task (`added` or `removed`). Set by the server, so a sweep does not undo a label change the operator made |
 
 **Run link object** (`run`):
 

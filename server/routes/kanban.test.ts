@@ -5994,4 +5994,218 @@ describe('kanban triage', () => {
     expect(after.items.find((t) => t.id === b.id)?.labels).not.toContain(`triage:duplicate-of:${a.id}`);
     expect(after.items.find((t) => t.id === c.id)?.labels).toEqual([`triage:duplicate-of:${b.id}`]);
   });
+
+  const sweepConfig = { triage: { rules: [financeRule], autoAssignOnCreate: false } };
+
+  async function sweep(app: Hono) {
+    const res = await app.request('/api/kanban/triage/sweep', json({ apply: true }));
+    expect(res.status).toBe(200);
+    return await res.json() as {
+      plan: { assignments: unknown[]; duplicates: unknown[]; cleanups: unknown[] };
+      applied: { assignments: unknown[]; duplicates: unknown[]; cleanups: unknown[]; skipped: string[] };
+    };
+  }
+
+  const readTask = async (app: Hono, id: string) =>
+    await (await app.request(`/api/kanban/tasks/${id}`)).json() as KanbanTask;
+
+  async function patchTask(app: Hono, id: string, change: Record<string, unknown>) {
+    const { version } = await readTask(app, id);
+    const res = await app.request(`/api/kanban/tasks/${id}`, jsonPatch({ version, ...change }));
+    expect(res.status).toBe(200);
+    return await res.json() as KanbanTask;
+  }
+
+  const NOTHING_APPLIED = { assignments: [], duplicates: [], cleanups: [], skipped: [] };
+
+  it('sends a triaged card to its agent without the triage notes', async () => {
+    const launchMock = vi.fn(async ({ label }: { label: string }) => ({
+      sessionKey: buildMockRootSessionKey(label),
+      runId: 'run-triaged',
+      knownSessionKeysBefore: [],
+    }));
+    vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
+      buildKanbanFallbackRunKey: buildMockRootSessionKey,
+      launchKanbanFallbackSubagentViaRpc: launchMock,
+    }));
+    const app = await buildApp({
+      gatewayRpcMock: vi.fn(async (method: string) => (
+        method === 'sessions.list' ? { sessions: [{ sessionKey: 'agent:ledger:main' }] } : {}
+      )),
+    });
+    await app.request('/api/kanban/config', jsonPut(triageConfig));
+    const task = await createTask(app, { title: 'Pay the invoice', description: 'By Friday.', status: 'todo' });
+    expect(task.assignee).toBe('agent:ledger');
+    expect(task.feedback).toHaveLength(1);
+
+    const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
+    expect(res.status).toBe(200);
+    await waitInRealTime(() => expect(launchMock).toHaveBeenCalledTimes(1));
+    const sent = (launchMock.mock.calls[0][0] as unknown as { task: string }).task;
+    expect(sent).toBe(
+      'You are working on a Kanban task.\n\nTitle: Pay the invoice\n\nDescription: By Friday.\n\n'
+      + 'Deliver your result as a clear summary of what was done.',
+    );
+  });
+
+  it('keeps all five rejection notes in the instructions and the report when triage notes came later', async () => {
+    const launchMock = vi.fn(async ({ label }: { label: string }) => ({
+      sessionKey: buildMockRootSessionKey(label),
+      runId: 'run-triaged',
+      knownSessionKeysBefore: [],
+    }));
+    vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
+      buildKanbanFallbackRunKey: buildMockRootSessionKey,
+      launchKanbanFallbackSubagentViaRpc: launchMock,
+    }));
+    const app = await buildApp({
+      gatewayRpcMock: vi.fn(async (method: string) => (
+        method === 'sessions.list' ? { sessions: [{ sessionKey: 'agent:ledger:main' }] } : {}
+      )),
+    });
+    await app.request('/api/kanban/config', jsonPut(sweepConfig));
+    await createTask(app, { title: 'Pay the invoice', status: 'todo', assignee: 'operator' });
+    const task = await createTask(app, { title: 'pay the invoice!', status: 'todo' });
+    const reasons = [1, 2, 3, 4, 5].map((round) => `Fix number ${round}`);
+    await patchTask(app, task.id, { feedback: reasons.map((note, i) => ({ at: i + 1, by: 'operator', note })) });
+
+    // One sweep leaves two notes: the assignment and the duplicate
+    await sweep(app);
+    const swept = await readTask(app, task.id);
+    expect(swept.feedback).toHaveLength(7);
+
+    const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
+    expect(res.status).toBe(200);
+    await waitInRealTime(() => expect(launchMock).toHaveBeenCalledTimes(1));
+    const list = reasons.map((note) => `- ${note}`).join('\n');
+    const sent = (launchMock.mock.calls[0][0] as unknown as { task: string }).task;
+    expect(sent).toContain(`Notes from the operator on earlier runs, oldest first:\n${list}\n\n`);
+    expect(sent).not.toContain('Nerve triage');
+
+    const { buildKanbanParentCompletionMessage } = await import('./kanban.js');
+    const report = buildKanbanParentCompletionMessage({
+      task: { ...swept, run: { sessionKey: 'kanban-root:kb-invoice', startedAt: Date.now() + 1_000, status: 'done' } },
+      parentSessionKey: 'agent:ledger:main',
+      childSessionKey: 'agent:ledger:subagent:1',
+      outcome: 'completed',
+      result: 'Paid',
+    });
+    expect(report).toContain(`oldest first:\n${list}\n\nResult:`);
+    expect(report).not.toContain('Nerve triage');
+  });
+
+  it('leaves a card unassigned once the operator cleared the assignee triage gave it', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut(triageConfig));
+    const created = await createTask(app, { title: 'Pay the invoice', status: 'todo' });
+    const older = await createTask(app, { title: 'Send the receipt', status: 'todo', assignee: 'agent:ledger' });
+    await patchTask(app, older.id, { assignee: null });
+    await sweep(app);
+    expect((await readTask(app, older.id)).assignee).toBe('agent:ledger');
+
+    for (const id of [created.id, older.id]) await patchTask(app, id, { assignee: null });
+    for (let round = 0; round < 2; round++) {
+      const { applied } = await sweep(app);
+      expect(applied).toEqual(NOTHING_APPLIED);
+    }
+    for (const id of [created.id, older.id]) {
+      const after = await readTask(app, id);
+      expect(after.assignee).toBeUndefined();
+      expect(after.feedback).toHaveLength(1);
+    }
+
+    // Without the marker the card is an ordinary unassigned one again
+    await patchTask(app, created.id, { labels: [] });
+    await sweep(app);
+    expect((await readTask(app, created.id)).assignee).toBe('agent:ledger');
+  });
+
+  it('does not put back a duplicate label the operator removed', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut(sweepConfig));
+    const a = await createTask(app, { title: 'Same Thing', status: 'todo' });
+    const b = await createTask(app, { title: 'same thing', status: 'todo', labels: ['keep'] });
+    const label = `triage:duplicate-of:${a.id}`;
+    await sweep(app);
+    expect((await readTask(app, b.id)).labels).toEqual(['keep', label]);
+
+    // A client that also replaces the notes must not undo the dismissal
+    await patchTask(app, b.id, { labels: ['keep'], feedback: [] });
+    for (let round = 0; round < 2; round++) {
+      const { plan, applied } = await sweep(app);
+      expect(plan.duplicates).toEqual([]);
+      expect(applied).toEqual(NOTHING_APPLIED);
+    }
+    const after = await readTask(app, b.id);
+    expect(after.labels).toEqual(['keep']);
+    expect(after.feedback).toEqual([]);
+  });
+
+  it('keeps an obsolete duplicate label the operator put back', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut(sweepConfig));
+    const a = await createTask(app, { title: 'Same Thing', status: 'todo' });
+    const b = await createTask(app, { title: 'same thing', status: 'todo' });
+    const c = await createTask(app, { title: 'same thing!', status: 'todo' });
+    const ofA = `triage:duplicate-of:${a.id}`;
+    const ofB = `triage:duplicate-of:${b.id}`;
+    await sweep(app);
+    await patchTask(app, a.id, { status: 'done' });
+    await sweep(app);
+    expect((await readTask(app, b.id)).labels).toEqual([]);
+    expect((await readTask(app, c.id)).labels).toEqual([ofB]);
+
+    // b: the cleanup is undone. c: the relabel is undone as its note says, both halves.
+    await patchTask(app, b.id, { labels: [ofA] });
+    await patchTask(app, c.id, { labels: [ofA] });
+    for (let round = 0; round < 2; round++) {
+      const { applied } = await sweep(app);
+      expect(applied).toEqual(NOTHING_APPLIED);
+    }
+    expect((await readTask(app, b.id)).labels).toEqual([ofA]);
+    expect((await readTask(app, c.id)).labels).toEqual([ofA]);
+  });
+
+  it('labels a duplicate again when triage itself had removed the label', async () => {
+    const app = await buildApp();
+    await app.request('/api/kanban/config', jsonPut(sweepConfig));
+    const a = await createTask(app, { title: 'Same Thing', status: 'todo' });
+    const b = await createTask(app, { title: 'same thing', status: 'todo' });
+    await sweep(app);
+    await patchTask(app, a.id, { status: 'done' });
+    await sweep(app);
+    expect((await readTask(app, b.id)).labels).toEqual([]);
+    await patchTask(app, a.id, { status: 'todo' });
+    await sweep(app);
+    expect((await readTask(app, b.id)).labels).toEqual([`triage:duplicate-of:${a.id}`]);
+  });
+
+  it('stops at a rule that gives the card to the operator', async () => {
+    const app = await buildApp();
+    const rules = [
+      { pattern: 'legal', assignee: 'operator' },
+      { pattern: '.', assignee: 'agent:ledger' },
+    ];
+    expect((await app.request('/api/kanban/config', jsonPut({ triage: { rules, autoAssignOnCreate: false } }))).status).toBe(200);
+    const swept = await createTask(app, { title: 'Read the legal terms', status: 'todo' });
+    const other = await createTask(app, { title: 'Water the plants', status: 'todo' });
+    await sweep(app);
+    expect((await readTask(app, swept.id)).assignee).toBe('operator');
+    expect((await readTask(app, other.id)).assignee).toBe('agent:ledger');
+
+    await app.request('/api/kanban/config', jsonPut({ triage: { rules } }));
+    const created = await createTask(app, { title: 'Answer the legal letter', status: 'todo' });
+    expect(created.assignee).toBe('operator');
+  });
+
+  it.each(['agent:main', 'agent:main:main', 'agent::x'])('rejects a rule for %s, which no card can be assigned to', async (assignee) => {
+    const app = await buildApp();
+    const res = await app.request('/api/kanban/config', jsonPut({
+      triage: { rules: [{ pattern: 'legal', assignee }, { pattern: '.', assignee: 'agent:ledger' }] },
+    }));
+    expect(res.status).toBe(400);
+    expect((await res.json() as { details: string }).details).toContain('triage.rules.0.assignee');
+    const config = await (await app.request('/api/kanban/config')).json() as { triage?: unknown };
+    expect(config.triage).toBeUndefined();
+  });
 });

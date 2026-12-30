@@ -29,14 +29,15 @@ import {
   ProposalAlreadyResolvedError,
   matchesRunIdentifier,
 } from '../lib/kanban-store.js';
-import { InvalidKanbanAssigneeError, kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
+import { InvalidKanbanAssigneeError, canonicalizeKanbanAssignee, kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
 import {
-  DUPLICATE_LABEL_PREFIX,
   MAX_LABELS,
   TRIAGE_ACTOR,
   TRIAGE_LABEL,
   createTriageOf,
   duplicateLabel,
+  isAssignmentDismissed,
+  isDuplicateDismissed,
   isEnded,
   isTriageable,
   isValidTriagePatterns,
@@ -44,6 +45,8 @@ import {
   matchRule,
   normalizeTitle,
   planSweep,
+  recordTriageLabels,
+  staleDuplicateLabels,
   triageConfigOf,
 } from '../lib/kanban-triage.js';
 import { invokeGatewayTool } from '../lib/gateway-client.js';
@@ -317,10 +320,11 @@ const KANBAN_PROMPT_MAX_NOTES = 5;
  * The feedback notes a task had at `before`, or all of them when no time is given (a launch builds
  * the instructions from the task as it stands). A note written after a run started — a client can
  * PATCH feedback while the child runs — was in no prompt, so a report of that run must not name it.
+ * Triage writes its own notes into the feedback; they are for the operator, not from them.
  */
 function operatorNotesFor(task: KanbanTask, before?: number): string[] {
   return (task.feedback ?? [])
-    .filter((entry) => entry.note?.trim() && (before === undefined || entry.at <= before))
+    .filter((entry) => entry.by !== TRIAGE_ACTOR && entry.note?.trim() && (before === undefined || entry.at <= before))
     .slice(-KANBAN_PROMPT_MAX_NOTES)
     .map((entry) => entry.note.trim());
 }
@@ -1049,10 +1053,19 @@ const columnSchema = z.object({
   visible: z.boolean(),
 });
 
+function isAssignable(assignee: TaskActor): boolean {
+  try {
+    return canonicalizeKanbanAssignee(assignee) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
 const triageRuleSchema = z.object({
   pattern: z.string().min(1).max(500),
   not: z.array(z.string().min(1).max(500)).max(20).optional(),
-  assignee: taskActorSchema,
+  // A rule nobody can be assigned by would be passed over, and its cards would go to a later rule
+  assignee: taskActorSchema.refine(isAssignable, { message: 'must be operator or an agent other than agent:main' }),
   why: z.string().max(300).optional(),
 }).refine((rule) => isValidTriagePatterns(rule.pattern, rule.not), {
   message: 'pattern and not guards must be valid, bounded regular expressions',
@@ -1606,7 +1619,7 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
       // Revalidate against the fresh card: planning ran on an earlier snapshot,
       // so a card that was assigned, started, moved to a protected status or
       // renamed since then is skipped instead of overwritten.
-      if (task.assignee || task.run?.status === 'running' || !isTriageable(task)) {
+      if (task.assignee || isAssignmentDismissed(task) || task.run?.status === 'running' || !isTriageable(task)) {
         applied.skipped.push(assignment.id);
         continue;
       }
@@ -1615,11 +1628,11 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
         applied.skipped.push(assignment.id);
         continue;
       }
-      if (!task.labels.includes(TRIAGE_LABEL) && task.labels.length >= MAX_LABELS) {
+      if (task.labels.length >= MAX_LABELS) {
         applied.skipped.push(assignment.id);
         continue;
       }
-      const labels = task.labels.includes(TRIAGE_LABEL) ? task.labels : [...task.labels, TRIAGE_LABEL];
+      const labels = [...task.labels, TRIAGE_LABEL];
       const note = `Nerve triage: auto-assigned via sweep — ${assignment.rule}. Clear the assignee to undo.`;
       await store.updateTask(
         assignment.id,
@@ -1647,22 +1660,22 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
         !isEnded(twin) &&
         normalizeTitle(twin.title) === normalizeTitle(task.title) &&
         (twin.createdAt < task.createdAt || (twin.createdAt === task.createdAt && twin.id.localeCompare(task.id) < 0));
-      if (task.run?.status === 'running' || !isTriageable(task) || !stillDuplicate) {
+      if (task.run?.status === 'running' || !isTriageable(task) || !stillDuplicate || isDuplicateDismissed(task, duplicate.of)) {
         applied.skipped.push(duplicate.id);
         continue;
       }
       const label = duplicateLabel(duplicate.of);
       // Drop stale duplicate labels while setting the current canonical label.
-      const stale = task.labels.filter((existing) =>
-        existing.startsWith(DUPLICATE_LABEL_PREFIX) && existing !== label);
-      if (task.labels.includes(label) && stale.length === 0) continue;
-      const nextLabels = [...task.labels.filter((existing) => !stale.includes(existing)), ...(task.labels.includes(label) ? [] : [label])];
+      const stale = staleDuplicateLabels(task, duplicate.of);
+      const added = task.labels.includes(label) ? [] : [label];
+      if (added.length === 0 && stale.length === 0) continue;
+      const nextLabels = [...task.labels.filter((existing) => !stale.includes(existing)), ...added];
       if (nextLabels.length > MAX_LABELS) {
         applied.skipped.push(duplicate.id);
         continue;
       }
       const undo = [
-        ...(task.labels.includes(label) ? [] : [`remove ${label}`]),
+        ...added.map((name) => `remove ${name}`),
         ...(stale.length > 0 ? [`re-add ${stale.join(', ')}`] : []),
       ];
       const note = `Nerve triage: possible duplicate of '${duplicate.ofTitle}' (${duplicate.of}).` +
@@ -1670,7 +1683,11 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
       await store.updateTask(
         duplicate.id,
         task.version,
-        { labels: nextLabels, feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }] },
+        {
+          labels: nextLabels,
+          triageLabels: recordTriageLabels(task, added, stale),
+          feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }],
+        },
         TRIAGE_ACTOR,
       );
       applied.duplicates.push({ id: duplicate.id, of: duplicate.of });
@@ -1714,16 +1731,18 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
       // Recompute stale labels against the fresh card so a concurrent label
       // edit is never clobbered; only duplicate markers not naming the current
       // canonical are removed.
-      const expected = currentCanonicalId ? duplicateLabel(currentCanonicalId) : undefined;
-      const stale = task.labels.filter((label) =>
-        label.startsWith(DUPLICATE_LABEL_PREFIX) && label !== expected);
+      const stale = staleDuplicateLabels(task, currentCanonicalId);
       const keep = task.labels.filter((label) => !stale.includes(label));
       if (stale.length === 0) continue;
       const note = `Nerve triage: removed obsolete duplicate labels: ${stale.join(', ')}. Re-add them to undo.`;
       await store.updateTask(
         cleanup.id,
         task.version,
-        { labels: keep, feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }] },
+        {
+          labels: keep,
+          triageLabels: recordTriageLabels(task, [], stale),
+          feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }],
+        },
         TRIAGE_ACTOR,
       );
       applied.cleanups.push({ id: cleanup.id, removed: stale });

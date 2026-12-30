@@ -21,7 +21,7 @@ export interface TriageRule {
   pattern: string;
   /** Any match here vetoes the rule for this title. */
   not?: string[];
-  /** Target assignee in canonical form, e.g. `agent:ledger`. */
+  /** Target assignee in canonical form, e.g. `agent:ledger`, or `operator` to give the card to the operator. */
   assignee: TaskActor;
   /** Human-readable reason recorded in card feedback. */
   why?: string;
@@ -71,6 +71,9 @@ export interface SweepPlan {
   cleanups: SweepCleanup[];
   skippedRunning: number;
 }
+
+/** What the sweep last did with each duplicate label of a card. See {@link isDuplicateDismissed}. */
+export type TriageLabelRecord = Record<string, 'added' | 'removed'>;
 
 /** Statuses triage may touch. Anything with a live run or an end state is untouchable. */
 const TRIAGE_STATUSES = new Set(['backlog', 'todo']);
@@ -130,10 +133,11 @@ function quantifierAt(source: string, start: number): Quantifier | undefined {
 }
 
 /**
- * Static check that a rule pattern cannot backtrack catastrophically. Rules are
- * operator config evaluated synchronously on the server event loop, so nested
- * repetition (`(a+)+`), quantified alternation (`(a|a)+`) and huge repetition
- * counts are rejected. Compilation in try/catch alone does not stop this.
+ * Static check against exponential backtracking. Rules are operator config
+ * evaluated synchronously on the server event loop, so nested repetition
+ * (`(a+)+`), quantified alternation (`(a|a)+`) and huge repetition counts are
+ * rejected. Compilation in try/catch alone does not stop this. A long chain of
+ * plain repetitions (`.*.*.*.*!`) still passes and can be slow on a long title.
  */
 export function isSafePattern(source: string): boolean {
   interface Group { hasQuantifier: boolean; hasAlternation: boolean }
@@ -255,6 +259,43 @@ export function isEnded(task: KanbanTask): boolean {
 }
 
 /**
+ * The operator cleared the assignee triage had set: the marker stays behind on an
+ * unassigned card, and triage leaves the card alone until the marker goes too.
+ */
+export function isAssignmentDismissed(task: KanbanTask): boolean {
+  return !task.assignee && task.labels.includes(TRIAGE_LABEL);
+}
+
+/**
+ * The operator took off the label that calls this card a duplicate of `canonicalId`. The sweep
+ * records what it last did with a label, so a card that says otherwise was changed by somebody else,
+ * and that choice stands.
+ */
+export function isDuplicateDismissed(task: KanbanTask, canonicalId: string): boolean {
+  const label = duplicateLabel(canonicalId);
+  return !task.labels.includes(label) && task.triageLabels?.[label] === 'added';
+}
+
+/**
+ * Duplicate labels that name another card than the current canonical one, without those the
+ * operator put back after the sweep had removed them.
+ */
+export function staleDuplicateLabels(task: KanbanTask, canonicalId?: string): string[] {
+  const expected = canonicalId === undefined ? undefined : duplicateLabel(canonicalId);
+  return task.labels.filter((label) =>
+    label.startsWith(DUPLICATE_LABEL_PREFIX) && label !== expected && task.triageLabels?.[label] !== 'removed');
+}
+
+/** The card's label record after a sweep write that adds and removes these duplicate labels. */
+export function recordTriageLabels(task: KanbanTask, added: readonly string[], removed: readonly string[]): TriageLabelRecord {
+  return {
+    ...task.triageLabels,
+    ...Object.fromEntries(added.map((label) => [label, 'added' as const])),
+    ...Object.fromEntries(removed.map((label) => [label, 'removed' as const])),
+  };
+}
+
+/**
  * The duplicate candidate for one task: another open task whose normalized
  * title is identical, preferring the earliest created as canonical.
  */
@@ -276,10 +317,10 @@ export function findDuplicateOf(task: KanbanTask, all: readonly KanbanTask[]): {
   return { id: canonical.id, title: canonical.title };
 }
 
-/** One card's triage decision. Assignment only when the card has no assignee. */
+/** One card's triage decision. Assignment only when the card has no assignee and the operator did not clear it. */
 export function triageTask(task: KanbanTask, all: readonly KanbanTask[], config: KanbanTriageConfig): TriageDecision {
   const decision: TriageDecision = {};
-  if (!task.assignee && isTriageable(task) && task.run?.status !== 'running') {
+  if (!task.assignee && !isAssignmentDismissed(task) && isTriageable(task) && task.run?.status !== 'running') {
     const rules = config.rules ?? [];
     const rule = matchRule(rules, task.title);
     if (rule) {
@@ -289,7 +330,7 @@ export function triageTask(task: KanbanTask, all: readonly KanbanTask[], config:
   }
   if (config.duplicateLabels !== false) {
     const dup = findDuplicateOf(task, all);
-    if (dup) {
+    if (dup && !isDuplicateDismissed(task, dup.id)) {
       decision.duplicateOf = dup.id;
       decision.duplicateTitle = dup.title;
     }
@@ -327,11 +368,11 @@ export function planSweep(tasks: readonly KanbanTask[], config: KanbanTriageConf
       continue;
     }
     let assignedThisSweep = false;
-    if (!task.assignee && isTriageable(task)) {
+    if (!task.assignee && !isAssignmentDismissed(task) && isTriageable(task)) {
       const rule = matchRule(config.rules ?? [], task.title);
       // Never plan a write the 50-label schema cap will always reject: a full
       // card must not consume a sweep slot and starve the cards behind it.
-      const hasRoom = task.labels.includes(TRIAGE_LABEL) || task.labels.length < MAX_LABELS;
+      const hasRoom = task.labels.length < MAX_LABELS;
       if (rule && hasRoom && plan.assignments.length < max) {
         plan.assignments.push({ id: task.id, title: task.title, to: rule.assignee, rule: rule.why ?? rule.pattern });
         assignedThisSweep = true;
@@ -341,17 +382,15 @@ export function planSweep(tasks: readonly KanbanTask[], config: KanbanTriageConf
       const norm = normalized.get(task.id) ?? '';
       const canonical = norm ? canonicalByTitle.get(norm) : undefined;
       const dup = canonical && canonical.id !== task.id ? canonical : undefined;
-      const expectedLabel = dup ? duplicateLabel(dup.id) : undefined;
       // Duplicate labels naming any other card are stale after a canonical
       // changes or ends; cleanup keeps the card pointing at one canonical.
-      const stale = task.labels.filter((label) =>
-        label.startsWith(DUPLICATE_LABEL_PREFIX) && label !== expectedLabel);
+      const stale = staleDuplicateLabels(task, dup?.id);
       let duplicatePlanned = false;
-      if (dup && !task.labels.includes(expectedLabel!)) {
+      if (dup && !task.labels.includes(duplicateLabel(dup.id)) && !isDuplicateDismissed(task, dup.id)) {
         // Capacity after removing stale markers and adding the current one. A
         // planned assignment adds the triage label first, so count it too: a
         // duplicate write that would exceed the cap must not take a slot.
-        const assignmentLabel = assignedThisSweep && !task.labels.includes(TRIAGE_LABEL) ? 1 : 0;
+        const assignmentLabel = assignedThisSweep ? 1 : 0;
         const nextCount = task.labels.length + assignmentLabel - stale.length + 1;
         if (nextCount <= MAX_LABELS && plan.duplicates.length < max) {
           plan.duplicates.push({
@@ -397,7 +436,7 @@ export function loadTriageRules(config: unknown): TriageRule[] {
       // Skip rules persisted before syntax/safety validation existed.
       if (!isValidTriagePatterns(rule.pattern, rule.not)) continue;
       const assignee = canonicalizeKanbanAssignee(rule.assignee);
-      if (!assignee || assignee === 'operator') continue;
+      if (!assignee) continue;
       rules.push({ ...rule, assignee });
     } catch {
       // An invalid rule must not break the whole sweep.
@@ -421,13 +460,13 @@ export interface CreateTriage {
 export function createTriageOf(task: KanbanTask, config: unknown): CreateTriage | undefined {
   const triage = triageConfigOf(config);
   if (!triage || triage.autoAssignOnCreate === false) return undefined;
-  if (task.assignee || task.run?.status === 'running' || !isTriageable(task)) return undefined;
+  if (task.assignee || isAssignmentDismissed(task) || task.run?.status === 'running' || !isTriageable(task)) return undefined;
   const rule = matchRule(loadTriageRules(config), task.title);
   if (!rule) return undefined;
   // Keep the card editable: the update schema caps labels at 50, so never
   // append the marker past the limit (skip the change instead).
-  if (!task.labels.includes(TRIAGE_LABEL) && task.labels.length >= MAX_LABELS) return undefined;
-  const labels = task.labels.includes(TRIAGE_LABEL) ? [...task.labels] : [...task.labels, TRIAGE_LABEL];
+  if (task.labels.length >= MAX_LABELS) return undefined;
+  const labels = [...task.labels, TRIAGE_LABEL];
   const note = rule.why
     ? `Nerve triage: auto-assigned via rule /${rule.pattern}/ — ${rule.why}. Clear the assignee to undo.`
     : `Nerve triage: auto-assigned via rule /${rule.pattern}/. Clear the assignee to undo.`;

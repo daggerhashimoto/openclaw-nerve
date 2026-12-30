@@ -53,6 +53,12 @@ describe('the agent behind a task', () => {
     expect(workedBefore(makeTask({ resultAt: 5 }))).toBe(true);
     expect(workedBefore(makeTask({ feedback: [{ at: 1, by: 'operator', note: 'Again.' }] }))).toBe(true);
   });
+
+  it('has not worked on it before when only triage left a note', () => {
+    const triaged = { at: 1, by: 'agent:nerve-triage' as const, note: 'Nerve triage: auto-assigned via rule /invoice/.' };
+    expect(workedBefore(makeTask({ feedback: [triaged] }))).toBe(false);
+    expect(workedBefore(makeTask({ feedback: [triaged, { at: 2, by: 'operator', note: 'Again.' }] }))).toBe(true);
+  });
 });
 
 describe('the words at the foot of a card', () => {

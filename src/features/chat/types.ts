@@ -218,6 +218,8 @@ export interface ChatMsg {
   tempId?: string;
   /** On a prompt from history: the key the gateway recorded it under (see recordsPrompt) */
   idempotencyKey?: string;
+  /** On a prompt from history that another sender's words carry (`provenance.kind`): not the chat field's to send again. */
+  fromElsewhere?: string;
   /** On a reply from history that ended its run: the run's id, which its live final carries too */
   terminalRunId?: string;
   /** The gateway explicitly marked that terminal reply as an error. */

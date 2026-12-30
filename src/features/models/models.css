@@ -151,7 +151,7 @@
   .models-column {
     min-height: calc(28 * var(--u));
     padding: 0 calc(10 * var(--u));
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     text-align: start;
     align-content: center;
   }
@@ -165,7 +165,7 @@
     gap: calc(12 * var(--u));
     min-width: 0;
     min-height: calc(36 * var(--u));
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     text-align: start;
   }
 
@@ -178,7 +178,7 @@
     min-width: 0;
     min-height: calc(48 * var(--u));
     padding: calc(4 * var(--u)) calc(10 * var(--u));
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     text-align: start;
   }
   :is(.models-cell, .models-cron, .models-who, .models-used-row, .models-option, .models-fold, .models-step) {
@@ -249,7 +249,7 @@
     grid-template-columns: subgrid;
     align-items: center;
     min-height: calc(36 * var(--u));
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     text-align: start;
   }
   .models-cron > span {
@@ -317,7 +317,7 @@
     width: 100%;
     min-width: 0;
     padding: calc(7 * var(--u)) calc(10 * var(--u)) calc(9 * var(--u));
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     text-align: start;
     cursor: pointer;
   }
@@ -370,7 +370,7 @@
     grid-auto-columns: minmax(0, 1fr);
     margin: calc(14 * var(--u)) calc(20 * var(--u)) calc(12 * var(--u));
     border: 1px solid var(--color-input);
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     background-color: var(--color-sheet);
   }
   .models-step {
@@ -388,7 +388,6 @@
   }
   .models-step:has(:checked) {
     background-color: var(--color-picked);
-    box-shadow: inset 0 -2px 0 0 var(--color-live);
   }
   .models-step:has(:checked) > .models-step-word {
     color: var(--color-heading);
@@ -451,7 +450,7 @@
     width: 100%;
     min-height: calc(32 * var(--u));
     padding: 0 calc(10 * var(--u));
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     text-align: start;
   }
   .models-fold > svg {
@@ -472,7 +471,7 @@
     align-items: center;
     min-height: calc(30 * var(--u));
     padding: 0 calc(10 * var(--u)) 0 calc(32 * var(--u));
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     cursor: pointer;
   }
   .models-option > .models-model {
@@ -536,7 +535,7 @@
     width: min(calc(400 * var(--u)), 100%);
     border-inline-start: 1px solid var(--color-border);
     background-color: var(--color-card);
-    box-shadow: -6px 0 0 0 var(--color-lift-shadow);
+    box-shadow: -16px 0 32px -12px var(--color-lift-shadow);
     animation: page-in var(--motion-page) var(--motion-ease);
   }
   .models-over > .models-setter {
@@ -661,7 +660,7 @@
     width: auto;
     max-height: 90%;
     border-width: 1px 0 0;
-    box-shadow: 0 -6px 0 0 var(--color-lift-shadow);
+    box-shadow: 0 -16px 32px -12px var(--color-lift-shadow);
     animation-name: models-sheet-in;
   }
   .models-view[data-width='phone'] .models-bar {

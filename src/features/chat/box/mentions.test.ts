@@ -14,6 +14,7 @@ describe('composer references', () => {
     'next:\n\n    @ada', '\t@ada',
     'https://example.test/(@ada)', '(see https://example.test/(@ada))',
     'https://example.test/(@ada)?q=(@main)',
+    '(https://example.test/(@ada))', '[docs](https://example.test/(@ada))',
   ])('leaves literal references alone in %s', (text) => {
     const caret = text.indexOf('@ada') + '@ada'.length;
     expect(getMentionQuery(text, caret)).toBeNull();
@@ -57,6 +58,26 @@ describe('composer references', () => {
     expect(applyMention(text, query, 'ada')).toEqual({ text: expected, caret });
   });
 
+  it.each([
+    '$12', '$12.30', '$HOME', '$x + y$', '$alpha$', '$$x $hidden$$', '\\$escaped', 'tag$word',
+    'https://example.test/$skill', '`$skill`', '~~~\n$skill\n~~~', 'next:\n\n    $skill',
+  ])('does not decorate or complete literal dollars in %s', text => {
+    expect(pills(text)).toEqual([]);
+    expect(getMentionQuery(text, text.indexOf('$') + 1)).toBeNull();
+  });
+
+  it('keeps distinct skill references beside a price, math, prose and mention', () => {
+    const text = '/status $check-pr: $weather, $12 $x+y$ @ada ($other_tool).';
+    expect(pills(text)).toEqual(['/status', '$check-pr', '$weather', '@ada', '$other_tool']);
+    expect(pillSegments(text, agents).map(segment => segment.text).join('')).toBe(text);
+  });
+
+  it('replaces the entire skill under the caret without removing punctuation', () => {
+    const text = 'try $old-skill: now';
+    const query = getMentionQuery(text, 'try $ol'.length)!;
+    expect(applyMention(text, query, 'new-tool')).toEqual({ text: 'try $new-tool: now', caret: 'try $new-tool'.length });
+  });
+
   it('does not style an unknown command or a command inside arguments', () => {
     expect(pills('/status.detail @ada')).toEqual(['@ada']);
     expect(pills('show /status for @ada')).toEqual(['@ada']);
@@ -97,5 +118,35 @@ describe('composer references', () => {
   it('ends a list item at an outdented paragraph', () => {
     expect(pills('- item\n\n prose\n\n    @ada')).toEqual([]);
     expect(pills('- item\n\n    ask @ada')).toEqual(['@ada']);
+  });
+
+  it('follows nested and indented list items to their own columns', () => {
+    expect(pills('- a\n  - b\n\n      ask @ada')).toEqual(['@ada']);
+    expect(pills('- a\n  - b\n\n        code @ada')).toEqual([]);
+    expect(pills('- a\n  - b\n\n  back in a\n\n     ask @ada')).toEqual(['@ada']);
+    expect(pills(' 1. a\n\n       ask @ada')).toEqual(['@ada']);
+    expect(pills('text\n\n    - @ada')).toEqual([]);
+  });
+
+  it('ends the code of a list item where its text goes on', () => {
+    expect(pills('- a\n\n      code @ada\n\n    ask @main')).toEqual(['@main']);
+  });
+
+  it('reads skills by the same rules for links, lists, code and scripts', () => {
+    expect(pills('https://example.test/($weather) then $check-pr')).toEqual(['$check-pr']);
+    expect(pills('- item\n\n    use $weather')).toEqual(['$weather']);
+    expect(pills('- item\n\n        code $weather')).toEqual([]);
+    expect(pills('    `\n\nuse $weather')).toEqual(['$weather']);
+    expect(getMentionQuery('use $𠮷', 'use $𠮷'.length)).toMatchObject({ kind: '$', query: '𠮷' });
+  });
+
+  it.each(['pay $$ to @ada', 'worth $$$ says @ada'])('keeps an agent after dollars that open no formula in %s', (text) => {
+    expect(pills(text)).toEqual(['@ada']);
+    expect(getMentionQuery(text, text.length)?.query).toBe('ada');
+  });
+
+  it('offers no skill in a formula that is still being written', () => {
+    expect(getMentionQuery('$$x $hid', '$$x $hid'.length)).toBeNull();
+    expect(pills('$$x $hidden and `@ada`')).toEqual([]);
   });
 });

@@ -30,3 +30,8 @@ export function sendFailureText(sent: Extract<SendResult, { ok: false }>): strin
   if (sent.unconfirmed) return UNKNOWN_DELIVERY;
   return sent.said ? sent.error : `The Gateway did not take this message: ${sent.error}`;
 }
+
+/** The words as they go out: under the message they reply to, if there is one. */
+export function withReply(text: string, reply?: { sender: string; excerpt: string }): string {
+  return reply ? `> Replying to ${reply.sender}: ${reply.excerpt}\n\n${text}`.trimEnd() : text;
+}

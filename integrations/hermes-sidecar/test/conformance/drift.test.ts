@@ -15,6 +15,7 @@
  * docs/conformance.md says what to do when each one fires.
  */
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import Ajv from 'ajv';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -26,7 +27,8 @@ import { describeDiff, diffMatters, diffProtocol, localRelease, readVendored, re
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const vendored = readVendored();
-const published = new Set(Object.keys(vendored.names.methods));
+const workboard = JSON.parse(readFileSync(new URL('../fixtures/workboard-contract.json', import.meta.url), 'utf8')) as { methods: Record<string, { scope: string }> };
+const published = new Set([...Object.keys(vendored.names.methods), ...Object.keys(workboard.methods)]);
 
 /**
  * Names Nerve compares with an `event` that are not gateway events. A new one fails the test until

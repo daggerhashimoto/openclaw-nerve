@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { themeNames, themes } from './themes';
+import { themeGallery } from './themeGallery';
+import { themeGround } from './themeLibrary';
+import { localTheme, themes } from './themes';
 
 type Rgb = readonly [number, number, number];
 
@@ -30,8 +32,16 @@ const WORDS = ['foreground', 'heading', 'muted-foreground', 'live-text', 'operat
 /** The sheet, cards, finished cards, and toasts, menus and the card in the hand. */
 const GROUNDS = ['background', 'card', 'plate', 'plate-rest', 'popover'];
 
-describe.each(themeNames)('%s', (name) => {
-  const { colors } = themes[name];
+const imported = [
+  ...themeGallery,
+  ...(['light', 'dark'] as const).map((type) => ({
+    id: `low-contrast-${type}`, name: 'Low contrast', type, background: '#888888', foreground: '#888888', accent: '#888888',
+  })),
+].map(({ id, name, type, background, foreground, accent }) => localTheme({
+  name: `custom-${id}`, label: name, scheme: type, background: themeGround(background, type), foreground, accent,
+}));
+
+describe.each([...Object.values(themes), ...imported])('$name', ({ colors, scheme }) => {
   const color = (token: string, under?: Rgb) => shown(colors[`--color-${token}`], under);
 
   it('has only colors that can be read here', () => {
@@ -63,7 +73,7 @@ describe.each(themeNames)('%s', (name) => {
 
   it('keeps the letters of a working, waiting and failed agent key readable on their fill', () => {
     const mix = (one: Rgb, share: number, other: Rgb) => one.map((channel, index) => channel * share + other[index] * (1 - share)) as unknown as Rgb;
-    const tint = themes[name].scheme === 'dark' ? 0.22 : 0.16;
+    const tint = scheme === 'dark' ? 0.22 : 0.16;
     const letters = {
       live: color('live-text'),
       operator: color('operator-text'),

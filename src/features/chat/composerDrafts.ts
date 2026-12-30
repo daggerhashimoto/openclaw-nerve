@@ -1,3 +1,4 @@
+import type { ReplyContext } from './messageActions';
 import type { ChatMsg, UploadMode } from './types';
 
 export interface StagedAttachment {
@@ -15,6 +16,7 @@ export interface StagedAttachment {
 interface UnknownDelivery {
   sendKey: string;
   text: string;
+  reply?: ReplyContext;
   sentIds: ReadonlySet<string>;
   voice: boolean;
   checked?: boolean;
@@ -24,6 +26,7 @@ interface UnknownDelivery {
 /** A message that has left the field and has no answer yet. */
 interface Outgoing {
   text: string;
+  reply?: ReplyContext;
   hadFiles: boolean;
   /** What the gateway records it under. Without one it has not gone out. */
   sendKey?: string;
@@ -31,6 +34,7 @@ interface Outgoing {
 
 interface Snapshot {
   text: string;
+  reply?: ReplyContext;
   stagedAttachments: StagedAttachment[];
   attachmentError: string | null;
   answering?: string;
@@ -65,9 +69,15 @@ class ComposerDraft {
     if (saved) {
       const { sent } = saved;
       this.value.text = [sent?.text, saved.text].filter(Boolean).join('\n\n');
+      this.value.reply = saved.reply;
       this.missingFiles = saved.hadFiles;
       // The page went away while this was on its way. History says whether it arrived, by its key
-      if (sent?.sendKey) this.value.unknown = { sendKey: sent.sendKey, text: sent.text, sentIds: new Set(), voice: false };
+      if (sent?.sendKey) {
+        this.value.unknown = {
+          sendKey: sent.sendKey, text: sent.text, sentIds: new Set(), voice: false,
+          reply: sent.withReply ? saved.reply : undefined,
+        };
+      }
       if (this.missingFiles) this.value.attachmentError = REATTACH;
     }
   }
@@ -138,7 +148,12 @@ class ComposerDraft {
 const MAX_ROOMS = 12;
 const DRAFT_KEY = 'nerve:chat-drafts';
 const MAX_TEXT = 64 * 1024;
-interface SavedText { text: string; hadFiles: boolean; sent?: { text: string; sendKey?: string } }
+interface SavedText {
+  text: string;
+  reply?: ReplyContext;
+  hadFiles: boolean;
+  sent?: { text: string; sendKey?: string; withReply?: boolean };
+}
 let saved: Map<string, SavedText> | undefined;
 let pendingWrite: ReturnType<typeof setTimeout> | undefined;
 
@@ -152,10 +167,15 @@ function savedDrafts() {
         if (!Array.isArray(row)) continue;
         const [room, draft] = row;
         if (typeof room === 'string' && room && typeof draft?.text === 'string' && draft.text.length <= MAX_TEXT) {
-          const { sent } = draft;
+          const { sent, reply } = draft;
           saved.set(room, {
             text: draft.text, hadFiles: draft.hadFiles === true,
-            ...(typeof sent?.text === 'string' ? { sent: { text: sent.text, ...(typeof sent.sendKey === 'string' ? { sendKey: sent.sendKey } : {}) } } : {}),
+            reply: typeof reply?.sender === 'string' && typeof reply?.excerpt === 'string'
+              ? { sender: reply.sender, excerpt: reply.excerpt } : undefined,
+            sent: typeof sent?.text === 'string' ? {
+              text: sent.text, withReply: sent.withReply === true,
+              sendKey: typeof sent.sendKey === 'string' ? sent.sendKey : undefined,
+            } : undefined,
           });
         }
       }
@@ -197,16 +217,18 @@ function rememberDraft(room: string, draft: Snapshot, missingFiles: boolean) {
   const { unknown, outgoing } = draft;
   const own = draft.answering ? '' : draft.text;
   // Words that came back stand in the field, together with what was typed since
-  const sent = unknown && !unknown.checked ? { text: unknown.text, sendKey: unknown.sendKey } : outgoing;
+  const sent = unknown && !unknown.checked ? unknown : outgoing;
+  const reply = draft.reply ?? outgoing?.reply;
   const text = unknown && !unknown.checked ? withoutReturned(own, unknown.text) : own;
-  if ((!text.trim() && !sent?.text) || text.length + (sent?.text.length ?? 0) > MAX_TEXT) {
+  if ((!text.trim() && !sent?.text && !reply) || text.length + (sent?.text.length ?? 0) > MAX_TEXT) {
     if (drafts.delete(room)) flushDrafts();
     return;
   }
   drafts.delete(room);
   drafts.set(room, {
-    text, hadFiles: missingFiles || draft.stagedAttachments.length > 0 || Boolean(outgoing?.hadFiles),
-    ...(sent?.text ? { sent: { text: sent.text, ...(sent.sendKey ? { sendKey: sent.sendKey } : {}) } } : {}),
+    text, reply, hadFiles: missingFiles || draft.stagedAttachments.length > 0 || Boolean(outgoing?.hadFiles),
+    sent: sent && (sent.text || sent.reply)
+      ? { text: sent.text, sendKey: sent.sendKey, withReply: Boolean(reply && sent.reply === reply) } : undefined,
   });
   // Where the page goes away next, nothing else may tell of it in time
   if (sent) {
@@ -229,7 +251,7 @@ export function composerDraftFor(room: string) {
     const inactive = [...rooms].filter(([, entry]) => !entry.visible && entry !== draft);
     const evicted = inactive.find(([, entry]) => {
       const snap = entry.read();
-      return !snap.text && !snap.recordings && !snap.stagedAttachments.length && !snap.unknown && !snap.sending && !snap.staging;
+      return !snap.text && !snap.reply && !snap.recordings && !snap.stagedAttachments.length && !snap.unknown && !snap.sending && !snap.staging;
     });
     if (evicted) {
       rooms.delete(evicted[0]);
@@ -261,6 +283,7 @@ export function reconcileComposerDelivery(room: string, rows: readonly ChatMsg[]
   draft.removeSent(unknown.sentIds);
   draft.update({
     unknown: undefined, text: remaining,
+    reply: !unknown.edited && unknown.reply === snapshot.reply ? undefined : snapshot.reply,
     answering: remaining ? snapshot.answering : undefined,
   });
 }

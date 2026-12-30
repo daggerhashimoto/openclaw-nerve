@@ -21,11 +21,12 @@ describe('the order of the runs', () => {
 describe('what is said of a run', () => {
   it('is whose it is and of what kind, and how full the main chat is once that matters', () => {
     const run = (kind: WorkingSlot['kind'], pct: number | null) => {
-      const one = group('Forge', [slot('a', { kind })], pct);
+      const one = group('Forge', [slot('a', { kind, title: 'Release review' })], pct);
       return whoWords({ key: 'a', slot: one.slots[0], group: one });
     };
     expect(run('task', 62)).toBe('Forge, task');
-    expect(run('chat', null)).toBe('Forge');
+    expect(run('chat', null)).toBe('Release review');
+    expect(run('chat', 92)).toBe('Release review · main chat 92% full');
     expect(run('subagent', 91)).toBe('Forge, subagent · main chat 91% full');
   });
 

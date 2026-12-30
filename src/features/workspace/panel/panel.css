@@ -1,6 +1,6 @@
 /*
- * The side panel: one ruled page. Names stand in the margin, content beside them. --u is one pixel
- * of the design at a text size of 15 (parts.css), so columns and steps grow with the text.
+ * The side panel: matte navigation beside a calm detail surface. --u is one pixel of the design
+ * at a text size of 15 (parts.css), so columns and steps grow with the text.
  *
  * Steps go by the panel's own width, in a container named `panel`:
  *   under 520   34.667rem   names above their content, 16 at the sides
@@ -9,54 +9,48 @@
  */
 @layer components {
   .side-panel {
-    /* What it stands on: the window's paper beside the chat, a sheet of its own under the top bar */
-    --panel-ground: var(--color-background);
-    --panel-grain: var(--paper-grain);
+    --panel-ground: var(--color-bar);
     position: relative;
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
+    background-color: var(--panel-ground);
   }
 
   .side-panel[data-compact] {
     --panel-ground: var(--color-popover);
-    --panel-grain: none;
   }
   /* For a part that stays in place while others scroll under it */
   .panel-ground {
     background-color: var(--panel-ground, var(--color-background));
-    background-image: var(--panel-grain, none);
-    background-size: 180px 180px;
-  }
-  html[data-performance="on"] .panel-ground {
-    background-image: none;
   }
 
-  /* === Header: 60 with its rule of 1, level with the header of the chat === */
+  /* === Header: aligned with the other workspace columns === */
   .panel-head {
     position: relative;
     display: flex;
     flex: none;
     align-items: center;
-    height: calc(59 * var(--u) + 1px);
-    padding-inline: calc(12 * var(--u)) calc(16 * var(--u));
+    min-width: 0;
+    height: max(calc(48 * var(--u)), 44px);
+    padding-inline: calc(8 * var(--u));
     border-bottom: 1px solid var(--color-bar-line);
   }
-  /* Where the tabs have no room, on a phone with large text, the row scrolls sideways. It reaches 5
-     below the rule, so the diamond on the rule is not cut off. */
+  /* At narrow widths the complete tab labels scroll within the header. */
   .panel-tabs {
     position: relative;
     display: flex;
     align-self: stretch;
+    gap: calc(2 * var(--u));
     min-width: 0;
-    margin-bottom: calc(-5 * var(--u));
-    padding-bottom: calc(5 * var(--u));
     overflow: auto hidden;
     scrollbar-width: none;
   }
   .panel-tab {
+    position: relative;
+    isolation: isolate;
     display: inline-flex;
     align-items: center;
     flex: none;
@@ -71,27 +65,31 @@
     cursor: pointer;
     transition: color var(--motion-touch) var(--motion-ease);
   }
-  .panel-tab:is(:hover, [aria-selected="true"]) {
+  /* Keep the whole header height clickable around the inset selection. */
+  .panel-tab::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: calc(6 * var(--u)) 0;
+    border-radius: var(--r-md);
+    pointer-events: none;
+    transition: background-color var(--motion-touch) var(--motion-ease);
+  }
+  .panel-tab:is(:hover, :focus-visible, [aria-selected="true"]) {
     color: var(--color-heading);
   }
+  .panel-tab:hover::before {
+    background-color: var(--color-hover);
+  }
+  .panel-tab[aria-selected="true"]::before {
+    background-color: var(--color-picked);
+  }
   .panel-tab:focus-visible {
-    outline-offset: calc(-8 * var(--u));
-    border-radius: calc(12 * var(--u));
+    outline-offset: calc(-4 * var(--u));
+    border-radius: var(--r-md);
   }
-  /* The diamond stands on the header's rule and runs along it to the tab that opens */
   .panel-tab-mark {
-    position: absolute;
-    bottom: calc(1.5 * var(--u) - 0.5px);
-    left: 0;
-    z-index: 3;
-    width: calc(7 * var(--u));
-    height: calc(7 * var(--u));
-    background-color: var(--color-info);
-    transform: translateX(var(--panel-tab-at, 0)) rotate(45deg);
-    pointer-events: none;
-  }
-  .panel-tab-mark[data-moves] {
-    transition: transform var(--motion-tab) var(--motion-ease);
+    display: none;
   }
   .panel-whole {
     margin-inline-start: auto;
@@ -142,11 +140,15 @@
     min-width: 0;
     min-height: 0;
   }
+  .panel-view {
+    --panel-ground: var(--color-background);
+    background-color: var(--panel-ground);
+  }
   .panel-pages[data-wide] > .panel-list {
     flex: 0 0 calc(607 * var(--u));
   }
   .panel-pages[data-wide] > .panel-view {
-    border-inline-start: 1px solid var(--color-border);
+    border-inline-start: 1px solid var(--color-edge-soft);
   }
   .panel-scroll {
     flex: 1 1 auto;
@@ -170,9 +172,10 @@
     flex: none;
     align-items: center;
     column-gap: calc(12 * var(--u));
-    height: calc(55 * var(--u) + 1px);
+    min-width: 0;
+    height: max(calc(48 * var(--u)), 44px);
     padding-inline: var(--panel-side);
-    border-bottom: 1px solid var(--color-border);
+    border-bottom: 1px solid var(--color-edge-soft);
   }
   .panel-bar .tool {
     column-gap: calc(8 * var(--u));
@@ -188,6 +191,7 @@
   }
   .panel-search {
     flex: 1 1 0;
+    min-width: 0;
     width: auto;
   }
   .panel-search input::-webkit-search-cancel-button {
@@ -275,9 +279,9 @@
     .panel-bar:has(> .panel-search) {
       flex-wrap: wrap;
       justify-content: space-between;
-      row-gap: calc(10 * var(--u));
+      row-gap: calc(8 * var(--u));
       height: auto;
-      padding-block: calc(11 * var(--u));
+      padding-block: calc(8 * var(--u));
     }
     .panel-bar > .panel-search {
       flex-basis: 100%;

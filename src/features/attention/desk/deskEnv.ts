@@ -6,6 +6,8 @@ import type { AttentionActionsConfig } from '../useAttentionActions';
 export interface DeskPerson {
   name: string;
   letters: string;
+  /** The agent the gateway names it by, when it is a roster agent. */
+  id?: string;
 }
 
 export interface DeskChatNames {

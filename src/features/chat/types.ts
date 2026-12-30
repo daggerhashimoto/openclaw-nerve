@@ -218,8 +218,18 @@ export interface ChatMsg {
   tempId?: string;
   /** On a prompt from history: the key the gateway recorded it under (see recordsPrompt) */
   idempotencyKey?: string;
+  /** On a prompt from history that another sender's words carry (`provenance.kind`): not the chat field's to send again. */
+  fromElsewhere?: string;
   /** On a reply from history that ended its run: the run's id, which its live final carries too */
   terminalRunId?: string;
+  /**
+   * With `terminalRunId`: the gateway did not say this reply ended the run. It is the last of the run
+   * read so far and the model stopped on it, which words before a tool call do too. Enough to tell a
+   * live final's copy by, not to call the run over (see runEnding in loadHistory).
+   */
+  terminalInferred?: true;
+  /** The gateway explicitly marked that terminal reply as an error. */
+  terminalError?: true;
   /** Position of an earlier answer in a multi-part terminal entry. The last answer keeps the live final's key. */
   terminalPart?: number;
   /** A live frame reconciled to this row under a different id. Never sent to the gateway. */

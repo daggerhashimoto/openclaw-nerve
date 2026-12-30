@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { ChevronRight, ChevronDown, EllipsisVertical } from 'lucide-react';
+import { ExplorerIcon } from './ExplorerIcon';
 import { FileRenameInput } from './FileRenameInput';
 import { opensInEditor } from './utils/fileTypes';
 import type { TreeEntry } from './types';
@@ -254,6 +255,7 @@ export function FileTreeNode({
           </span>
         )}
 
+        <ExplorerIcon entry={entry} expanded={isExpanded} />
         {/* Name */}
         {isRenaming ? (
           <FileRenameInput value={renameValue} onChange={onRenameChange} onCommit={onRenameCommit} onCancel={onRenameCancel} />

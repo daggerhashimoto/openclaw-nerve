@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { Session } from '@/types';
+import { themeNames, themes } from '@/lib/themes';
 import { createCommands, createModelCommands, createSessionCommands, filterCommands } from './commands';
 
 function makeSession(key: string, extra: Partial<Session> = {}): Session {
@@ -144,12 +145,26 @@ describe('filterCommands with merged static + session commands', () => {
 });
 
 describe('createCommands appearance', () => {
-  it('offers the four current themes and no retired ones', () => {
-    const labels = createCommands(noopActions())
-      .filter((c) => c.id.startsWith('theme-'))
-      .map((c) => c.label);
+  it('offers every current theme and no retired ones', () => {
+    const actions = noopActions();
+    const commands = createCommands(actions).filter((c) => c.id.startsWith('theme-'));
+    expect(commands.map((c) => c.label)).toEqual(themeNames.map((name) => `Theme: ${themes[name].label}`));
+    commands.find((c) => c.label === 'Theme: Tokyo Night')?.action();
+    expect(actions.onSetTheme).toHaveBeenCalledExactlyOnceWith('palette-tokyo-night');
+  });
 
-    expect(labels).toEqual(['Theme: Night', 'Theme: Daylight', 'Theme: Workbench Night', 'Theme: Workbench Paper']);
+  it('selects a local palette by its searchable label only while installed', () => {
+    const actions = noopActions();
+    const installed = [{ name: 'custom-42', label: 'Winter dusk' }] as const;
+    filterCommands(createCommands(actions, installed), 'winter dusk').find((c) => c.label === 'Theme: Winter dusk')?.action();
+    expect(actions.onSetTheme).toHaveBeenCalledExactlyOnceWith('custom-42');
+    expect(createCommands(actions).find((c) => c.id === 'theme-custom-42')).toBeUndefined();
+  });
+
+  it('selects Fira Code by name', () => {
+    const actions = noopActions();
+    filterCommands(createCommands(actions), 'fira code').find((c) => c.label === 'Font: Fira Code')?.action();
+    expect(actions.onSetFont).toHaveBeenCalledExactlyOnceWith('fira-code');
   });
 
   it('offers no style commands', () => {
@@ -158,10 +173,10 @@ describe('createCommands appearance', () => {
     expect(ids.some((id) => id.startsWith('style-'))).toBe(false);
   });
 
-  it('names the default font after Nerve', () => {
+  it('names the default font after the system face', () => {
     const labels = createCommands(noopActions()).map((c) => c.label);
 
-    expect(labels).toContain('Font: Nerve default');
+    expect(labels).toContain('Font: System default');
   });
 });
 

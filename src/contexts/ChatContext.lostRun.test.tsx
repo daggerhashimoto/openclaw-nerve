@@ -162,6 +162,30 @@ describe('ChatContext when a run ends while disconnected', () => {
     expect(getChat().messages.map((m) => m.rawText)).toEqual(['Earlier', 'What is the weather', 'It is sunny and warm today.']);
   });
 
+  it('waits for confirmation when the last model stop could be narration', async () => {
+    const { getChat, state, held, setConnection, streamThenDrop, history } = await setup();
+    await streamThenDrop();
+    history.pop();
+    history.push({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'Checking the forecast.' }],
+      timestamp: NOW + 800,
+      stopReason: 'stop',
+      __openclaw: { id: 'narration', runId: RUN },
+    });
+    state.sessionInfo = { hasActiveRun: false };
+    state.hold = true;
+    setConnection('connected');
+    await waitFor(() => expect(held).toHaveLength(1));
+    await act(async () => { held[0](); });
+    expect(getChat().isGenerating).toBe(true);
+    history.push(reply);
+    await waitFor(() => expect(held).toHaveLength(2));
+    await act(async () => { held[1](); });
+    await waitFor(() => expect(getChat().isGenerating).toBe(false));
+    expect(getChat().messages.map((m) => m.rawText)).toContain('It is sunny and warm today.');
+  });
+
   it('does not let an older history refresh remove the reply after the run settles', async () => {
     const { getChat, state, held, heldRefresh, emit, setConnection, streamThenDrop, history } = await setup();
     await streamThenDrop();

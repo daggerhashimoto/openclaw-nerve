@@ -39,8 +39,8 @@ function hideFullTitle(node: HTMLButtonElement) {
 }
 
 /** Linked Workboard cards as a top-down dependency graph, laid out automatically. */
-export function WorkboardDag({ cards, boardName, agents, suggested = [], onOpen }: { cards: readonly WorkboardCard[]; boardName: string; agents: Agents; suggested?: readonly DagEdge[]; onOpen?: (id: string) => void }) {
-  const layout = useMemo(() => layoutDag(cards, dagSize, suggested), [cards, suggested]);
+export function WorkboardDag({ cards, boardName, agents, suggested = [], onOpen, loose = false }: { cards: readonly WorkboardCard[]; boardName: string; agents: Agents; suggested?: readonly DagEdge[]; onOpen?: (id: string) => void; loose?: boolean }) {
+  const layout = useMemo(() => layoutDag(cards, dagSize, suggested, { loose }), [cards, suggested, loose]);
   const [focus, setFocus] = useState<string>();
   const lit = useMemo(() => (focus ? lineage(focus, [...layout.edges, ...layout.suggested]) : undefined), [focus, layout.edges, layout.suggested]);
   const at = useMemo(() => new Map(layout.nodes.map((node) => [node.card.id, node])), [layout.nodes]);

@@ -261,14 +261,22 @@ export function pack(ids: readonly string[], edges: readonly DagEdge[], pos: Map
  * Lays linked cards out as a dependency graph: a layered start (roots first, rows ordered
  * by barycentre sweeps), then energy relaxation so related cards cluster.
  */
-export function layoutDag(cards: readonly WorkboardCard[], size: DagSize = dagSize, extra: readonly DagEdge[] = []): DagLayout {
+const LOOSE_ORDER = ['running', 'in-progress', 'blocked', 'review', 'ready', 'todo', 'scheduled', 'triage', 'backlog'];
+
+export function layoutDag(cards: readonly WorkboardCard[], size: DagSize = dagSize, extra: readonly DagEdge[] = [], options: { loose?: boolean } = {}): DagLayout {
   const ids0 = new Set(cards.map((card) => card.id));
   const edges = dagEdges(cards);
   const known = new Set(edges.map((e) => e.from + '\n' + e.to));
   const suggested = extra.filter((e) => ids0.has(e.from) && ids0.has(e.to) && e.from !== e.to && !known.has(e.from + '\n' + e.to));
   const linked = new Set([...edges, ...suggested].flatMap((edge) => [edge.from, edge.to]));
   const placed = cards.filter((card) => linked.has(card.id));
-  const unlinked = cards.filter((card) => !linked.has(card.id));
+  const spare = cards.filter((card) => !linked.has(card.id));
+  // Loose: open cards without links still show, packed after the linked groups by status.
+  const loose = options.loose
+    ? spare.filter((card) => card.status !== 'done')
+      .sort((a, b) => (LOOSE_ORDER.indexOf(a.status) + 1 || 99) - (LOOSE_ORDER.indexOf(b.status) + 1 || 99))
+    : [];
+  const unlinked = options.loose ? spare.filter((card) => card.status === 'done') : spare;
   const ids = placed.map((card) => card.id);
   const { kept: all, dropped } = breakCycles(ids, [...edges, ...suggested]);
   const sKeys = new Set(suggested.map((e) => e.from + '\n' + e.to));
@@ -349,8 +357,9 @@ export function layoutDag(cards: readonly WorkboardCard[], size: DagSize = dagSi
     minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
     maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
   }
-  const byId = new Map(placed.map((card) => [card.id, card]));
-  const nodes: DagNode[] = ids.map((id) => ({
+  const byId = new Map([...placed, ...loose].map((card) => [card.id, card]));
+  for (const id of looseIds) { layer.set(id, 0); slot.set(id, 0); }
+  const nodes: DagNode[] = [...ids, ...looseIds].map((id) => ({
     card: byId.get(id)!,
     layer: layer.get(id)!,
     slot: slot.get(id)!,

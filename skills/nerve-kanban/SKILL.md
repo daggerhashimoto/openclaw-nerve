@@ -74,6 +74,7 @@ A wrong-state workflow call returns `409 { "error": "invalid_transition", "from"
 | Reject proposal | POST | `/api/kanban/proposals/:id/reject` |
 | Get config | GET | `/api/kanban/config` |
 | Update config | PUT | `/api/kanban/config` |
+| Triage sweep (plan or apply) | POST | `/api/kanban/triage/sweep` |
 
 ## Common patterns
 
@@ -85,6 +86,13 @@ A wrong-state workflow call returns `409 { "error": "invalid_transition", "from"
 
 ### Handling version conflicts
 Always send `version` with PATCH and reorder. On `409 version_conflict`, take `latest` from the response, reapply your change and retry with `latest.version`.
+
+### Auto-triage sweep
+The board can auto-assign and dedupe cards when its config carries a `triage` block:
+
+1. Enable once: `PUT /api/kanban/config` with `{ "triage": { "rules": [ { "pattern": "\\binvoice|payment\\b", "assignee": "agent:ledger", "why": "finance" } ], "autoAssignOnCreate": true, "duplicateLabels": true, "sweepMaxPerRun": 25 } }`. Rules are ordered regexes tested against the card title (pipeline wrapper prefixes like "Fix failing CI on repo#12:" are stripped first); `not` guards veto a rule for a title.
+2. New unassigned cards that match a rule get `assignee`, the `triage:auto` label and a feedback note (reversible: clear the assignee).
+3. `POST /api/kanban/triage/sweep` plans the same for existing cards without writing; add `{ "apply": true }` to assign, and to label exact-duplicate titles with `triage:duplicate-of:<id>` (reversible: remove the label). Without a `triage` block the sweep returns `409 triage_disabled`.
 
 ### Proposing changes (as an agent)
 1. `POST /api/kanban/proposals` with `{ "type": "create", "payload": { "title": "..." }, "proposedBy": "agent:<name>" }`, or `{ "type": "update", "payload": { "id": "<task-id>", "status": "..." }, ... }`.

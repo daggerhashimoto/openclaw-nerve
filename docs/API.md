@@ -3116,7 +3116,7 @@ Serves an agent image from OpenClaw without exposing the gateway token. Agent ke
 
 **Response:** 200 with `image/png`, `image/jpeg`, `image/gif`, `image/webp` or `image/avif` bytes, `X-Content-Type-Options: nosniff`, a sandbox CSP and no-cache semantics. SVG and remote third-party avatar URLs are not rendered. Raster data URLs use the same 2 MiB decoded-byte limit and do not need the proxy.
 
-**Errors:** 400 for an invalid path, 403 for an untrusted client, 404 for a missing avatar, 502 for an unreachable gateway, redirect, unsupported type, oversized or incomplete body, and 503 when no gateway token is configured.
+**Errors:** 400 for an invalid path or agent ID, 403 for an untrusted client, 404 for a missing avatar, 502 for an unreachable gateway, redirect, unsupported type, oversized or incomplete body, and 503 when no gateway token is configured.
 
 ---
 

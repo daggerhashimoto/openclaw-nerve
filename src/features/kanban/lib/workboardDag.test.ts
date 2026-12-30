@@ -28,9 +28,11 @@ describe('Workboard DAG', () => {
     const at = Object.fromEntries(nodes.map((node) => [node.card.id, node.layer]));
     expect(at).toEqual({ root: 0, a: 1, b: 1, join: 2 });
     expect(unlinked.map((row) => row.id)).toEqual(['alone']);
-    const root = nodes.find((node) => node.card.id === 'root')!;
-    expect(root.x + 104).toBeCloseTo(width / 2);
-    expect(height).toBe(3 * 64 + 2 * 56);
+    const y = Object.fromEntries(nodes.map((node) => [node.card.id, node.y]));
+    expect(y.a).toBeGreaterThan(y.root);
+    expect(y.join).toBeGreaterThan(y.a);
+    expect(width).toBeGreaterThan(0);
+    expect(height).toBeGreaterThanOrEqual(Math.max(...nodes.map((node) => node.y)) + 64);
   });
 
   it('orders a row to follow its parents so sibling trees do not cross', () => {
@@ -39,8 +41,8 @@ describe('Workboard DAG', () => {
       card('r1', [{ type: 'parent', targetCardId: 'right' }]),
       card('l1', [{ type: 'parent', targetCardId: 'left' }]),
     ];
-    const row = layoutDag(cards).nodes.filter((node) => node.layer === 1).sort((a, b) => a.slot - b.slot);
-    expect(row.map((node) => node.card.id)).toEqual(['l1', 'r1']);
+    const x = Object.fromEntries(layoutDag(cards).nodes.map((node) => [node.card.id, node.x]));
+    expect(Math.sign(x.l1 - x.r1)).toBe(Math.sign(x.left - x.right));
   });
 
   it('drops a link that would close a cycle instead of looping', () => {
@@ -57,5 +59,27 @@ describe('Workboard DAG', () => {
   it('finds the ancestors and descendants of a card but not its siblings', () => {
     const edges = [{ from: 'root', to: 'a' }, { from: 'root', to: 'b' }, { from: 'a', to: 'c' }];
     expect(lineage('a', edges)).toEqual(new Set(['a', 'root', 'c']));
+  });
+
+  it('relaxes a wide fan into clusters with no overlapping cards and children below parents', () => {
+    const cards = [card('a'), card('b')];
+    for (let i = 0; i < 8; i++) cards.push(card('a' + i, [{ type: 'parent', targetCardId: 'a' }]));
+    for (let i = 0; i < 5; i++) cards.push(card('b' + i, [{ type: 'parent', targetCardId: 'b' }]));
+    cards.push(card('j', [{ type: 'parent', targetCardId: 'a0' }, { type: 'parent', targetCardId: 'b0' }]));
+    const { nodes, edges } = layoutDag(cards);
+    const at = new Map(nodes.map((n) => [n.card.id, n]));
+    for (const e of edges) expect(at.get(e.to)!.y).toBeGreaterThan(at.get(e.from)!.y);
+    for (const p of nodes) for (const q of nodes) {
+      if (p === q) continue;
+      expect(Math.abs(p.x - q.x) >= 208 || Math.abs(p.y - q.y) >= 64).toBe(true);
+    }
+    // Not one rigid row: a big fan spreads over more than one height.
+    expect(new Set(nodes.filter((n) => n.card.id.startsWith('a') && n.card.id !== 'a').map((n) => n.y)).size).toBeGreaterThan(1);
+  });
+
+  it('draws inferred links separately from real ones', () => {
+    const layout = layoutDag([card('a'), card('b')], undefined, [{ from: 'a', to: 'b' }]);
+    expect(layout.edges).toEqual([]);
+    expect(layout.suggested).toEqual([{ from: 'a', to: 'b' }]);
   });
 });

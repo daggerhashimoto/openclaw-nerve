@@ -286,3 +286,8 @@
     padding-inline: calc(24 * var(--u));
   }
 }
+
+.workboard-dag-edge[data-hint] {
+  stroke-dasharray: 5 4;
+  opacity: 0.7;
+}

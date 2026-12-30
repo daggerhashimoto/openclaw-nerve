@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { WorkboardCard } from '../../../server/lib/workboard-client';
-import { dagSize, layoutDag, lineage } from './lib/workboardDag';
+import { dagSize, layoutDag, lineage, type DagEdge } from './lib/workboardDag';
 
 type Agents = readonly { id: string; name: string }[];
 
@@ -10,16 +10,27 @@ function statusWord(status: string) {
   return status === 'todo' ? 'To do' : status[0].toUpperCase() + status.slice(1);
 }
 
-function edgePath(x1: number, y1: number, x2: number, y2: number) {
-  const bend = (y2 - y1) / 2;
-  return `M ${x1} ${y1} C ${x1} ${y1 + bend}, ${x2} ${y2 - bend}, ${x2} ${y2}`;
+/** Leave the source box and enter the target box on the sides that face each other. */
+function edgePath(a: { x: number; y: number }, b: { x: number; y: number }) {
+  const w = dagSize.nodeWidth, h = dagSize.nodeHeight;
+  const ax = pad + a.x + w / 2, ay = pad + a.y + h / 2, bx = pad + b.x + w / 2, by = pad + b.y + h / 2;
+  const dx = bx - ax, dy = by - ay;
+  const vertical = Math.abs(dy) / h >= Math.abs(dx) / w;
+  if (vertical) {
+    const s = Math.sign(dy) || 1;
+    const y1 = ay + s * h / 2, y2 = by - s * (h / 2 + 2), bend = (y2 - y1) / 2;
+    return `M ${ax} ${y1} C ${ax} ${y1 + bend}, ${bx} ${y2 - bend}, ${bx} ${y2}`;
+  }
+  const s = Math.sign(dx) || 1;
+  const x1 = ax + s * w / 2, x2 = bx - s * (w / 2 + 2), bend = (x2 - x1) / 2;
+  return `M ${x1} ${ay} C ${x1 + bend} ${ay}, ${x2 - bend} ${by}, ${x2} ${by}`;
 }
 
 /** Linked Workboard cards as a top-down dependency graph, laid out automatically. */
-export function WorkboardDag({ cards, boardName, agents }: { cards: readonly WorkboardCard[]; boardName: string; agents: Agents }) {
-  const layout = useMemo(() => layoutDag(cards), [cards]);
+export function WorkboardDag({ cards, boardName, agents, suggested = [] }: { cards: readonly WorkboardCard[]; boardName: string; agents: Agents; suggested?: readonly DagEdge[] }) {
+  const layout = useMemo(() => layoutDag(cards, dagSize, suggested), [cards, suggested]);
   const [focus, setFocus] = useState<string>();
-  const lit = useMemo(() => (focus ? lineage(focus, layout.edges) : undefined), [focus, layout.edges]);
+  const lit = useMemo(() => (focus ? lineage(focus, [...layout.edges, ...layout.suggested]) : undefined), [focus, layout.edges, layout.suggested]);
   const at = useMemo(() => new Map(layout.nodes.map((node) => [node.card.id, node])), [layout.nodes]);
   const owner = (id: string | null | undefined) => (id ? agents.find((agent) => agent.id === id)?.name ?? id : 'Unassigned');
 
@@ -30,7 +41,7 @@ export function WorkboardDag({ cards, boardName, agents }: { cards: readonly Wor
   const height = layout.height + pad * 2;
   return <>
     <p className="workboard-note type-small text-muted-foreground">
-      {layout.nodes.length} linked cards{layout.unlinked.length ? `, ${layout.unlinked.length} without links not shown` : ''}{layout.dropped.length ? `, ${layout.dropped.length} circular links left out` : ''}. Select a card to trace its chain.
+      {layout.nodes.length} linked cards{layout.unlinked.length ? `, ${layout.unlinked.length} without links not shown` : ''}{layout.suggested.length ? `, ${layout.suggested.length} inferred links dashed` : ''}{layout.dropped.length ? `, ${layout.dropped.length} circular links left out` : ''}. Select a card to trace its chain.
     </p>
     <div className="workboard-dag" role="group" aria-label={'Card graph for ' + boardName} onKeyDown={(event) => { if (event.key === 'Escape') setFocus(undefined); }}>
       <div className="workboard-dag-canvas" style={{ width, height }}>
@@ -40,18 +51,19 @@ export function WorkboardDag({ cards, boardName, agents }: { cards: readonly Wor
               <path d="M 0 0 L 8 4 L 0 8 z" fill="context-stroke" />
             </marker>
           </defs>
-          {layout.edges.map((edge) => {
+          {[...layout.edges, ...layout.suggested.map((edge) => ({ ...edge, hint: true }))].map((edge: DagEdge & { hint?: boolean }) => {
             const from = at.get(edge.from)!;
             const to = at.get(edge.to)!;
             const on = lit ? lit.has(edge.from) && lit.has(edge.to) : undefined;
             return <path
-              key={edge.from + '>' + edge.to}
+              key={(edge.hint ? '~' : '') + edge.from + '>' + edge.to}
               className="workboard-dag-edge"
               data-running={from.card.status === 'running' || to.card.status === 'running' ? '' : undefined}
               data-dim={on === false ? '' : undefined}
               data-lit={on ? '' : undefined}
+              data-hint={edge.hint ? '' : undefined}
               markerEnd="url(#workboard-dag-arrow)"
-              d={edgePath(pad + from.x + dagSize.nodeWidth / 2, pad + from.y + dagSize.nodeHeight, pad + to.x + dagSize.nodeWidth / 2, pad + to.y - 2)}
+              d={edgePath(from, to)}
             />;
           })}
         </svg>

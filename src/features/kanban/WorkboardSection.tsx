@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, List, Network, RotateCw } from 'lucide-react';
 import { WorkboardDag } from './WorkboardDag';
+import { inferDeps, triagePatches } from './lib/workboardDeps';
 import { WordButton } from '@/components/ui/WordButton';
 import { fetchGatewayRoute } from '@/lib/gatewayMethods';
 import type { WorkboardBoard, WorkboardCard, WorkboardCardList } from '../../../server/lib/workboard-client';
@@ -63,12 +64,38 @@ function BoardCards({ boardId, boardName, agents, view }: { boardId: string; boa
     }
   }
 
+  // Inferred dependencies: drawn dashed in the graph, and written as parents on cards still
+  // in triage. Each pair is written once, so a link someone removes stays removed.
+  const deps = useMemo(() => inferDeps(list?.cards ?? []), [list]);
+  useEffect(() => {
+    if (!list) return;
+    const key = 'nerve.workboard.triageDeps.applied';
+    let applied: Set<string>;
+    try { applied = new Set(JSON.parse(localStorage.getItem(key) ?? '[]') as string[]); } catch { applied = new Set(); }
+    const patches = triagePatches(list.cards, deps, applied);
+    if (!patches.length) return;
+    void (async () => {
+      for (const { card, parents, added } of patches) {
+        try {
+          const result = await request<{ card?: WorkboardCard }>('cards/' + encodeURIComponent(card.id), {
+            method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parents }),
+          });
+          setList((previous) => previous && ({ ...previous, cards: previous.cards.map((row) => row.id === card.id ? { ...row, parents, ...result.card } : row) }));
+        } catch (error) {
+          setActionError(card.title + ': ' + message(error));
+        }
+        for (const from of added) applied.add(from + '>' + card.id);
+        localStorage.setItem(key, JSON.stringify([...applied].slice(-2000)));
+      }
+    })();
+  }, [list, deps]);
+
   if (readError) return <Failure text={readError} retryWord="Retry cards" onRetry={() => { setReadError(''); retry(attempt + 1); }} />;
   if (!list) return <p role="status" className="workboard-note type-small text-muted-foreground">Loading cards…</p>;
   if (!list.cards.length) return <p className="workboard-note type-small text-muted-foreground">No cards on {boardName}.</p>;
   return <>
     {(list.nextCursor || (list.total ?? 0) > list.cards.length) ? <p className="workboard-note type-small text-muted-foreground">Showing the first {list.cards.length} cards.</p> : null}
-    {view === 'graph' ? <WorkboardDag cards={list.cards} boardName={boardName} agents={agents} /> : <>
+    {view === 'graph' ? <WorkboardDag cards={list.cards} boardName={boardName} agents={agents} suggested={deps} /> : <>
     {actionError && <p role="alert" className="workboard-note type-small text-red-text">{actionError}</p>}
     <ul className="workboard-cards" aria-label={'Cards on ' + boardName}>
       {list.cards.map((card) => <li key={card.id} className="workboard-card" data-pending={pending === card.id ? '' : undefined}>

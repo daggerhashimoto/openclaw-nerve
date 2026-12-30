@@ -56,6 +56,8 @@ export function ItemDetails({ item, view, now, summary, summaryAwaited, onComman
   const failed = keyStateOf(item) === 'error';
   const place = kind === 'approval' ? placeOf(detail) : null;
   const run = runLine(item);
+  // The lead question already shows its age beside the agent.
+  const reason = !failed && !(large && kind === 'ask') && view.reason;
   const text = detail.evidence ?? detail.result?.trim();
   const changes = detail.changes ?? [];
   const links = detail.links ?? [];
@@ -73,10 +75,9 @@ export function ItemDetails({ item, view, now, summary, summaryAwaited, onComman
       {changes.length > 0 && <ul className="desk-changes">{changes.map((change) => <li key={change}>{change}</li>)}</ul>}
       {text && view.note && <p className="type-small">{view.note}</p>}
       {text && <ClampedText text={text} markdown />}
-      {(!failed || detail.measure || links.length > 0 || item.freshness !== 'live') && (
+      {(reason || run || detail.measure || links.length > 0 || item.freshness !== 'live') && (
         <p className="desk-facts type-small">
-          {/* A failure says when in its title */}
-          {!failed && view.reason && <span>{view.reason}</span>}
+          {reason && <span>{reason}</span>}
           {item.freshness !== 'live' && <span>This may be out of date.</span>}
           {run && <span>{run}</span>}
           {detail.measure && <span className="type-mono">{detail.measure}</span>}

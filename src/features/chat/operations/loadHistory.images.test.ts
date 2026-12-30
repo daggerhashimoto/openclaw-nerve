@@ -521,6 +521,30 @@ describe('images from tool results the chat does not show', () => {
 
     expect(grouped).toHaveLength(1);
     expect(grouped[0].extractedImages?.map((i) => i.url)).toEqual(['/b.png', '/a.png']);
+
+    const inlineA = { mimeType: 'image/png', content: 'AAAA', preview: 'data:image/png;base64,AAAA', name: 'image' };
+    const inlineB = { mimeType: 'image/png', content: 'BBBB', preview: 'data:image/png;base64,BBBB', name: 'image' };
+    const inlineGrouped = groupToolMessages([
+      { role: 'toolResult', html: '', rawText: '', timestamp: new Date(T), images: [inlineA, inlineB] },
+      { role: 'assistant', html: '', rawText: 'Done.', timestamp: new Date(T + 1), images: [inlineB] },
+    ]);
+    expect(inlineGrouped).toHaveLength(1);
+    expect(inlineGrouped[0].images?.map((i) => i.content)).toEqual(['BBBB', 'AAAA']);
+  });
+
+  it('does not emit the same gateway image block into both images and extractedImages when it carries both url and data', () => {
+    const dualBlock = {
+      type: 'image',
+      url: '/api/chat/media/outgoing/agent%3Ataylor%3Amain/img-7/full',
+      alt: 'shot.png',
+      mimeType: 'image/png',
+      data: 'AAAA',
+    };
+    const rows = processChatMessages([
+      { role: 'user', timestamp: T, content: blocks([{ type: 'text', text: 'Look' }, dualBlock]) },
+    ]);
+    expect(rows[0].extractedImages).toEqual([{ url: proxied('img-7'), alt: 'shot.png' }]);
+    expect(rows[0].images).toBeUndefined();
   });
 
   it('are kept for the reply, not given to a thinking row between the result and the reply', () => {

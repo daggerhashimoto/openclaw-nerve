@@ -1,6 +1,6 @@
 /** Tests for ImageLightbox, the chat image thumbnail. */
-import { describe, it, expect } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ImageLightbox } from './ImageLightbox';
 
 describe('ImageLightbox', () => {
@@ -19,6 +19,29 @@ describe('ImageLightbox', () => {
     const note = screen.getByText('Image no longer available');
     expect(note).toHaveAttribute('title', 'sunset.png');
     expect(note).toHaveClass('text-muted-foreground');
+  });
+
+  it.each([
+    ['/api/chat-attachment?ref=media%3A%2F%2Finbound%2Fshot---aa.png&name=shot.png&view=image', 'shot.png'],
+    ['/api/files?path=%2Fhome%2Fada%2Fplan.png', 'plan.png'],
+  ])('saves %s under its own name', async (src, name) => {
+    const saved: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download); });
+    const originalFetch = global.fetch;
+    const { createObjectURL, revokeObjectURL } = URL;
+    global.fetch = vi.fn(async () => ({ blob: async () => new Blob(['x']) }) as Response) as unknown as typeof fetch;
+    URL.createObjectURL = vi.fn(() => 'blob:x');
+    URL.revokeObjectURL = vi.fn();
+    try {
+      render(<ImageLightbox src={src} alt="picture" />);
+      fireEvent.click(screen.getByRole('button', { name: 'Open picture' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(saved).toEqual([name]));
+    } finally {
+      click.mockRestore();
+      global.fetch = originalFetch;
+      Object.assign(URL, { createObjectURL, revokeObjectURL });
+    }
   });
 
   it('tries again when the image source changes', () => {

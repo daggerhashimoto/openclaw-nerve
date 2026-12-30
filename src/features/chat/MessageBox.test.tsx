@@ -4,6 +4,7 @@ import type { ExecApproval } from '@/features/attention/execApprovals';
 import { pendingForSession } from '@/features/questions/questionModel';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import { questionGateway } from '@/features/questions/testQuestions';
+import { xhrThroughFetch } from '@/test/xhrThroughFetch';
 import { FRESH } from '@/lib/freshPress';
 import type { ChatNeeds } from './box/needs';
 import { RunClock } from './components/RunClock';
@@ -95,7 +96,10 @@ beforeEach(() => {
   mocks.voice.state = 'idle';
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false })));
 });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => {
+  act(() => clearComposerDrafts());
+  vi.unstubAllGlobals();
+});
 
 const running = (more: Partial<Intervention> = {}): Intervention => ({
   rows: [], canStop: true, actions: () => [], act: vi.fn(), refresh: vi.fn(), hideNotice: vi.fn(), steered: new Set<string>(), ...more,
@@ -166,22 +170,62 @@ describe('what the box is for', () => {
 
   it('failed: says so with a red lamp, and has one filled button', async () => {
     const again = vi.fn(async () => null);
-    await show({ needs: { failure: { what: 'Inbox triage', at: Date.now() - 60_000, next: Date.now() + 60_000, again: { label: 'Run now', press: again } } } });
+    await show({ needs: { failure: { what: 'Inbox triage', at: Date.now() - 60_000, next: Date.now() + 60_000, again: { label: 'Run', press: again } } } });
     expect(lamp()).toHaveAttribute('data-state', 'error');
     expect(screen.getByRole('heading')).toHaveTextContent(/^Inbox triage failed /);
     expect(screen.getByText(/^It tries again by itself /)).toBeInTheDocument();
-    expect(filled()).toEqual(['Run now']);
+    expect(filled()).toEqual(['Run']);
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     fireEvent.click(button('Run now'));
     await waitFor(() => expect(again).toHaveBeenCalledOnce());
   });
 
   it('says why a run did not start, and keeps Send filled when there is nothing to press', async () => {
-    const { change } = await show({ needs: { failure: { what: 'Inbox triage', again: { label: 'Run now', press: async () => 'The run did not start.' } } } });
+    const { change } = await show({ needs: { failure: { what: 'Inbox triage', again: { label: 'Run', press: async () => 'The run did not start.' } } } });
     fireEvent.click(button('Run now'));
     expect(await screen.findByRole('alert')).toHaveTextContent('The run did not start.');
     change({ needs: { failure: { what: 'The last run', reason: 'The model was busy' } } });
     expect(screen.getByText('The model was busy.')).toBeInTheDocument();
     expect(filled()).toEqual(['Send']);
+  });
+
+  it('retries the service failure once from the heading, never the draft, and reports missing files', async () => {
+    const reason = 'The AI service needs a short break. Please try again in a few minutes.';
+    const { promise, resolve } = Promise.withResolvers<{ ok: false; missing: string[]; rest: boolean }>();
+    const send = vi.fn(() => promise);
+    const at = new Date().setHours(4, 39, 0, 0);
+    await show({ needs: { failure: { what: 'The last run', reason, at, retry: { sessionKey: CHAT, key: 'r1', send } } } });
+    write('My unsent draft');
+    expect(screen.getByRole('heading')).toHaveTextContent('The last run failed at 04:39');
+    expect(screen.getByText(reason)).toBeVisible();
+    expect(filled()).toEqual(['Retry']);
+    const retry = button('Retry');
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    expect(retry).toHaveAttribute('aria-busy', 'true');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith();
+    await act(async () => { resolve({ ok: false, missing: ['plan.pdf'], rest: true }); });
+    expect(screen.getByRole('alert')).toHaveTextContent('Nothing was sent: plan.pdf is no longer available.');
+    expect(field()).toHaveValue('My unsent draft');
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('keeps Retry unavailable without a verified turn or a connection, and removes it during a run', async () => {
+    const failure = { what: 'The last run', retry: null };
+    const { change } = await show({ needs: { failure } });
+    expect(button('Retry')).toBeDisabled();
+    expect(button('Retry')).toHaveAccessibleDescription(/verify the original message/);
+    expect(filled()).toEqual(['Send']);
+    const send = vi.fn(async () => ({ ok: true as const }));
+    const known = { ...failure, retry: { sessionKey: CHAT, key: 'r1', send } };
+    change({ needs: { failure: known, disconnected: true } });
+    expect(button('Retry')).toBeDisabled();
+    expect(button('Retry')).toHaveAccessibleDescription('Reconnect to retry.');
+    fireEvent.click(button('Retry'));
+    change({ needs: { failure: known }, isGenerating: true });
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('can be done with a failure, and gives the focus to the field', async () => {
@@ -397,9 +441,66 @@ describe('a question in the box', () => {
     const { gateway } = await show({}, [asks([size])]);
     act(() => mocks.voice.spoken!('something in between'));
     expect(field()).toHaveValue('something in between');
-    expect(screen.getByRole('status')).toHaveTextContent('Your words are in the answer below. Check them, then submit.');
+    expect(screen.getByText('Your words are in the answer below. Check them, then submit.').closest('[role="status"]')).toBeInTheDocument();
     expect(onSend).not.toHaveBeenCalled();
     expect(gateway.sent()).toEqual([]);
+  });
+});
+
+describe('a file that is not ready', () => {
+  const pickSlowly = () => {
+    xhrThroughFetch();
+    vi.stubGlobal('fetch', vi.fn((url: string) => (url.includes('upload-config') ? Promise.resolve({ ok: false }) : new Promise(() => {}))));
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:shot', revokeObjectURL: () => {} }));
+    return () => fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], 'shot.png', { type: 'image/png' })] } });
+  };
+
+  it('holds a message to an agent that is working, and queues nothing for later', async () => {
+    const pick = pickSlowly();
+    await show({ isGenerating: true, intervention: running() });
+    write('and look at this');
+    pick();
+    press('Enter');
+    press('Enter', field(), { metaKey: true });
+    fireEvent.click(button('Send message'));
+    await settle();
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.click(button('Cancel shot.png'));
+    await settle();
+    expect(onSend).not.toHaveBeenCalled();
+    press('Enter');
+    await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith('and look at this', undefined, undefined));
+  });
+
+  it('does not deny the command that waits, because no message goes out in its place', async () => {
+    const pick = pickSlowly();
+    await show({ needs: { approvals: [wants(command())] } });
+    write('do this instead');
+    pick();
+    press('Enter');
+    await settle();
+    expect(onSend).not.toHaveBeenCalled();
+    expect(mocks.gateway.rpc.mock.calls.filter(([method]) => method.includes('approval'))).toEqual([]);
+  });
+
+  it('takes no Enter for the open question in the moment a file comes in', async () => {
+    pickSlowly();
+    const { gateway } = await show({}, [asks([size])]);
+    write('Medium');
+    const file = new File(['x'], 'shot.png', { type: 'image/png' });
+    const paste = Object.assign(new Event('paste', { bubbles: true, cancelable: true }), {
+      clipboardData: { items: [{ kind: 'file', type: file.type, getAsFile: () => file }], getData: () => '' },
+    });
+    // Both happen before anything is drawn again
+    act(() => {
+      document.dispatchEvent(paste);
+      press('Enter');
+    });
+    expect(screen.getByText('shot.png')).toBeInTheDocument();
+    await settle();
+    expect(gateway.sent()).toEqual([]);
+    expect(onSend).not.toHaveBeenCalled();
+    expect(field()).toHaveValue('Medium');
   });
 });
 

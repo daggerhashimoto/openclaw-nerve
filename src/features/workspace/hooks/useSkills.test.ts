@@ -160,4 +160,56 @@ describe('useSkills', () => {
     expect(result.current).toMatchObject({ known: true, error: 'openclaw is busy' });
     expect(names(result)).toEqual(['one']);
   });
+
+  it('shows everybody the list that one of them read', async () => {
+    const fetchMock = answers(['one'], ['one', 'two']);
+    const waiting = renderHook(({ active }) => useSkills('alpha', { active }), { initialProps: { active: false } });
+    const other = renderHook(() => useSkills('bravo', { active: false }));
+    const config = renderHook(() => useSkills('alpha'));
+    await waitFor(() => expect(names(config.result)).toEqual(['one']));
+    expect(names(waiting.result)).toEqual(['one']);
+    waiting.rerender({ active: true });
+    expect(waiting.result.current).toMatchObject({ known: true, isLoading: false, error: null });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => { await config.result.current.refresh(); });
+    expect(names(waiting.result)).toEqual(['one', 'two']);
+    expect(other.result.current.known).toBe(false);
+  });
+
+  it('drops the error of a failed read once somebody else has a newer list', async () => {
+    const fetchMock = answers(['one']);
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: false, error: 'openclaw is busy' }, { ok: false, status: 500 }));
+    const failed = renderHook(() => useSkills('alpha'));
+    await waitFor(() => expect(failed.result.current.error).toBe('openclaw is busy'));
+    const later = renderHook(() => useSkills('alpha'));
+    await waitFor(() => expect(names(later.result)).toEqual(['one']));
+    expect(failed.result.current).toMatchObject({ known: true, error: null });
+    expect(names(failed.result)).toEqual(['one']);
+  });
+
+  it('keeps the list that was asked for last when an earlier answer comes after it', async () => {
+    const slow = deferred<FetchResponse>();
+    const fetchMock = answers(['old', 'new']);
+    fetchMock.mockReturnValueOnce(slow.promise as ReturnType<typeof fetchMock>);
+    const first = renderHook(() => useSkills('alpha'));
+    const second = renderHook(() => useSkills('alpha'));
+    await waitFor(() => expect(names(second.result)).toEqual(['old', 'new']));
+    await act(async () => { slow.resolve(jsonResponse({ ok: true, skills: [sampleSkill('old')] })); });
+    expect(first.result.current).toMatchObject({ isLoading: false, error: null });
+    for (const { result } of [first, second]) expect(names(result)).toEqual(['old', 'new']);
+  });
+
+  it('is not left loading by a read that another agent cut short', async () => {
+    const fetchMock = answers(['of alpha']);
+    fetchMock.mockReturnValueOnce(new Promise(() => {}) as ReturnType<typeof fetchMock>);
+    const { result, rerender } = renderHook(({ agent, active }) => useSkills(agent, { active }), { initialProps: { agent: 'alpha', active: true } });
+    expect(result.current.isLoading).toBe(true);
+    rerender({ agent: 'bravo', active: false });
+    const config = renderHook(() => useSkills('alpha'));
+    await waitFor(() => expect(names(config.result)).toEqual(['of alpha']));
+    rerender({ agent: 'alpha', active: true });
+    expect(result.current).toMatchObject({ known: true, isLoading: false });
+    expect(names(result)).toEqual(['of alpha']);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

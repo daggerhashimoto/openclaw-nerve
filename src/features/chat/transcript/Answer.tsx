@@ -20,10 +20,11 @@ interface AnswerProps {
 /** What the agent answered: words, then the pictures and charts it drew. */
 export const Answer = memo(function Answer({ row, handed, searchQuery }: AnswerProps) {
   const { onShowMore } = useTranscriptEnv();
-  const pictures = [
-    ...(row.extractedImages?.length ? [] : row.images ?? []).map((image) => ({ src: image.preview, alt: image.name || 'Picture' })),
+  // Inline and hosted pictures are both the answer's: only one address given twice is one picture
+  const pictures = [...new Map([
+    ...(row.images ?? []).map((image) => ({ src: image.preview, alt: image.name || 'Picture' })),
     ...(row.extractedImages ?? []).map((image) => ({ src: image.url, alt: image.alt || 'Picture' })),
-  ];
+  ].filter(({ src }) => src).map((picture) => [picture.src, picture])).values()];
   return (
     <div className="turn-body" data-row-key={rowKey(row)}>
       {row.plainText

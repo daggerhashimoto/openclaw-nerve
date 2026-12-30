@@ -31,6 +31,7 @@ Nerve exposes a REST + SSE API served by [Hono](https://hono.dev/) on the config
 - [File browser](#file-browser)
 - [File serving](#file-serving)
 - [Chat media](#chat-media)
+- [Agent avatars](#agent-avatars)
 - [Uploads](#uploads)
 - [Codex limits](#codex-limits)
 - [Claude Code limits](#claude-code-limits)
@@ -3098,6 +3099,24 @@ Checks run in this order: path shape (400), gateway token (503), trusted client 
 
 ---
 
+## Agent avatars
+
+### `GET /api/agent-avatar?path=<gateway avatar path>`
+
+Serves an agent image from OpenClaw without exposing the gateway token. Agent keys read `identity.emoji`, `identity.textAvatar`, `identity.avatar` and `identity.avatarUrl` from the existing `agents.list` refresh. A failed or unsupported image falls back to the configured emoji, then to letters; status colors and accessible names remain independent of the artwork.
+
+**Rate limit:** General (60/min).
+
+**Accepted paths:** `/avatar/<agentId>`, optionally prefixed by slash-separated control-UI base-path segments containing letters, numbers, `_` or `-`, and optionally followed by `?v=<revision>`. Agent ids follow OpenClaw's 64-character ASCII rule. Other queries, external URLs, encoded paths, traversal and fragments are refused. Nested prefixes follow OpenClaw's [resource URL builder](https://github.com/openclaw/openclaw/blob/main/src/gateway/control-ui-resource-routes.ts) and [base-path normalization](https://github.com/openclaw/openclaw/blob/main/src/gateway/control-ui-shared.ts).
+
+**Trust:** The same trusted-client check as chat media applies. Nerve forwards the gateway token only to its configured gateway HTTP origin, never follows redirects, and bounds the initial fetch to 30 seconds and the body read to 10 seconds. Actual image bytes are capped at OpenClaw's 2 MiB limit, including responses with a missing or dishonest `Content-Length`.
+
+**Response:** 200 with `image/png`, `image/jpeg`, `image/gif`, `image/webp` or `image/avif` bytes, `X-Content-Type-Options: nosniff`, a sandbox CSP and no-cache semantics. SVG and remote third-party avatar URLs are not rendered. Raster data URLs use the same 2 MiB decoded-byte limit and do not need the proxy.
+
+**Errors:** 400 for an invalid path, 403 for an untrusted client, 404 for a missing avatar, 502 for an unreachable gateway, redirect, unsupported type, oversized or incomplete body, and 503 when no gateway token is configured.
+
+---
+
 ## Uploads
 
 These routes support chat attachments. The client reads the upload policy from `GET /api/upload-config`, and can ask `POST /api/upload-reference/resolve` to turn a workspace file, or an uploaded file, into a canonical file reference. That reference path is for workspace files attached with "Add to chat" and for every file with a Gateway that advertises no attachment limits: with limits, browser uploads (images included) are sent to the Gateway in `chat.send` and never reach these routes. `GET /api/chat-attachment` downloads a file that came with a prompt.
@@ -3223,16 +3242,20 @@ Downloads a file that came with a chat prompt. A prompt sent with files (`chat.s
 |-----------------|----------|-------------|
 | `ref` | Yes | The reference: `media://inbound/<id>`, where `<id>` is one file name (no `/`, `\`, leading dot, query or fragment) |
 | `name` | No | File name for the download. Control characters, quotes, `/` and `\` are removed. Defaults to the stored name without the id the Gateway adds |
+| `view` | No | `image` sends a raster image to be drawn in the chat. Any other value is refused |
 
-The response is always a download: `Content-Type: application/octet-stream`, `Content-Disposition: attachment` (with an ASCII `filename` and a UTF-8 `filename*`), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`. An uploaded HTML or SVG file is never rendered from Nerve's origin.
+Without `view` the response is a download: `Content-Type: application/octet-stream`, `Content-Disposition: attachment` (with an ASCII `filename` and a UTF-8 `filename*`), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`. An uploaded HTML or SVG file is never rendered from Nerve's origin.
+
+With `view=image` the file is sent as `Content-Disposition: inline` with `nosniff` and `Cache-Control: private, no-cache`, only when its first bytes are those of a PNG, JPEG, GIF, WebP or AVIF image. `Content-Type` comes from those bytes, not from the file's name or recorded type.
 
 **Errors:** all bodies are `{ "ok": false, "error": "<message>" }`.
 
 | Status | Condition |
 |--------|-----------|
-| 400 | `ref` is missing or not an inbound media reference |
+| 400 | `ref` is missing or not an inbound media reference, or `view` is not `image` |
 | 403 | The client is not trusted (auth is off and the request is not from loopback) |
 | 404 | Downloads are not available from this server, or the file is not in the media directory, or it is a link or a directory |
+| 415 | `view=image` and the file is not one of those image types |
 
 ---
 

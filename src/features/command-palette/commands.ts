@@ -1,6 +1,6 @@
 import type { Command } from './types';
-import { themes, themeNames, type ThemeName } from '@/lib/themes';
-import { fonts, type FontName } from '@/lib/fonts';
+import { themes, type Theme, type ThemeName } from '@/lib/themes';
+import { fonts, fontNames, type FontName } from '@/lib/fonts';
 import type { TTSProvider } from '@/features/tts/useTTS';
 import type { Session } from '@/types';
 import { getSessionKey } from '@/types';
@@ -32,27 +32,19 @@ export interface CommandActions {
   canShowKanban?: boolean;
 }
 
-const FONT_LABELS: Record<FontName, string> = {
-  'atkinson-hyperlegible': 'Nerve default',
-  'instrument-sans': 'Instrument Sans',
-  'space-grotesk': 'Space Grotesk',
-  'jetbrains-mono': 'JetBrains Mono',
-  'atkinson-next': 'Atkinson Hyperlegible',
-};
-
 /** Build the full list of command-palette commands from action callbacks. */
-export function createCommands(actions: CommandActions): Command[] {
-  const themeCommands: Command[] = themeNames.map((key) => ({
-    id: `theme-${key}`,
-    label: `Theme: ${themes[key].label}`,
-    action: () => actions.onSetTheme(key),
+export function createCommands(actions: CommandActions, installed: readonly Pick<Theme, 'name' | 'label'>[] = []): Command[] {
+  const themeCommands: Command[] = [...Object.values(themes), ...installed].map(({ name, label }) => ({
+    id: `theme-${name}`,
+    label: `Theme: ${label}`,
+    action: () => actions.onSetTheme(name),
     category: 'appearance' as const,
-    keywords: ['theme', 'color', 'dark', 'light', key.replace(/-/g, ' '), themes[key].label],
+    keywords: ['theme', 'color', 'dark', 'light', name.replace(/-/g, ' '), label],
   }));
 
-  const fontCommands: Command[] = (Object.keys(fonts) as FontName[]).map((key) => ({
+  const fontCommands: Command[] = fontNames.map((key) => ({
     id: `font-${key}`,
-    label: `Font: ${FONT_LABELS[key] || key}`,
+    label: `Font: ${fonts[key].label}`,
     action: () => actions.onSetFont(key),
     category: 'appearance' as const,
     keywords: ['font', 'typeface', 'typography', key.replace(/-/g, ' ')],

@@ -6,7 +6,7 @@
  */
 
 import { cronLatestState } from '@/features/attention/today/buildDay';
-import { capitalized, countOf, joinWords } from '@/lib/text/lists';
+import { capitalized } from '@/lib/text/lists';
 import { daysFrom, timeInWords } from '@/lib/timeWords';
 import { agentOfBoundChat, cronFormOf } from '../cronForm';
 import type { CronRunEntry } from '../cronReceipts';
@@ -137,19 +137,17 @@ function endedInWords(job: CronJob, run: CronRunEntry | undefined, status: strin
 // ─── The headline ───
 
 /** What runs now, or else what runs next. Null while no cron is known. */
-export function headline(jobs: readonly CronJob[], { started, now }: { started: Readonly<Record<string, StartedRun>>; now: number }): { title: string; note: string } | null {
+export function headline(jobs: readonly CronJob[], { started, now }: { started: Readonly<Record<string, StartedRun>>; now: number }): { title: string; note: string; running?: readonly CronJob[] } | null {
   if (jobs.length === 0) return null;
   const running = jobs.filter((job) => job.running);
-  if (running.length > 1) {
-    const names = running.map(cronTitle);
-    return { title: `${capitalized(countOf(running.length, 'cron'))} are running`, note: `${names.length > 3 ? `${names.slice(0, 3).join(', ')} and more` : joinWords(names)}.` };
-  }
-  if (running.length === 1) {
+  if (running.length) {
+    const title = `${running.length} running`;
+    if (running.length > 1) return { title, running, note: '' };
     const [job] = running;
     const since = job.runningAtMs;
     const here = wasStartedHere({ startedAt: since }, started[job.id]);
     const note = since === undefined ? '' : `${here ? 'You started it' : 'It started'} ${moment(since, now)}.`;
-    return { title: `${cronTitle(job)} is running`, note };
+    return { title, running, note };
   }
   const next = jobs.flatMap((job) => { const at = nextRunOf(job); return at === undefined ? [] : [{ job, at }]; }).sort((a, b) => a.at - b.at)[0];
   if (!next) return { title: 'Nothing is planned', note: jobs.some((job) => job.enabled) ? 'No cron that is on has a time to run at.' : 'Every cron is off.' };

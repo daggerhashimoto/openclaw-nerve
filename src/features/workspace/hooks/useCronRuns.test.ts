@@ -66,6 +66,27 @@ describe('useCronRuns fault tolerance & accuracy', () => {
     Reflect.deleteProperty(navigator, 'onLine');
   });
 
+  it('does not expect a receipt for a skipped tick, but still checks manual and actual runs', async () => {
+    const fetchMock = vi.fn(async () => makeResponse({ ok: true, result: { entries: [] } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const job = { ...makeCron('watch', 'Watch', NOW - MINUTE), lastStatus: 'skipped' };
+    const { result, rerender } = renderHook(
+      ({ cron }: { cron: CronJob }) => useCronRuns({ active: true, crons: [cron], cronsStatus: LIVE, dayStart: NOW - HOUR }),
+      { initialProps: { cron: job as CronJob } },
+    );
+    await flush(60_000);
+    expect(result.current.dayStatus.state).toBe('live');
+    expect(result.current.status.state).toBe('live');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    rerender({ cron: { ...job, lastManualAtMs: NOW - 2 * MINUTE } });
+    await flush(50);
+    expect(result.current.dayStatus.state).toBe('error');
+    rerender({ cron: { ...job, lastStatus: 'ok' } });
+    await flush(50);
+    expect(result.current.dayStatus.state).toBe('error');
+    vi.unstubAllGlobals();
+  });
+
   it('rejects { ok: true, result: {} } without overwriting previous good runs[id] and surfaces error status', async () => {
     let call = 0;
     global.fetch = vi.fn(async () => {

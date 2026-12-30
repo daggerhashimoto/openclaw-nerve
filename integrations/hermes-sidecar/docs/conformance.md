@@ -105,6 +105,22 @@ Every gateway call in Nerve today goes through `rpc`, `gatewayRpcCall` or `invok
 3. If the scan says it cannot read a call (`unresolved`), make the method readable (a literal or a constant) or add the call to `UNRESOLVED_OK` in the test with why it is fine. If an event name it found is Nerve's own (not the gateway's), add it to `NOT_GATEWAY_EVENTS` with where it comes from.
 4. If the manifest lists something Nerve no longer uses, remove the line (or mark it `v1-out` with the reason).
 
+### Core protocol versus plugin contracts
+
+The core schema and every file under `test/fixtures/protocol/` remain pinned to `@openclaw/gateway-protocol 2026.12.2`. `chat.predict` is already present there (`since: 2026.10`, `operator.write`). Regenerate the core subset with `scripts/extract-protocol-subset.mjs`; do not add methods or manufacture `since` values by editing the JSON.
+
+Workboard is an OpenClaw plugin. Its `workboard.boards.list` and `workboard.cards.list` registrations are not core protocol methods, including in registry release `2026.12.21`. Their canonical authority is `extensions/workboard/src/gateway.ts`, which registers both with `READ_SCOPE` and forwards that scope to `registerGatewayMethod`. `extensions/workboard/src/change-events.ts` emits the plugin-namespaced `plugin.workboard.changed` event. Hermes implements neither the store nor the feed, so these stay explicitly unsupported and unadvertised.
+
+`test/fixtures/workboard-contract.json` records these separately, generated from the installed OpenClaw `2026.12.24-beta.1` distribution (build commit and exact source SHA-256 hashes included). The registration module is bundled into `dist/runtime-api-*.mjs`; the event service is in `dist/extensions/workboard/index.js`. No Workboard payload schema is inferred or inserted into the published core fixtures. Reproduce with an installation of that build:
+
+```bash
+node integrations/hermes-sidecar/scripts/extract-workboard-contract.mjs \
+  /path/to/installed/openclaw \
+  integrations/hermes-sidecar/test/fixtures/workboard-contract.json
+```
+
+The extractor fails closed if the canonical registration wrapper, methods, scope constants, or change-event registration no longer match. Review such changes rather than weakening the check. The drift scan uses the union of core and plugin method inventories; manifest tests check plugin scopes against the separate contract. Core release comparisons still compare core data only.
+
 ### OpenClaw publishes a new `@openclaw/gateway-protocol`
 
 ```bash

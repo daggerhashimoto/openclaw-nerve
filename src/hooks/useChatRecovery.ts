@@ -140,7 +140,7 @@ export function useChatRecovery({
           && confirmation.runId === runId
           && confirmation.epoch === runEpoch;
         if (runOver && !confirmedRunOver) {
-          const hasReply = runId !== null && recovered.some((msg) => msg.terminalRunId === runId);
+          const hasReply = runId !== null && recovered.some((msg) => msg.terminalRunId === runId && !msg.terminalInferred);
           if (!hasReply) {
             runOver = false;
             confirmAgain = true;

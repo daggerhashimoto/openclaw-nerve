@@ -62,7 +62,7 @@ export function useCronFailure(sessionKey: string, { active, running, onOpenCron
       ...failure,
       seenAs: cronFailureKey(id, failure.at, job.lastRun),
       again: {
-        label: 'Run now',
+        label: 'Run',
         async press() {
           if (!await runJob(id)) return 'The run did not start. Nothing was changed.';
           setAsked(run);

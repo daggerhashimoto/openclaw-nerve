@@ -62,9 +62,10 @@ export function SourceNotes({
     );
   }
   if (named.length > 0) notes.push(<span key="failed">{words[0].toUpperCase() + words.slice(1)} could not be read, so something may be missing here.</span>);
+  if (sentenceError !== undefined && !agentsError) notes.push(<WordButton key="retry" onClick={onRetry}>Try again</WordButton>);
   if (sources.tasks.state === 'off') notes.push(<span key="off">Tasks are turned off.</span>);
   if (cronsFailed) notes.push(<WordButton key="crons" onClick={() => onOpen({ type: 'source', source: 'crons' })}>Open Crons</WordButton>);
   if (tasksFailed) notes.push(<WordButton key="tasks" onClick={() => onOpen({ type: 'source', source: 'tasks' })}>Open Tasks</WordButton>);
   if (notes.length === 0) return null;
-  return <p data-testid="attention-source-line" role={agentsError ? 'status' : undefined} className="desk-note type-small">{notes}</p>;
+  return <p data-testid="attention-source-line" role={agentsError || sentenceError !== undefined ? 'status' : undefined} className="desk-note type-small">{notes}</p>;
 }

@@ -74,4 +74,16 @@ describe('readShellCommands', () => {
       expect(() => readShellCommands(script)).not.toThrow();
     }
   });
+
+  it('attaches here-document bodies to their declaring commands', () => {
+    const [py, next] = readShellCommands("python3 - <<'PY'\n# Check auth\nprint(1)\nPY\necho done");
+    expect(py.words).toEqual(['python3', '-']);
+    expect(py.heredoc).toBe('# Check auth\nprint(1)');
+    expect(next.words).toEqual(['echo', 'done']);
+    expect(next.heredoc).toBeUndefined();
+
+    const [first, second] = readShellCommands("python3 - <<'A' && node - <<'B'\nprint(1)\nA\nconsole.log(2)\nB");
+    expect(first.heredoc).toBe('print(1)');
+    expect(second.heredoc).toBe('console.log(2)');
+  });
 });

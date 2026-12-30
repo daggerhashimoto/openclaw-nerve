@@ -156,20 +156,30 @@ function recordsSend(row: ChatMsg, sendKey: string): boolean {
  * When no reply carries an id the send knows (the gateway may name a run differently), the reply is
  * the only one that ended a run between the prompt and the next prompt, with no run going. A send
  * steered into a run that was going gets that run's reply, the first after the prompt.
+ *
+ * The gateway does not mark every ending. For some agents the reply is only the last words read, on
+ * which the model stopped (terminalInferred), and so are words before a tool call the read just missed.
+ * They count only when the gateway says no run is going, and then the reply is not `certain`.
  */
-function replyTo(raw: ChatMessage[], run: Run, sessionKey: string, active: boolean | null): string | null {
+function replyTo(raw: ChatMessage[], run: Run, sessionKey: string, active: boolean | null): { text: string; certain: boolean } | null {
   const rows = processChatMessages(raw, { sessionKey });
-  const endsRun = (row: ChatMsg) => row.role === 'assistant' && Boolean(row.terminalRunId);
+  const endsRun = (row: ChatMsg) => row.role === 'assistant'
+    && Boolean(row.terminalRunId)
+    && row.terminalPart === undefined
+    && (!row.terminalInferred || active === false);
+  const replyOf = (row: ChatMsg | undefined) => {
+    const text = row?.rawText.trim();
+    return row && text ? { text, certain: !row.terminalInferred } : null;
+  };
   const own = rows.filter((row) => endsRun(row) && run.runIds.has(row.terminalRunId as string));
-  if (own.length > 0) return own[own.length - 1].rawText.trim() || null;
+  if (own.length > 0) return replyOf(own[own.length - 1]);
 
   const asked = rows.findIndex((row) => recordsSend(row, run.sendKey));
   if (asked < 0) return null;
   // The copy of the prompt a Claude CLI import adds is part of the same prompt
   const next = rows.findIndex((row, i) => i > asked && row.role === 'user' && !row.importedPromptCopy);
   const endings = rows.slice(asked + 1, next < 0 ? undefined : next).filter(endsRun);
-  const reply = run.followAny ? endings[0] : active !== true && endings.length === 1 ? endings[0] : undefined;
-  return reply?.rawText.trim() || null;
+  return replyOf(run.followAny || (active !== true && endings.length === 1) ? endings[0] : undefined);
 }
 
 /** The store itself, without React. */
@@ -222,18 +232,23 @@ export function createInlineReplies(initialGateway: Gateway): InlineReplies {
     const clock = run.timer;
     // A frame, a reconnect or the end of the run while the read was out is newer than the read
     const current = () => runs.get(sessionKey) === run && run.timer === clock;
-    let text: string | null;
+    const look = async () => {
+      const read = await readChatHistory({ rpc: gateway.rpc, sessionKey, limit: HISTORY_ROWS });
+      return { active: read.run.active, reply: replyTo(read.raw, run, sessionKey, read.run.active) };
+    };
+    let reply: ReturnType<typeof replyTo>;
     let active: boolean | null;
     try {
-      const read = await readChatHistory({ rpc: gateway.rpc, sessionKey, limit: HISTORY_ROWS });
-      active = read.run.active;
-      text = replyTo(read.raw, run, sessionKey, active);
+      ({ reply, active } = await look());
+      // The gateway reads the transcript before it samples the run state, so a run that finished in between
+      // is reported over while its last words are not in the read. A second read sees all it wrote.
+      if (reply && !reply.certain && current()) ({ reply, active } = await look());
     } catch {
       if (expired && current()) arm(sessionKey, run);
       return;
     }
     if (!current()) return;
-    if (text !== null) settle(sessionKey, { status: 'done', text });
+    if (reply) settle(sessionKey, { status: 'done', text: reply.text });
     else if (expired && active === true) arm(sessionKey, run);
     else if (expired) settle(sessionKey, { status: 'error', error: TIMEOUT_MESSAGE });
   };

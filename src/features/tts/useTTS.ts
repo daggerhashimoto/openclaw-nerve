@@ -71,6 +71,61 @@ export function splitTTSChunks(text: string, maxChars = TTS_CHUNK_CHARS): string
   return chunks;
 }
 
+function bindMediaControls(
+  getAudio: () => HTMLAudioElement | null,
+  stop: () => void,
+  pauseIntent: { current: boolean },
+) {
+  const session = navigator.mediaSession;
+  if (!session?.setActionHandler || typeof MediaMetadata === 'undefined') return;
+
+  const metadata = new MediaMetadata({ title: 'Spoken reply', artist: 'Nerve' });
+  session.metadata = metadata;
+  session.playbackState = 'playing';
+  const actions: MediaSessionAction[] = [];
+  const bind = (action: MediaSessionAction, handler: MediaSessionActionHandler) => {
+    try {
+      session.setActionHandler(action, handler);
+      actions.push(action);
+    } catch {
+      return;
+    }
+  };
+  bind('pause', () => {
+    pauseIntent.current = true;
+    getAudio()?.pause();
+    if (session.metadata === metadata) session.playbackState = 'paused';
+  });
+  bind('play', async () => {
+    pauseIntent.current = false;
+    const audio = getAudio();
+    if (!audio) {
+      // A clip is still buffering; playChunk starts it once the blob resolves.
+      if (session.metadata === metadata) session.playbackState = 'playing';
+      return;
+    }
+    try {
+      await audio.play();
+      if (session.metadata === metadata) session.playbackState = 'playing';
+    } catch {
+      if (session.metadata === metadata) session.playbackState = 'paused';
+    }
+  });
+  bind('stop', stop);
+
+  return {
+    setState(state: MediaSessionPlaybackState) {
+      if (session.metadata === metadata) session.playbackState = state;
+    },
+    release() {
+      if (session.metadata !== metadata) return;
+      for (const action of actions) session.setActionHandler(action, null);
+      session.playbackState = 'none';
+      session.metadata = null;
+    },
+  };
+}
+
 /**
  * Hook that provides a `speak` function for text-to-speech playback.
  *
@@ -82,14 +137,20 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
   useEffect(listenForAudioUnlock, []);
   const currentAudio = useRef<{ audio: HTMLAudioElement; url: string } | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const mediaControlsRef = useRef<ReturnType<typeof bindMediaControls>>(null);
   const generationRef = useRef(0);
+  const pauseIntentRef = useRef(false);
 
   const cleanupAudio = useCallback(() => {
     generationRef.current += 1;
+    pauseIntentRef.current = false;
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
+    const controls = mediaControlsRef.current;
+    mediaControlsRef.current = null;
+    controls?.release();
     const current = currentAudio.current;
     if (!current) return;
     current.audio.pause();
@@ -128,9 +189,20 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const chunks = splitTTSChunks(text);
+    const controls = bindMediaControls(() => currentAudio.current?.audio ?? null, cleanupAudio, pauseIntentRef);
+    mediaControlsRef.current = controls ?? null;
+    const releaseIfCurrent = () => {
+      if (gen !== generationRef.current || mediaControlsRef.current !== controls) return;
+      mediaControlsRef.current = null;
+      controls?.release();
+    };
     let prefetched: Promise<Blob> | null = null;
     const playChunk = async (index: number): Promise<void> => {
-      if (gen !== generationRef.current || controller.signal.aborted || index >= chunks.length) return;
+      if (gen !== generationRef.current || controller.signal.aborted) return;
+      if (index >= chunks.length) {
+        releaseIfCurrent();
+        return;
+      }
       try {
         const blob = await (prefetched ?? fetchTTS(chunks[index], provider, model, controller.signal));
         prefetched = null;
@@ -138,12 +210,10 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         currentAudio.current = { audio, url };
-        let revoked = false;
         const revoke = () => {
-          if (revoked) return;
-          revoked = true;
+          if (currentAudio.current?.audio !== audio) return;
           URL.revokeObjectURL(url);
-          if (currentAudio.current?.audio === audio) currentAudio.current = null;
+          currentAudio.current = null;
         };
         audio.addEventListener('ended', () => {
           revoke();
@@ -151,21 +221,33 @@ export function useTTS(enabled: boolean, provider: TTSProvider = 'openai', model
         }, { once: true });
         audio.addEventListener('error', () => {
           revoke();
+          releaseIfCurrent();
           console.error('[TTS] audio playback error');
         }, { once: true });
         try {
-          await audio.play();
-          if (gen === generationRef.current && !controller.signal.aborted && index + 1 < chunks.length) {
+          if (!pauseIntentRef.current) {
+            await audio.play();
+            if (currentAudio.current?.audio !== audio) return;
+          }
+          controls?.setState(pauseIntentRef.current ? 'paused' : 'playing');
+          if (index + 1 < chunks.length) {
             prefetched = fetchTTS(chunks[index + 1], provider, model, controller.signal);
             // The next clip may finish loading before this one ends.
             void prefetched.catch(() => {});
           }
         } catch (err) {
+          if (pauseIntentRef.current && err instanceof Error && err.name === 'AbortError') {
+            // Pausing a clip while it was starting rejects play(); keep the audio
+            // and controls registered so the user can resume it.
+            controls?.setState('paused');
+            return;
+          }
           revoke();
           throw err;
         }
       } catch (err: unknown) {
         if (gen === generationRef.current && !controller.signal.aborted) {
+          releaseIfCurrent();
           console.error('[TTS] play failed:', err instanceof Error ? err.message : String(err));
         }
       }

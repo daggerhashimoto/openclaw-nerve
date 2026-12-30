@@ -148,6 +148,61 @@ describe('GET /api/chat-attachment', () => {
   });
 });
 
+describe('GET /api/chat-attachment?view=image', () => {
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('the rest of it')]);
+
+  it('sends a raster image to be drawn, whole, under the type its bytes say', async () => {
+    fs.writeFileSync(path.join(inbound, 'shot---aa.jpg'), PNG);
+
+    const res = await request(`${ref('shot---aa.jpg')}&name=${encodeURIComponent('shot.jpg')}&view=image`);
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Type')).toBe('image/png');
+    expect(res.headers.get('Content-Length')).toBe(String(PNG.length));
+    expect(res.headers.get('Content-Disposition')).toBe(`inline; filename="shot.jpg"; filename*=UTF-8''shot.jpg`);
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(res.headers.get('Cache-Control')).toBe('private, no-cache');
+    expect(Buffer.from(await res.arrayBuffer()).equals(PNG)).toBe(true);
+  });
+
+  it.each([
+    ['page.png', '<script>alert(1)</script>'],
+    ['logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'],
+    ['empty.png', ''],
+  ])('refuses %s, whose bytes are no raster image', async (name, body) => {
+    fs.writeFileSync(path.join(inbound, name), body);
+
+    const res = await request(`${ref(name)}&view=image`);
+
+    expect(res.status).toBe(415);
+    expect(await res.text()).not.toContain('<');
+  });
+
+  it('still sends the same image as a download without the view', async () => {
+    fs.writeFileSync(path.join(inbound, 'shot---aa.png'), PNG);
+
+    const res = await request(ref('shot---aa.png'));
+
+    expect(res.headers.get('Content-Type')).toBe('application/octet-stream');
+    expect(res.headers.get('Content-Disposition')).toMatch(/^attachment;/);
+  });
+
+  it('keeps every check of the download: reference, directory, links and client', async () => {
+    fs.writeFileSync(path.join(root, 'secret.png'), PNG);
+    fs.symlinkSync(path.join(root, 'secret.png'), path.join(inbound, 'link.png'));
+    fs.writeFileSync(path.join(inbound, 'shot---aa.png'), PNG);
+
+    expect((await request(`?ref=${encodeURIComponent(path.join(root, 'secret.png'))}&view=image`)).status).toBe(400);
+    expect((await request(`?ref=${encodeURIComponent('media://inbound/../../secret.png')}&view=image`)).status).toBe(400);
+    expect((await request(`${ref('link.png')}&view=image`)).status).toBe(404);
+    expect((await request(`${ref('absent.png')}&view=image`)).status).toBe(404);
+    expect((await request(`${ref('shot---aa.png')}&view=page`)).status).toBe(400);
+
+    client.address = '203.0.113.9';
+    expect((await request(`${ref('shot---aa.png')}&view=image`)).status).toBe(403);
+  });
+});
+
 describe('GET /api/chat-attachment/status', () => {
   it('says whether downloads work from this server', async () => {
     const mod = await import('./chat-attachment.js');

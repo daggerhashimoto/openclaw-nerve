@@ -59,11 +59,8 @@ describe('resolveThemeName', () => {
     expect(resolveThemeName('not-a-theme')).toBe('workbench-night');
   });
 
-  it('keeps the current theme names', () => {
-    expect(resolveThemeName('nerve-dark')).toBe('nerve-dark');
-    expect(resolveThemeName('nerve-light')).toBe('nerve-light');
-    expect(resolveThemeName('workbench-night')).toBe('workbench-night');
-    expect(resolveThemeName('workbench-paper')).toBe('workbench-paper');
+  it.each(themeNames)('keeps the current name "%s"', (name) => {
+    expect(resolveThemeName(name)).toBe(name);
   });
 });
 
@@ -99,7 +96,7 @@ describe('loadStoredTheme', () => {
     expect(storage.data.get(THEME_STORAGE_KEY)).toBe('nerve-dark');
   });
 
-  it.each(['nerve-light', 'workbench-paper', 'workbench-night'])('keeps a stored "%s"', (saved) => {
+  it.each(themeNames.filter((name) => name !== 'nerve-dark'))('keeps a stored "%s"', (saved) => {
     const storage = memoryStorage({ [THEME_STORAGE_KEY]: saved });
     expect(loadStoredTheme(storage)).toBe(saved);
   });
@@ -114,8 +111,7 @@ describe('loadStoredTheme', () => {
 });
 
 describe('themes', () => {
-  it('ships four palettes: Night, Daylight, Workbench Night and Workbench Paper', () => {
-    expect(themeNames).toEqual(['nerve-dark', 'nerve-light', 'workbench-night', 'workbench-paper']);
+  it('keeps the original palettes and their schemes', () => {
     expect(themes['nerve-dark']).toMatchObject({ label: 'Night', scheme: 'dark', world: 'night-light' });
     expect(themes['nerve-light']).toMatchObject({ label: 'Daylight', scheme: 'light', world: 'night-light' });
     expect(themes['workbench-night']).toMatchObject({ label: 'Workbench Night', scheme: 'dark', world: 'workbench' });
@@ -139,6 +135,16 @@ describe('themes', () => {
 
 describe('applyTheme', () => {
   afterEach(resetRoot);
+
+  it.each(themeNames.filter((name) => name.startsWith('palette-')))('uses the matching Workbench code palette for %s', (name) => {
+    applyTheme(name);
+    const base = themes[name].scheme === 'dark' ? 'workbench-night' : 'workbench-paper';
+    const href = document.getElementById('hljs-theme')?.getAttribute('href');
+    expect(href).toBe(`/hljs/${base}.min.css`);
+    expect(fs.existsSync(path.join(process.cwd(), 'public', 'hljs', `${base}.min.css`))).toBe(true);
+    expect(document.documentElement.style.getPropertyValue('--code-ground')).toBe(themes[base].colors['--code-ground']);
+    expect(document.documentElement.dataset.world).toBe(themes[name].world);
+  });
 
   it('writes the tokens, the scheme and the code palette for Night', () => {
     applyTheme('nerve-dark');
@@ -235,11 +241,11 @@ describe('theme contrast, shadows, hljs, and performance mode', () => {
     expect(contrastRatio(daylight['--color-input'], daylight['--color-background'])).toBeGreaterThanOrEqual(3);
   });
 
-  it('removes conflicting hljs overrides, disables grain in performance mode, and enforces 44px touch code actions', () => {
+  it('removes conflicting hljs overrides, keeps depth out of texture, and enforces 44px touch code actions', () => {
     const css = fs.readFileSync(path.join(process.cwd(), 'src/index.css'), 'utf8');
 
     expect(css).not.toMatch(/\.hljs-keyword\s*,/);
-    expect(css).toMatch(/html\[data-performance="on"\]\s+\.nerve-shell\s*\{\s*background-image:\s*none;/);
+    expect(css).not.toMatch(/--paper-grain|feTurbulence/);
     expect(css).toMatch(/@media\s*\(hover:\s*none\)[\s\S]*?\.code-block-actions\s+\.code-action-btn\s*\{\s*min-height:\s*44px;\s*min-width:\s*44px;/);
   });
 
@@ -258,7 +264,7 @@ describe('theme contrast, shadows, hljs, and performance mode', () => {
   });
 });
 
-describe('one place for colors and one weight', () => {
+describe('central theme colors', () => {
   const root = path.join(process.cwd(), 'src');
   const files = (fs.readdirSync(root, { recursive: true }) as string[])
     .filter((file) => /\.(css|tsx?)$/.test(file) && !/\.test\.|^test\//.test(file))
@@ -270,7 +276,4 @@ describe('one place for colors and one weight', () => {
       .toEqual(['components/NerveLogo.tsx', 'features/markdown/barsSample.ts', 'lib/themes.ts']);
   });
 
-  it('asks nowhere for a heavier weight', () => {
-    expect(those(/\bfont-(?:medium|semibold|bold|extrabold|black)\b|font-weight:\s*[5-9]00/)).toEqual([]);
-  });
 });

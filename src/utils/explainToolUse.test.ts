@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { explainToolUse } from './explainToolUse';
+import { authorLabelOf, explainExecFinished, explainToolUse } from './explainToolUse';
 import { fileLabel } from './toolLabels';
 
 const sh = (command: unknown, rest: Record<string, unknown> = {}) => explainToolUse('exec', { command, ...rest });
@@ -9,6 +9,23 @@ describe('explainToolUse', () => {
     expect(explainToolUse('mcp__openclaw__exec', { command: 'gh run view 12', title: 'Read CI result' })).toBe('Read CI result');
     expect(explainToolUse('Bash', { command: 'ls', description: 'list the build output.' })).toBe('List the build output');
     expect(explainToolUse('run_shell_command', { command: 'ls', description: 'List it' })).toBe('List it');
+    expect(explainToolUse('run_command', { command: 'npm test', toolSummary: 'Unit test execution' })).toBe('Unit test execution');
+    expect(explainToolUse('execute', { CommandLine: 'grep -rn foo src', toolSummary: 'Search for foo' })).toBe('Search for foo');
+    expect(explainToolUse('execute', { CommandLine: 'grep -rn foo src' })).toBe('Searching the files for “foo”');
+    expect(explainToolUse('read', { Path: '/home/u/src/StepRow.tsx' })).toBe('Reading StepRow.tsx');
+    expect(explainToolUse('tool', { Action: 'kill', TaskId: 'task-35' })).toBe('Stopping background work');
+    expect(explainToolUse('tool', { Action: 'status', TaskId: 'task-35' })).toBe('Checking background work');
+    expect(authorLabelOf({ toolSummary: 'check codex CLI' })).toBe('Check codex CLI');
+    expect(explainExecFinished({ command: 'cd /u && timeout 30 openclaw codex --help', description: 'Check Codex CLI and login state' }))
+      .toBe('Checked Codex CLI and login state');
+    expect(explainExecFinished({ command: 'npx vitest run', toolSummary: 'Run stepGroups unit tests' }))
+      .toBe('Ran stepGroups unit tests');
+    expect(explainExecFinished({ command: 'npm test', toolSummary: 'Unit test execution' }))
+      .toBe('Unit test execution');
+    expect(explainExecFinished({ command: 'timeout 90 grep -ln "prepareSessionPatchRuntime" dist' }))
+      .toBe('Searched the files for “prepareSessionPatchRuntime”');
+    expect(explainExecFinished({ input: 'await tools.exec_command({cmd:"npm test"})' }))
+      .toBe('Ran the tests');
   });
 
   it('falls back to the command when the label says nothing', () => {

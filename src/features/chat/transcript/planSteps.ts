@@ -103,9 +103,11 @@ export function placeOnPlan(plan: readonly ProgressStep[], work: readonly WorkSt
   const spans = spansOf(written.length > 0 ? written : seen);
   const steps = plan.map(({ step, status }, i) => {
     const name = nameOf(step);
+    // By its words, so that a step stays itself when the agent puts another one before it
+    const time = plan.slice(0, i).filter((before) => nameOf(before.step) === name).length;
     const { startedAt, endedAt } = spans.get(name) ?? {};
     return {
-      key: `plan-${i}`,
+      key: `plan-${name}${time > 0 ? `#${time}` : ''}`,
       text: step,
       status,
       ...(status !== 'pending' && startedAt !== undefined ? { startedAt } : {}),

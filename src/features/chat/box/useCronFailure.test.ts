@@ -29,7 +29,7 @@ describe('the failed run of a cron, in its chat', () => {
   it('is known once the job was read, and nothing is asked for another kind of chat', async () => {
     const { result } = open();
     await pass(10);
-    expect(result.current).toMatchObject({ what: 'Inbox triage', at: 1_000_000, reason: 'No answer', again: { label: 'Run now' } });
+    expect(result.current).toMatchObject({ what: 'Inbox triage', at: 1_000_000, reason: 'No answer', again: { label: 'Run' } });
     asked.length = 0;
     const other = open('agent:ada:main');
     await pass(60_000);

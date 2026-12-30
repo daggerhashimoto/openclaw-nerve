@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { explainCommand } from './explainCommand';
+import { analyzeCommand, explainCommand, toPastTense } from './explainCommand';
 
 describe('explainCommand', () => {
   describe('says what changes, whatever is looked at around it', () => {
@@ -13,10 +13,10 @@ describe('explainCommand', () => {
       ['git log -3 && git push', 'Pushing changes'],
       ['git status && terraform destroy', 'Running terraform'],
       ['if command -v node >/dev/null; then rm a.log b.log; fi', 'Deleting a.log and 1 more file'],
-      ["grep -n foo a.ts && python3 - <<'PY'\nopen('a.ts', 'w').write('')\nPY", 'Running a short script'],
-      ["git status --short; node - <<'JS'\nrmSync('x')\nJS", 'Running a short script'],
-      ['ls; python3 -c "import os; os.remove(1)" a.py', 'Running a short script'],
-      ["ls; bash <<'EOF'\nrm x\nEOF", 'Running a short script'],
+      ["grep -n foo a.ts && python3 - <<'PY'\nopen('a.ts', 'w').write('')\nPY", 'Running a Python script on a.ts'],
+      ["git status --short; node - <<'JS'\nrmSync('x')\nJS", 'Running a Node script'],
+      ['ls; python3 -c "import os; os.remove(1)" a.py', 'Running a Python script'],
+      ["ls; bash <<'EOF'\nrm x\nEOF", 'Deleting x'],
       ["rm -rf out && python3 - <<'PY'\nprint(1)\nPY", 'Deleting out'],
       ['cat a.ts; perl -0pi -e "s/a/b/" src/a.ts', 'Editing a.ts'],
       ["perl -i.bak -pe 's/a/b/' a.ts b.ts", 'Editing a.ts and 1 more file'],
@@ -154,8 +154,8 @@ describe('explainCommand', () => {
       ['python3 -m unittest discover', 'Running the tests'],
       ['python3 -m pip install x', 'Installing packages'],
       ['python3 -m http.server', 'Starting a local web server'],
-      ["python3 - <<'EOF'\nprint('git push')\nEOF", 'Running a short script'],
-      ['node -e "1"', 'Running a short script'],
+      ["python3 - <<'EOF'\nprint('git push')\nEOF", 'Running a Python script'],
+      ['node -e "1"', 'Running a Node script'],
       ['perl -ne "print" a.pl', 'Running a short script'],
       ['python3 build.py -c conf', 'Running build.py'],
       ['node --version', 'Checking node'],
@@ -240,8 +240,47 @@ describe('explainCommand', () => {
   it('reads a long script quickly', () => {
     const script = `python3 - <<'EOF'\n${"print('x') | git push && ".repeat(40_000)}\nEOF`;
     const from = performance.now();
-    expect(explainCommand(script)).toBe('Running a short script');
+    expect(explainCommand(script)).toBe('Running a Python script');
     expect(explainCommand('git push && '.repeat(90_000))).toBe('Pushing changes');
     expect(performance.now() - from).toBeLessThan(1000);
+  });
+
+  describe('inline scripts, heredocs, and past tense', () => {
+    it('extracts comments, docstrings, and read-only vs mutating targets from inline scripts', () => {
+      expect(analyzeCommand("python3 - <<'PY'\n# Check Codex auth profiles\nimport json\nprint(open('/home/u/.openclaw/auth.json').read())\nPY")).toEqual({
+        running: 'Check Codex auth profiles',
+        finished: 'Check Codex auth profiles',
+        rank: 1,
+      });
+      expect(analyzeCommand("python3 - <<'PY'\nimport json\nprint(open('/home/u/.openclaw/agents/main/agent/auth-profiles.json').read())\nPY")).toEqual({
+        running: 'Inspecting auth-profiles.json',
+        finished: 'Inspected auth-profiles.json',
+        rank: 1,
+      });
+      expect(analyzeCommand("python3 - <<'PY'\nimport glob\nprint(glob.glob('/home/u/.openclaw/agents/main/agent/codex-home/*'))\nPY")).toEqual({
+        running: 'Inspecting codex-home',
+        finished: 'Inspected codex-home',
+        rank: 1,
+      });
+      expect(analyzeCommand("python3 - <<'PY'\n# Update auth file\nopen('auth.json', 'w').write('{}')\nPY")?.rank).toBe(2);
+      expect(analyzeCommand("python3 - <<'PY'\n# Check token=secret123 in config\nprint(1)\nPY")?.running).not.toContain('secret123');
+      expect(analyzeCommand('timeout 90 grep -ln "prepareSessionPatchRuntime" dist')).toEqual({
+        running: 'Searching the files for “prepareSessionPatchRuntime”',
+        finished: 'Searched the files for “prepareSessionPatchRuntime”',
+        rank: 1,
+      });
+      expect(analyzeCommand('cd /home/ubuntu && timeout 30 openclaw codex --help 2>&1 | head -30')).toEqual({
+        running: 'Checking OpenClaw',
+        finished: 'Checked OpenClaw',
+        rank: 1,
+      });
+    });
+
+    it('converts present-tense command phrases cleanly to past tense', () => {
+      expect(toPastTense('Running the tests')).toBe('Ran the tests');
+      expect(toPastTense('Building the project')).toBe('Built the project');
+      expect(toPastTense('Force-pushing changes')).toBe('Force-pushed changes');
+      expect(toPastTense('Inspecting auth-profiles.json')).toBe('Inspected auth-profiles.json');
+    });
   });
 });

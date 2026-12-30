@@ -8,7 +8,10 @@ import { agentMessageGist, isLongAgentMessage } from '../agentMessages';
 import { ImageLightbox } from '../ImageLightbox';
 import { SearchHighlight } from '../components/SearchHighlight';
 import { ShowMoreButton } from '../components/ShowMoreButton';
+import { filesBesidePreviews, inboundPictureUrl, isInboundPicture } from '../operations/inboundMedia';
 import { UNKNOWN_DELIVERY, type ChatMsg } from '../types';
+import { useInboundDownloads } from '../useInboundDownloads';
+import { AgentAttribution } from './AgentAttribution';
 import { Charts } from './Charts';
 import { useTranscriptEnv } from './env';
 import { Files } from './Files';
@@ -25,7 +28,7 @@ interface AskProps {
   reveal: string | null;
 }
 
-/** What heads a turn: the prompt in serif, who asked, and what came with it. */
+/** What heads a turn: the prompt in the heading face, who asked, and what came with it. */
 export const AskHead = memo(function AskHead({ row, searchQuery, reveal }: AskProps) {
   if (row.questionSummary) return <AnsweredHead prompt={row.questionSummary} searchQuery={searchQuery} />;
   return <PromptHead row={row} searchQuery={searchQuery} reveal={reveal} />;
@@ -42,10 +45,21 @@ function PromptHead({ row, searchQuery, reveal }: AskProps) {
   // A search that found only the sender's summary keeps it in view above the message it opened
   const holds = (part: string) => Boolean(searchQuery?.trim() && part.toLowerCase().includes(searchQuery.toLowerCase()));
   const foundInGist = open && holds(gist) && !holds(text);
+  // An image the gateway keeps is drawn where this server can read it, and listed by name where it cannot
+  const files = filesBesidePreviews(row.uploadAttachments ?? [], row.images ?? []);
+  const drawsInbound = useInboundDownloads(files.some(isInboundPicture));
+  const inbound = drawsInbound ? files.filter(isInboundPicture) : [];
+  const listed = drawsInbound ? files.filter((file) => !isInboundPicture(file)) : files;
+  const seenPictures = new Set<string>();
   const pictures = [
     ...(row.images ?? []).map((image) => ({ src: image.preview, alt: image.name || 'Picture' })),
     ...(row.extractedImages ?? []).map((image) => ({ src: image.url, alt: image.alt || 'Picture' })),
-  ];
+    ...inbound.map((file) => ({ src: inboundPictureUrl(file), alt: file.name })),
+  ].filter(({ src }) => {
+    if (!src || seenPictures.has(src)) return false;
+    seenPictures.add(src);
+    return true;
+  });
 
   return (
     <div className="min-w-0">
@@ -58,7 +72,7 @@ function PromptHead({ row, searchQuery, reveal }: AskProps) {
       {foundInGist && <p className="turn-under"><SearchHighlight text={gist} query={searchQuery} /></p>}
       {folds && <p className="turn-under"><WordButton onClick={toggle} aria-expanded={open}>{open ? 'Show less' : 'Show message'}</WordButton></p>}
       {row.cutShort && onShowMore && <ShowMoreButton onShowMore={() => onShowMore(row)} />}
-      {fromAgent && <WhoAsked row={row} />}
+      {fromAgent && <AgentAttribution who={row.agentMessage} fallback="From another agent" />}
       {cron && <CronAsked id={cron.id} />}
       {row.unconfirmed && <p role="status" className="turn-under text-operator-text">{UNKNOWN_DELIVERY}</p>}
       {pictures.length > 0 && (
@@ -67,25 +81,9 @@ function PromptHead({ row, searchQuery, reveal }: AskProps) {
         </div>
       )}
       {row.charts && <div className="turn-charts"><Charts charts={row.charts} /></div>}
-      {row.uploadAttachments && row.uploadAttachments.length > 0 && <Files files={row.uploadAttachments} />}
+      {listed.length > 0 && <Files files={listed} />}
       {memories && <Memories text={memories} searchQuery={searchQuery} reveal={reveal} />}
     </div>
-  );
-}
-
-function WhoAsked({ row }: { row: ChatMsg }) {
-  const { describeParty, onOpenSession, sessionKey } = useTranscriptEnv();
-  const { sessionKey: from } = row.agentMessage ?? {};
-  const party = row.agentMessage && describeParty?.(row.agentMessage);
-  const name = party?.name ?? 'another agent';
-  const where = party?.chat && <>, {party.chat}</>;
-  const opens = from && party?.listed && from !== sessionKey && onOpenSession;
-  return (
-    <p className="turn-under">
-      {opens
-        ? <button type="button" className="turn-from reach" onClick={() => onOpenSession(from)} title={`Open ${name}’s chat`}>From {name}{where}</button>
-        : <>From {name}{where}</>}
-    </p>
   );
 }
 

@@ -86,6 +86,16 @@ const WAITING: Intervention = {
 };
 
 const file = (id: string, name: string, more: Partial<StagedAttachment> = {}): StagedAttachment => ({ id, file: new File(['x'.repeat(2048)], name), origin: 'upload', mode: 'gateway_attachment', ...more });
+const FILES = [
+  file('a', 'holiday.txt'),
+  file('b', 'notes.pdf', { stage: 'preparing' }),
+  file('c', 'Mobile.png', { stage: 'uploading' }),
+  file('d', 'Desktop.png', { stage: 'uploading', uploaded: 64 }),
+  file('e', 'report.csv', { stage: 'failed', error: 'Upload failed', source: { file: new File([], 'report.csv') } }),
+  file('f', 'a-film-that-is-much-too-large.mov', { stage: 'refused', error: '“a-film-that-is-much-too-large.mov” is larger than 5 MB.' }),
+  file('g', 'plan.md'),
+];
+const SENDING = new Set(['g']);
 
 function Plate({ name, lamp = 'operator', children }: { name: string; lamp?: 'off' | 'operator' | 'error'; children: ReactNode }) {
   return (
@@ -122,14 +132,14 @@ export function PartsBox() {
           <LiveHorizon />
           <Plate name="working, messages that wait, files" lamp="off">
             <WaitingMessages value={WAITING} />
-            <AttachedFiles items={[file('a', 'holiday.txt'), file('b', 'a-film-that-is-much-too-large.mov', { error: '“a-film-that-is-much-too-large.mov” is larger than 5 MB.' })]} onRemove={nothing} onPreviewFailed={nothing} />
+            <AttachedFiles items={FILES} sendingIds={SENDING} onRemove={nothing} onRetry={nothing} onPreviewFailed={nothing} />
           </Plate>
         </div>
         <Plate name="to review">
           <ReviewNeed review={{ id: 't', words: 'Two files changed, and the backup runs in a minute.', approve: nothing, sendBack: async () => true }} />
         </Plate>
         <Plate name="failed" lamp="error">
-          <FailedNeed onLeave={nothing} failure={{ what: 'Backup', reason: 'The disk is full', again: { label: 'Run now', press: async () => 'The run did not start. Nothing was changed.' }, see: { label: 'See the cron', press: nothing }, dismiss: nothing }} />
+          <FailedNeed onLeave={nothing} failure={{ what: 'Backup', reason: 'The disk is full', again: { label: 'Run', press: async () => 'The run did not start. Nothing was changed.' }, see: { label: 'See the cron', press: nothing }, dismiss: nothing }} />
         </Plate>
       </div>
     </section>

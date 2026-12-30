@@ -2,24 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEve
 import { useGatewayAttachmentPolicy } from '@/contexts/GatewayContext';
 import { MAX_ATTACHMENTS } from '@/lib/constants';
 import { MODAL_DIALOG_SELECTOR } from '@/lib/modalDialog';
-import { revokeAttachmentPreview, type composerDraftFor, type StagedAttachment } from '../composerDrafts';
-import { checkFileAgainstPolicy, checkRequestAgainstPolicy, isImageFile } from '../gatewayAttachments';
+import { fileIdentity, ownFiles, type ComposerDraft, type StagedAttachment } from '../composerDrafts';
+import { isImageFile } from '../gatewayAttachments';
 import type { UploadAttachmentDescriptor, UploadPreparationMetadata } from '../types';
-import {
-  DEFAULT_UPLOAD_FEATURE_CONFIG,
-  getDefaultUploadMode,
-  getInlineAttachmentMaxBytes,
-  isUploadsEnabled,
-  type UploadFeatureConfig,
-} from '../uploadPolicy';
-import {
-  createServerPathBackedFile,
-  importBrowserUploadsToCanonicalReferences,
-  inferMimeTypeFromName,
-  markGatewayFiles,
-  resolveFileReference,
-  resolveWorkspacePathToCanonicalReference,
-} from './staging';
+import { DEFAULT_UPLOAD_FEATURE_CONFIG, isUploadsEnabled, type UploadFeatureConfig } from '../uploadPolicy';
+import { browserFilesOff, prepareAttachment, WORKSPACE_FILES_OFF } from './attachmentWork';
+import { inferMimeTypeFromName, resolveFileReference, TOO_MANY_FILES } from './staging';
 
 function isElementVisible(el: HTMLElement | null): boolean {
   if (!el || !el.isConnected) return false;
@@ -48,47 +36,45 @@ function hasOpenModalDialog(): boolean {
   return false;
 }
 
+const holdsFiles = ({ dataTransfer }: DragEvent) => Array.from(dataTransfer.types ?? []).includes('Files');
+
+type ChosenFile = StagedAttachment & Required<Pick<StagedAttachment, 'source'>>;
+
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `att-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 interface AttachmentsInput {
-  draft: ReturnType<typeof composerDraftFor>;
-  stagedAttachments: StagedAttachment[];
+  draft: ComposerDraft;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   /** The chat is on screen: a paste anywhere on its page is meant for it. */
   enabled: boolean;
   /** The draft is locked while voice records. */
   locked: boolean;
   /** Called when a file from the workspace was put beside the text. */
-  onStaged: (draft: ReturnType<typeof composerDraftFor>) => void;
+  onStaged: (draft: ComposerDraft) => void;
 }
 
 /** The files of a message: picked, dropped, pasted or taken from the workspace, within the limits of the gateway. */
-export function useAttachments({ draft, stagedAttachments, inputRef, enabled, locked, onStaged }: AttachmentsInput) {
-  const { setAttachments: setStagedAttachments, setError: setAttachmentError, setStaging: setStagingUploadCount } = draft;
+export function useAttachments({ draft, inputRef, enabled, locked, onStaged }: AttachmentsInput) {
+  const { setAttachments: setStagedAttachments, setError: setAttachmentError } = draft;
   const [uploadConfig, setUploadConfig] = useState<UploadFeatureConfig>(DEFAULT_UPLOAD_FEATURE_CONFIG);
   const [isDragging, setIsDragging] = useState(false);
   const uploadsEnabled = isUploadsEnabled(uploadConfig);
-  const attachByPathEnabled = uploadConfig.fileReferenceEnabled;
-  const attachByPathEnabledRef = useRef(attachByPathEnabled);
-  const uploadConfigPromiseRef = useRef<Promise<boolean> | null>(null);
-  const uploadConfigControllerRef = useRef<AbortController | null>(null);
+  const uploadConfigPromiseRef = useRef<Promise<UploadFeatureConfig> | null>(null);
+  /** The configuration once the server has answered. Before that a file waits for it in its tile. */
+  const knownConfigRef = useRef<UploadFeatureConfig | null>(null);
   const uploadConfigMountedRef = useRef(true);
   // A Gateway that advertised attachment limits takes any file in `chat.send` itself, images
   // included; a Gateway that says nothing keeps the staged-file path.
   const attachmentPolicy = useGatewayAttachmentPolicy();
   const gatewayFilesEnabled = attachmentPolicy !== null && uploadConfig.inlineEnabled;
 
-  const ensureUploadConfigLoaded = useCallback((): Promise<boolean> => {
+  // A file can still wait for the answer after its composer has gone, so leaving does not stop the request
+  const ensureUploadConfigLoaded = useCallback((): Promise<UploadFeatureConfig> => {
     if (uploadConfigPromiseRef.current) return uploadConfigPromiseRef.current;
-    const controller = new AbortController();
-    uploadConfigControllerRef.current = controller;
-
-    const request = fetch('/api/upload-config', { signal: controller.signal })
+    const request = fetch('/api/upload-config')
       .then((r) => (r.ok ? r.json().catch(() => null) : null))
       .then((data) => {
-        if (controller.signal.aborted || !uploadConfigMountedRef.current || !data) {
-          return attachByPathEnabledRef.current;
-        }
+        if (!data) return DEFAULT_UPLOAD_FEATURE_CONFIG;
         const nextConfig: UploadFeatureConfig = {
           twoModeEnabled: Boolean(data.twoModeEnabled),
           inlineEnabled: Boolean(data.inlineEnabled),
@@ -98,11 +84,13 @@ export function useAttachments({ draft, stagedAttachments, inputRef, enabled, lo
               ? data.inlineAttachmentMaxMb
               : DEFAULT_UPLOAD_FEATURE_CONFIG.inlineAttachmentMaxMb,
         };
-        attachByPathEnabledRef.current = nextConfig.fileReferenceEnabled;
-        setUploadConfig(nextConfig);
-        return nextConfig.fileReferenceEnabled;
+        if (uploadConfigMountedRef.current) {
+          knownConfigRef.current = nextConfig;
+          setUploadConfig(nextConfig);
+        }
+        return nextConfig;
       })
-      .catch(() => attachByPathEnabledRef.current);
+      .catch(() => DEFAULT_UPLOAD_FEATURE_CONFIG);
 
     uploadConfigPromiseRef.current = request;
     return request;
@@ -114,202 +102,84 @@ export function useAttachments({ draft, stagedAttachments, inputRef, enabled, lo
 
     return () => {
       uploadConfigMountedRef.current = false;
-      uploadConfigControllerRef.current?.abort();
-      uploadConfigControllerRef.current = null;
       uploadConfigPromiseRef.current = null;
     };
   }, [ensureUploadConfigLoaded]);
 
-  useEffect(() => {
-    if (uploadsEnabled) return;
-    if (stagedAttachments.length > 0) {
-      stagedAttachments.forEach((item) => revokeAttachmentPreview(item.previewUrl));
-      setStagedAttachments([]);
-    }
-  }, [uploadsEnabled, stagedAttachments, setStagedAttachments]);
+  /** Keeps in the draft which files were chosen and are not in it: it is not sent without them unasked. */
+  const leaveOut = useCallback((items: ChosenFile[], why: string) => {
+    if (items.length === 0) return;
+    const now = items.map((item) => ({ id: fileIdentity(item), name: item.file.name, why }));
+    const before = (draft.read().leftOut ?? []).filter(({ id }) => !now.some((item) => item.id === id));
+    draft.update({ leftOut: [...before, ...now] });
+  }, [draft]);
 
-  const appendStagedAttachments = useCallback((incoming: StagedAttachment[], existingError?: string | null) => {
-    if (incoming.length === 0) {
-      if (existingError) setAttachmentError(existingError);
-      return;
-    }
-    let overflowReported = false;
-    setStagedAttachments((prev) => {
-      const remaining = Math.max(0, MAX_ATTACHMENTS - prev.length);
-      const allowed = incoming.slice(0, remaining);
-      const overflow = incoming.slice(remaining);
-      if (overflow.length > 0) {
-        for (const item of overflow) {
-          if (item.previewUrl?.startsWith('blob:')) {
-            try { URL.revokeObjectURL(item.previewUrl); } catch {
-              /* ignore */
-            }
-          }
-        }
-        if (!overflowReported) {
-          overflowReported = true;
-          const capMessage = `Only ${MAX_ATTACHMENTS} files are allowed per message.`;
-          queueMicrotask(() => {
-            setAttachmentError(existingError ? `${existingError} ${capMessage}` : capMessage);
-          });
-        }
-      }
-      return allowed.length > 0 ? [...prev, ...allowed] : prev;
-    });
-    if (existingError) {
-      setAttachmentError(existingError);
-    }
-  }, [setAttachmentError, setStagedAttachments]);
+  /** Puts files into the draft at once, each in a tile of its own, and starts the work on them. */
+  const register = useCallback((items: ChosenFile[]): Promise<string | null>[] => {
+    setAttachmentError(null);
+    // The files of a message that is going out take no place in the next one
+    const places = Math.max(0, MAX_ATTACHMENTS - ownFiles(draft.read()).length);
+    const taken = items.slice(0, places);
+    leaveOut(items.slice(places), TOO_MANY_FILES);
+    if (taken.length === 0) return [];
+    // One that was left out before and is chosen again is in the message now
+    const added = new Set(taken.map(fileIdentity));
+    const still = draft.read().leftOut?.filter(({ id }) => !added.has(id));
+    draft.update({ leftOut: still?.length ? still : undefined });
+    const drawn = taken.map((item) => (item.origin === 'upload' && isImageFile(item.file)
+      ? { ...item, previewUrl: URL.createObjectURL(item.file) } : item));
+    setStagedAttachments((prev) => [...prev, ...drawn]);
+    const means = { policy: attachmentPolicy, config: ensureUploadConfigLoaded };
+    return taken.map(({ id }) => prepareAttachment(draft, id, means));
+  }, [draft, attachmentPolicy, ensureUploadConfigLoaded, leaveOut, setAttachmentError, setStagedAttachments]);
 
-  const processFiles = useCallback(async (files: FileList | File[], options: { fromPaste?: boolean } = {}) => {
+  const processFiles = useCallback((files: FileList | File[], options: { fromPaste?: boolean } = {}) => {
     const selected = Array.from(files);
     if (selected.length === 0) return;
-    setAttachmentError(null);
+    const items = selected.map((file): ChosenFile => ({
+      id: newId(),
+      file,
+      source: { file },
+      stage: 'preparing',
+      origin: 'upload',
+      mode: attachmentPolicy ? 'gateway_attachment' : 'file_reference',
+      ...(options.fromPaste ? { fromPaste: true } : {}),
+    }));
+    const off = knownConfigRef.current && browserFilesOff(knownConfigRef.current);
+    if (off) leaveOut(items, off);
+    else register(items);
+  }, [register, attachmentPolicy, leaveOut]);
 
-    if (!uploadsEnabled) {
-      setAttachmentError('Uploads are disabled by configuration.');
-      return;
-    }
+  const retryAttachment = useCallback((id: string) => {
+    if (draft.read().stagedAttachments.find((item) => item.id === id)?.stage !== 'failed') return;
+    void prepareAttachment(draft, id, { policy: attachmentPolicy, config: ensureUploadConfigLoaded });
+  }, [draft, attachmentPolicy, ensureUploadConfigLoaded]);
 
-    const availableSlots = MAX_ATTACHMENTS - stagedAttachments.length;
-    if (availableSlots <= 0) {
-      setAttachmentError(`You can attach up to ${MAX_ATTACHMENTS} files per message.`);
-      return;
-    }
+  const lockedRef = useRef(locked);
+  useLayoutEffect(() => {
+    lockedRef.current = locked;
+  }, [locked]);
 
-    const filesToStage = selected.slice(0, availableSlots);
-    if (selected.length > availableSlots) {
-      setAttachmentError(`Only ${MAX_ATTACHMENTS} files are allowed per message.`);
-    }
-
-    const inlineCapBytes = getInlineAttachmentMaxBytes(uploadConfig);
-    const accepted: File[] = [];
-    const gatewayFiles: File[] = [];
-    let firstError: string | null = null;
-
-    for (const file of filesToStage) {
-      const defaultMode = getDefaultUploadMode(file, uploadConfig);
-      if (!defaultMode) {
-        firstError ||= 'Uploads are disabled by configuration.';
-        continue;
-      }
-
-      if (!uploadConfig.inlineEnabled) {
-        firstError ||= 'Browser uploads are disabled by configuration. Attach a workspace file with "Add to chat" in the file browser.';
-        continue;
-      }
-
-      // With the Gateway's limits known every file, images included, goes in the message itself,
-      // checked against those limits; the staged-file cap below is for the older path.
-      if (attachmentPolicy) {
-        gatewayFiles.push(file);
-        continue;
-      }
-
-      if (!file.type.startsWith('image/') && file.size > inlineCapBytes) {
-        const maxMb = Number.isInteger(uploadConfig.inlineAttachmentMaxMb)
-          ? String(uploadConfig.inlineAttachmentMaxMb)
-          : uploadConfig.inlineAttachmentMaxMb.toFixed(1);
-        const elsewhere = uploadConfig.fileReferenceEnabled ? ', or attach it with "Add to chat" in the file browser' : '';
-        firstError ||= `"${file.name}" is too large to send as a browser upload (${maxMb}MB max inline). Choose a smaller file${elsewhere}.`;
-        continue;
-      }
-
-      accepted.push(file);
-    }
-
-    // Each staged file by the file it came from, so the composer lists them in the order they were picked
-    const stagedByFile = new Map<File, StagedAttachment>();
-
-    if (gatewayFiles.length > 0 && attachmentPolicy) {
-      const textBytes = new TextEncoder().encode(inputRef.current?.value ?? '').length;
-      const okSizes = stagedAttachments
-        .filter((item) => item.mode === 'gateway_attachment' && !item.error)
-        .map((item) => item.file.size);
-      for (const file of gatewayFiles) {
-        // The file is checked alone, then with the files already in the composer. An image over
-        // the image limit is refused outright; other files stay marked so they can be removed.
-        const fileError = checkFileAgainstPolicy(file, attachmentPolicy);
-        if (fileError && isImageFile(file)) {
-          firstError ||= fileError;
-          continue;
-        }
-        const error = fileError ?? checkRequestAgainstPolicy([...okSizes, file.size], textBytes, attachmentPolicy);
-        if (!error) okSizes.push(file.size);
-        else firstError ||= error;
-        stagedByFile.set(file, {
-          id: newId(),
-          file,
-          origin: 'upload',
-          mode: 'gateway_attachment',
-          ...(isImageFile(file) ? { previewUrl: URL.createObjectURL(file) } : {}),
-          ...(options.fromPaste ? { fromPaste: true } : {}),
-          ...(error ? { error } : {}),
-        });
-      }
-    }
-
-    if (accepted.length > 0) {
-      setStagingUploadCount((count) => count + 1);
-      try {
-        // One request per file: together the photos of a pick can pass the server's body limit, alone each one stays under it
-        const results = await Promise.allSettled(
-          accepted.map((file) => importBrowserUploadsToCanonicalReferences([file])),
-        );
-        const failures: string[] = [];
-        results.forEach((result, index) => {
-          const sourceFile = accepted[index];
-          if (result.status === 'rejected') {
-            const reason = result.reason instanceof Error ? result.reason.message : 'Failed to stage browser uploads.';
-            // The 413 message already names its file; any other reason gets the file's name in front
-            failures.push(reason.startsWith(`"${sourceFile.name}"`) ? reason : `"${sourceFile.name}" was not uploaded: ${reason}`);
-            return;
-          }
-          const artifact = result.value[0];
-          const mimeType = artifact.mimeType || sourceFile.type || 'application/octet-stream';
-          const stagedFile = createServerPathBackedFile({
-            name: sourceFile.name || artifact.originalName,
-            absolutePath: artifact.absolutePath,
-            sizeBytes: artifact.sizeBytes,
-            mimeType,
-          });
-
-          stagedByFile.set(sourceFile, {
-            id: newId(),
-            file: stagedFile,
-            origin: 'upload' as const,
-            mode: 'file_reference' as const,
-            previewUrl: mimeType.startsWith('image/') ? URL.createObjectURL(sourceFile) : undefined,
-            relativePath: artifact.canonicalPath,
-          });
-        });
-        if (failures.length > 0) firstError = [firstError, ...failures].filter(Boolean).join(' ');
-      } catch (error) {
-        firstError ||= error instanceof Error ? error.message : 'Failed to stage browser uploads.';
-      } finally {
-        setStagingUploadCount((count) => Math.max(0, count - 1));
-      }
-    }
-
-    const next = filesToStage.flatMap((file) => stagedByFile.get(file) ?? []);
-    appendStagedAttachments(next, firstError);
-  }, [appendStagedAttachments, stagedAttachments, uploadConfig, uploadsEnabled, attachmentPolicy, inputRef, setAttachmentError, setStagingUploadCount]);
-
+  // Only files are taken. Words dragged into the field are the browser's to drop, and a file over a locked box
+  // is stopped here, because the browser would leave the page to open it.
   const handleDragOver = useCallback((e: DragEvent) => {
+    if (!holdsFiles(e)) return;
     e.preventDefault();
     e.stopPropagation();
-    setIsDragging(true);
+    if (lockedRef.current) e.dataTransfer.dropEffect = 'none';
+    setIsDragging(!lockedRef.current);
   }, []);
   const handleDragLeave = useCallback((e: DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
+    // Going from one part of the box to another is not leaving it
+    if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
     setIsDragging(false);
   }, []);
   const handleDrop = useCallback((e: DragEvent) => {
+    setIsDragging(false);
+    if (!holdsFiles(e)) return;
     e.preventDefault();
     e.stopPropagation();
-    setIsDragging(false);
-    if (e.dataTransfer.files.length > 0) processFiles(e.dataTransfer.files);
+    if (!lockedRef.current) processFiles(e.dataTransfer.files);
   }, [processFiles]);
 
   // Paste images: use ref to avoid re-registering on every stagedAttachments change
@@ -323,11 +193,6 @@ export function useAttachments({ draft, stagedAttachments, inputRef, enabled, lo
   useEffect(() => {
     pasteAnyFileRef.current = gatewayFilesEnabled;
   }, [gatewayFilesEnabled]);
-
-  const lockedRef = useRef(locked);
-  useLayoutEffect(() => {
-    lockedRef.current = locked;
-  }, [locked]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -376,58 +241,33 @@ export function useAttachments({ draft, stagedAttachments, inputRef, enabled, lo
   }, [enabled, inputRef]);
 
   const removeStagedAttachment = useCallback((id: string) => {
-    setStagedAttachments((prev) => {
-      const target = prev.find((item) => item.id === id);
-      revokeAttachmentPreview(target?.previewUrl);
-      const rest = prev.filter((item) => item.id !== id);
-      if (!attachmentPolicy) return rest;
-      // A file marked too large for one message with the removed one may fit now: check the
-      // files left again as staging does, each alone and then with the ones before it.
-      const textBytes = new TextEncoder().encode(inputRef.current?.value ?? '').length;
-      return markGatewayFiles(rest, textBytes, attachmentPolicy);
-    });
+    // What is on its way is out of the box's hands
+    if (draft.read().sendingIds?.has(id)) return;
+    setStagedAttachments((prev) => prev.filter((item) => item.id !== id));
     setAttachmentError(null);
-  }, [attachmentPolicy, inputRef, setAttachmentError, setStagedAttachments]);
+  }, [draft, setAttachmentError, setStagedAttachments]);
 
   const stageWorkspaceFileReference = useCallback(async (path: string, agentId?: string) => {
-    let enabled = attachByPathEnabled || attachByPathEnabledRef.current;
-    if (!enabled) {
-      enabled = await ensureUploadConfigLoaded();
-    }
-    if (!enabled) {
-      setAttachmentError('Workspace path attachments are disabled by configuration.');
-      return;
-    }
-
-    const availableSlots = MAX_ATTACHMENTS - stagedAttachments.length;
-    if (availableSlots <= 0) {
-      setAttachmentError(`You can attach up to ${MAX_ATTACHMENTS} files per message.`);
-      return;
-    }
-
-    setAttachmentError(null);
-    const reference = await resolveWorkspacePathToCanonicalReference(path, agentId);
-    const mimeType = reference.mimeType || inferMimeTypeFromName(reference.originalName || path);
-    const syntheticFile = createServerPathBackedFile({
-      name: reference.originalName,
-      absolutePath: reference.absolutePath,
-      sizeBytes: reference.sizeBytes,
-      mimeType,
-    });
-    const previewUrl = mimeType.startsWith('image/')
-      ? `/api/files/raw?path=${encodeURIComponent(reference.canonicalPath)}${agentId ? '&agentId=' + encodeURIComponent(agentId) : ''}`
-      : undefined;
-
-    appendStagedAttachments([{
+    const name = path.split('/').filter(Boolean).pop() ?? path;
+    const item: ChosenFile = {
       id: newId(),
-      file: syntheticFile,
+      file: new File([], name, { type: inferMimeTypeFromName(name) }),
+      source: { path, agentId },
+      stage: 'preparing',
       origin: 'server_path',
       mode: 'file_reference',
-      previewUrl,
-      relativePath: reference.canonicalPath,
-    }]);
+    };
+    if (knownConfigRef.current?.fileReferenceEnabled === false) {
+      leaveOut([item], WORKSPACE_FILES_OFF);
+      return;
+    }
+    const [work] = register([item]);
+    if (!work) return;
+    const failed = await work;
+    // The file browser says it where the file was picked, too
+    if (failed) throw new Error(failed);
     onStaged(draft);
-  }, [appendStagedAttachments, attachByPathEnabled, ensureUploadConfigLoaded, stagedAttachments.length, setAttachmentError, draft, onStaged]);
+  }, [register, leaveOut, draft, onStaged]);
 
   const buildFileReferenceDescriptor = useCallback(async (
     item: StagedAttachment,
@@ -448,11 +288,14 @@ export function useAttachments({ draft, stagedAttachments, inputRef, enabled, lo
 
   return {
     uploadsEnabled,
+    /** Why the picker cannot be used, or null when it can. */
+    pickerOff: browserFilesOff(uploadConfig),
     attachmentPolicy,
     isDragging,
     dropHandlers: { onDragOver: handleDragOver, onDragLeave: handleDragLeave, onDrop: handleDrop },
     processFiles,
     removeStagedAttachment,
+    retryAttachment,
     stageWorkspaceFileReference,
     buildFileReferenceDescriptor,
     /** The Gateway takes any file; without its limits the older rules decide what the picker offers. */

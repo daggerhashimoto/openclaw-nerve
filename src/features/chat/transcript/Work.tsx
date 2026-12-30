@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type ReactNode } from 'react';
+import { memo, useEffect, useState, type HTMLAttributes, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Step, StepLine, Steps } from '@/components/ui/Steps';
 import type { ProgressCard } from '@/features/progress/cardModel';
@@ -15,7 +15,9 @@ import { agentNameFrom, useTranscriptEnv } from './env';
 import { Earlier, PlanSteps } from './PlanSteps';
 import type { StepDecision, TranscriptRun, TranscriptWaits } from './run';
 import { StepRow, Words, type StepSearch } from './StepRow';
-import { decisionsFor, diamondsOf, didNotFinish, isRunning, sentenceOf, stepsOf, withLiveCalls, withOpenEnds, type WorkStep } from './steps';
+import { KeptStepsContext, useFoldDisclosure, useKeptSteps, useStepNames } from './keptSteps';
+import { groupSteps, summarizeProbeGroup, type StepItem } from './stepGroups';
+import { decisionsFor, diamondsOf, didNotFinish, isRunning, namesOf, sentenceOf, stepsOf, withDecisions, withLiveCalls, withOpenEnds, type WorkStep } from './steps';
 import { useDisclosure } from './useDisclosure';
 
 /** A running turn, and one that ended badly, shows this many steps; the rest are counted above them. */
@@ -58,8 +60,10 @@ export const Work = memo(function Work({ id, rows, elapsed, run, plan, waits, la
   const recorded = stepsOf(rows);
   const [phase, setPhase] = useState<'rest' | 'run' | 'fold'>(run ? 'run' : 'rest');
   // While the run is on, and for the moment until its last words are in, nobody can say that a call never came back
-  const steps = run ? withLiveCalls(recorded, run.activityLog) : withOpenEnds(recorded, followed || phase !== 'rest');
-  const decisions = decisionsFor(steps, waits?.commands);
+  const found = run ? withLiveCalls(recorded, run.activityLog) : withOpenEnds(recorded, followed || phase !== 'rest');
+  const decisions = decisionsFor(found, waits?.commands);
+  const steps = withDecisions(found, decisions);
+  const { kept, isHeld, watch } = useKeptSteps(namesOf(steps));
   const [opened, setOpened] = useState(false);
   // When the answer is complete the steps fold into the line, unless somebody opened one
   if (run && phase !== 'run') setPhase('run');
@@ -72,37 +76,87 @@ export const Work = memo(function Work({ id, rows, elapsed, run, plan, waits, la
 
   const searchOf = useStepSearch(search);
   const decisionOf = (step: WorkStep) => decisions.get(step.key);
-  const common = { searchOf, decisionOf, onOpened: () => setOpened(true) };
-  if (run) return <RunningSteps steps={steps} run={run} plan={plan} waits={waits} {...common} />;
+  const common = { searchOf, decisionOf, isHeld, watch, onOpened: () => setOpened(true) };
+  if (run) return <KeptStepsContext value={kept}><RunningSteps steps={steps} run={run} plan={plan} waits={waits} {...common} /></KeptStepsContext>;
   if (steps.length === 0) return null;
 
   const waiting = [...decisions.values()].some((state) => state === 'waiting');
   const lastCall = steps.filter((step) => step.kind === 'call').at(-1);
   const badly = last && (decisions.size > 0 || lastCall?.failed || (lastCall && didNotFinish(lastCall)) || steps.at(-1)?.kind === 'stopped');
   if (badly && phase === 'rest' && (waiting || !opened || !search)) {
-    return <div className="work-steps"><LatestSteps steps={steps} {...common} /></div>;
+    return <KeptStepsContext value={kept}><div className="work-steps" {...watch}><LatestSteps steps={steps} {...common} /></div></KeptStepsContext>;
   }
-  return <FinishedWork id={id} steps={steps} elapsed={elapsed} folding={phase === 'fold'} startsOpen={opened} reveal={search?.at && rows.includes(search.at) ? search.reveal : null} {...common} />;
+  return (
+    <KeptStepsContext value={kept}>
+      <FinishedWork id={id} steps={steps} elapsed={elapsed} folding={phase === 'fold'} startsOpen={opened} reveal={search?.at && rows.includes(search.at) ? search.reveal : null} {...common} />
+    </KeptStepsContext>
+  );
 });
 
-interface StepsProps {
-  steps: readonly WorkStep[];
+interface RowProps {
   searchOf: (step: WorkStep) => StepSearch | undefined;
   decisionOf: (step: WorkStep) => StepDecision | undefined;
   onOpened: () => void;
 }
 
-/** The last five steps, with "12 earlier steps" above them. What the operator added is never among those. */
-function LatestSteps({ steps, searchOf, decisionOf, onOpened, children }: StepsProps & { children?: ReactNode }) {
-  // One step more takes no more room than the line that would stand for it
-  const cut = steps.length > STEPS_SHOWN + 1 ? steps.length - STEPS_SHOWN : 0;
-  const earlier = steps.slice(0, cut).filter((step) => step.kind !== 'added');
-  const shown = steps.filter((step, i) => i >= cut || step.kind === 'added');
+interface StepsProps extends RowProps {
+  steps: readonly WorkStep[];
+  /** Whether the operator opened a step or a group, or stands on it, by its name. */
+  isHeld: (name: string) => boolean;
+  /** For the element around the steps (`useKeptSteps`). */
+  watch: HTMLAttributes<HTMLElement>;
+}
+
+/** One folded milestone of consecutive read-only probe steps (and their thoughts). */
+function ProbeGroupRow({ groupKey, steps, searchOf, decisionOf, onOpened }: RowProps & { groupKey: string; steps: readonly WorkStep[] }) {
+  const { describeParty } = useTranscriptEnv();
+  const nameOf = useStepNames();
+  const reveal = steps.map((step) => searchOf(step)?.reveal).find(Boolean) ?? null;
+  const { open, toggle } = useFoldDisclosure(groupKey, steps, reveal);
+  const label = summarizeProbeGroup(steps, { agentName: agentNameFrom(describeParty) });
+  return (
+    <Step
+      state="done"
+      className="turn-step step-group"
+      below={open && (
+        <div className="step-below">
+          <Steps label={label}>
+            {steps.map((step) => <StepRow key={nameOf(step)} step={step} search={searchOf(step)} decision={decisionOf(step)} onOpened={onOpened} />)}
+          </Steps>
+        </div>
+      )}
+    >
+      <button type="button" data-row-key={groupKey} data-step-name={groupKey} className="step-open reach" aria-expanded={open}
+        onClick={() => { onOpened(); toggle(); }}>
+        {label}
+        <span className="type-small step-count" aria-hidden="true"> · {steps.length} steps</span>
+        <ChevronRight className="step-arrow" data-open={open || undefined} aria-hidden="true" />
+      </button>
+    </Step>
+  );
+}
+
+function renderItem(item: StepItem, nameOf: (step: WorkStep) => string, { searchOf, decisionOf, onOpened }: RowProps) {
+  if (item.kind === 'group') {
+    return <ProbeGroupRow key={item.key} groupKey={item.key} steps={item.steps} searchOf={searchOf} decisionOf={decisionOf} onOpened={onOpened} />;
+  }
+  return <StepRow key={nameOf(item.step)} step={item.step} search={searchOf(item.step)} decision={decisionOf(item.step)} onOpened={onOpened} />;
+}
+
+/** The last five grouped items, with "12 earlier steps" above them. What the operator added, opened or stands on is never among those. */
+function LatestSteps({ steps, searchOf, decisionOf, onOpened, isHeld, children }: Omit<StepsProps, 'watch'> & { children?: ReactNode }) {
+  const nameOf = useStepNames();
+  const items = groupSteps(steps, decisionOf, { nameOf, isHeld: (step) => isHeld(nameOf(step)) });
+  // One item more takes no more room than the line that would stand for it
+  const cut = items.length > STEPS_SHOWN + 1 ? items.length - STEPS_SHOWN : 0;
+  const stays = (item: StepItem) => (item.kind === 'group' ? isHeld(item.key) : item.step.kind === 'added' || isHeld(nameOf(item.step)));
+  const earlier = items.slice(0, cut).filter((item) => !stays(item)).flatMap((item) => (item.kind === 'group' ? item.steps : [item.step]));
+  const shown = items.filter((item, i) => i >= cut || stays(item));
   return (
     <>
       {earlier.length > 0 && <Earlier steps={earlier} searchOf={searchOf} decisionOf={decisionOf} onOpened={onOpened} />}
       <Steps label="Steps">
-        {shown.map((step) => <StepRow key={step.key} step={step} search={searchOf(step)} decision={decisionOf(step)} onOpened={onOpened} />)}
+        {shown.map((item) => renderItem(item, nameOf, { searchOf, decisionOf, onOpened }))}
         {children}
       </Steps>
     </>
@@ -126,8 +180,9 @@ function withoutFailures(parts: readonly WorkPart[], failed: number): { words: r
 }
 
 /** One line: a diamond per step, what was done, how long it took. It opens to every step. */
-function FinishedWork({ id, steps, elapsed, folding, startsOpen, reveal, ...common }: FinishedProps) {
+function FinishedWork({ id, steps, elapsed, folding, startsOpen, reveal, isHeld, watch, ...common }: FinishedProps) {
   const { describeParty } = useTranscriptEnv();
+  const nameOf = useStepNames();
   const { open, toggle } = useDisclosure(startsOpen, reveal);
   const { parts, text, failed } = sentenceOf(steps, { agentName: agentNameFrom(describeParty) });
   const { words, end: failures } = withoutFailures(parts, failed);
@@ -152,10 +207,10 @@ function FinishedWork({ id, steps, elapsed, folding, startsOpen, reveal, ...comm
         </div>
       </div>
       {(open || folding) && (
-        <div className="work-steps" data-folding={(folding && !open) || undefined}>
+        <div className="work-steps" data-folding={(folding && !open) || undefined} {...watch}>
           <div className="min-h-0 min-w-0">
             <Steps label="Steps">
-              {steps.map((step) => <StepRow key={step.key} step={step} search={common.searchOf(step)} decision={common.decisionOf(step)} />)}
+              {groupSteps(steps, common.decisionOf, { minCalls: 3, avoidSingleGroup: true, nameOf, isHeld: (step) => isHeld(nameOf(step)) }).map((item) => renderItem(item, nameOf, common))}
             </Steps>
           </div>
         </div>
@@ -211,7 +266,7 @@ function RunningSteps({ steps, run, plan, waits, ...common }: RunningProps) {
   const thinks = !out && !writes && !waiting && (quiet || steps.length === 0);
   if (steps.length === 0 && waiting === 'question') return null;
   return (
-    <div role="group" aria-label={`${agentName} is working`} className="work-steps" aria-live="off">
+    <div role="group" aria-label={`${agentName} is working`} className="work-steps" aria-live="off" {...common.watch}>
       {(steps.length > 0 || thinks || instead) && (
         <LatestSteps steps={steps} {...common}>
           {(instead || thinks) && (
@@ -222,7 +277,7 @@ function RunningSteps({ steps, run, plan, waits, ...common }: RunningProps) {
           {waiting === 'question' && !out && <Step state="needs" className="turn-step" on="asks you">A question</Step>}
         </LatestSteps>
       )}
-      {plan?.card && !plan.over && <PlanSteps plan={{ ...plan, card: plan.card }} work={[]} {...common} />}
+      {plan?.card && !plan.over && <PlanSteps plan={{ ...plan, card: plan.card }} work={[]} {...common} watch={undefined} />}
       {silence}
     </div>
   );

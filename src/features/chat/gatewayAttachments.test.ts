@@ -56,6 +56,14 @@ describe('the Gateway\'s limits', () => {
       .toBe('"big.zip" is 31.2 MB, over the Gateway\'s limit of 20 MB for one attachment.');
   });
 
+  it('names both sizes in bytes when they would round to the same', () => {
+    const limit = 19_464_192;
+    const policy = { maxBytes: limit, maxImageBytes: limit, maxPayload: null };
+    expect(checkFileAgainstPolicy({ name: 'log.txt', size: limit }, policy)).toBeNull();
+    expect(checkFileAgainstPolicy({ name: 'log.txt', size: limit + 1 }, policy))
+      .toBe('"log.txt" is 19,464,193 bytes, over the Gateway\'s limit of 19,464,192 bytes for one attachment.');
+  });
+
   it('holds an image to the image limit, which can be below the file limit, and names that limit', () => {
     expect(checkFileAgainstPolicy({ name: 'photo.png', type: 'image/png', size: 6 * MB }, policy)).toBeNull();
     expect(checkFileAgainstPolicy({ name: 'huge.png', type: 'image/png', size: 7 * MB }, policy))

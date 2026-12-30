@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ActivityLogEntry } from '@/contexts/ChatContext';
 import type { ChatMsg } from '../types';
 import { toolCallText } from '../operations/loadHistory';
-import { decisionsFor, diamondsOf, isRunning, sentenceOf, stepsOf, subjectOf, withLiveCalls, withOpenEnds } from './steps';
+import { decisionsFor, diamondsOf, endStateOf, hasSucceeded, isRunning, namesOf, sentenceOf, stepsOf, subjectOf, withDecisions, withLiveCalls, withOpenEnds } from './steps';
 
 const row = (more: Partial<ChatMsg>): ChatMsg => ({ msgId: 'h-1', role: 'tool', rawText: '', html: '', timestamp: new Date(1000), ...more });
 const read = (path: string, more: Partial<ChatMsg> = {}) => row({ rawText: toolCallText('read', { path }), html: `reading ${path}`, ...more });
@@ -133,4 +133,50 @@ it('means the latest call when an id comes again', () => {
   const steps = stepsOf([read('a.ts', { msgId: 'h-1', callId: 'exec:0', toolResult: 'x' }), read('a.ts', { msgId: 'h-2', callId: 'exec:0' })]);
   expect(withLiveCalls(steps, [entry('exec:0')]).map(isRunning)).toEqual([false, true]);
   expect(withLiveCalls(steps, [entry('exec:0', { phase: 'completed' })])).toHaveLength(2);
+});
+
+describe('how a call ended', () => {
+  const ran = (command: string, toolResult: string, more: Partial<ChatMsg> = {}) => stepsOf([row({ rawText: toolCallText('exec', { command }), toolResult, ...more })])[0];
+  const exit = (code: number) => `some words\n\n(Command exited with code ${code})`;
+
+  it('reads the exit code OpenClaw writes under the output, which it does not call an error', () => {
+    const pushed = ran('git push', exit(1));
+    expect(pushed).toMatchObject({ failed: false, call: { exitCode: 1 } });
+    expect(hasSucceeded(pushed)).toBe(false);
+    expect(ran('git push', `${exit(1)}\n\n(took 12.4s)`).call?.exitCode).toBe(1);
+    expect(hasSucceeded(ran('git push', 'done'))).toBe(true);
+  });
+
+  it('takes a search that found nothing for a good one', () => {
+    expect(hasSucceeded(ran('cd /w && grep -rn foo src', exit(1)))).toBe(true);
+    expect(hasSucceeded(ran('grep -rn foo src', exit(2)))).toBe(false);
+    expect(hasSucceeded(ran('cat a.ts', exit(1)))).toBe(false);
+  });
+
+  it('knows a command that goes on by itself, and only of commands', () => {
+    expect(ran('npm run build', 'Command still running (session brisk-fern, pid 71). Use process to follow it.').call?.stillRuns).toBe(true);
+    expect(stepsOf([read('log.txt', { toolResult: exit(1) })])[0].call?.exitCode).toBeUndefined();
+  });
+
+  it('draws a call that only asked hollow, and says after a decision what became of it', () => {
+    const asked = ran('git status', 'Approval required (id 1a, full 1a2b).');
+    expect(endStateOf(asked)).toBe('nothing');
+    expect(diamondsOf([asked])).toEqual(['nothing']);
+    const steps = [ran('git push', '')];
+    const after = (state: 'waiting' | 'denied' | 'withdrawn') => withDecisions(steps, new Map([['h-1', state]]));
+    expect(sentenceOf(after('waiting')).text).toBe('Asked to run git push');
+    expect(sentenceOf(after('denied')).text).toBe('Did not run git push');
+    expect(diamondsOf(after('withdrawn'))).toEqual(['stopped']);
+    expect(after('denied')[0]).toBe(after('denied')[0]);
+    expect(withDecisions(steps, new Map())).toBe(steps);
+  });
+});
+
+it('calls a step the same before and after history holds it, and never two alike', () => {
+  const before = withLiveCalls([], [entry('c1'), entry('c2')]);
+  const after = withLiveCalls(stepsOf([read('a.ts', { callId: 'c1', toolResult: 'x' })]), [entry('c2')]);
+  expect([...namesOf(before).values()]).toEqual(['call-c1', 'call-c2']);
+  expect([...namesOf(after).values()]).toEqual(['call-c1', 'call-c2']);
+  const again = stepsOf([read('a.ts', { msgId: 'h-1', callId: '0' }), read('b.ts', { msgId: 'h-2', callId: '0' }), read('c.ts', { msgId: 'h-3' })]);
+  expect([...namesOf(again).values()]).toEqual(['call-0', 'call-0#1', 'h-3']);
 });

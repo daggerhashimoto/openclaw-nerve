@@ -7,13 +7,13 @@ import { summarizeProgress } from '@/features/progress/cardModel';
 import type { SessionPlan } from '@/features/progress/SessionPlan';
 import { formatWhen, formatDuration } from '@/lib/timeWords';
 import { RunTime } from '../components/RunClock';
+import { useFoldDisclosure, useStepNames } from './keptSteps';
 import { measureInWords, placeOnPlan, type PlannedStep } from './planSteps';
 import type { StepDecision } from './run';
 import { useChanges } from './stepDetails';
 import { Edits, StepRow, type StepSearch } from './StepRow';
 import { isRunning, subjectOf, type WorkStep } from './steps';
 import { ToolInUse } from './ToolInUse';
-import { useDisclosure } from './useDisclosure';
 
 // It strips the HTML and the pictures of whoever wrote the plan
 const ProgressNote = lazy(() => import('@/features/progress/ProgressNote'));
@@ -30,16 +30,18 @@ interface PlanStepsProps {
   instead?: React.ReactNode;
   waiting?: 'command' | 'question';
   onOpened: () => void;
+  /** Listens for what the operator opens and where they stand (`useKeptSteps`). */
+  watch?: React.HTMLAttributes<HTMLElement>;
 }
 
 /** The running turn's steps when the agent wrote a plan: the plan's own, with the work done under each. */
-export function PlanSteps({ plan, work, searchOf, decisionOf, instead, waiting, onOpened }: PlanStepsProps) {
+export function PlanSteps({ plan, work, searchOf, decisionOf, instead, waiting, onOpened, watch }: PlanStepsProps) {
   const { card, seen } = plan;
   const { steps, before, added } = placeOnPlan(card.steps, work, seen);
   // What the operator said on the way is no part of the plan, and stands beside its steps where it came in
   const addedRow = (step: WorkStep) => <StepRow key={step.key} step={step} search={searchOf(step)} />;
   return (
-    <div className="work-steps" aria-live="off">
+    <div className="work-steps" aria-live="off" {...watch}>
       {before.length > 0 && <Earlier steps={before} searchOf={searchOf} decisionOf={decisionOf} onOpened={onOpened} />}
       {(steps.length > 0 || added.length > 0) && (
         <Steps label="Plan">
@@ -59,14 +61,15 @@ export function PlanSteps({ plan, work, searchOf, decisionOf, instead, waiting, 
   );
 }
 
-type PlannedProps = Omit<PlanStepsProps, 'plan' | 'work'> & { step: PlannedStep };
+type PlannedProps = Omit<PlanStepsProps, 'plan' | 'work' | 'watch'> & { step: PlannedStep };
 
 function Planned({ step, searchOf, decisionOf, instead, waiting, onOpened }: PlannedProps) {
   const now = step.status === 'in_progress';
   const done = step.work.filter((entry) => !isRunning(entry));
   const running = step.work.filter(isRunning);
-  const reveal = done.map((entry) => searchOf(entry)?.reveal).find(Boolean) ?? null;
-  const { open, toggle } = useDisclosure(false, reveal);
+  const reveal = step.work.map((entry) => searchOf(entry)?.reveal).find(Boolean) ?? null;
+  const nameOf = useStepNames();
+  const { open, toggle } = useFoldDisclosure(step.key, step.work, reveal);
   const edits = done.filter((entry) => /edit|patch|replace/i.test(entry.call?.name ?? ''));
   const state: StepState = !now ? (step.status === 'completed' ? 'done' : 'next') : waiting ? 'needs' : 'now';
   const [only] = done;
@@ -78,24 +81,24 @@ function Planned({ step, searchOf, decisionOf, instead, waiting, onOpened }: Pla
   const on = now
     ? waiting
       ? <span className="type-small">{waiting === 'command' ? 'needs your OK' : 'asks you'}</span>
-      : <ToolInUse calls={running} />
+      // Open, the call stands below with all there is to it
+      : open ? undefined : <ToolInUse calls={running} />
     : subject && !open ? <span className="step-subject">{subject}</span> : undefined;
+  const words = now && instead ? <span className="text-live-text">{instead}</span> : step.text;
   return (
     <Step state={state} className="turn-step" time={time || undefined}
       below={(open || (edits.length > 0 && edits.length <= EDITS_SHOWN)) && (
         <div className="step-below">
           {open
-            ? <Steps label={`What was done for ${step.text}`}>{done.map((entry) => <StepRow key={entry.key} step={entry} search={searchOf(entry)} decision={decisionOf(entry)} onOpened={onOpened} />)}</Steps>
+            ? <Steps label={`${now ? 'Work on' : 'What was done for'} ${step.text}`}>{step.work.map((entry) => <StepRow key={nameOf(entry)} step={entry} search={searchOf(entry)} decision={decisionOf(entry)} onOpened={onOpened} />)}</Steps>
             : edits.map((entry) => <EditsAlone key={entry.key} step={entry} />)}
         </div>
       )}>
-      {now && instead
-        ? <span className="text-live-text">{instead}</span>
-        : done.length > 0
-          ? <button type="button" className="step-open reach" aria-expanded={open} onClick={() => { onOpened(); toggle(); }}>{step.text}</button>
-          : step.text}
+      {step.work.length > 0
+        ? <button type="button" data-step-name={step.key} className="step-open reach" aria-expanded={open} onClick={() => { onOpened(); toggle(); }}>{words}</button>
+        : words}
       {on && !(now && instead) && <> {on}</>}
-      {done.length > 0 && <ChevronRight className="step-arrow" data-open={open || undefined} aria-hidden="true" />}
+      {step.work.length > 0 && <ChevronRight className="step-arrow" data-open={open || undefined} aria-hidden="true" />}
     </Step>
   );
 }
@@ -109,15 +112,16 @@ function EditsAlone({ step }: { step: WorkStep }) {
 /** Steps from further up, folded to their number. */
 export function Earlier({ steps, searchOf, decisionOf, onOpened }: Pick<PlanStepsProps, 'searchOf' | 'decisionOf' | 'onOpened'> & { steps: readonly WorkStep[] }) {
   const reveal = steps.map((step) => searchOf(step)?.reveal).find(Boolean) ?? null;
-  const { open, toggle } = useDisclosure(false, reveal);
+  const nameOf = useStepNames();
+  const { open, toggle } = useFoldDisclosure('earlier', steps, reveal);
   return (
     <div className="work-earlier" data-open={open || undefined}>
-      <WordButton onClick={() => { onOpened(); toggle(); }} aria-expanded={open}>
+      <WordButton data-step-name="earlier" onClick={() => { onOpened(); toggle(); }} aria-expanded={open}>
         {steps.length} earlier {steps.length === 1 ? 'step' : 'steps'}
       </WordButton>
       {open && (
         <Steps label="Earlier steps">
-          {steps.map((step) => <StepRow key={step.key} step={step} search={searchOf(step)} decision={decisionOf(step)} onOpened={onOpened} />)}
+          {steps.map((step) => <StepRow key={nameOf(step)} step={step} search={searchOf(step)} decision={decisionOf(step)} onOpened={onOpened} />)}
         </Steps>
       )}
     </div>

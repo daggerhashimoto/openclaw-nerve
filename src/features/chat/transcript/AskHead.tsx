@@ -8,7 +8,9 @@ import { agentMessageGist, isLongAgentMessage } from '../agentMessages';
 import { ImageLightbox } from '../ImageLightbox';
 import { SearchHighlight } from '../components/SearchHighlight';
 import { ShowMoreButton } from '../components/ShowMoreButton';
+import { filesBesidePreviews, inboundPictureUrl, isInboundPicture } from '../operations/inboundMedia';
 import { UNKNOWN_DELIVERY, type ChatMsg } from '../types';
+import { useInboundDownloads } from '../useInboundDownloads';
 import { AgentAttribution } from './AgentAttribution';
 import { Charts } from './Charts';
 import { useTranscriptEnv } from './env';
@@ -43,10 +45,21 @@ function PromptHead({ row, searchQuery, reveal }: AskProps) {
   // A search that found only the sender's summary keeps it in view above the message it opened
   const holds = (part: string) => Boolean(searchQuery?.trim() && part.toLowerCase().includes(searchQuery.toLowerCase()));
   const foundInGist = open && holds(gist) && !holds(text);
+  // An image the gateway keeps is drawn where this server can read it, and listed by name where it cannot
+  const files = filesBesidePreviews(row.uploadAttachments ?? [], row.images ?? []);
+  const drawsInbound = useInboundDownloads(files.some(isInboundPicture));
+  const inbound = drawsInbound ? files.filter(isInboundPicture) : [];
+  const listed = drawsInbound ? files.filter((file) => !isInboundPicture(file)) : files;
+  const seenPictures = new Set<string>();
   const pictures = [
     ...(row.images ?? []).map((image) => ({ src: image.preview, alt: image.name || 'Picture' })),
     ...(row.extractedImages ?? []).map((image) => ({ src: image.url, alt: image.alt || 'Picture' })),
-  ];
+    ...inbound.map((file) => ({ src: inboundPictureUrl(file), alt: file.name })),
+  ].filter(({ src }) => {
+    if (!src || seenPictures.has(src)) return false;
+    seenPictures.add(src);
+    return true;
+  });
 
   return (
     <div className="min-w-0">
@@ -68,7 +81,7 @@ function PromptHead({ row, searchQuery, reveal }: AskProps) {
         </div>
       )}
       {row.charts && <div className="turn-charts"><Charts charts={row.charts} /></div>}
-      {row.uploadAttachments && row.uploadAttachments.length > 0 && <Files files={row.uploadAttachments} />}
+      {listed.length > 0 && <Files files={listed} />}
       {memories && <Memories text={memories} searchQuery={searchQuery} reveal={reveal} />}
     </div>
   );

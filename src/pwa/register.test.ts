@@ -231,11 +231,17 @@ describe('update flow', () => {
   });
 });
 
-describe('inside the Nerve Android app', () => {
-  // The app's WebView appends NerveAndroid/<version> to its user agent.
-  const APP_USER_AGENT =
-    'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36 NerveAndroid/0.1.2';
-
+// Each app appends its own marker to the user agent of its web view.
+describe.each([
+  [
+    'Android',
+    'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36 NerveAndroid/0.1.2',
+  ],
+  [
+    'macOS',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Nerve/1.0.1 Chrome/150.0.0.0 Electron/45.8.2 Safari/537.36 NerveDesktop/1.0.1',
+  ],
+])('inside the Nerve %s app', (_name, APP_USER_AGENT) => {
   beforeEach(() => {
     fakes.instances.length = 0;
     trackPreloadListeners();

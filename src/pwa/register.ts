@@ -9,6 +9,7 @@
 
 import { Workbox } from 'workbox-window';
 import { isNerveAndroidApp } from './nerveAndroid';
+import { isNerveDesktopApp } from './nerveDesktop';
 import { readOnlineStatus } from './online';
 import { isFetchingAhead } from './quietImport';
 import { reloadPage } from './reload';
@@ -113,10 +114,10 @@ function recoverWithoutWorker(): void {
 /**
  * Registers `/sw.js` at scope `/` in production. Safe to call more than once.
  *
- * Not inside the Nerve Android app. Its offline handling is native: the
- * "Is Tailscale on?" screen shows when the page fails to load, but a worker
+ * Not inside the Nerve Android or macOS app. Their offline handling is native:
+ * a "Can't reach Nerve" screen shows when the page fails to load, but a worker
  * would answer a failed navigation with the web offline page and the screen
- * would never show. The app needs neither install, web push nor the update
+ * would never show. The apps need neither install, web push nor the update
  * prompt. A worker an earlier version registered is removed; the next
  * navigation goes to the network.
  */
@@ -126,7 +127,7 @@ export function registerServiceWorker(): void {
 
   const hasServiceWorker =
     typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
-  if (hasServiceWorker && isNerveAndroidApp()) {
+  if (hasServiceWorker && (isNerveAndroidApp() || isNerveDesktopApp())) {
     navigator.serviceWorker
       .getRegistration('/')
       .then((existing) => existing?.unregister())

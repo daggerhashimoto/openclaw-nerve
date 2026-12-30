@@ -16,7 +16,8 @@ function showSetup(state) {
   const page = new URL(setup);
   if (server) page.searchParams.set('origin', server);
   if (state) page.searchParams.set(state, '1');
-  void win.loadURL(page.href);
+  // Rejects when the user stays on a page with unsaved changes.
+  win.loadURL(page.href).catch(() => {});
 }
 
 function reconnect() {
@@ -47,6 +48,11 @@ function openExternal(value) {
   if (url && !url.username && !url.password && ['https:', 'http:'].includes(url.protocol)) {
     shell.openExternal(url.href).catch(console.error);
   }
+}
+
+// Main frame only. `embeddingOrigin` cannot tell frames apart: Electron sets it for main frames too.
+function fromNerve(contents, url, details) {
+  return Boolean(win && contents === win.webContents && details.isMainFrame && belongsToServer(url, server));
 }
 
 function openWindow() {
@@ -92,6 +98,8 @@ function openWindow() {
       detail: 'Leaving now will discard them.',
     });
     if (leave === 0) event.preventDefault();
+    // Staying aborts the pending load. That is not an unreachable server.
+    else navigation++;
   });
   win.on('closed', () => {
     navigation++;
@@ -103,14 +111,17 @@ function openWindow() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  // The web app looks for this marker and leaves offline handling to this app (src/pwa/nerveDesktop.ts).
+  app.userAgentFallback += ` NerveDesktop/${app.getVersion()}`;
   app.whenReady().then(() => {
     if (fs.existsSync(config)) server = serverOrigin(fs.readFileSync(config, 'utf8'));
+    // Copy buttons need `clipboard-sanitized-write`. Reading the clipboard stays refused.
     session.defaultSession.setPermissionCheckHandler((contents, permission, origin, details) =>
-      permission === 'media' && contents === win?.webContents && details.mediaType === 'audio' &&
-      belongsToServer(origin, server) && !details.embeddingOrigin);
+      fromNerve(contents, origin, details) && (permission === 'clipboard-sanitized-write' ||
+        (permission === 'media' && details.mediaType === 'audio')));
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-      callback(permission === 'media' && contents === win?.webContents && details.isMainFrame &&
-        belongsToServer(details.requestingUrl, server) && details.mediaTypes?.length === 1 && details.mediaTypes[0] === 'audio');
+      callback(fromNerve(contents, details.requestingUrl, details) && (permission === 'clipboard-sanitized-write' ||
+        (permission === 'media' && details.mediaTypes?.length === 1 && details.mediaTypes[0] === 'audio')));
     });
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { role: 'appMenu' }, { role: 'editMenu' },

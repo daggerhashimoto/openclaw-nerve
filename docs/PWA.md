@@ -271,6 +271,10 @@ unregisters a worker an earlier version left. The app has its own offline
 screen, which a worker's `offline.html` would pre-empt. See
 [ANDROID-APP.md](./ANDROID-APP.md).
 
+The [macOS app](../integrations/desktop/README.md) opts out the same way with
+`NerveDesktop/<version>` (`isNerveDesktopApp()`, `src/pwa/nerveDesktop.ts`), so
+its "Can't reach Nerve" screen and ten-second retry can show.
+
 ## Web push
 
 Nerve can wake an installed or open client with a Web Push message, so an

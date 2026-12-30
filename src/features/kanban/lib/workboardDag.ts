@@ -3,6 +3,28 @@ import type { WorkboardCard } from './workboard';
 /** What the shape of the graph comes from. */
 export type DagCard = Pick<WorkboardCard, 'id' | 'links'>;
 
+/** Names a card among those of all boards: two boards can each have a card of the same id. */
+export function cardKey(boardId: string, id: string): string {
+  return JSON.stringify([boardId, id]);
+}
+
+/**
+ * The cards with keys for ids, in their links too. A link names no board. It means the card on its own
+ * board, or else the only one of that id elsewhere. `all` has the cards that are not on show as well,
+ * so a link to one of those is not taken for a link to its namesake.
+ */
+export function keyedCards(cards: readonly WorkboardCard[], all: readonly WorkboardCard[]): DagCard[] {
+  const boards = new Map<string, string[]>();
+  for (const { boardId, id } of all) (boards.get(id) ?? boards.set(id, []).get(id)!).push(boardId);
+  return cards.map(({ boardId, id, links }) => ({
+    id: cardKey(boardId, id),
+    links: links?.map(({ type, targetCardId }) => {
+      const on = boards.get(targetCardId);
+      return { type, targetCardId: cardKey(on?.length === 1 ? on[0] : boardId, targetCardId) };
+    }),
+  }));
+}
+
 /** One card placed in the graph: its layer (row) and slot (column) and pixel position. */
 export interface DagNode {
   card: DagCard;
@@ -38,6 +60,7 @@ export interface DagSize {
   rowGap: number;
 }
 
+/** In pixels of the design, at a text size of 15. Drawn in --u, so the graph grows with the text in it. */
 export const dagSize: DagSize = { nodeWidth: 208, nodeHeight: 64, columnGap: 24, rowGap: 56 };
 
 // A link on card A of type T names card B. "Upstream" links point at a card A follows;
@@ -105,8 +128,9 @@ interface Point { x: number; y: number }
 /**
  * Energy relaxation on top of the layered start. Edges pull linked cards to a resting
  * length, every pair of cards pushes apart (stronger when their boxes would touch), a
- * one-sided spring keeps each card below the cards it waits on, and a weak pull holds
- * the picture together. The result reads as clusters instead of rigid rows.
+ * one-sided spring draws each card below the cards it waits on, and a weak pull holds
+ * the picture together. The result reads as clusters instead of rigid rows. The spring can
+ * lose to the other forces: `settle` has the last word on what is below what.
  */
 export function relax(ids: readonly string[], edges: readonly DagEdge[], start: ReadonlyMap<string, Point>, size: DagSize = dagSize, iterations = 260): Map<string, Point> {
   const pos = new Map([...start].map(([id, p]) => [id, { x: p.x, y: p.y }]));
@@ -200,11 +224,8 @@ export function relax(ids: readonly string[], edges: readonly DagEdge[], start: 
   return pos;
 }
 
-/**
- * Separate clusters drift apart under repulsion. Keep each cluster's relaxed shape but
- * shelf-pack the clusters, biggest first, into a roughly 16:9 block.
- */
-export function pack(ids: readonly string[], edges: readonly DagEdge[], pos: Map<string, Point>, size: DagSize = dagSize): Map<string, Point> {
+/** The cards that hang together, in the order they come in. */
+function clusters(ids: readonly string[], edges: readonly DagEdge[]): string[][] {
   const root = new Map(ids.map((id) => [id, id]));
   const find = (id: string): string => {
     let at = id;
@@ -215,7 +236,42 @@ export function pack(ids: readonly string[], edges: readonly DagEdge[], pos: Map
   for (const e of edges) root.set(find(e.from), find(e.to));
   const groups = new Map<string, string[]>();
   for (const id of ids) (groups.get(find(id)) ?? groups.set(find(id), []).get(find(id))!).push(id);
-  const boxes = [...groups.values()].map((members) => {
+  return [...groups.values()];
+}
+
+/**
+ * Moves the cards of one cluster down until each is clear below all it waits on and none overlap.
+ * They are taken from the top, and a card only goes further down, so what is settled holds.
+ * `ids` come with every card after the ones it waits on.
+ */
+function settle(ids: readonly string[], parents: ReadonlyMap<string, readonly string[]>, pos: ReadonlyMap<string, Point>, size: DagSize) {
+  const w = size.nodeWidth + size.columnGap;
+  const h = size.nodeHeight + size.rowGap / 2;
+  const lower = (id: string) => {
+    const card = pos.get(id)!;
+    for (const parent of parents.get(id)!) card.y = Math.max(card.y, pos.get(parent)!.y + h);
+    return card;
+  };
+  ids.forEach(lower);
+  const settled: Point[] = [];
+  for (const id of [...ids].sort((a, b) => pos.get(a)!.y - pos.get(b)!.y)) {
+    const card = lower(id);
+    // A pixel of slack, for boxes that were pushed apart until they just touch
+    for (const other of settled) {
+      if (w - Math.abs(card.x - other.x) > 1 && h - Math.abs(card.y - other.y) > 1) card.y = other.y + h;
+    }
+    let at = settled.length;
+    while (at > 0 && settled[at - 1].y > card.y) at--;
+    settled.splice(at, 0, card);
+  }
+}
+
+/**
+ * Separate clusters drift apart under repulsion. Keep each cluster's shape but
+ * shelf-pack the clusters, biggest first, into a roughly 16:9 block.
+ */
+function pack(groups: readonly string[][], pos: Map<string, Point>, size: DagSize): Map<string, Point> {
+  const boxes = groups.map((members) => {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const id of members) {
       const p = pos.get(id)!;
@@ -244,7 +300,8 @@ export function pack(ids: readonly string[], edges: readonly DagEdge[], pos: Map
 
 /**
  * Lays linked cards out as a dependency graph: a layered start (roots first, rows ordered
- * by barycentre sweeps), then energy relaxation so related cards cluster.
+ * by barycentre sweeps), then energy relaxation so related cards cluster. Whatever that moved,
+ * a card ends up below every card it waits on.
  */
 export function layoutDag(cards: readonly DagCard[], size: DagSize = dagSize, extra: readonly DagEdge[] = []): DagLayout {
   const ids0 = new Set(cards.map((card) => card.id));
@@ -305,7 +362,11 @@ export function layoutDag(cards: readonly DagCard[], size: DagSize = dagSize, ex
     const offset = ((widest - row.length) * step) / 2;
     row.forEach((id, column) => start.set(id, { x: offset + column * step, y: index * (size.nodeHeight + size.rowGap) }));
   });
-  const pos = pack(ids, all, relax(ids, all, start, size, ids.length > 300 ? 120 : 260), size);
+  const relaxed = relax(ids, all, start, size, ids.length > 300 ? 120 : 260);
+  // Row by row, so each card comes after the ones it waits on
+  const groups = clusters(rows.flat(), all);
+  for (const group of groups) settle(group, parents, relaxed, size);
+  const pos = pack(groups, relaxed, size);
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const p of pos.values()) {
     minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
@@ -324,19 +385,12 @@ export function layoutDag(cards: readonly DagCard[], size: DagSize = dagSize, ex
   return { nodes, edges: kept, suggested: hints, width, height, unlinked, dropped };
 }
 
-/** Every card reachable from `id` along edges in either direction, including `id`. */
-export function lineage(id: string, edges: readonly DagEdge[]): Set<string> {
+/** The cards `id` waits on, directly or through others, nearest first. Or those that wait on it. */
+export function chain(id: string, edges: readonly DagEdge[], way: 'up' | 'down'): string[] {
+  const [near, far] = way === 'up' ? ['to', 'from'] as const : ['from', 'to'] as const;
   const found = new Set([id]);
-  for (const [near, far] of [['from', 'to'], ['to', 'from']] as const) {
-    const queue = [id];
-    while (queue.length) {
-      const at = queue.shift()!;
-      for (const edge of edges) {
-        if (edge[near] !== at || found.has(edge[far])) continue;
-        found.add(edge[far]);
-        queue.push(edge[far]);
-      }
-    }
-  }
-  return found;
+  // A set takes in what is added while it is read
+  for (const at of found) for (const edge of edges) if (edge[near] === at) found.add(edge[far]);
+  found.delete(id);
+  return [...found];
 }

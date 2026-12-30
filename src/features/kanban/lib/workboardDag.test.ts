@@ -1,9 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import type { CardLink, WorkboardCard } from './workboard';
-import { dagEdges, layoutDag, lineage } from './workboardDag';
+import { cardKey, chain, dagEdges, dagSize, keyedCards, layoutDag, type DagLayout } from './workboardDag';
 
 function card(id: string, links: CardLink[] = []): WorkboardCard {
   return { id, boardId: 'default', title: id, status: 'todo', priority: 'normal', labels: [], links, createdAt: 1, updatedAt: 1 };
+}
+
+/** Cards named by number, where each pair is a card and one that waits on it. */
+function numbered(count: number, pairs: readonly (readonly [number, number])[]) {
+  return Array.from({ length: count }, (_, i) => card(String(i), pairs.filter(([from]) => from === i)
+    .map(([, to]) => ({ type: 'blocks', targetCardId: String(to) }))));
+}
+
+function expectTopDown({ nodes, edges, suggested }: DagLayout) {
+  const at = new Map(nodes.map((node) => [node.card.id, node]));
+  for (const { from, to } of [...edges, ...suggested]) expect(at.get(to)!.y).toBeGreaterThan(at.get(from)!.y + dagSize.nodeHeight);
+  const overlaps = nodes.flatMap((p, i) => nodes.slice(i + 1).filter((q) => Math.abs(p.x - q.x) < dagSize.nodeWidth && Math.abs(p.y - q.y) < dagSize.nodeHeight));
+  expect(overlaps).toEqual([]);
 }
 
 describe('Workboard DAG', () => {
@@ -56,9 +69,47 @@ describe('Workboard DAG', () => {
     expect(new Set(layout.nodes.map((node) => node.layer))).toEqual(new Set([0, 1]));
   });
 
-  it('finds the ancestors and descendants of a card but not its siblings', () => {
-    const edges = [{ from: 'root', to: 'a' }, { from: 'root', to: 'b' }, { from: 'a', to: 'c' }];
-    expect(lineage('a', edges)).toEqual(new Set(['a', 'root', 'c']));
+  it('finds what a card waits on and what waits on it, nearest first, but not its siblings', () => {
+    const edges = [{ from: 'root', to: 'a' }, { from: 'root', to: 'b' }, { from: 'c', to: 'd' }, { from: 'a', to: 'c' }];
+    expect(chain('a', edges, 'up')).toEqual(['root']);
+    expect(chain('a', edges, 'down')).toEqual(['c', 'd']);
+  });
+
+  it('keeps a card below all it waits on where a long link pulls the other way', () => {
+    expectTopDown(layoutDag(numbered(5, [[0, 1], [0, 4], [1, 2], [1, 3], [2, 3], [2, 4], [3, 4]])));
+  });
+
+  it('keeps that order without overlaps on any tangle of links, guessed ones too', () => {
+    let seed = 7;
+    const below = (limit: number) => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return Math.floor((seed / 0x80000000) * limit);
+    };
+    for (let round = 0; round < 30; round++) {
+      const count = 5 + below(40);
+      const pairs = Array.from({ length: count * 2 }, () => [below(count), below(count)].sort((a, b) => a - b) as [number, number]);
+      const guessed = pairs.splice(0, 5).filter(([from, to]) => from !== to).map(([from, to]) => ({ from: String(from), to: String(to) }));
+      expectTopDown(layoutDag(numbered(count, pairs), undefined, guessed));
+    }
+  });
+
+  it('tells cards of one id on two boards apart', () => {
+    const linked = card('a', [{ type: 'blocks', targetCardId: 'b' }]);
+    const all = [linked, card('b'), { ...card('a'), boardId: 'other' }];
+    const { nodes, edges, unlinked } = layoutDag(keyedCards(all, all));
+    expect(edges).toEqual([{ from: cardKey('default', 'a'), to: cardKey('default', 'b') }]);
+    expect(nodes).toHaveLength(2);
+    expect(unlinked.map(({ id }) => id)).toEqual([cardKey('other', 'a')]);
+  });
+
+  it('follows a link to another board only where it can mean no other card', () => {
+    const from = card('a', [{ type: 'blocks', targetCardId: 'b' }]);
+    const far = { ...card('b'), boardId: 'other' };
+    const edge = { from: cardKey('default', 'a'), to: cardKey('other', 'b') };
+    expect(dagEdges(keyedCards([from, far], [from, far]))).toEqual([edge]);
+    // The one on its own board is meant, though a search or Done hides it
+    expect(dagEdges(keyedCards([from, far], [from, far, card('b')]))).toEqual([]);
+    expect(dagEdges(keyedCards([from, far], [from, far, { ...card('b'), boardId: 'third' }]))).toEqual([]);
   });
 
   it('relaxes a wide fan into clusters with no overlapping cards and children below parents', () => {

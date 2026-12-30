@@ -838,6 +838,16 @@
       flex-direction: row;
     }
   }
+  @media (width >= 48rem) {
+    @container chat (width < 57.3333rem) or (width <= 480px) {
+      .turn,
+      .transcript.is-pane .turn,
+      .divider-line.is-day,
+      .transcript.is-pane .divider-line.is-day {
+        padding-right: calc(48 * var(--u));
+      }
+    }
+  }
   /* A finger needs 44: the lines of the work stand that far apart, and what opens takes the whole height of its line */
   @media (pointer: coarse) {
     .work-line {

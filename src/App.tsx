@@ -2074,7 +2074,6 @@ export default function App({ onLogout }: AppProps) {
             {filesBeside && (
               <>
                 <RuleNode className="left-[calc(100%+0.5px)] top-[-0.5px]" />
-                <RuleNode className="left-[calc(100%+0.5px)] top-[calc(59*var(--u)+0.5px)]" />
                 <RuleNode className="left-[calc(100%+0.5px)] top-[calc(100%+0.5px)]" />
               </>
             )}
@@ -2089,7 +2088,7 @@ export default function App({ onLogout }: AppProps) {
               onClick={() => setFilesShown(false)}
               aria-label="Hide files"
             />
-            <div className={`pointer-events-none fixed inset-0 z-[35] flex pb-[calc(32*var(--u)+1px+env(safe-area-inset-bottom,0px))] ${mobileDrawerTopClass}`}>
+            <div className={`pointer-events-none fixed inset-0 z-[35] flex pb-[calc(var(--status-bar-height)+env(safe-area-inset-bottom,0px))] ${mobileDrawerTopClass}`}>
               <div className="files-drawer pointer-events-auto pl-safe" data-files>
                 <PanelErrorBoundary name="Files">
                   <Suspense fallback={<LoadingStatus label="Loading files" />}>
@@ -2196,7 +2195,6 @@ export default function App({ onLogout }: AppProps) {
                 nodes={(
                   <>
                     <RuleNode className="left-[-0.5px] top-[-0.5px]" />
-                    <RuleNode className="left-[-0.5px] top-[calc(59*var(--u)+0.5px)]" />
                     <RuleNode className="left-[-0.5px] top-[calc(100%+0.5px)]" />
                   </>
                 )}

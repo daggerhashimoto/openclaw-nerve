@@ -60,8 +60,8 @@ describe('applyFont', () => {
   });
 });
 
-describe('one weight', () => {
-  it('loads Plex Mono once, at weight 400 only', () => {
+describe('Google Fonts', () => {
+  it('loads Plex Mono once', () => {
     loadPlexFonts();
     loadPlexFonts();
     const plex = stylesheetHrefs().filter((href) => href.includes('IBM+Plex'));
@@ -70,8 +70,11 @@ describe('one weight', () => {
     expect(plex[0]).not.toMatch(/Serif/);
   });
 
-  it('asks Google for no other weight of any face', () => {
-    const urls = [...Object.values(fonts).map((font) => font.googleFontsUrl ?? ''), ...stylesheetHrefs()];
-    for (const url of urls) expect(url).not.toMatch(/wght/);
+  it('requests regular, medium and semibold for every named face', () => {
+    for (const font of Object.values(fonts)) {
+      if (font.name === DEFAULT_FONT) continue;
+      const uprightOnly = font.name === 'space-grotesk' || font.name === 'fira-code';
+      expect(font.googleFontsUrl).toContain(uprightOnly ? ':wght@400;500;600&' : ':ital,wght@0,400;0,500;0,600;1,400&');
+    }
   });
 });

@@ -507,6 +507,9 @@
   }
 
   /* === Status bar === */
+  .nerve-shell {
+    --status-bar-height: calc(28 * var(--u) + 1px);
+  }
   .status-place {
     container: status-bar / inline-size;
     position: relative;
@@ -517,7 +520,7 @@
     flex: none;
     align-items: center;
     gap: calc(20 * var(--u));
-    height: calc(28 * var(--u) + 1px);
+    height: var(--status-bar-height);
     padding-inline: calc(16 * var(--u));
     border-top: 1px solid var(--color-bar-line);
     overflow: hidden;

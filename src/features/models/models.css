@@ -192,7 +192,8 @@
   /* Only with a real pointer: a finger leaves its hover behind, which would look like something picked. */
   @media (hover: hover) {
     :where(button):is(.models-who, .models-cell, .models-cron, .models-fold):hover,
-    :is(.models-used-row, .models-option, .models-step):hover:not(:disabled) {
+    :is(.models-used-row, .models-option):hover:not(:disabled),
+    .models-step:hover:not(:disabled, :has(:checked)) {
       background-color: var(--color-hover);
     }
     button.models-column:hover {
@@ -390,6 +391,8 @@
     background-color: var(--color-picked);
   }
   .models-step:has(:checked) > .models-step-word {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
     color: var(--color-heading);
   }
   .models-stack {

@@ -640,7 +640,7 @@
   @container chat (width <= 29.3333rem) or (width <= 480px) {
     .chat-foot {
       padding-inline: max(8px, calc(12 * var(--u)));
-      padding-bottom: max(calc(12 * var(--u)), env(safe-area-inset-bottom, 0px));
+      padding-bottom: calc(12 * var(--u));
     }
     .live-horizon {
       right: calc(12 * var(--u));

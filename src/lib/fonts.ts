@@ -33,6 +33,11 @@ export interface Font {
  */
 export const DEFAULT_FONT: FontName = 'atkinson-hyperlegible';
 
+function googleFont(family: string, italic = true): string {
+  const axes = italic ? 'ital,wght@0,400;0,500;0,600;1,400' : 'wght@400;500;600';
+  return `https://fonts.googleapis.com/css2?family=${family}:${axes}&display=swap`;
+}
+
 export const fonts: Record<FontName, Font> = {
   'atkinson-hyperlegible': {
     name: 'atkinson-hyperlegible',
@@ -44,73 +49,73 @@ export const fonts: Record<FontName, Font> = {
     name: 'instrument-sans',
     label: 'Instrument Sans',
     family: "'Instrument Sans', 'Helvetica Neue', Arial, sans-serif",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Instrument+Sans:ital@0;1&display=swap',
+    googleFontsUrl: googleFont('Instrument+Sans'),
   },
   'space-grotesk': {
     name: 'space-grotesk',
     label: 'Space Grotesk',
     family: "'Space Grotesk', 'Helvetica Neue', Arial, sans-serif",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Space+Grotesk&display=swap',
+    googleFontsUrl: googleFont('Space+Grotesk', false),
   },
   'jetbrains-mono': {
     name: 'jetbrains-mono',
     label: 'JetBrains Mono',
     family: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Consolas', monospace",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital@0;1&display=swap',
+    googleFontsUrl: googleFont('JetBrains+Mono'),
   },
   'atkinson-next': {
     name: 'atkinson-next',
     label: 'Atkinson Hyperlegible',
     family: "'Atkinson Hyperlegible Next', 'Helvetica Neue', Arial, sans-serif",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital@0;1&display=swap',
+    googleFontsUrl: googleFont('Atkinson+Hyperlegible+Next'),
   },
   inter: {
     name: 'inter',
     label: 'Inter',
     family: "'Inter', 'Helvetica Neue', Arial, sans-serif",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Inter:ital@0;1&display=swap',
+    googleFontsUrl: googleFont('Inter'),
   },
   'dm-sans': {
     name: 'dm-sans',
     label: 'DM Sans',
     family: "'DM Sans', 'Helvetica Neue', Arial, sans-serif",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=DM+Sans:ital@0;1&display=swap',
+    googleFontsUrl: googleFont('DM+Sans'),
   },
   'ibm-plex-sans': {
     name: 'ibm-plex-sans',
     label: 'IBM Plex Sans',
     family: "'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital@0;1&display=swap',
+    googleFontsUrl: googleFont('IBM+Plex+Sans'),
   },
   'source-sans-3': {
     name: 'source-sans-3',
     label: 'Source Sans 3',
     family: "'Source Sans 3', 'Helvetica Neue', Arial, sans-serif",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Source+Sans+3:ital@0;1&display=swap',
+    googleFontsUrl: googleFont('Source+Sans+3'),
   },
   lora: {
     name: 'lora',
     label: 'Lora',
     family: "'Lora', Georgia, 'Times New Roman', serif",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Lora:ital@0;1&display=swap',
+    googleFontsUrl: googleFont('Lora'),
   },
   'source-serif-4': {
     name: 'source-serif-4',
     label: 'Source Serif 4',
     family: "'Source Serif 4', Georgia, 'Times New Roman', serif",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Source+Serif+4:ital@0;1&display=swap',
+    googleFontsUrl: googleFont('Source+Serif+4'),
   },
   'fira-code': {
     name: 'fira-code',
     label: 'Fira Code',
     family: "'Fira Code', 'IBM Plex Mono', 'Cascadia Code', 'Consolas', monospace",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=Fira+Code&display=swap',
+    googleFontsUrl: googleFont('Fira+Code', false),
   },
   'ibm-plex-mono': {
     name: 'ibm-plex-mono',
     label: 'IBM Plex Mono',
     family: "'IBM Plex Mono', 'Cascadia Code', 'Consolas', monospace",
-    googleFontsUrl: 'https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital@0;1&display=swap',
+    googleFontsUrl: googleFont('IBM+Plex+Mono'),
   },
 };
 

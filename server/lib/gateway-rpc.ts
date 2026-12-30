@@ -94,10 +94,13 @@ export class GatewayRpcResponseError extends Error {
   readonly retryAfterMs?: number;
   /** The gateway's own name for the refusal, for example CRON_JOB_CHANGED. Its words can change, this does not. */
   readonly reason?: string;
+  /** The code of the gateway's error reply, for example INVALID_REQUEST or workboard_conflict. Not `code`, which reads as a Node error. */
+  readonly gatewayCode?: string;
 
-  constructor(message: string, retry?: { retryable?: boolean; retryAfterMs?: number; details?: { type?: string; code?: string } }) {
+  constructor(message: string, retry?: { code?: string; retryable?: boolean; retryAfterMs?: number; details?: { type?: string; code?: string } }) {
     super(message);
     if (typeof retry?.details?.code === 'string') this.reason = retry.details.code;
+    if (typeof retry?.code === 'string') this.gatewayCode = retry.code;
     this.fileConflict = retry?.details?.type === 'agent_file_conflict';
     this.name = 'GatewayRpcResponseError';
     if (typeof retry?.retryable === 'boolean') this.retryable = retry.retryable;

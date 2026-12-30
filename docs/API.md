@@ -4103,6 +4103,17 @@ Gateway does not have the plugin, every route answers with the shared
 `gateway_unsupported` body: reads answer **200**, actions answer **501** (see
 [Error handling](#error-handling)). The routes never fall back to a local store.
 
+**Gateway failures.** Every route tells a refusal from an outage:
+
+| Status | `code` | Meaning |
+|--------|--------|---------|
+| 403, 404, 409, 422 | `gateway_refused` | The Gateway refused and nothing changed. `error` is its reason: 404 `card not found: <id>`, 409 the state of the card (`card dependencies are not done.`, `card is scheduled for later.`, a change made at the same time), 422 a value it does not take, 403 a missing scope |
+| 502 | `gateway_error` | The Gateway reported some other error. Its text is only in the Nerve log. An action may have gone through |
+| 504 | `gateway_unavailable` | The Gateway did not answer (timeout or no connection). An action may have gone through |
+
+The body is `{ "ok": false, "code": "...", "error": "..." }`. After a 502 or 504 on an
+action, read the card (or list the cards after a create) before you send it again.
+
 **Rate limit:** `GET /api/workboard/cards` and `GET /api/workboard/boards` use the
 Polling limiter (150/min); the rest use the General limiter (60/min).
 

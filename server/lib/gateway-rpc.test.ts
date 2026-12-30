@@ -213,6 +213,14 @@ describe('gateway-rpc (persistent WebSocket)', () => {
       await expect(gatewayRpcCall('test.fail', {})).rejects.toThrow('not found');
     });
 
+    it('keeps the code of an error reply apart from the reason in its details', async () => {
+      rpcHandler = () => { throw Object.assign(new Error('Card changed'), { code: 'workboard_conflict', details: { type: 'workboard_card_conflict' } }); };
+      const error = await gatewayRpcCall('workboard.cards.update', {}).catch((err: unknown) => err);
+      expect(error).toMatchObject({ name: 'GatewayRpcResponseError', gatewayCode: 'workboard_conflict' });
+      expect(error).not.toHaveProperty('code');
+      expect((error as { reason?: string }).reason).toBeUndefined();
+    });
+
     it('passes a busy refusal back with the delay and never resends the write', async () => {
       const write = vi.fn(() => { throw Object.assign(new Error('busy'), { retryable: true, retryAfterMs: 40_000 }); });
       rpcHandler = write;

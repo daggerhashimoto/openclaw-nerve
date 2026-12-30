@@ -27,6 +27,13 @@ When the connected Gateway does not have the Workboard plugin, every route answe
 with the shared `gateway_unsupported` body: reads with **200**, actions with
 **501**. There is no local fallback — the cards are the Gateway's.
 
+## When a call fails
+
+Read `code` in the body:
+
+- `gateway_refused` (403, 404, 409, 422): nothing changed. `error` says why, for example `card dependencies are not done.` Fix the cause before you try again; after a 409, read the card first.
+- `gateway_error` (502) and `gateway_unavailable` (504): the change may have gone through. Read the card, or list the cards after a create, before you send it again.
+
 ## Card statuses and priorities
 
 - **Statuses:** `triage`, `backlog`, `todo`, `scheduled`, `ready`, `running`, `review`, `blocked`, `done`.

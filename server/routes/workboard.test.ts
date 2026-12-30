@@ -1,20 +1,20 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Hono } from 'hono';
+import { errorHandler } from '../middleware/error-handler.js';
 
 const gatewayRpcCallMock = vi.fn();
 const gatewayLacksMethodMock = vi.fn();
 
-class MockGatewayMethodUnsupportedError extends Error {
-  constructor(method: string) {
-    super(`Gateway does not take method: ${method}`);
-    this.name = 'GatewayMethodUnsupportedError';
-  }
-}
+const {
+  GatewayMethodUnsupportedError, GatewayRpcClosedError, GatewayRpcResponseError, GatewayRpcTransportError,
+} = await vi.importActual<typeof import('../lib/gateway-rpc.js')>('../lib/gateway-rpc.js');
 
 vi.mock('../lib/gateway-rpc.js', () => ({
   gatewayRpcCall: (...args: unknown[]) => gatewayRpcCallMock(...args),
   gatewayLacksMethod: (...args: unknown[]) => gatewayLacksMethodMock(...args),
-  GatewayMethodUnsupportedError: MockGatewayMethodUnsupportedError,
+  GatewayMethodUnsupportedError,
+  GatewayRpcResponseError,
+  GatewayRpcTransportError,
 }));
 
 describe('workboard routes', () => {
@@ -28,6 +28,7 @@ describe('workboard routes', () => {
     vi.resetModules();
     const mod = await import('./workboard.js');
     const app = new Hono();
+    app.onError(errorHandler);
     app.route('/', mod.default);
     return app;
   }
@@ -224,7 +225,7 @@ describe('workboard routes', () => {
   });
 
   it('answers a read with gateway_unsupported 200 when the Gateway has no Workboard', async () => {
-    gatewayRpcCallMock.mockRejectedValue(new MockGatewayMethodUnsupportedError('workboard.cards.list'));
+    gatewayRpcCallMock.mockRejectedValue(new GatewayMethodUnsupportedError('workboard.cards.list'));
     const app = await buildApp();
     const res = await app.request('/api/workboard/cards');
     expect(res.status).toBe(200);
@@ -246,5 +247,122 @@ describe('workboard routes', () => {
     const body = await res.json() as { code: string; missing: string };
     expect(body.code).toBe('gateway_unsupported');
     expect(body.missing).toBe('workboard.cards.move');
+  });
+
+  describe('when the Gateway fails a call', () => {
+    const actions = [
+      ['create', 'POST', '/api/workboard/cards', { title: 'New' }],
+      ['patch', 'PATCH', '/api/workboard/cards/c1', { title: 'Renamed' }],
+      ['move', 'POST', '/api/workboard/cards/c1/move', { status: 'ready' }],
+      ['reassign', 'POST', '/api/workboard/cards/c1/reassign', { agentId: 'nexus' }],
+      ['comment', 'POST', '/api/workboard/cards/c1/comment', { body: 'Hi' }],
+    ] as const;
+    const reads = ['/api/workboard/boards', '/api/workboard/cards', '/api/workboard/stats'];
+    const mayHaveChanged = 'The change may have gone through: check the card before you try again.';
+    let logged: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      logged.mockRestore();
+    });
+
+    /** An error reply as the plugin sends it: refusals and faults of its store share one code. */
+    const pluginError = (message: string, code = 'workboard_error') => new GatewayRpcResponseError(message, { code });
+
+    async function act(method: string, path: string, body: unknown) {
+      const app = await buildApp();
+      return app.request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    }
+
+    const move = () => act('POST', '/api/workboard/cards/c1/move', { status: 'ready' });
+
+    it.each(actions)('passes a refused %s on with the reason', async (_name, method, path, body) => {
+      gatewayRpcCallMock.mockRejectedValue(pluginError('card not found: c1'));
+      const res = await act(method, path, body);
+      expect(res.status).toBe(404);
+      await expect(res.json()).resolves.toEqual({ ok: false, code: 'gateway_refused', error: 'card not found: c1' });
+    });
+
+    it.each([
+      ['card dependencies are not done.', 409],
+      ['card is scheduled for later.', 409],
+      ['card is claimed by nexus.', 409],
+      ['Ambiguous card id prefix: 3f (at least 2 matches)', 422],
+      ['Sessions boards do not hold cards', 422],
+      ['board id must match [a-z0-9][a-z0-9._-]{0,79}.', 422],
+      ['title is required.', 422],
+      ['comment body must be 2000 characters or fewer (got 2001).', 422],
+      ['missing scope: operator.write', 403],
+    ])('answers "%s" with %i', async (message, status) => {
+      gatewayRpcCallMock.mockRejectedValue(pluginError(message));
+      const res = await move();
+      expect(res.status).toBe(status);
+      await expect(res.json()).resolves.toEqual({ ok: false, code: 'gateway_refused', error: message });
+    });
+
+    it('knows a write conflict by its code, whatever its words', async () => {
+      gatewayRpcCallMock.mockRejectedValue(pluginError('reworded /srv/secret', 'workboard_conflict'));
+      const res = await move();
+      expect(res.status).toBe(409);
+      await expect(res.json()).resolves.toEqual({
+        ok: false, code: 'gateway_refused', error: 'The card changed while this request ran. Read it again and retry.',
+      });
+    });
+
+    it.each([
+      'SQLITE_BUSY: database is locked',
+      'unable to open database file /home/op/.openclaw/workboard.sqlite',
+      'card not found: c1 | ENOENT: no such file, open /home/op/.openclaw/secret',
+      'card not found: c1\n    at Store.get (/home/op/openclaw/dist/store.js:1:2)',
+      'title is required. /home/op/.openclaw/secret',
+    ])('keeps the text of an internal gateway error in the log: %s', async (message) => {
+      gatewayRpcCallMock.mockRejectedValue(pluginError(message));
+      const res = await move();
+      expect(res.status).toBe(502);
+      await expect(res.json()).resolves.toEqual({
+        ok: false, code: 'gateway_error', error: `The gateway reported an error. The Nerve log has the details. ${mayHaveChanged}`,
+      });
+      expect(logged).toHaveBeenCalledWith('[workboard] Gateway error:', message);
+    });
+
+    it.each(actions)('says that an unanswered %s may have gone through', async (_name, method, path, body) => {
+      const message = 'Gateway RPC timeout after 15000ms calling workboard';
+      gatewayRpcCallMock.mockRejectedValue(new GatewayRpcTransportError(message));
+      const res = await act(method, path, body);
+      expect(res.status).toBe(504);
+      await expect(res.json()).resolves.toEqual({
+        ok: false, code: 'gateway_unavailable', error: `The gateway did not answer. ${mayHaveChanged}`,
+      });
+      expect(logged).toHaveBeenCalledWith('[workboard] No answer from the gateway:', message);
+    });
+
+    it('counts a closed connection as no answer', async () => {
+      gatewayRpcCallMock.mockRejectedValue(new GatewayRpcClosedError());
+      expect((await move()).status).toBe(504);
+    });
+
+    it.each(reads)('answers a failed read of %s without talk of a change', async (path) => {
+      const app = await buildApp();
+      gatewayRpcCallMock.mockRejectedValue(new GatewayRpcTransportError('Gateway connection closed'));
+      const unanswered = await app.request(path);
+      expect(unanswered.status).toBe(504);
+      await expect(unanswered.json()).resolves.toEqual({ ok: false, code: 'gateway_unavailable', error: 'The gateway did not answer.' });
+      gatewayRpcCallMock.mockRejectedValue(pluginError('SQLITE_CORRUPT: malformed'));
+      const failed = await app.request(path);
+      expect(failed.status).toBe(502);
+      await expect(failed.json()).resolves.toEqual({
+        ok: false, code: 'gateway_error', error: 'The gateway reported an error. The Nerve log has the details.',
+      });
+    });
+
+    it('leaves a fault of Nerve itself to the generic 500, even with the words of a refusal', async () => {
+      gatewayRpcCallMock.mockRejectedValue(new TypeError('card not found: c1'));
+      const res = await move();
+      expect(res.status).toBe(500);
+      await expect(res.json()).resolves.toEqual({ error: 'Internal server error' });
+    });
   });
 });

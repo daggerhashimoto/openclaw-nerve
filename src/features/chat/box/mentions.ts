@@ -18,6 +18,9 @@ export interface MentionQuery extends MentionToken {
   query: string;
 }
 
+/** What a reference may follow, besides the start of the text. */
+export const MENTION_BOUNDARY = /[\s(<[{]/;
+
 /** A name may be written in any script. */
 const MENTION_BODY = /[\p{L}\p{M}\p{N}_-]/u;
 const SKILL_BODY = /[\p{L}\p{M}\p{N}_:-]/u;
@@ -93,14 +96,17 @@ function indentedCodeRanges(text: string): Array<{ start: number; end: number }>
   return ranges;
 }
 
-/** Scan native text once, leaving Markdown code and embedded email/URL markers alone. */
-export function* mentionTokens(text: string): Generator<MentionToken> {
+/**
+ * Scan native text once, leaving Markdown code and embedded email/URL markers alone.
+ * In `parsed` text, which Markdown was read from already, a backtick, a backslash, an indent and a `$$` are only characters.
+ */
+export function* mentionTokens(text: string, { parsed = false } = {}): Generator<MentionToken> {
   if (!text.includes('@') && !text.includes('$')) return;
   let code = '';
   let fenced = false;
   let lineStart = 0;
   let openFormula = false;
-  const indented = indentedCodeRanges(text);
+  const indented = parsed ? [] : indentedCodeRanges(text);
   let indentedAt = 0;
   let walked = 0;
   let link = false;
@@ -128,11 +134,11 @@ export function* mentionTokens(text: string): Generator<MentionToken> {
       lineStart = ++at;
       continue;
     }
-    if (!code && char === '\\') {
+    if (!parsed && !code && char === '\\') {
       at += text[at + 1] === '\n' ? 1 : 2;
       continue;
     }
-    if (char === '`' || char === '~') {
+    if (!parsed && (char === '`' || char === '~')) {
       let end = at + 1;
       while (text[end] === char) end += 1;
       const marker = text.slice(at, end);
@@ -153,8 +159,8 @@ export function* mentionTokens(text: string): Generator<MentionToken> {
       at = end;
       continue;
     }
-    if (!code && (char === '@' || char === '$') && (at === 0 || /[\s(<[{]/.test(text[at - 1])) && !insideLink(at)) {
-      if (char === '$') {
+    if (!code && (char === '@' || char === '$') && (at === 0 || MENTION_BOUNDARY.test(text[at - 1])) && !insideLink(at)) {
+      if (!parsed && char === '$') {
         // The rest may still become a formula, so it offers no skill; an agent in it is still an agent
         if (openFormula) {
           at += 1;

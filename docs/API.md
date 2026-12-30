@@ -3108,13 +3108,15 @@ Serves an agent image from OpenClaw without exposing the gateway token. Agent ke
 
 **Rate limit:** General (60/min).
 
+`GET /api/agent-avatar/<agentId>` serves the same image where only the id is known. It stands for `/avatar/<agentId>` without a base path, so behind a control-UI base path use `?path=`.
+
 **Accepted paths:** `/avatar/<agentId>`, optionally prefixed by slash-separated control-UI base-path segments containing letters, numbers, `_` or `-`, and optionally followed by `?v=<revision>`. Agent ids follow OpenClaw's 64-character ASCII rule. Other queries, external URLs, encoded paths, traversal and fragments are refused. Nested prefixes follow OpenClaw's [resource URL builder](https://github.com/openclaw/openclaw/blob/main/src/gateway/control-ui-resource-routes.ts) and [base-path normalization](https://github.com/openclaw/openclaw/blob/main/src/gateway/control-ui-shared.ts).
 
 **Trust:** The same trusted-client check as chat media applies. Nerve forwards the gateway token only to its configured gateway HTTP origin, never follows redirects, and bounds the initial fetch to 30 seconds and the body read to 10 seconds. Actual image bytes are capped at OpenClaw's 2 MiB limit, including responses with a missing or dishonest `Content-Length`.
 
 **Response:** 200 with `image/png`, `image/jpeg`, `image/gif`, `image/webp` or `image/avif` bytes, `X-Content-Type-Options: nosniff`, a sandbox CSP and no-cache semantics. SVG and remote third-party avatar URLs are not rendered. Raster data URLs use the same 2 MiB decoded-byte limit and do not need the proxy.
 
-**Errors:** 400 for an invalid path, 403 for an untrusted client, 404 for a missing avatar, 502 for an unreachable gateway, redirect, unsupported type, oversized or incomplete body, and 503 when no gateway token is configured.
+**Errors:** 400 for an invalid path or agent ID, 403 for an untrusted client, 404 for a missing avatar, 502 for an unreachable gateway, redirect, unsupported type, oversized or incomplete body, and 503 when no gateway token is configured.
 
 ---
 

@@ -36,6 +36,11 @@ export interface Skill {
   missing?: SkillMissing;
 }
 
+/** The agent can use it as things are: nothing is missing, and nobody turned it off or keeps it from the agent. */
+export function isSkillReady(skill: Skill): boolean {
+  return skill.eligible && !skill.disabled && !skill.blockedByAllowlist;
+}
+
 interface SkillsList {
   skills: Skill[];
   readAt: number;

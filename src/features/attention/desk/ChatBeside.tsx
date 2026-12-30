@@ -16,6 +16,7 @@ import { HandedChat } from '@/features/chat/HandedChat';
 import { buildUserMessage } from '@/features/chat/operations/sendMessage';
 import type { DescribeParty } from '@/features/chat/transcript/env';
 import { Transcript } from '@/features/chat/transcript/Transcript';
+import { TranscriptReferences } from '@/features/chat/transcript/TranscriptReferences';
 import { useReadingPlace } from '@/features/chat/transcript/useReadingPlace';
 import { useVisibleReply } from '@/features/chat/transcript/useVisibleReply';
 import type { ChatMsg } from '@/features/chat/types';
@@ -29,7 +30,8 @@ import { SecretField } from '@/features/questions/SecretField';
 import { questionStands, useQuestionControl } from '@/features/questions/useQuestionControl';
 import { replyIndex } from '@/features/sessions/replyMarkers';
 import { isDeletedChat } from '@/features/sessions/sessionDeletion';
-import { getSessionAgentId } from '@/features/sessions/sessionKeys';
+import { resolveAgentFamilyId } from '@/features/sessions/sessionKeys';
+import { useAgents } from '@/features/sessions/useAgents';
 import { FRESH } from '@/lib/freshPress';
 import { isComposing } from '@/lib/isComposing';
 import { sessionPaneState } from '@/lib/paneState';
@@ -70,7 +72,8 @@ function Beside({ sessionKey, active, board, onClose, onAnswer }: ChatBesideProp
   const needs = useChatNeeds(sessionKey, active);
   const waits = useMemo(() => transcriptWaits(needs), [needs]);
   const asked = useAskedQuestions();
-  const agentId = getSessionAgentId(sessionKey) ?? undefined;
+  const agentId = useMemo(() => resolveAgentFamilyId(sessionKey, sessions) ?? undefined, [sessionKey, sessions]);
+  const agents = useAgents();
   const agent = person(agentId);
   const name = agent?.name ?? 'Agent';
   const names = chatOf(sessionKey);
@@ -137,7 +140,9 @@ function Beside({ sessionKey, active, board, onClose, onAnswer }: ChatBesideProp
                 </p>
               )}
               {chat.loaded && messages.length === 0 && !running && <p className="desk-beside-note type-small">Nothing said here yet.</p>}
-              <Transcript form="pane" messages={messages} env={env} run={chat.run} plan={plan} waits={waits} newFrom={unseen} />
+              <TranscriptReferences agents={agents} agentId={agentId}>
+                <Transcript form="pane" messages={messages} env={env} run={chat.run} plan={plan} waits={waits} newFrom={unseen} />
+              </TranscriptReferences>
             </div>
           </div>
           {!chat.loaded && !chat.error && <div className="pointer-events-none absolute inset-0"><LoadingStatus label="Loading messages" fill /></div>}

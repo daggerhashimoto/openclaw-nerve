@@ -1,5 +1,6 @@
 /**
  * GET /api/agent-avatar?path=<gateway avatar path>
+ * GET /api/agent-avatar/<agentId>: the same picture where only the id is known, `/avatar/<agentId>`
  *
  * Proxies the avatar image the gateway serves for an agent. OpenClaw holds an agent's avatar in
  * its identity and serves it from a same-origin control-UI route such as `/avatar/<agentId>`;
@@ -24,6 +25,7 @@ const app = new Hono();
  */
 const AVATAR_PATH_RE = /^\/(?:[a-z0-9_-]+\/)*avatar\/[a-z0-9][a-z0-9_-]{0,63}$/i;
 const AVATAR_QUERY_RE = /^v=[A-Za-z0-9._~-]+$/;
+const AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
 /** Raster image types Nerve serves from its own origin; never SVG, HTML or anything that can run script. */
 export const ALLOWED_AVATAR_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']);
@@ -103,9 +105,7 @@ export function resolveAgentAvatarUrl(rawPath: string): string | null {
   return target.toString();
 }
 
-// A roster costs one request per agent, and desktop and browser share the same client IP.
-app.get('/api/agent-avatar', rateLimitPolling, async (c) => {
-  const path = c.req.query('path') ?? '';
+async function serveAvatar(c: Context, path: string) {
   const target = resolveAgentAvatarUrl(path);
   if (!target) return c.json({ ok: false, error: 'Not an agent avatar path' }, 400);
   if (!config.gatewayToken) return c.json({ ok: false, error: 'Gateway token is not configured' }, 503);
@@ -151,6 +151,15 @@ app.get('/api/agent-avatar', rateLimitPolling, async (c) => {
   };
   headers['Content-Length'] = String(bytes.byteLength);
   return new Response(bytes, { status: 200, headers });
+}
+
+// A roster costs one request per agent, and desktop and browser share the same client IP.
+app.get('/api/agent-avatar', rateLimitPolling, (c) => serveAvatar(c, c.req.query('path') ?? ''));
+app.get('/api/agent-avatar/:agentId', rateLimitPolling, (c) => {
+  // The id comes decoded, so it may hold a `/` or a `?` that the path check would let through
+  const agentId = c.req.param('agentId');
+  if (!AGENT_ID_RE.test(agentId)) return c.json({ ok: false, error: 'Not an agent id' }, 400);
+  return serveAvatar(c, `/avatar/${agentId}`);
 });
 
 export default app;

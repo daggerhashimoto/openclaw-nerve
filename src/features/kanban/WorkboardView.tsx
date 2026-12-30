@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ChevronLeft, RefreshCw, SquareKanban } from 'lucide-react';
+import { ChevronLeft, Network, RefreshCw, SquareKanban } from 'lucide-react';
 import { AgentKey, PersonKey } from '@/components/ui/AgentKey';
 import { ToolButton } from '@/components/ui/ToolButton';
 import { WordButton } from '@/components/ui/WordButton';
@@ -9,17 +9,16 @@ import { useBackHandler } from '@/hooks/useBackHandler';
 import { useMinute } from '@/hooks/useMinute';
 import { formatClock, formatDate } from '@/lib/timeWords';
 import { LaneNames } from './LaneNames';
+import { WorkboardDag } from './WorkboardDag';
 import { useWorkboard, type Workboard } from './hooks/useWorkboard';
 import { People } from './lib/people';
-import { NERVE_BOARD, WORKBOARD_STATUSES, type CardChange, type WorkboardCard, type WorkboardStatus } from './lib/workboard';
+import { NERVE_BOARD, WORKBOARD_LANES, WORKBOARD_STATUSES, type CardChange, type WorkboardCard, type WorkboardStatus } from './lib/workboard';
+import { cardKey, type DagEdge } from './lib/workboardDag';
+import { inferDeps } from './lib/workboardDeps';
 import './board.css';
 import './workboard.css';
 
-const LANES: Record<WorkboardStatus, string> = {
-  running: 'Running', blocked: 'Blocked', review: 'Review', ready: 'Ready', todo: 'To do',
-  scheduled: 'Scheduled', triage: 'Triage', backlog: 'Backlog', done: 'Done',
-};
-const ORDER = Object.keys(LANES) as WorkboardStatus[];
+const ORDER = Object.keys(WORKBOARD_LANES) as WorkboardStatus[];
 const PAGE = 50;
 
 function SourcePicker({ board }: { board: Workboard }) {
@@ -77,11 +76,18 @@ interface CardList {
 }
 
 function matches(card: WorkboardCard, query: string, { names, people }: CardList) {
-  if (!query) return true;
   const contains = (word?: string) => word?.toLowerCase().includes(query);
   return contains(card.title) || contains(card.agentId) || contains(names.get(card.boardId)) || contains(card.id)
-    || contains(card.boardId) || contains(LANES[card.status]) || contains(card.priority) || card.labels.some(contains)
+    || contains(card.boardId) || contains(WORKBOARD_LANES[card.status]) || contains(card.priority) || card.labels.some(contains)
     || (card.agentId && contains(people.agent(card.agentId).name)) || contains(card.notes);
+}
+
+/** Links read off the text of the cards, board by board: an id says which card only within its board. */
+function guessLinks(cards: readonly WorkboardCard[]): DagEdge[] {
+  return [...new Set(cards.map(({ boardId }) => boardId))].flatMap((boardId) => (
+    inferDeps(cards.filter((card) => card.boardId === boardId))
+      .map(({ from, to }) => ({ from: cardKey(boardId, from), to: cardKey(boardId, to) }))
+  ));
 }
 
 interface RemoteBoardProps {
@@ -97,19 +103,27 @@ function RemoteBoard({ active, board, stacked, onOpenBoard }: RemoteBoardProps) 
   const list = useMemo(() => ({ agents, names: new Map(boards.map(({ id, name }) => [id, name])), people: new People(agents) }), [boards, agents]);
   const [search, setSearch] = useState('');
   const query = search.trim().toLowerCase();
+  // Names matter to a search only. Without one a new session elsewhere does not lay the graph out again
+  const words = query ? list : null;
+  const shown = useMemo(() => (words ? cards.filter((card) => matches(card, query, words)) : cards), [cards, query, words]);
   const lanes = useMemo(() => {
     const groups = new Map<WorkboardStatus, WorkboardCard[]>();
-    for (const card of cards) {
-      if (!matches(card, query, list)) continue;
+    for (const card of shown) {
       const lane = groups.get(card.status);
       if (lane) lane.push(card);
       else groups.set(card.status, [card]);
     }
     return ORDER.filter((status) => groups.has(status)).map((status) => {
       const items = groups.get(status)!;
-      return { status, title: LANES[status], count: items.length, items };
+      return { status, title: WORKBOARD_LANES[status], count: items.length, items };
     });
-  }, [cards, query, list]);
+  }, [shown]);
+
+  const [graph, setGraph] = useState(false);
+  // Laid out once the board is read in full, not again for each page of it. Links are looked for
+  // among all tasks: a step can wait for one that is Done and not on show.
+  const drawn = graph && !progress && lanes.length > 0;
+  const suggested = useMemo(() => (drawn ? guessLinks(all) : null), [drawn, all]);
 
   const [selection, setSelection] = useState<Pick<WorkboardCard, 'boardId' | 'id'> | null>(null);
   // One moved to Done stays open, though the list no longer shows it
@@ -159,6 +173,7 @@ function RemoteBoard({ active, board, stacked, onOpenBoard }: RemoteBoardProps) 
           <PanelSearch label="Search tasks" value={search} onChange={setSearch} />
           <ToolButton pressed={showDone} label="Show completed" onClick={() => setShowDone(!showDone)}
             word={<>Done <span className="min-w-[5ch] tabular-nums">{done}</span></>} />
+          <ToolButton icon={Network} pressed={graph} label="Show as a graph" onClick={() => setGraph(!graph)} />
           <ToolButton icon={RefreshCw} label="Refresh Workboard" disabled={refreshing || loading || waiting} onClick={refresh} />
         </header>
         <p className="workboard-summary type-small">
@@ -177,8 +192,10 @@ function RemoteBoard({ active, board, stacked, onOpenBoard }: RemoteBoardProps) 
             {query ? 'No matching tasks.' : !showDone && doneCount ? 'All tasks are done.' : 'No tasks on this board.'}
           </p>
         )}
-        {!stacked && lanes.length > 1 && <LaneNames lanes={lanes} scroller={scroller} />}
-        {lanes.length > 0 && (
+        {graph && progress && <p className="board-note type-text">The graph shows once all tasks are read.</p>}
+        {suggested && <WorkboardDag cards={shown} all={all} people={list.people} suggested={suggested} />}
+        {!graph && !stacked && lanes.length > 1 && <LaneNames lanes={lanes} scroller={scroller} />}
+        {!graph && lanes.length > 0 && (
           <div className="board-scroll" key={pageKey} ref={scroller}>
             <div className="board-lanes" style={{ '--lanes': lanes.length } as CSSProperties}>
               {lanes.map(({ status, items }) => <WorkboardLane key={status} status={status} cards={items} list={list} onOpen={open} />)}
@@ -211,9 +228,9 @@ function WorkboardLane({ status, cards, list, onOpen }: {
     firstNew.current = null;
   }, [limit]);
   return (
-    <section className="board-lane" data-lane={status} aria-label={LANES[status]}>
+    <section className="board-lane" data-lane={status} aria-label={WORKBOARD_LANES[status]}>
       <div className="lane-head" data-column-head="">
-        <h2 className="type-card flex-1">{LANES[status]}</h2>
+        <h2 className="type-card flex-1">{WORKBOARD_LANES[status]}</h2>
         <span className="type-mono">{cards.length}</span>
       </div>
       <div ref={lane} className="lane-cards paper-graph">
@@ -226,7 +243,7 @@ function WorkboardLane({ status, cards, list, onOpen }: {
               {person ? <AgentKey decorative agentId={card.agentId} name={person.name} letters={person.letters} state={light} /> : <PersonKey decorative who="nobody" />}
               <span className="min-w-0">
                 <span className="type-card workboard-title">{card.title}</span>
-                <span className="type-small block truncate">{person?.name ?? 'Unassigned'} · {list.names.get(card.boardId) ?? card.boardId} · {LANES[status]}</span>
+                <span className="type-small block truncate">{person?.name ?? 'Unassigned'} · {list.names.get(card.boardId) ?? card.boardId} · {WORKBOARD_LANES[status]}</span>
               </span>
             </button>
           );
@@ -280,9 +297,9 @@ function WorkboardDetails({ card, list, onClose, saving, problem, onMove, onAssi
               <dt>Status</dt><dd>{onMove ? (
                 <select className="select" aria-label="Status" value={status} disabled={saving !== null && !mine}
                   onChange={(event) => void onMove(card, { status: event.target.value as WorkboardStatus })}>
-                  {WORKBOARD_STATUSES.map((value) => <option key={value} value={value}>{LANES[value]}</option>)}
+                  {WORKBOARD_STATUSES.map((value) => <option key={value} value={value}>{WORKBOARD_LANES[value]}</option>)}
                 </select>
-              ) : LANES[card.status]}</dd>
+              ) : WORKBOARD_LANES[card.status]}</dd>
               <dt>Board</dt><dd>{list.names.get(card.boardId) ?? card.boardId}</dd>
               <dt>Agent</dt><dd>{onAssign ? (
                 <select className="select" aria-label="Agent" value={owner} disabled={saving !== null && !mine}

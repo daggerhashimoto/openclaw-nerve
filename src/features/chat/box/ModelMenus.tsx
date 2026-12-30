@@ -163,7 +163,7 @@ function ModelPicker({ model, say, column, onCommands }: MenuProps & { say: Menu
             <span className="type-small">{say.effortOff ? `Effort: ${say.effortTitle}` : 'Effort'}</span>
             <Choice
               label="Effort" value={model.selectedEffort} options={model.effortOptions} disabled={say.effortOff}
-              onChange={(value) => { filter(null); void model.handleEffortChange(value); }}
+              onChange={model.handleEffortChange}
             />
           </div>
         )}

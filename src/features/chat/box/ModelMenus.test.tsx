@@ -250,6 +250,17 @@ describe('the model and effort menus', () => {
       expect(handleEffortChange).toHaveBeenCalledWith('fast');
     });
 
+    it('keeps focus in the phone effort group when moving with arrow keys', async () => {
+      const handleEffortChange = vi.fn();
+      show({ handleEffortChange }, { column: 'slim' });
+      open(/^More/);
+      const balanced = await screen.findByRole('radio', { name: 'Balanced' });
+      balanced.focus();
+      fireEvent.keyDown(balanced, { key: 'ArrowLeft' });
+      expect(handleEffortChange).toHaveBeenCalledWith('fast');
+      expect(screen.getByRole('radio', { name: 'Fast' })).toHaveFocus();
+    });
+
     it('keeps commands and effort available alongside model search on a phone', async () => {
       const handleEffortChange = vi.fn();
       const onCommands = vi.fn();
@@ -259,8 +270,7 @@ describe('the model and effort menus', () => {
       expect(screen.getByRole('radio', { name: 'Balanced' })).toBeChecked();
       fireEvent.click(screen.getByRole('radio', { name: 'Fast' }));
       expect(handleEffortChange).toHaveBeenCalledWith('fast');
-      open(/^More/);
-      fireEvent.click(await screen.findByRole('button', { name: 'Commands' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Commands' }));
       expect(onCommands).toHaveBeenCalledOnce();
     });
 

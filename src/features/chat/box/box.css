@@ -754,6 +754,9 @@
         display: none;
       }
     }
+    .box-model-choice {
+      min-height: max(44px, calc(36 * var(--u)));
+    }
     .box-fold {
       opacity: 1;
     }

@@ -302,4 +302,130 @@ describe('OpenClaw Tasks', () => {
     expect(result.current.error).toBeTruthy();
     expect(gateway.rpc).toHaveBeenCalledTimes(3);
   });
+
+  it('keeps its picker while a line is down only where the gateway offers Workboard', async () => {
+    const { result, rerender } = renderHook(() => useWorkboard());
+    await advance();
+    expect(result.current.available).toBe(true);
+    gateway = { ...gateway, connectionState: 'reconnecting', methods: null };
+    rerender();
+    expect(result.current.available).toBe(true);
+
+    gateway = { ...connect(async () => ({})), methods: new Set(['chat.send']) };
+    rerender();
+    act(() => result.current.setBoardId(NERVE_BOARD));
+    expect(result.current.available).toBe(false);
+    gateway = { ...gateway, connectionState: 'reconnecting', methods: null };
+    rerender();
+    expect(result.current.available).toBe(false);
+  });
+
+  describe('while the line is down', () => {
+    const drop = () => { gateway = { ...gateway, connectionState: 'reconnecting' }; };
+    const restore = () => { gateway = { ...gateway, connectionState: 'connected', connectionEpoch: gateway.connectionEpoch + 1 }; };
+    const cardReads = () => gateway.rpc.mock.calls.filter(([method]) => method === LIST_CARDS).map(([, query]) => query.boardId);
+    beforeEach(() => {
+      gateway = connect(async (method, query) => method === LIST_BOARDS ? { boards: [board(), board('other')] }
+        : { cards: [card(`${query.boardId}-${gateway.connectionEpoch}`, 'todo', query.boardId as string)] });
+    });
+
+    it('switches between boards already read, then refreshes the chosen one on reconnect', async () => {
+      const { result, rerender } = renderHook(() => useWorkboard());
+      await advance();
+      drop();
+      rerender();
+      gateway.rpc.mockClear();
+      act(() => result.current.setBoardId('other'));
+      expect(result.current).toMatchObject({ available: true, waiting: false, loading: false, boardId: 'other', cards: [{ id: 'other-1' }] });
+      act(() => result.current.setBoardId(NERVE_BOARD));
+      expect(result.current.available).toBe(true);
+      act(() => result.current.setBoardId(null));
+      expect(result.current.cards.map(c => c.id)).toEqual(['default-1', 'other-1']);
+      act(() => result.current.setBoardId('other'));
+      await advance(65_000);
+      expect(gateway.rpc).not.toHaveBeenCalled();
+      restore();
+      rerender();
+      await advance();
+      expect(result.current).toMatchObject({ available: true, boardId: 'other', cards: [{ id: 'other-2' }] });
+      expect(cardReads()).toEqual(['other']);
+    });
+
+    it('waits on a board that was never read, never shows part of All, and loads the choice on reconnect', async () => {
+      const { result, rerender } = renderHook(() => useWorkboard());
+      act(() => result.current.setBoardId('default'));
+      await advance();
+      expect(cardReads()).toEqual(['default']);
+      drop();
+      rerender();
+      act(() => result.current.setBoardId(null));
+      expect(result.current).toMatchObject({ available: true, waiting: true, loading: false, cards: [], error: null });
+      act(() => result.current.setBoardId('other'));
+      expect(result.current).toMatchObject({ available: true, waiting: true, loading: false, boardId: 'other', cards: [], error: null });
+      restore();
+      rerender();
+      expect(result.current).toMatchObject({ waiting: false, loading: true });
+      await advance();
+      expect(result.current).toMatchObject({ waiting: false, loading: false, boardId: 'other', cards: [{ id: 'other-2' }] });
+    });
+
+    it('keeps the selection when the line drops before the first cards arrive', async () => {
+      const lost = Promise.withResolvers<unknown>();
+      const answer = gateway.rpc.getMockImplementation()!;
+      gateway.rpc.mockImplementation((method, query) => method === LIST_CARDS && gateway.connectionEpoch === 1 ? lost.promise : answer(method, query));
+      const { result, rerender } = renderHook(() => useWorkboard());
+      act(() => result.current.setBoardId('other'));
+      await advance();
+      expect(result.current).toMatchObject({ loading: true, boardId: 'other' });
+      // The socket refuses what is under way before React hears that it closed
+      lost.reject(new Error('WebSocket disconnected'));
+      await advance();
+      drop();
+      rerender();
+      expect(result.current).toMatchObject({ available: true, waiting: true, loading: false, boardId: 'other', error: null });
+      restore();
+      rerender();
+      await advance();
+      expect(result.current).toMatchObject({ waiting: false, boardId: 'other', cards: [{ id: 'other-2' }], error: null });
+    });
+
+    it('shows what was read of a board chosen just before the drop was noticed', async () => {
+      const { result, rerender } = renderHook(() => useWorkboard());
+      await advance();
+      gateway.rpc.mockReturnValue(new Promise(() => {}));
+      act(() => result.current.setBoardId('other'));
+      await advance();
+      expect(result.current).toMatchObject({ loading: true, cards: [] });
+      drop();
+      rerender();
+      expect(result.current).toMatchObject({ available: true, waiting: false, loading: false, boardId: 'other', cards: [{ id: 'other-1' }] });
+    });
+
+    it('drops a board chosen offline that is gone when the line returns', async () => {
+      const { result, rerender } = renderHook(() => useWorkboard());
+      await advance();
+      drop();
+      rerender();
+      act(() => result.current.setBoardId('other'));
+      gateway.rpc.mockImplementation(async method => method === LIST_BOARDS ? { boards: [board()] } : { cards: [card('left')] });
+      restore();
+      rerender();
+      await advance();
+      expect(result.current).toMatchObject({ boardId: null, boards: [{ id: 'default' }], cards: [{ id: 'left' }] });
+    });
+
+    it('stays local when the gateway came back without Workboard before this drop', async () => {
+      const { result, rerender } = renderHook(() => useWorkboard());
+      await advance();
+      drop();
+      rerender();
+      restore();
+      gateway.methods = new Set(['chat.send']);
+      rerender();
+      expect(result.current.available).toBe(false);
+      drop();
+      rerender();
+      expect(result.current.available).toBe(false);
+    });
+  });
 });

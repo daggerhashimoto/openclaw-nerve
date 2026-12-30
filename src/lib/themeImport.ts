@@ -5,11 +5,21 @@ const MAX_BYTES = 1024 * 1024;
 
 /** VS Code allows short hex and optional opacity. Only opaque colors can be surface anchors. */
 function color(value: unknown, role: string): string {
-  if (typeof value === 'string' && /^#(?:[a-f\d]{3}f?|[a-f\d]{6}(?:ff)?)$/i.test(value)) {
+  if (typeof value === 'string' && OPAQUE.test(value)) {
     const hex = value.toUpperCase();
     return hex.length < 6 ? '#' + hex.slice(1, 4).replace(/./g, '$&$&') : hex.slice(0, 7);
   }
   throw new Error(`Use an opaque hex color for ${role}.`);
+}
+
+const OPAQUE = /^#(?:[a-f\d]{3}f?|[a-f\d]{6}(?:ff)?)$/i;
+
+/** Theme files are JSON with comments and trailing commas. Both go, but never inside a string. */
+function parseThemeJson(text: string): unknown {
+  const words = '"(?:[^"\\\\]|\\\\.)*"';
+  return JSON.parse(text.replace(/^\uFEFF/, '')
+    .replace(new RegExp(`(${words})|//[^\\n\\r]*|/\\*[^]*?\\*/`, 'g'), '$1')
+    .replace(new RegExp(`(${words})|,(?=\\s*[}\\]])`, 'g'), '$1'));
 }
 
 /** Ignore includes, token scopes and all other keys. Nothing in an import is fetched or executed. */
@@ -20,7 +30,9 @@ function palette(value: unknown, fallback: string, galleryId?: string): LocalPal
   const colors = value.colors as Record<string, unknown>;
   const background = color(colors['editor.background'], 'editor.background');
   const foreground = color(colors['editor.foreground'] ?? colors.foreground, 'editor.foreground');
-  const accent = color(colors.focusBorder ?? colors['button.background'] ?? foreground, 'the accent');
+  // Many themes hide the focus border with a transparent color: the next one stands in
+  const accent = color([colors.focusBorder, colors['button.background']]
+    .find((one) => typeof one === 'string' && OPAQUE.test(one)) ?? foreground, 'the accent');
   const type = 'type' in value ? value.type : undefined;
   const scheme = type === 'dark' || type === 'light' ? type : luminance(background) > 0.18 ? 'light' : 'dark';
   const label = themeLabel('name' in value && value.name) || themeLabel(fallback) || 'Imported theme';
@@ -33,7 +45,7 @@ export async function importThemeFile(file: File): Promise<LocalPalette[]> {
   const text = await file.text();
   let data: unknown;
   try {
-    data = JSON.parse(text.replace(/^\uFEFF/, ''));
+    data = parseThemeJson(text);
   } catch {
     throw new Error('This file is not valid JSON.');
   }

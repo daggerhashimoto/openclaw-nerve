@@ -149,6 +149,29 @@ describe('composer predictions', () => {
     expect(input().value).toBe('');
   });
 
+  it('disables predictions for folded questions and retires an in-flight suggestion when disabled', async () => {
+    const send = vi.fn();
+    const view = render(<InputBar onSend={send} predictionsDisabled />);
+    await final('folded');
+    expect(gateway.rpc).not.toHaveBeenCalled();
+
+    view.rerender(<InputBar onSend={send} />);
+    await final('visible');
+    expect(suggestion()).toBeVisible();
+    view.rerender(<InputBar onSend={send} predictionsDisabled />);
+    expect(suggestion()).toBeNull();
+
+    const { promise, resolve } = Promise.withResolvers<unknown>();
+    gateway.rpc.mockReturnValueOnce(promise);
+    view.rerender(<InputBar onSend={send} />);
+    await final('pending');
+    view.rerender(<InputBar onSend={send} predictionsDisabled />);
+    await act(async () => resolve({ text: 'Late suggestion' }));
+    expect(suggestion()).toBeNull();
+    expect(input().value).toBe('');
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('never requests for private answers, voice, composition or a hidden pane; refusals and empty results stay quiet', async () => {
     const send = vi.fn();
     const view = render(<InputBar onSend={send} question={{

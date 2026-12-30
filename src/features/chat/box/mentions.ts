@@ -16,7 +16,8 @@ export interface MentionQuery extends MentionToken {
   query: string;
 }
 
-const MENTION_BODY = /[A-Za-z0-9_-]/;
+/** A name may be written in any script. */
+const MENTION_BODY = /[\p{L}\p{M}\p{N}_-]/u;
 const SKILL_BODY = /[\p{L}\p{M}\p{N}_:-]/u;
 
 /** OpenClaw references have a letter and are not shell variables or prices. */
@@ -25,26 +26,65 @@ export function isSkillName(name: string) {
     && !name.endsWith(':') && !/^[A-Z_][A-Z0-9_]*$/.test(name);
 }
 
+/** Where the word at the given offset ends, in whole code points: half of a pair is no letter. */
+function bodyEnd(text: string, from: number, body: RegExp): number {
+  let end = from;
+  while (end < text.length) {
+    const char = String.fromCodePoint(text.codePointAt(end)!);
+    if (!body.test(char)) break;
+    end += char.length;
+  }
+  return end;
+}
+
 // A second skill starts after whitespace; a math closer follows a non-space.
 const INLINE_MATH = /\$(?!\s)(?:\\[^\n]|[^$\\\n])*(?<!\s)\$/y;
 
-const INDENTED_LINE = /^(?: {4}|\t)/;
+const LIST_MARKER = /^(?:[-*+]|\d+[.)])\s+/;
 
-/** Four spaces or a tab after a blank line open Markdown code, which stays literal; a plain line closes it. */
+/** `- - -` is a line across the page, not a list item. */
+const THEMATIC_BREAK = /^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,})$/;
+
+/** The column at which the text of a line starts; a tab reaches the next stop of four. */
+function indentWidth(line: string): number {
+  let width = 0;
+  for (const char of line) {
+    if (char === ' ') width += 1;
+    else if (char === '\t') width += 4 - (width % 4);
+    else break;
+  }
+  return width;
+}
+
+/**
+ * Four columns after a blank line open Markdown code, which stays literal; a line further left closes it.
+ * In a list item they count from the item's own text, so a paragraph under its marker stays prose.
+ */
 function indentedCodeRanges(text: string): Array<{ start: number; end: number }> {
   const ranges: Array<{ start: number; end: number }> = [];
-  const lines = text.split('\n');
+  // The text columns of the list items around the current line, the innermost last
+  const items: number[] = [];
   let start = -1;
+  let codeColumn = 0;
+  let blank = true;
   let offset = 0;
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    const indented = INDENTED_LINE.test(line);
-    if (start < 0) {
-      if (indented && (index === 0 || lines[index - 1].trim() === '')) start = offset;
-    } else if (!indented && line.trim() !== '') {
-      ranges.push({ start, end: offset });
-      start = -1;
+  for (const line of text.split('\n')) {
+    const content = line.trim();
+    if (content) {
+      const width = indentWidth(line);
+      if (start >= 0 && width < codeColumn) {
+        ranges.push({ start, end: offset });
+        start = -1;
+      }
+      if (start < 0) {
+        while (items.length && width < items[items.length - 1]) items.pop();
+        codeColumn = (items[items.length - 1] ?? 0) + 4;
+        const marker = LIST_MARKER.exec(content);
+        if (blank && width >= codeColumn) start = offset;
+        else if (marker && width < codeColumn && !THEMATIC_BREAK.test(content)) items.push(width + marker[0].length);
+      }
     }
+    blank = !content;
     offset += line.length + 1;
   }
   if (start >= 0) ranges.push({ start, end: text.length });
@@ -57,9 +97,30 @@ export function* mentionTokens(text: string): Generator<MentionToken> {
   let code = '';
   let fenced = false;
   let lineStart = 0;
+  let openFormula = false;
   const indented = indentedCodeRanges(text);
   let indentedAt = 0;
+  let walked = 0;
+  let link = false;
+  /** A reference inside a URL stays literal, so a shared link keeps pointing where it did. The walk only moves forward. */
+  const insideLink = (at: number) => {
+    for (; walked < at; walked += 1) {
+      if (/\s/.test(text[walked])) link = false;
+      else if (text.startsWith('://', walked) && /[A-Za-z0-9+.-]/.test(text[walked - 1] ?? '')) link = true;
+    }
+    return link;
+  };
   for (let at = 0; at < text.length;) {
+    // Indented code is passed over whole, so a backtick in it opens nothing
+    if (!code) {
+      while (indentedAt < indented.length && indented[indentedAt].end <= at) indentedAt += 1;
+      const block = indented[indentedAt];
+      if (block && at >= block.start) {
+        at = block.end;
+        lineStart = at;
+        continue;
+      }
+    }
     const char = text[at];
     if (char === '\n') {
       lineStart = ++at;
@@ -90,17 +151,20 @@ export function* mentionTokens(text: string): Generator<MentionToken> {
       at = end;
       continue;
     }
-    if (!code && (char === '@' || char === '$') && (at === 0 || /[\s(<[{]/.test(text[at - 1]))) {
-      while (indentedAt < indented.length && indented[indentedAt].end <= at) indentedAt += 1;
-      const block = indented[indentedAt];
-      if (block && at >= block.start) {
-        at += 1;
-        continue;
-      }
+    if (!code && (char === '@' || char === '$') && (at === 0 || /[\s(<[{]/.test(text[at - 1])) && !insideLink(at)) {
       if (char === '$') {
+        // The rest may still become a formula, so it offers no skill; an agent in it is still an agent
+        if (openFormula) {
+          at += 1;
+          continue;
+        }
         if (text[at + 1] === '$') {
           const close = text.indexOf('$$', at + 2);
-          if (close < 0) return;
+          if (close < 0) {
+            openFormula = true;
+            at += 2;
+            continue;
+          }
           at = close + 2;
           lineStart = text.lastIndexOf('\n', at - 1) + 1;
           continue;
@@ -111,9 +175,7 @@ export function* mentionTokens(text: string): Generator<MentionToken> {
           continue;
         }
       }
-      let end = at + 1;
-      const body = char === '$' ? SKILL_BODY : MENTION_BODY;
-      while (end < text.length && body.test(text[end])) end += 1;
+      let end = bodyEnd(text, at + 1, char === '$' ? SKILL_BODY : MENTION_BODY);
       if (char === '$') {
         while (text[end - 1] === ':') end -= 1;
         if (end > at + 1 && !isSkillName(text.slice(at + 1, end))) {

@@ -38,10 +38,10 @@ type IconFace =
  * that does not load falls back the same way, and shows the letters again when its source moves.
  */
 function useIconFace(shown: string, icon: AgentIdentityIcon | undefined): IconFace {
-  // What failed is remembered by its source: another source starts clean, with no effect to reset it.
-  const [failedOf, setFailedOf] = useState<string | null>(null);
-  const imageFailed = icon?.avatarUrl !== undefined && failedOf === icon.avatarUrl;
-  if (icon?.avatarUrl && !imageFailed) return { kind: 'image', url: icon.avatarUrl, onFail: () => setFailedOf(icon.avatarUrl!) };
+  // What failed is remembered by its icon: a new line to the gateway brings new ones, and the picture is tried again.
+  const [failedOf, setFailedOf] = useState<AgentIdentityIcon | null>(null);
+  const imageFailed = icon !== undefined && failedOf === icon;
+  if (icon?.avatarUrl && !imageFailed) return { kind: 'image', url: icon.avatarUrl, onFail: () => setFailedOf(icon) };
   if (icon?.emoji) return { kind: 'text', emoji: icon.emoji };
   return { kind: 'letters', shown };
 }

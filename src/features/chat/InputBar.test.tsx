@@ -768,7 +768,7 @@ describe('InputBar', () => {
     expect(input).toHaveValue('Which one?\n\nmore text');
   });
 
-  it('leaves a staged reply out of private answers, recordings and slash commands', async () => {
+  it('leaves a staged reply out of private answers and slash commands', async () => {
     const onSend = vi.fn();
     const ref = createRef<InputBarHandle>();
     const view = (question?: FieldQuestion) => <InputBar ref={ref} onSend={onSend} question={question} />;
@@ -788,8 +788,6 @@ describe('InputBar', () => {
     expect(ref.current?.compose).toBeUndefined();
     voiceMock.voiceState = 'idle';
     rerender(view());
-    await act(async () => { voiceMock.onTranscription!('dictated'); });
-    expect(onSend).toHaveBeenLastCalledWith('[voice] dictated');
     const input = screen.getByLabelText('Message input');
     fireEvent.input(input, { target: { value: '/status' } });
     await act(async () => { fireEvent.click(screen.getByLabelText('Send message')); });
@@ -799,6 +797,29 @@ describe('InputBar', () => {
     await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); });
     expect(onSend).toHaveBeenLastCalledWith('> Replying to Ada: Check this\n\nAll good', undefined, undefined);
     expect(screen.queryByLabelText('Cancel reply')).toBeNull();
+  });
+
+  it('sends a spoken message with the reply it was meant for, and brings both back when it is refused', async () => {
+    const onSend = vi.fn<(text: string) => Promise<SendResult>>().mockResolvedValue({ ok: true });
+    const ref = createRef<InputBarHandle>();
+    render(<InputBar ref={ref} onSend={onSend} />);
+    const input = screen.getByLabelText('Message input');
+    const reply = () => act(() => ref.current?.compose?.({ kind: 'reply', reply: { sender: 'Ada', excerpt: 'Check this' } }));
+
+    reply();
+    fireEvent.input(input, { target: { value: 'a draft beside it' } });
+    await act(async () => { voiceMock.onTranscription!('looks good'); });
+    expect(onSend).toHaveBeenLastCalledWith('[voice] > Replying to Ada: Check this\n\nlooks good');
+    expect(screen.queryByText('Replying to Ada')).toBeNull();
+    expect(input).toHaveValue('a draft beside it');
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); });
+    expect(onSend).toHaveBeenLastCalledWith('a draft beside it', undefined, undefined);
+
+    reply();
+    onSend.mockResolvedValueOnce({ ok: false, error: 'Refused' });
+    await act(async () => { voiceMock.onTranscription!('once more'); });
+    expect(input).toHaveValue('once more');
+    expect(screen.getByText('Replying to Ada')).toBeVisible();
   });
 
   it('recovers dictation only in the original room, without answering another room’s question', () => {

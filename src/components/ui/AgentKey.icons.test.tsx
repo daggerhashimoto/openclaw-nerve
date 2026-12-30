@@ -64,6 +64,18 @@ describe('AgentKey identity icons', () => {
     expect(view.container.querySelector('img')).toBeNull();
   });
 
+  it('tries a picture that failed again with the next answer of the gateway', () => {
+    const avatarUrl = '/api/agent-avatar?path=%2Favatar%2Fnora';
+    const view = (icons: Record<string, { avatarUrl: string }>) => (
+      <AgentIdentityProvider value={icons}><AgentKey name="Nora" letters="N" agentId="nora" /></AgentIdentityProvider>
+    );
+    const { container, rerender } = render(view({ nora: { avatarUrl } }));
+    fireEvent.error(container.querySelector('img')!);
+    expect(container.querySelector('img')).toBeNull();
+    rerender(view({ nora: { avatarUrl } }));
+    expect(container.querySelector('img')).toHaveAttribute('src', avatarUrl);
+  });
+
   it('keeps the failure status accessible when an image replaces the letters', () => {
     renderKey({ name: 'Bruno', letters: 'B', agentId: 'bruno', state: 'error' });
     const key = screen.getByRole('img', { name: 'Bruno, failed' });

@@ -24,7 +24,7 @@ import { AttachedFiles } from './box/AttachedFiles';
 import { BoxRow } from './box/BoxRow';
 import { ComposerPrediction } from './box/ComposerPrediction';
 import { fieldWords, type BoxState } from './box/boxState';
-import { sendFailureText, type FieldQuestion, type SendMessage } from './box/field';
+import { sendFailureText, withReply, type FieldQuestion, type SendMessage } from './box/field';
 import { MentionMenu } from './box/MentionMenu';
 import { getMentionQuery } from './box/mentions';
 import { PillText } from './box/PillText';
@@ -453,7 +453,7 @@ export function InputBar({
 
     // The reply is separate from editable text and command history. Only an ordinary send consumes it.
     const context = !text.startsWith('/') && state !== 'review' ? draft.read().reply : undefined;
-    const message = context ? `> Replying to ${context.sender}: ${context.excerpt}\n\n${text}`.trimEnd() : text;
+    const message = withReply(text, context);
 
     // A file the Gateway would refuse stays marked in the composer; nothing is sent until it is removed.
     // A mark that says the message is too large was made beside the text of that moment, so each file
@@ -881,7 +881,7 @@ export function InputBar({
             aria-label="Message input"
             aria-autocomplete="list"
             aria-controls={mention.open ? mention.id : showSlashMenu ? slashMenuId : undefined}
-            aria-activedescendant={mention.open && mention.options.length ? `${mention.id}-${mention.selected}`
+            aria-activedescendant={mention.open && mention.options.length && mention.selected >= 0 ? `${mention.id}-${mention.selected}`
               : showSlashMenu ? `${slashMenuId}-${slashSuggestions[selectedSlashIndex].command.slice(1)}` : undefined}
             data-chat-composer=""
             readOnly={isRecording || Boolean(answer?.locked)}

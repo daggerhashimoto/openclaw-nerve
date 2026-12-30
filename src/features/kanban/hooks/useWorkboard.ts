@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { useGatewayOptional } from '@/contexts/GatewayContext';
+import { gatewayLacks } from '@/lib/gatewayPolicy';
 import { isGatewayRefusal } from '@/lib/gatewayRequestError';
 import { subscribeToOnlineStatus } from '@/pwa/online';
 import type { GatewayEvent } from '@/types';
@@ -19,6 +20,8 @@ interface Connection {
 export interface Workboard {
   scopeKey: string;
   available: boolean;
+  /** The line is down and the chosen board was never read in full. It loads once the line is back. */
+  waiting: boolean;
   loading: boolean;
   /** Rows scanned, including archived cards. Only present while building the first snapshot. */
   progress?: { read: number; total: number };
@@ -42,6 +45,8 @@ interface View {
   preview?: { cards: WorkboardCard[]; progress: { read: number; total: number } };
   refreshing: boolean;
   error: string | null;
+  /** This gateway offered Workboard, so its picker stays while the line is down. */
+  offered?: boolean;
   refusedOn?: number;
 }
 
@@ -87,9 +92,22 @@ class WorkboardStore {
   setBoardId = (boardId: BoardSelection) => {
     if (this.view.boardId === boardId) return;
     this.cancel();
-    this.publish({ boardId, cards: boardId === NERVE_BOARD ? EMPTY : null, error: null, refreshing: false });
+    this.publish({ boardId, cards: this.connection && boardId !== NERVE_BOARD ? null : this.lastRead(boardId), error: null, refreshing: false });
     if (boardId !== NERVE_BOARD || !this.view.boards.length) void this.load();
   };
+
+  /** What a choice shows while nothing can be read. Null unless every board of it was read in full. */
+  private lastRead(boardId: BoardSelection): WorkboardCard[] | null {
+    if (boardId === NERVE_BOARD) return EMPTY;
+    if (!this.view.offered) return null;
+    const cards: WorkboardCard[] = [];
+    for (const id of boardId === null ? this.view.boards.map(board => board.id) : [boardId]) {
+      const snapshot = this.snapshots.get(id);
+      if (!snapshot) return null;
+      for (const card of snapshot.cards) cards.push(card);
+    }
+    return cards;
+  }
 
   private cancel() {
     clearTimeout(this.scheduled);
@@ -158,7 +176,7 @@ class WorkboardStore {
       const boardId: BoardSelection = typeof selected === 'string' && !ids.has(selected) ? null : selected;
       // Never leave an archived board on screen if a subsequent page fails.
       const removed = boardId !== selected || this.view.cards?.some(card => !ids.has(card.boardId));
-      this.publish({ boards, boardId, refusedOn: undefined, ...(removed && { cards: null }) });
+      this.publish({ boards, boardId, offered: true, refusedOn: undefined, ...(removed && { cards: null }) });
       if (boardId === NERVE_BOARD) return;
 
       const reconnect = this.lastConnection !== undefined && this.lastConnection !== connection.connectionEpoch;
@@ -193,7 +211,7 @@ class WorkboardStore {
       if (isGatewayRefusal(error) && (error.code === 'FORBIDDEN' || error.code === 'UNAUTHORIZED'
         || error.code === 'INVALID_REQUEST' && /unknown method|missing scope|permission denied/i.test(error.message))) {
         this.snapshots.clear();
-        this.publish({ refusedOn: connection.connectionEpoch, boards: [], cards: null, preview: undefined });
+        this.publish({ refusedOn: connection.connectionEpoch, offered: false, boards: [], cards: null, preview: undefined });
       } else {
         this.publish({ error: 'Could not load Workboard. Try refreshing.', preview: undefined });
       }
@@ -241,6 +259,8 @@ class WorkboardStore {
         unsubscribe();
         this.cancel();
         this.connection = undefined;
+        // A choice made on a line that was already dead has asked for cards that will not come.
+        if (this.view.cards === null) this.publish({ cards: this.lastRead(this.view.boardId) });
       };
       // Let explicit local task links select Nerve before the first request.
       queueMicrotask(() => {
@@ -276,7 +296,8 @@ export function useWorkboard(active = true): Workboard {
   const view = useSyncExternalStore(store.subscribe, store.snapshot);
   const connected = connectionState === 'connected' && !!methods?.has(LIST_BOARDS) && methods.has(LIST_CARDS)
     && !!rpc && !!subscribe && connectionEpoch !== view.refusedOn;
-  const available = connected || (connectionState === 'reconnecting' && view.cards !== null && view.refusedOn === undefined);
+  const offline = connectionState === 'reconnecting' && view.offered === true && !gatewayLacks(methods, LIST_BOARDS, LIST_CARDS);
+  const available = connected || offline;
   useEffect(() => {
     if (!active || !connected) return;
     return store.activate({ rpc, subscribe, connectionEpoch, isPollDeferred });
@@ -287,10 +308,12 @@ export function useWorkboard(active = true): Workboard {
     const unfinished = all.filter(card => card.status !== 'done');
     return { cards: view.showDone ? all : unfinished, unfinishedCount: unfinished.length, doneCount: all.length - unfinished.length };
   }, [all, view.showDone]);
-  const loading = available && active && view.boardId !== NERVE_BOARD && view.cards === null && !view.error;
+  const waiting = offline && view.cards === null;
+  const error = waiting ? null : view.error;
+  const loading = connected && active && view.boardId !== NERVE_BOARD && view.cards === null && !error;
   return {
-    scopeKey: store.scopeKey, available, loading, refreshing: available && active && !loading && view.refreshing,
-    error: view.error, boards: view.boards, cards, unfinishedCount, doneCount, progress: view.preview?.progress,
+    scopeKey: store.scopeKey, available, waiting, loading, refreshing: available && active && !loading && view.refreshing,
+    error, boards: view.boards, cards, unfinishedCount, doneCount, progress: view.preview?.progress,
     boardId: view.boardId, setBoardId: store.setBoardId,
     showDone: view.showDone, setShowDone: store.setShowDone, refresh: store.refresh,
   };

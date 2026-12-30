@@ -151,6 +151,40 @@ describe('InputBar mention pills', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
+  it('sends a price and a shell variable with one Enter, and still picks a skill that was chosen', async () => {
+    catalog.mockImplementation(async () => Response.json({ ok: true, skills: [
+      { name: 'pdf', description: 'Reads files', eligible: true }, { name: 'weather', description: 'Forecasts', eligible: true },
+    ] }));
+    const onSend = vi.fn().mockResolvedValue({ ok: true });
+    render(<InputBar onSend={onSend} />);
+    const input = type('how much is it in $');
+    expect(await screen.findByRole('option', { name: '$pdf' })).toHaveAttribute('aria-selected', 'false');
+    expect(input).not.toHaveAttribute('aria-activedescendant');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith('how much is it in $', undefined, undefined));
+
+    type('echo $path');
+    expect(await screen.findByText('No matching skills')).toBeVisible();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith('echo $path', undefined, undefined));
+    expect(onSend).toHaveBeenCalledTimes(2);
+
+    type('use $');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(screen.getByRole('option', { name: '$weather' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input.value).toBe('use $pdf ');
+    type('use $we');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input.value).toBe('use $weather ');
+    type('');
+    fireEvent.click(screen.getByRole('button', { name: 'Use a skill' }));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input.value).toBe('$pdf ');
+    expect(onSend).toHaveBeenCalledTimes(2);
+  });
+
   it.each([false, true])('keeps question fields out of token menus and previews (secret: %s)', secret => {
     const { container } = render(<InputBar onSend={vi.fn()} question={{
       id: 'question', text: '$weather @ada', secret, ready: true, busy: false, locked: false,

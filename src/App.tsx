@@ -1796,7 +1796,7 @@ export default function App({ onLogout }: AppProps) {
             agents={renderAgents(compact?.close)}
             workspaceAgentId={workspaceAgentId}
             compact={compact !== null}
-            inView={viewMode === 'chat'}
+            inView={compact !== null || viewMode === 'chat'}
             opensAt={compact?.opensAt}
             onOpenBoard={() => {
               compact?.close();

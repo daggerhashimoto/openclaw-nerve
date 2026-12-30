@@ -145,7 +145,8 @@ app.get('/api/agent-avatar', rateLimitPolling, async (c) => {
   const headers: Record<string, string> = {
     'Content-Type': contentType,
     'X-Content-Type-Options': 'nosniff',
-    'Cache-Control': 'private, no-cache',
+    // The gateway's `?v=` changes with the picture, so what has one can stay in the browser
+    'Cache-Control': target.includes('?v=') ? 'private, max-age=604800' : 'private, no-cache',
     'Content-Security-Policy': "default-src 'none'; sandbox",
   };
   headers['Content-Length'] = String(bytes.byteLength);

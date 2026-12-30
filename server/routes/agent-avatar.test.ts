@@ -60,6 +60,12 @@ describe('GET /api/agent-avatar', () => {
     }
   });
 
+  it('lets the browser keep a picture whose address names its revision, and no other', async () => {
+    fetchMock.mockImplementation(async () => imageResponse());
+    expect((await request('/avatar/bruno?v=1724')).headers.get('Cache-Control')).toBe('private, max-age=604800');
+    expect((await request('/avatar/bruno')).headers.get('Cache-Control')).toBe('private, no-cache');
+  });
+
   it('fetches the gateway avatar with the gateway token and serves it same-origin', async () => {
     const res = await request('/avatar/bruno');
     expect(res.status).toBe(200);

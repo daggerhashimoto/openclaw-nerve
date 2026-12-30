@@ -41,6 +41,7 @@ const gateway = {
 
 beforeEach(() => {
   gateway.viewerEpoch++;
+  gateway.connectionState = 'connected';
   gateway.methods = new Set([LIST_BOARDS, LIST_CARDS]);
   cards = [card('one'), card('two', { boardId: 'nerve', status: 'blocked' })];
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -165,6 +166,46 @@ describe('OpenClaw Workboard', () => {
     expect(await screen.findByRole('button', { name: 'Local task' })).toBeVisible();
     await user.selectOptions(source(), screen.getByRole('option', { name: 'All boards' }));
     expect(await screen.findByText('Inspect one')).toBeVisible();
+  });
+
+  it.each(['panel', 'board'])('keeps a Workboard picked while the line is down in the %s, and shows it on reconnect', async (place) => {
+    const user = userEvent.setup();
+    const shown = () => (place === 'panel' ? <TasksTab /> : <KanbanPanel />);
+    const view = render(shown());
+    await user.selectOptions(source(), await screen.findByRole('option', { name: 'Inbox' }));
+    expect(await screen.findByText('Inspect one')).toBeVisible();
+    gateway.connectionState = 'reconnecting';
+    view.rerender(shown());
+    await user.selectOptions(source(), screen.getByRole('option', { name: 'All boards' }));
+    await user.selectOptions(source(), screen.getByRole('option', { name: 'Release' }));
+    expect(source()).toHaveDisplayValue('Release');
+    expect(screen.queryByText('Local task')).toBeNull();
+    await user.click(screen.getByText(/OpenClaw Workboard · Read-only/));
+    cards = [card('one'), card('two', { boardId: 'nerve', title: 'Ship it' })];
+    gateway.connectionState = 'connected';
+    gateway.connectionEpoch++;
+    view.rerender(shown());
+    expect(await screen.findByText('Ship it')).toBeVisible();
+    expect(source()).toHaveDisplayValue('Release');
+  });
+
+  it('says it waits for the line, not that a board nobody read is empty, and closes a partial card', async () => {
+    const user = userEvent.setup();
+    holdLastPage(card('first'));
+    const view = render(<KanbanPanel />);
+    await user.click(await screen.findByRole('button', { name: /Inspect first/ }));
+    gateway.connectionState = 'reconnecting';
+    view.rerender(<KanbanPanel />);
+    expect(screen.queryByRole('complementary')).toBeNull();
+    expect(source()).toHaveDisplayValue('All boards');
+    expect(screen.getByText(/Not connected/)).toBeVisible();
+    expect(screen.queryByText(/No tasks on this board|Loading/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Refresh Workboard' })).toBeDisabled();
+    gateway.connectionState = 'connected';
+    gateway.connectionEpoch++;
+    view.rerender(<KanbanPanel />);
+    expect(await screen.findByText('Inspect one')).toBeVisible();
+    expect(screen.queryByText(/Not connected/)).toBeNull();
   });
 
   it('opens an explicit local link, then honors a new task event even after switching back to Workboard', async () => {

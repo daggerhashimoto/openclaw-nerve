@@ -1,6 +1,7 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { KeyboardEvent } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resetSkills, useSkills } from '@/features/workspace/hooks/useSkills';
 import { useMentionMenu } from './useMentionMenu';
 
 const agents = [{ id: 'ada', name: 'Ada' }];
@@ -46,5 +47,25 @@ describe('mention menu keys', () => {
       expect(result.current.handleKeyDown(event)).toBe(true);
     });
     expect(event.preventDefault).toHaveBeenCalled();
+  });
+});
+
+describe('skill menu', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetSkills();
+  });
+
+  it('offers the skills that Config read after the composer was already open', async () => {
+    const fetchMock = vi.fn(async () => Response.json({ ok: true, skills: [{ name: 'weather', description: 'Forecasts', eligible: true }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const composer = renderHook(() => useMentionMenu({ agents, agentId: 'main', read: () => field('$', 1), apply: () => {} }));
+    const config = renderHook(() => useSkills('main'));
+    await waitFor(() => expect(config.result.current.known).toBe(true));
+    act(() => composer.result.current.sync('$', 1));
+    expect(composer.result.current.open).toBe(true);
+    expect(composer.result.current.status).toBeUndefined();
+    expect(composer.result.current.options).toEqual([{ id: 'weather', name: 'Forecasts' }]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

@@ -34,3 +34,9 @@
 .agent-key[data-icon='image']:not([data-state='off']) {
   border-color: currentColor;
 }
+
+/* A picture covers the blue ground of a picked key, so a ring says it instead. */
+.agent-key[data-icon='image']:is([data-picked], [aria-pressed='true'], [aria-checked='true']) {
+  border-color: var(--color-live);
+  box-shadow: 0 0 0 2px var(--color-live);
+}

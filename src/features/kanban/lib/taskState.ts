@@ -67,9 +67,12 @@ export function taskAgentId(task: Pick<KanbanTask, 'assignee' | 'run'>): string 
   return key?.startsWith('agent:') ? key.split(':')[1] || null : null;
 }
 
-/** An agent worked on this before, so the next start is one "again". */
+/** Who the server's triage signs its notes as (`TRIAGE_ACTOR` in server/lib/kanban-triage.ts). */
+const TRIAGE_ACTOR = 'agent:nerve-triage';
+
+/** An agent worked on this before, so the next start is one "again". A note triage left is no work. */
 export function workedBefore(task: KanbanTask): boolean {
-  return Boolean(task.run || task.resultAt || task.result || task.feedback.length > 0);
+  return Boolean(task.run || task.resultAt || task.result || task.feedback.some((note) => note.by !== TRIAGE_ACTOR));
 }
 
 /** When it was finished: "today 09:42", "yesterday 17:20", "20 November", or "20 Nov". Empty when nobody wrote it down. */

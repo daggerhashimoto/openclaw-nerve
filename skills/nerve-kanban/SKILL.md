@@ -90,9 +90,9 @@ Always send `version` with PATCH and reorder. On `409 version_conflict`, take `l
 ### Auto-triage sweep
 The board can auto-assign and dedupe cards when its config carries a `triage` block:
 
-1. Enable once: `PUT /api/kanban/config` with `{ "triage": { "rules": [ { "pattern": "\\binvoice|payment\\b", "assignee": "agent:ledger", "why": "finance" } ], "autoAssignOnCreate": true, "duplicateLabels": true, "sweepMaxPerRun": 25 } }`. Rules are ordered regexes tested against the card title (pipeline wrapper prefixes like "Fix failing CI on repo#12:" are stripped first); `not` guards veto a rule for a title.
-2. New unassigned cards that match a rule get `assignee`, the `triage:auto` label and a feedback note (reversible: clear the assignee).
-3. `POST /api/kanban/triage/sweep` plans the same for existing cards without writing; add `{ "apply": true }` to assign, and to label exact-duplicate titles with `triage:duplicate-of:<id>` (reversible: remove the label). Without a `triage` block the sweep returns `409 triage_disabled`.
+1. Enable once: `PUT /api/kanban/config` with `{ "triage": { "rules": [ { "pattern": "\\binvoice|payment\\b", "assignee": "agent:ledger", "why": "finance" } ], "autoAssignOnCreate": true, "duplicateLabels": true, "sweepMaxPerRun": 25 } }`. Rules are ordered regexes tested against the card title (pipeline wrapper prefixes like "Fix failing CI on repo#12:" are stripped first); `not` guards veto a rule for a title. The first match wins. `"assignee": "operator"` gives the card to the operator; `agent:main` is refused with 400.
+2. New unassigned cards that match a rule get `assignee`, the `triage:auto` label and a feedback note (reversible: clear the assignee; `triage:auto` stays and keeps triage from assigning the card again until you remove it too).
+3. `POST /api/kanban/triage/sweep` plans the same for existing cards without writing; add `{ "apply": true }` to assign, and to label exact-duplicate titles with `triage:duplicate-of:<id>` (reversible: remove the label, and later sweeps do not put it back; an obsolete label the sweep removed stays if you re-add it). Without a `triage` block the sweep returns `409 triage_disabled`.
 
 ### Proposing changes (as an agent)
 1. `POST /api/kanban/proposals` with `{ "type": "create", "payload": { "title": "..." }, "proposedBy": "agent:<name>" }`, or `{ "type": "update", "payload": { "id": "<task-id>", "status": "..." }, ... }`.

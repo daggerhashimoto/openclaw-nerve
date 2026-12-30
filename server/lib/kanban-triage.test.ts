@@ -2,6 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   TRIAGE_LABEL,
+  createTriageOf,
   duplicateLabel,
   findDuplicateOf,
   isValidTriagePatterns,
@@ -273,6 +274,25 @@ describe('triage review regressions', () => {
     expect(plan.cleanups).toEqual([
       { id: second.id, title: second.title, remove: [duplicateLabel('old')], canonicalId: a.id },
     ]);
+  });
+});
+
+describe('what the operator undid', () => {
+  it('is not decided again for one card, at creation or later', () => {
+    const cleared = task({ title: 'Pay the invoice', labels: [TRIAGE_LABEL] });
+    expect(triageTask(cleared, [cleared], { rules }).assignee).toBeUndefined();
+    expect(createTriageOf(cleared, { triage: { rules } })).toBeUndefined();
+
+    const a = task({ title: 'Same Thing', createdAt: 1 });
+    const b = task({ title: 'same thing', createdAt: 2, triageLabels: { [duplicateLabel(a.id)]: 'added' } });
+    expect(triageTask(b, [a, b], { rules }).duplicateOf).toBeUndefined();
+  });
+
+  it('only covers the card it was undone for: another original is a new finding', () => {
+    const a = task({ title: 'Same Thing', createdAt: 1, status: 'done' });
+    const b = task({ title: 'same thing', createdAt: 2 });
+    const c = task({ title: 'same thing!', createdAt: 3, triageLabels: { [duplicateLabel(a.id)]: 'added' } });
+    expect(planSweep([a, b, c], { rules }).duplicates.map((entry) => [entry.id, entry.of])).toEqual([[c.id, b.id]]);
   });
 });
 

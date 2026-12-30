@@ -17,7 +17,7 @@ export function MentionMenu({ id, kind, status, options, selected, onPick }: Men
   return (
     <TokenMenu id={id} label={skills ? 'Skills' : 'Agent mentions'}>
       {status && <div role="status" className="slash-group type-small">{status}</div>}
-      {options.map(({ id: name, name: description, letters }, index) => (
+      {options.map(({ id: name, name: description, letters, emoji }, index) => (
         <button
           key={name}
           id={`${id}-${index}`}
@@ -30,7 +30,8 @@ export function MentionMenu({ id, kind, status, options, selected, onPick }: Men
           onMouseDown={event => event.preventDefault()}
           onClick={() => onPick(index)}
         >
-          {skills ? <Sparkles className="shrink-0" size={16} aria-hidden="true" />
+          {emoji ? <span className="mention-emblem" aria-hidden="true">{emoji}</span>
+            : skills ? <Sparkles className="shrink-0" size={16} aria-hidden="true" />
             : <AgentKey size={22} decorative agentId={name} name={description} letters={letters} />}
           <span className="slash-name truncate">{kind}{name}</span>
           <span className="type-small truncate">{description}</span>

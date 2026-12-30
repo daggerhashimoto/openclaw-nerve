@@ -18,6 +18,7 @@ import { parseFlowSpec } from './flowSpec';
 import { parseBeadLinkHref, type BeadLinkTarget } from '@/features/beads';
 import { DiffBlock } from '@/features/chat/DiffView';
 import { parsePatch } from '@/features/chat/patch';
+import { renderInlineChips } from './inlineChips';
 import { renderInlinePathReferences } from './inlineReferences';
 import { remarkDetails } from './remarkDetails';
 import { remarkTexMath } from './remarkTexMath';
@@ -110,6 +111,8 @@ interface MarkdownRendererProps {
   pathLinkAliases?: Record<string, string>;
   onOpenBeadId?: (target: BeadLinkTarget) => void | Promise<void>;
   workspaceAgentId?: string;
+  /** An @agent or $skill the `References` around it know is drawn as a chip. */
+  references?: boolean;
   /** Render Google's share-generated map embeds in chat messages. */
   embedGoogleMaps?: boolean;
   /** The text is still being written: the blue block (`.arriving`) stands at its true end. */
@@ -291,13 +294,20 @@ function processChildren(
     pathLinkPrefixes?: string[];
     pathLinkAliases?: Record<string, string>;
     onOpenWorkspacePath?: (path: string) => void | Promise<void>;
+    references?: boolean;
   } = {},
 ): React.ReactNode {
-  const { searchQuery, pathLinkPrefixes, pathLinkAliases, onOpenWorkspacePath } = options;
-  const renderPlainText = (text: string) => highlightText(text, searchQuery ?? '');
+  const { searchQuery, pathLinkPrefixes, pathLinkAliases, onOpenWorkspacePath, references } = options;
+  const renderWords = (text: string) => highlightText(text, searchQuery ?? '');
+  let afterElement = false;
 
   return React.Children.map(children, (child) => {
+    const glued = afterElement;
+    afterElement = React.isValidElement(child) && child.type !== 'br';
     if (typeof child === 'string') {
+      const renderPlainText = references
+        ? (text: string) => renderInlineChips(text, { renderText: renderWords, searchQuery, glued: glued && child.startsWith(text) })
+        : renderWords;
       return renderInlinePathReferences(child, {
         prefixes: pathLinkPrefixes,
         aliases: pathLinkAliases,
@@ -472,6 +482,7 @@ export function MarkdownRenderer({
   pathLinkAliases,
   onOpenBeadId,
   workspaceAgentId,
+  references = false,
   embedGoogleMaps = false,
   arriving = false,
   syncLocationHash = false,
@@ -485,7 +496,8 @@ export function MarkdownRenderer({
     onOpenWorkspacePath: onOpenWorkspacePath
       ? (path: string) => onOpenWorkspacePath(path, currentDocumentPath)
       : undefined,
-  }), [searchQuery, pathLinkPrefixes, pathLinkAliases, onOpenWorkspacePath, currentDocumentPath]);
+    references,
+  }), [searchQuery, pathLinkPrefixes, pathLinkAliases, onOpenWorkspacePath, currentDocumentPath, references]);
 
   const scrollToAnchorId = useCallback((anchorId: string, behavior: ScrollBehavior = 'smooth') => {
     const root = containerRef.current;

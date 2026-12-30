@@ -1,6 +1,6 @@
 import { useCallback, useId, useMemo, useState, type KeyboardEvent } from 'react';
 import { applyMention, filterMentions, getMentionQuery, isSkillName, type MentionOption, type MentionQuery } from '@/features/chat/box/mentions';
-import { useSkills } from '@/features/workspace/hooks/useSkills';
+import { isSkillReady, useSkills } from '@/features/workspace/hooks/useSkills';
 
 interface UseMentionMenuParams {
   agents: readonly MentionOption[];
@@ -22,8 +22,8 @@ export function useMentionMenu({ agents, agentId, enabled = true, read, apply }:
   const catalog = useSkills(agentId ?? '', { active: active && kind === '$' && Boolean(agentId) });
   const showSkills = active && kind === '$' && agentId && !catalog.unavailable && !catalog.error;
   const skills = useMemo(() => showSkills ? catalog.skills
-    .filter(skill => skill.eligible && !skill.disabled && !skill.blockedByAllowlist && isSkillName(skill.name))
-    .map(skill => ({ id: skill.name, name: skill.description })) : [], [showSkills, catalog.skills]);
+    .filter(skill => isSkillReady(skill) && isSkillName(skill.name))
+    .map(skill => ({ id: skill.name, name: skill.description, emoji: skill.emoji })) : [], [showSkills, catalog.skills]);
   const options = useMemo(() => active ? filterMentions(query.query, kind === '@' ? agents : skills) : [],
     [active, agents, kind, query, skills]);
   // A dollar alone is as likely a price as a skill, so no row is chosen for it yet

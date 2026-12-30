@@ -4,6 +4,8 @@ export interface MentionOption {
   id: string;
   name: string;
   letters?: string;
+  /** The emblem of a skill. */
+  emoji?: string;
 }
 
 interface MentionToken {

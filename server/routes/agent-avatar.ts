@@ -1,5 +1,6 @@
 /**
  * GET /api/agent-avatar?path=<gateway avatar path>
+ * GET /api/agent-avatar/<agentId>: the same picture where only the id is known, `/avatar/<agentId>`
  *
  * Proxies the avatar image the gateway serves for an agent. OpenClaw holds an agent's avatar in
  * its identity and serves it from a same-origin control-UI route such as `/avatar/<agentId>`;
@@ -103,9 +104,7 @@ export function resolveAgentAvatarUrl(rawPath: string): string | null {
   return target.toString();
 }
 
-// A roster costs one request per agent, and desktop and browser share the same client IP.
-app.get('/api/agent-avatar', rateLimitPolling, async (c) => {
-  const path = c.req.query('path') ?? '';
+async function serveAvatar(c: Context, path: string) {
   const target = resolveAgentAvatarUrl(path);
   if (!target) return c.json({ ok: false, error: 'Not an agent avatar path' }, 400);
   if (!config.gatewayToken) return c.json({ ok: false, error: 'Gateway token is not configured' }, 503);
@@ -151,6 +150,10 @@ app.get('/api/agent-avatar', rateLimitPolling, async (c) => {
   };
   headers['Content-Length'] = String(bytes.byteLength);
   return new Response(bytes, { status: 200, headers });
-});
+}
+
+// A roster costs one request per agent, and desktop and browser share the same client IP.
+app.get('/api/agent-avatar', rateLimitPolling, (c) => serveAvatar(c, c.req.query('path') ?? ''));
+app.get('/api/agent-avatar/:agentId', rateLimitPolling, (c) => serveAvatar(c, `/avatar/${c.req.param('agentId')}`));
 
 export default app;

@@ -5,6 +5,7 @@ import {
   DAY_SUMMARY_POLL_DELAYS_MS,
   useDaySummary,
 } from './useDaySummary';
+import { dayReading } from './dayReading';
 
 const NOW = new Date(2026, 11, 7, 16, 0, 0).getTime();
 const MINUTE = 60_000;
@@ -38,6 +39,42 @@ describe('useDaySummary regressions (D-05, D-46)', () => {
     vi.restoreAllMocks();
   });
 
+  it('shows live counts on timeout, flags partial data, and recovers without another click', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockImplementationOnce((_url, init) => new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      }))
+      .mockResolvedValueOnce(jsonResponse({ summary: { status: 'ready', text: 'Fresh brief.' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { result } = renderHook(() => useDaySummary({ active: true, facts: BASE_FACTS, signal: 'sig' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+    expect(dayReading(result.current, BASE_FACTS)).toEqual({
+      status: 'ready', text: 'Today: one session, three tasks completed, one PR merged.',
+    });
+    expect(dayReading(result.current, {
+      counts: { sessions: 2, done: 0, merged: 0, cronFailed: 1 }, missing: ['tasks'],
+    })?.text).toMatch(/^Partial count today: one scheduled job failed, two sessions/);
+    expect(dayReading({ status: 'error', error: 'HTTP 500' }, BASE_FACTS)?.status).toBe('error');
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(dayReading(result.current, BASE_FACTS)?.text).toBe('Fresh brief.');
+  });
+
+  it('keeps local counts when a timeout is followed by pending recovery', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockImplementationOnce((_url, init) => new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      }))
+      .mockResolvedValueOnce(jsonResponse({ summary: { status: 'pending' } }))
+      .mockResolvedValue(jsonResponse({ summary: { status: 'ready', text: 'Back.' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { result } = renderHook(() => useDaySummary({ active: true, facts: BASE_FACTS, signal: 'sig' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(76_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(dayReading(result.current, BASE_FACTS)?.text).toContain('three tasks completed');
+    await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+    expect(dayReading(result.current, BASE_FACTS)?.text).toBe('Back.');
+  });
+
   it('D-05a: keeps polling with bounded backoff when server returns status=ready with stale=true', async () => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(jsonResponse({
@@ -58,6 +95,11 @@ describe('useDaySummary regressions (D-05, D-46)', () => {
     expect(result.current?.status).toBe('ready');
     expect(result.current?.stale).toBeUndefined();
     expect(result.current?.text).toBe('Fresh 11:56 brief.');
+  });
+
+  it('keeps today’s previous brief and its stale status on timeout', () => {
+    const previous = { status: 'error' as const, error: 'Timed out', text: 'Earlier brief.', stale: true };
+    expect(dayReading(previous, BASE_FACTS)).toBe(previous);
   });
 
   it('D-05b: recovers when Day Brief stays pending past DAY_SUMMARY_MAX_POLLS and later becomes ready', async () => {

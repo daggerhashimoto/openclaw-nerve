@@ -49,14 +49,30 @@ describe('useDaySummary regressions (D-05, D-46)', () => {
     const { result } = renderHook(() => useDaySummary({ active: true, facts: BASE_FACTS, signal: 'sig' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
     expect(dayReading(result.current, BASE_FACTS)).toEqual({
-      status: 'ready', text: 'Today: 1 session, 3 tasks completed, 1 PR merged.',
+      status: 'ready', text: 'Today: one session, three tasks completed, one PR merged.',
     });
     expect(dayReading(result.current, {
       counts: { sessions: 2, done: 0, merged: 0, cronFailed: 1 }, missing: ['tasks'],
-    })?.text).toMatch(/^Partial count today: 1 scheduled job failed, 2 sessions/);
+    })?.text).toMatch(/^Partial count today: one scheduled job failed, two sessions/);
     expect(dayReading({ status: 'error', error: 'HTTP 500' }, BASE_FACTS)?.status).toBe('error');
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(dayReading(result.current, BASE_FACTS)?.text).toBe('Fresh brief.');
+  });
+
+  it('keeps local counts when a timeout is followed by pending recovery', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockImplementationOnce((_url, init) => new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      }))
+      .mockResolvedValueOnce(jsonResponse({ summary: { status: 'pending' } }))
+      .mockResolvedValue(jsonResponse({ summary: { status: 'ready', text: 'Back.' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { result } = renderHook(() => useDaySummary({ active: true, facts: BASE_FACTS, signal: 'sig' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(76_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(dayReading(result.current, BASE_FACTS)?.text).toContain('three tasks completed');
+    await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+    expect(dayReading(result.current, BASE_FACTS)?.text).toBe('Back.');
   });
 
   it('D-05a: keeps polling with bounded backoff when server returns status=ready with stale=true', async () => {

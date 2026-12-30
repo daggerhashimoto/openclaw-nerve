@@ -1,3 +1,4 @@
+import { countOf } from '@/lib/text/lists';
 import type { DaySummaryState } from './useDaySummary';
 
 type DayCounts = { sessions: number; done: number; merged: number; cronFailed: number };
@@ -6,9 +7,8 @@ type DayCounts = { sessions: number; done: number; merged: number; cronFailed: n
 export function dayReading(summary: DaySummaryState | undefined, facts: { counts: DayCounts; missing: string[] } | null): DaySummaryState | undefined {
   if (!facts || summary?.status !== 'error' || summary.error !== 'Timed out' || summary.text?.trim()) return summary;
   const { sessions, done, merged, cronFailed } = facts.counts;
-  const label = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
-  const progress = [label(sessions, 'session'), label(done, 'task') + ' completed', label(merged, 'PR') + ' merged'];
-  if (cronFailed) progress.unshift(label(cronFailed, 'scheduled job') + ' failed');
+  const progress = [countOf(sessions, 'session'), countOf(done, 'task') + ' completed', countOf(merged, 'PR') + ' merged'];
+  if (cronFailed) progress.unshift(countOf(cronFailed, 'scheduled job') + ' failed');
   const prefix = facts.missing.length ? 'Partial count today' : 'Today';
   return { status: 'ready', text: `${prefix}: ${progress.join(', ')}.` };
 }

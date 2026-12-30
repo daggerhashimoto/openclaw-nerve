@@ -126,7 +126,10 @@ export function useDaySummary({ active, facts, signal }: Options): DaySummarySta
 
         if (next.status === 'pending') {
           if (polls < DAY_SUMMARY_MAX_POLLS) {
-            setState({ day: body.day, summary: next });
+            // A pending recovery does not start a fresh wait for the same day.
+            setState((prev) => prev.day === body.day && prev.summary?.error === 'Timed out' && !next.text
+              ? { day: body.day, summary: { status: 'error', error: 'Timed out' } }
+              : { day: body.day, summary: next });
             if (isPaused()) {
               held = true;
               return;

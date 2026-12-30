@@ -185,7 +185,9 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, since = dayS
     const asked = (JSON.parse(signature) as [string, string, string, number, boolean, string][]).map(
       ([id, name, lastRun, manual, running, status]) => ({
         id, name,
-        expected: Math.max(toMs(lastRun) ?? 0, manual) >= since,
+        // A skipped scheduler tick advances lastRun without necessarily writing a receipt.
+        // Still read the history: older runs and manual receipts can belong to this window.
+        expected: (manual >= since && manual > 0) || (status !== 'skipped' && (toMs(lastRun) ?? -1) >= since),
         jobSig: JSON.stringify([dayStart, since, lastRun, manual, running, status]),
       }),
     );

@@ -5,8 +5,8 @@
  * what it is for ("Getting the latest changes") for the one live line. The agent's own label wins:
  * OpenClaw's exec carries a `title` and Claude Code's Bash a `description`, both written to be read.
  */
-import { explainCommand } from './explainCommand';
-import { commandText, redactSecrets, toolDisplayName } from './helpers';
+import { analyzeCommand, explainCommand, toEnding, wordsFor, type Ending } from './explainCommand';
+import { commandText, redactSecrets, toolDisplayName, toolScriptCalls } from './helpers';
 import { fileLabel, filesLabel, hostLabel, readableTerm } from './toolLabels';
 
 type Input = Record<string, unknown>;
@@ -42,23 +42,114 @@ function withTerm(says: string, value: unknown): string {
   return term ? `${says} for “${term}”` : says;
 }
 
+/** The agent's own human-readable label for a tool call, if it provided one. */
+export function authorLabelOf(input: Input | null | undefined): string {
+  if (!input || typeof input !== 'object') return '';
+  const label = firstPhrase(input, 'title', 'description', 'toolSummary');
+  return label ? capitalized(label) : '';
+}
+
+/** What a script of Codex code mode is for. Once it is over, its line names less. */
+function explainCodeMode(script: string, over = false): string {
+  const { commands, queries, opens, finds } = toolScriptCalls(script);
+  const said = commands.length > 0 ? explainCommand(commands.join(' ; ')) : null;
+  if (said) return redactSecrets(said);
+  if (queries.length > 0) return over ? 'Searching the web' : withTerm('Searching the web', queries[0]);
+  if (opens.length > 0) return `${over ? 'Opening' : 'Reading a page on'} ${hostLabel(opens[0]) || 'the web'}`;
+  return finds.length > 0 ? 'Searching a page' : 'Running a short script';
+}
+
 /** The agent's own label for a command, or what the command is for. */
 function explainExec(input: Input): string {
-  const label = firstPhrase(input, 'title', 'description');
-  if (label) return capitalized(label);
+  const label = authorLabelOf(input);
+  if (label) return label;
   const command = commandText(input).trim();
-  if (!command && text(input.input)) return 'Running a short script';
+  if (!command && text(input.input)) return explainCodeMode(text(input.input));
   // Last, not first: hiding a secret in the command can take a quote along, and with it the next command
   return redactSecrets(explainCommand(command) ?? 'Running a command');
+}
+
+/** Common imperative verbs that agents start command titles with, mapped to past tense for finished steps. */
+const IMPERATIVE_PAST: Record<string, string> = {
+  Add: 'Added',
+  Build: 'Built',
+  Check: 'Checked',
+  Clean: 'Cleaned',
+  Commit: 'Committed',
+  Compare: 'Compared',
+  Confirm: 'Confirmed',
+  Copy: 'Copied',
+  Create: 'Created',
+  Delete: 'Deleted',
+  Deploy: 'Deployed',
+  Edit: 'Edited',
+  Fetch: 'Fetched',
+  Find: 'Found',
+  Fix: 'Fixed',
+  Format: 'Formatted',
+  Get: 'Got',
+  Inspect: 'Inspected',
+  Install: 'Installed',
+  Lint: 'Linted',
+  List: 'Listed',
+  Locate: 'Located',
+  Merge: 'Merged',
+  Move: 'Moved',
+  Open: 'Opened',
+  Pull: 'Pulled',
+  Push: 'Pushed',
+  Rebuild: 'Rebuilt',
+  Redeploy: 'Redeployed',
+  Remove: 'Removed',
+  Restart: 'Restarted',
+  Run: 'Ran',
+  Sample: 'Sampled',
+  Scan: 'Scanned',
+  Search: 'Searched',
+  Send: 'Sent',
+  Show: 'Showed',
+  Start: 'Started',
+  Stop: 'Stopped',
+  Sync: 'Synced',
+  Test: 'Tested',
+  Trash: 'Trashed',
+  Typecheck: 'Typechecked',
+  Update: 'Updated',
+  Verify: 'Verified',
+  Write: 'Wrote',
+};
+
+/** An author title in words that claim no more than its ending allows, when it starts with a known verb. */
+function endedAuthorLabel(label: string, ending: Ending): string {
+  const [first] = label.split(' ', 1);
+  const rest = label.slice(first.length);
+  // One word alone may be a name
+  if (rest === '') return label;
+  if (first === 'Back' && /^ up\b/i.test(rest)) return wordsFor(ending, 'Backed', 'back', rest);
+  // A title that already says it was done is as wrong as ours when it was not
+  const verb = Object.hasOwn(IMPERATIVE_PAST, first) ? first : Object.keys(IMPERATIVE_PAST).find((plain) => IMPERATIVE_PAST[plain] === first);
+  return verb ? wordsFor(ending, IMPERATIVE_PAST[verb], verb.toLowerCase(), rest) : toEnding(label, ending);
+}
+
+/** What a shell call did, tried to do or started to do, by its author's label or its command. Null only when the command says nothing. */
+export function explainExecFinished(input: Input | null | undefined, ending: Ending = 'done'): string | null {
+  const p = input && typeof input === 'object' ? input : {};
+  const label = authorLabelOf(p);
+  if (label) return endedAuthorLabel(label, ending);
+  const command = commandText(p).trim();
+  const script = command ? '' : text(p.input);
+  const analyzed = analyzeCommand(command || toolScriptCalls(script).commands.join(' ; '));
+  if (analyzed) return redactSecrets(ending === 'done' ? analyzed.finished : endedAuthorLabel(analyzed.running, ending));
+  return script ? toEnding(explainCodeMode(script, true), ending) : null;
 }
 
 /** The files a patch touches, from the list Codex sends or from the patch itself. */
 export function patchPaths(input: Input): string[] {
   const changes = Array.isArray(input.changes) ? input.changes as Input[] : [];
   const paths = changes.map((change) => text(change?.path)).filter(Boolean);
-  if (paths.length > 0) return paths;
   const patch = text(input.input) || text(input.patch);
-  return [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((match) => match[1].trim());
+  const named = paths.length > 0 ? paths : [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((match) => match[1].trim());
+  return [...new Set(named)];
 }
 
 function readingPage(url: unknown): string {
@@ -72,7 +163,7 @@ function explainWebSearch(input: Input): string {
   return withTerm('Searching the web', queries[0] ?? input.query);
 }
 
-export const FILE_KEYS = ['path', 'file_path', 'notebook_path', 'filePath', 'absolute_path', 'AbsolutePath'];
+export const FILE_KEYS = ['path', 'Path', 'file_path', 'notebook_path', 'filePath', 'absolute_path', 'AbsolutePath'];
 
 /** The file a call is about, under whichever name its tool has for it. Empty when it names none. */
 export function filePathOf(input: Input): string {
@@ -127,8 +218,8 @@ const AUTOMATION_CHANGE = 'Changing an automation';
  */
 const ACTIONS: Record<string, { none?: string; other: string; [action: string]: string | undefined }> = {
   process: {
-    none: WAITING, poll: WAITING, log: WAITING, list: 'Checking background work', kill: 'Stopping background work',
-    write: TYPING, 'send-keys': TYPING, submit: TYPING, paste: TYPING, other: 'Managing background work',
+    none: WAITING, poll: WAITING, log: WAITING, status: 'Checking background work', list: 'Checking background work', kill: 'Stopping background work',
+    write: TYPING, 'send-keys': TYPING, send_input: TYPING, submit: TYPING, paste: TYPING, other: 'Managing background work',
   },
   message: {
     none: 'Sending a message', send: 'Sending a message', read: 'Reading messages', react: 'Reacting to a message',
@@ -159,10 +250,12 @@ function explainGateway(action: string): string {
 /** The same tools under the names other harnesses give them. */
 const ALIASES: Record<string, string> = {
   bash: 'exec',
+  execute: 'exec',
   exec_command: 'exec',
   shell: 'exec',
   run_command: 'exec',
   run_shell_command: 'exec',
+  manage_task: 'process',
   notebookread: 'read',
   read_file: 'read',
   view_file: 'read',
@@ -226,11 +319,14 @@ function explainUnknown(name: string): string {
 export function explainToolUse(toolName: string, args?: Input | null): string {
   const input = args ?? {};
   const name = toolDisplayName(toolName);
-  const tool = canonicalTool(toolName);
+  const rawTool = canonicalTool(toolName);
+  const tool = rawTool === 'tool' && typeof input.Action === 'string' && ('TaskId' in input || /^(?:list|status|kill|send_input)$/i.test(input.Action))
+    ? 'process'
+    : rawTool;
   if (Object.hasOwn(PLAIN, tool)) return PLAIN[tool];
   if (Object.hasOwn(ACTIONS, tool)) {
     const { none, other, ...listed } = ACTIONS[tool];
-    const action = text(input.action);
+    const action = (text(input.action) || text(input.Action)).toLowerCase();
     return (action ? Object.hasOwn(listed, action) && listed[action] : none) || other;
   }
   switch (tool) {

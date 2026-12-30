@@ -487,6 +487,88 @@ describe('rows on screen', () => {
     for (const row of rows) expect(ids.has(rowEntryId(row) ?? '')).toBe(true);
     expect(rowEntryId({ role: 'assistant', html: '', rawText: '', timestamp: new Date(), msgId: 'live-1' })).toBeNull();
   });
+
+  it('reconciles ACP live finals (foreground lag and background return) and image-only replies without duplicating', () => {
+    const runId = '35ce64cb-1bd0-4f5f-8739-5422a6037d4f';
+    const baseTs = 1_798_511_800_000;
+    const acpEntries: ChatMessage[] = [
+      {
+        role: 'user',
+        content: 'do it again',
+        timestamp: baseTs,
+        idempotencyKey: `${runId}:user`,
+        __openclaw: { id: 'u-acp-1', idempotencyKey: `${runId}:user` },
+      },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'All passed.' },
+          { type: 'text', text: '\n\nDone — 314/314 tests passed and lint is clean. How did that look live?' },
+        ],
+        stopReason: 'stop',
+        timestamp: baseTs + 10_000,
+        idempotencyKey: 'u-acp-1:acp:turn-1:acp:assistant',
+        __openclaw: { id: 'a-acp-1', runId, idempotencyKey: 'u-acp-1:acp:turn-1:acp:assistant' },
+      },
+    ];
+    const history = startHistory(read(acpEntries), OPTIONS);
+
+    // 1. Background live final (user returned from another room) with 660ms timestamp delta
+    const bgLive: ChatMsg = {
+      msgId: 'live-bg',
+      role: 'assistant',
+      html: '<p>Done — 314/314 tests passed and lint is clean. How did that look live?</p>',
+      rawText: 'Done — 314/314 tests passed and lint is clean. How did that look live?',
+      timestamp: new Date(baseTs + 10_660),
+      liveFinal: { runId, background: true },
+    };
+    const afterBg = screenRows([bgLive], history);
+    expect(afterBg.filter((row) => row.rawText.includes('314/314'))).toHaveLength(1);
+    expect(afterBg).not.toContain(bgLive);
+
+    // 2. Foreground live final arriving 18s after history timestamp (slow ACP persistence)
+    const slowLive: ChatMsg = {
+      msgId: 'live-slow',
+      role: 'assistant',
+      html: '<p>Done — 314/314 tests passed and lint is clean. How did that look live?</p>',
+      rawText: 'Done — 314/314 tests passed and lint is clean. How did that look live?',
+      timestamp: new Date(baseTs + 28_000),
+      liveFinal: { runId },
+    };
+    const afterSlow = screenRows([slowLive], history);
+    expect(afterSlow.filter((row) => row.rawText.includes('314/314'))).toHaveLength(1);
+    expect(afterSlow).not.toContain(slowLive);
+
+    // 3. Screenshot-only reply (rawText === '') reconciled by image URL when frame names another run
+    const shotEntries: ChatMessage[] = [
+      {
+        role: 'user',
+        content: 'show screenshot',
+        timestamp: baseTs,
+        __openclaw: { id: 'u-shot' },
+      },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: '![Preview](/home/ubuntu/shot.png)' }],
+        stopReason: 'stop',
+        timestamp: baseTs + 5_000,
+        __openclaw: { id: 'a-shot', runId: 'run-shot', runTerminal: true },
+      },
+    ];
+    const shotHistory = startHistory(read(shotEntries), OPTIONS);
+    const liveShot: ChatMsg = {
+      msgId: 'live-shot',
+      role: 'assistant',
+      html: '',
+      rawText: '',
+      extractedImages: [{ url: '/api/files?path=%2Fhome%2Fubuntu%2Fshot.png', alt: 'Preview' }],
+      timestamp: new Date(baseTs + 25_000),
+      liveFinal: { runId: 'other-client-run' },
+    };
+    const afterShot = screenRows([liveShot], shotHistory);
+    expect(afterShot.filter((row) => row.extractedImages?.length)).toHaveLength(1);
+    expect(afterShot).not.toContain(liveShot);
+  });
 });
 
 describe('reading a page', () => {
@@ -609,5 +691,151 @@ describe('recognising the reply to a send', () => {
     // A reply before the prompt, and the reply to a later prompt, are not this send's
     expect(rowsHoldSendReply(rows([ending('run-8', 'a0'), prompt('send-1', 'u1')]), 'send-1')).toBe(false);
     expect(rowsHoldSendReply(rows([prompt('send-1', 'u1'), prompt('send-2', 'u2'), ending('run-9', 'a1')]), 'send-1')).toBe(false);
+  });
+
+  it('does not take words the model only stopped on for the end of the run', () => {
+    const stopped: ChatMessage = { ...ending('send-1', 'a1'), stopReason: 'stop', __openclaw: { id: 'a1', runId: 'send-1' } };
+    const held = rows([prompt('send-1', 'u1'), stopped]);
+    expect(held.at(-1)).toMatchObject({ terminalRunId: 'send-1', terminalInferred: true });
+    expect(rowsHoldSendReply(held, 'send-1')).toBe(false);
+  });
+});
+
+describe('replies that say the same thing', () => {
+  // Recent, so a prompt sent from here is still inside the time a read may not hold it yet
+  const T = Date.now() - 90_000;
+  const CAPTION = 'Here is the screenshot.';
+  const shot = (name: string) => ({ mimeType: 'image/png', content: name, preview: `data:image/png;base64,${name}`, name });
+
+  const prompt = (key: string, id: string, at: number): ChatMessage => ({
+    role: 'user', content: `Ask ${key}`, timestamp: T + at, idempotencyKey: `${key}:user`, __openclaw: { id, idempotencyKey: `${key}:user` },
+  });
+  const reply = (runId: string, id: string, at: number, text = CAPTION, meta: Record<string, unknown> = { runTerminal: true }): ChatMessage => ({
+    role: 'assistant', content: [{ type: 'text', text }], stopReason: 'stop', timestamp: T + at, __openclaw: { id, runId, ...meta },
+  });
+  const call = (runId: string, id: string, at: number): ChatMessage => ({
+    role: 'assistant', content: [{ type: 'toolCall', id: `call-${id}`, name: 'exec', arguments: { command: 'ls' } }], stopReason: 'toolUse', timestamp: T + at, __openclaw: { id, runId },
+  });
+  const sent = (key: string, at: number): ChatMsg => ({ msgId: `local-${key}`, role: 'user', html: '', rawText: `Ask ${key}`, timestamp: new Date(T + at), tempId: key });
+  const live = (runId: string | undefined, at: number, more: Partial<ChatMsg> = {}): ChatMsg => ({
+    msgId: `live-${runId ?? 'none'}-${at}`, role: 'assistant', html: '', rawText: CAPTION, timestamp: new Date(T + at), liveFinal: runId ? { runId } : {}, ...more,
+  });
+  const replies = (rows: ChatMsg[]) => rows.filter((row) => row.role === 'assistant');
+
+  it.each([5_000, 20_000, 59_000])('keeps the answer to the next prompt when a stale read ends at the same answer %d ms before it', (apart) => {
+    const history = startHistory(read([prompt('a', 'u-a', 0), reply('a', 'a-a', 1_000)]), OPTIONS);
+    const answer = live('b', 1_000 + apart);
+
+    const rows = screenRows([...historyRows(history), sent('b', 1_500), answer], history);
+
+    expect(rows.filter((row) => row.role === 'assistant').map((row) => row.msgId)).toEqual(['h-a-a-0', answer.msgId]);
+    expect(rows.some((row) => row.tempId === 'b')).toBe(true);
+    // Read again, it is still there, and the read that records it leaves one copy of each
+    expect(screenRows(rows, history)).toContain(answer);
+    const caughtUp = absorbTail(history, read([prompt('a', 'u-a', 0), reply('a', 'a-a', 1_000), prompt('b', 'u-b', 1_500), reply('b', 'a-b', 1_000 + apart)]), OPTIONS).history;
+    expect(screenRows(rows, caughtUp).map((row) => row.msgId)).toEqual(['h-u-a-0', 'h-a-a-0', 'h-u-b-0', 'h-a-b-0']);
+  });
+
+  it('keeps that answer when its frame names no run: its prompt is not recorded, so no record answers it', () => {
+    const history = startHistory(read([prompt('a', 'u-a', 0), reply('a', 'a-a', 1_000)]), OPTIONS);
+    const answer = live(undefined, 21_000);
+
+    const rows = screenRows([...historyRows(history), sent('b', 1_500), answer], history);
+    expect(rows.map((row) => row.msgId)).toEqual(['h-u-a-0', 'h-a-a-0', 'local-b', answer.msgId]);
+    // A second stale read sees the prompt in front of it still
+    expect(screenRows(rows, history).map((row) => row.msgId)).toEqual(rows.map((row) => row.msgId));
+  });
+
+  it('still drops an exact copy of the same run that came 18 seconds later', () => {
+    const history = startHistory(read([prompt('a', 'u-a', 0), reply('a', 'a-a', 1_000)]), OPTIONS);
+
+    expect(screenRows([sent('a', 0), live('a', 19_000)], history).map((row) => row.msgId)).toEqual(['h-u-a-0', 'h-a-a-0']);
+  });
+
+  it.each([['oldest first', false], ['newest first', true]])('gives a record to the run it names, in a read that holds one of two finals that came while away (%s)', (_name, reverse) => {
+    const history = startHistory(read([prompt('hidden', 'u-a', 0), reply('run-a', 'a-a', 1_000)]), OPTIONS);
+    const a = live('run-a', 1_500, { liveFinal: { runId: 'run-a', background: true } });
+    const b = live('run-b', 9_000, { liveFinal: { runId: 'run-b', background: true } });
+
+    const rows = screenRows(reverse ? [b, a] : [a, b], history);
+
+    expect(replies(rows).map((row) => row.msgId)).toEqual(['h-a-a-0', b.msgId]);
+    expect(replies(rows)[0].reconciledRunId).toBeUndefined();
+  });
+
+  it('matches one of two finals under other names with a single record, the one nearer in time', () => {
+    const history = startHistory(read([prompt('hidden', 'u-a', 0), reply('internal-1', 'a-a', 1_000)]), OPTIONS);
+    const near = live('client-1', 1_200);
+    const far = live('client-2', 30_000);
+
+    const rows = screenRows([far, near], history);
+
+    expect(replies(rows).map((row) => row.msgId)).toEqual(['h-a-a-0', far.msgId]);
+    expect(replies(rows)[0].reconciledRunId).toBe('client-1');
+    // The record goes by that name from then on, so a later final of another run is not it either
+    const later = live('client-3', 40_000);
+    expect(screenRows([...rows, later], history)).toContain(later);
+  });
+
+  it('takes a final of another run for another reply when the transcript names the recorded run by its send', () => {
+    const history = startHistory(read([prompt('a', 'u-a', 0), reply('a', 'a-a', 1_000)]), OPTIONS);
+    const other = live('run-of-a-wake', 6_000);
+
+    expect(screenRows([...historyRows(history), other], history)).toContain(other);
+  });
+
+  it.each([
+    ['named finals', 'a', 'b'],
+    ['finals that name no run', undefined, undefined],
+  ])('puts a screenshot on its own answer when two turns have one caption (%s)', (_name, runA, runB) => {
+    const history = startHistory(read([prompt('a', 'u-a', 0), reply('a', 'a-a', 1_000), prompt('b', 'u-b', 5_000), reply('b', 'a-b', 6_000)]), OPTIONS);
+    const picture = shot('BBBB');
+
+    const rows = screenRows([sent('a', 0), live(runA, 1_500), sent('b', 5_000), live(runB, 6_500, { images: [picture] })], history);
+
+    expect(replies(rows).map((row) => [row.msgId, row.images])).toEqual([['h-a-a-0', undefined], ['h-a-b-0', [picture]]]);
+    // The next read keeps it that way
+    expect(replies(screenRows(rows, history)).map((row) => row.images)).toEqual([undefined, [picture]]);
+  });
+
+  it('does not copy a screenshot its own record already holds to the answer before it', () => {
+    const recordB = { ...reply('b', 'a-b', 6_000), content: [{ type: 'text', text: CAPTION }, { type: 'image', data: 'BBBB', mimeType: 'image/png' }] } as ChatMessage;
+    const history = startHistory(read([prompt('a', 'u-a', 0), reply('a', 'a-a', 1_000), prompt('b', 'u-b', 5_000), recordB]), OPTIONS);
+
+    const rows = screenRows([sent('a', 0), sent('b', 5_000), live(undefined, 6_500, { images: [shot('BBBB')] })], history);
+
+    expect(replies(rows).map((row) => row.images?.length ?? 0)).toEqual([0, 1]);
+  });
+
+  it('keeps two answers of one turn apart when their runs differ and so do their screenshots', () => {
+    const hosted = (name: string) => [{ url: `/api/files?path=${name}.png`, alt: name }];
+    const recordA = reply('internal-1', 'a-a', 1_000, `${CAPTION}\n![a](/srv/a.png)`);
+    const history = startHistory(read([prompt('hidden', 'u-a', 0), recordA]), OPTIONS);
+    const second = live('client-2', 8_000, { extractedImages: hosted('b') });
+
+    const rows = replies(screenRows([second], history));
+
+    expect(rows).toHaveLength(2);
+    expect(rows[0].extractedImages).toHaveLength(1);
+    expect(rows[1]).toBe(second);
+  });
+
+  it('does not replace a final with words of its run from before a read missed the rest', () => {
+    const partial = [prompt('a', 'u-a', 0), reply('a', 'n-a', 1_000, 'Checking GitHub.', {})];
+    const history = startHistory(read(partial), OPTIONS);
+    const answer = live('a', 9_000, { rawText: 'Two pull requests are open.' });
+
+    const rows = screenRows([sent('a', 0), answer], history);
+    expect(replies(rows).map((row) => row.rawText)).toEqual(['Checking GitHub.', 'Two pull requests are open.']);
+
+    // The read with the rest records the answer: one copy, and the words before the call are narration again
+    const rest = [...partial, call('a', 'c-a', 2_000), reply('a', 'a-a', 8_800, 'Two pull requests are open.', {})];
+    const full = absorbTail(history, read(rest), OPTIONS).history;
+    expect(shown(full)).toEqual(whole(rest));
+    const caughtUp = replies(screenRows(rows, full));
+    expect(caughtUp.map((row) => [row.rawText, Boolean(row.intermediate), row.terminalRunId])).toEqual([
+      ['Checking GitHub.', true, undefined],
+      ['Two pull requests are open.', false, 'a'],
+    ]);
   });
 });

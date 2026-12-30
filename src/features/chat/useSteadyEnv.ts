@@ -38,11 +38,12 @@ export function useSteadyEnv(given: TranscriptEnv, messages: readonly ChatMsg[])
   const onOpenWorkspacePath = useSteady(given.onOpenWorkspacePath);
   const onOpenBeadId = useSteady(given.onOpenBeadId);
   const onOpenSession = useSteady(given.onOpenSession);
+  const onCompose = useSteady(given.onCompose);
   const onShowMore = useSteady(given.onShowMore);
   const steadyDescribe = described.describeParty;
   return useMemo(() => ({
     agentName, agentLetters, agentId, sessionKey, pathLinkPrefixes, pathLinkAliases, cronWords, HandedWork,
-    describeParty: steadyDescribe, onOpenWorkspacePath, onOpenBeadId, onOpenSession, onShowMore,
+    describeParty: steadyDescribe, onOpenWorkspacePath, onOpenBeadId, onOpenSession, onShowMore, onCompose,
   }), [agentName, agentLetters, agentId, sessionKey, pathLinkPrefixes, pathLinkAliases, cronWords, HandedWork,
-    steadyDescribe, onOpenWorkspacePath, onOpenBeadId, onOpenSession, onShowMore]);
+    steadyDescribe, onOpenWorkspacePath, onOpenBeadId, onOpenSession, onShowMore, onCompose]);
 }

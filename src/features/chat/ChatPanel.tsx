@@ -6,6 +6,7 @@ import { LoadingStatus } from '@/components/ui/LoadingStatus';
 import { WordButton } from '@/components/ui/WordButton';
 import type { ActivityLogEntry, ChatStreamState, ProcessingStage } from '@/contexts/ChatContext';
 import type { BeadLinkTarget } from '@/features/beads';
+import type { ChipAgent } from '@/features/markdown/chipReferences';
 import type { SessionPlan } from '@/features/progress/SessionPlan';
 import { replyIndex, type ReplyMarker } from '@/features/sessions/replyMarkers';
 import type { OlderHistoryStatus } from '@/hooks/useChatMessages';
@@ -20,11 +21,12 @@ import { MessageBox } from './MessageBox';
 import { ProcessList } from './ProcessList';
 import { SearchBar } from './SearchBar';
 import { DividerLine } from './transcript/DividerLine';
-import type { DescribeParty } from './transcript/env';
+import { ComposeLocked, type DescribeParty } from './transcript/env';
 import { rowKey } from './transcript/rows';
 import { Ruler } from './transcript/Ruler';
 import { streamedText, type TranscriptRun, type TranscriptWaits } from './transcript/run';
 import { TurnList } from './transcript/Transcript';
+import { TranscriptReferences } from './transcript/TranscriptReferences';
 import type { Turn } from './transcript/turns';
 import { isPinned, useMessagePins } from './transcript/useMessagePins';
 import { useReadingPlace } from './transcript/useReadingPlace';
@@ -71,6 +73,8 @@ interface ChatPanelProps {
   /** The letters of the agent's key, told apart from every other agent's. */
   agentLetters?: string;
   agentId?: string;
+  /** Every agent an @ in a message can name. */
+  agents?: readonly ChipAgent[];
   /** The open chat's own name when it is not the agent's (a channel peer or room, a cron job). */
   title?: string;
   /** What kind of chat it is: "Main chat", "Ada, cron". */
@@ -142,6 +146,7 @@ export interface ChatPanelHandle {
 
 const NO_OLDER_HISTORY: OlderHistoryStatus = { state: 'idle', error: null, start: false, reloaded: false, hidden: false };
 const NO_ROWS: ChatMsg[] = [];
+const NO_AGENTS: ChipAgent[] = [];
 const NO_LOG: ActivityLogEntry[] = [];
 const NO_KEYS: ReadonlySet<string> = new Set();
 
@@ -159,7 +164,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   messages, replyMarker, onReadReply, onSend, onAbort, intervention, isGenerating, stream,
   processingStage = null, lastEventTimestamp = 0, retry, failedTurn, runStartedAt = null, activityLog = NO_LOG,
   onWakeWordState, onReset, searchOpen, searchTarget, onSearchOpen, onSearchClose, id,
-  agentName = 'Agent', agentLetters, agentId, title = agentName, kind, describeParty, onOpenSession,
+  agentName = 'Agent', agentLetters, agentId, agents = NO_AGENTS, title = agentName, kind, describeParty, onOpenSession,
   loadMore, hasMore = false, olderHistory = NO_OLDER_HISTORY, onRetryOlder, rowsAbove = NO_ROWS, onReadOlder, onShowRowsFrom,
   onShowFullMessage, onDismissReloaded, historyLoaded = false, roomKey, performanceMode = false,
   onToggleFileBrowser, isFileBrowserCollapsed = true, onToggleMobileTopBar, isMobileTopBarHidden = false,
@@ -167,6 +172,11 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   showCommandPaletteButton = false, onOpenCommandPalette, backEnabled = true, onCall, renderPlanSource, waits, needs,
 }, ref) {
   const inputBarRef = useRef<InputBarHandle>(null);
+  const [composeLocked, setComposeLocked] = useState(false);
+  const attachInputBar = useCallback((bar: InputBarHandle | null) => {
+    inputBarRef.current = bar;
+    if (bar) setComposeLocked(!bar.compose);
+  }, []);
   useImperativeHandle(ref, () => ({
     focusInput: () => inputBarRef.current?.focus(),
     addWorkspacePath: async (path: string, pathKind: 'file' | 'directory', targetAgentId?: string) => {
@@ -205,6 +215,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   const env = useSteadyEnv({
     agentName, agentLetters, agentId, sessionKey: roomKey, onOpenWorkspacePath, pathLinkPrefixes, pathLinkAliases, onOpenBeadId,
     describeParty, onOpenSession, onShowMore: onShowFullMessage, cronWords, HandedWork: HandedChat,
+    onCompose: (action) => inputBarRef.current?.compose?.(action, roomKey),
   }, messages);
 
   const place = useReadingPlace({ roomKey, messages, text, olderHistory, hasMore, loadMore, onDismissReloaded });
@@ -437,19 +448,23 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
                 <p className="type-small">Your first message to {agentName || 'this agent'} opens the room.</p>
               </div>
             )}
-            <TurnList
-              key={roomKey}
-              turns={turns}
-              env={env}
-              run={run}
-              plan={plan}
-              waits={waits}
-              search={marks}
-              newFrom={unseen}
-              failedTurn={failedTurn}
-              pins={pins.keys}
-              onPin={pins.toggle}
-            />
+            <ComposeLocked.Provider value={composeLocked}>
+              <TranscriptReferences agents={agents} agentId={agentId}>
+                <TurnList
+                  key={roomKey}
+                  turns={turns}
+                  env={env}
+                  run={run}
+                  plan={plan}
+                  waits={waits}
+                  search={marks}
+                  newFrom={unseen}
+                  failedTurn={failedTurn}
+                  pins={pins.keys}
+                  onPin={pins.toggle}
+                />
+              </TranscriptReferences>
+            </ComposeLocked.Provider>
           </div>
         </div>
 
@@ -469,7 +484,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       </div>
 
       <MessageBox
-        ref={inputBarRef}
+        ref={attachInputBar}
         agentName={agentName}
         agentLetters={agentLetters}
         agentId={agentId}

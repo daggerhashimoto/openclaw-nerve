@@ -1,6 +1,7 @@
 import { createContext, useContext, type ComponentType } from 'react';
 import type { BeadLinkTarget } from '@/features/beads';
 import type { AgentParty } from '../agentMessages';
+import type { MessageAction } from '../messageActions';
 import type { AgentMessage, ChatMsg } from '../types';
 
 export type DescribeParty = (who: Pick<AgentMessage, 'sessionKey' | 'agentId' | 'sessionLabel'>) => AgentParty;
@@ -29,6 +30,8 @@ export interface TranscriptEnv {
   /** Names the other end of a message between agents. */
   describeParty?: DescribeParty;
   onOpenSession?: (sessionKey: string) => void;
+  /** Only transcripts with their own composer offer message actions. */
+  onCompose?: (action: MessageAction) => void;
   /** Reads the rest of a message history cut short. */
   onShowMore?: (row: ChatMsg) => Promise<void>;
   /** How often a cron runs, in words: "every 30 minutes". */
@@ -36,6 +39,9 @@ export interface TranscriptEnv {
   /** Draws the card of work handed to another agent; without it only the step says so. */
   HandedWork?: ComponentType<HandedWorkProps>;
 }
+
+/** Only the buttons need to redraw when the composer locks for a send or recording. */
+export const ComposeLocked = createContext(false);
 
 const Env = createContext<TranscriptEnv>({ agentName: 'Agent' });
 

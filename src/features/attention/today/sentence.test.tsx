@@ -92,9 +92,12 @@ describe('when it is asked for', () => {
     const view = renderDay({ sources: { ...LIVE_SOURCES, tasks: { state: 'loading' } } });
     await act(async () => { await Promise.resolve(); });
     expect(asked(fetchMock)).toBe(false);
+    expect(screen.queryByTestId('today-paragraph-shimmer')).toBeNull();
     view.rerender(<DayOnDesk sourcesReady={false} />);
     await act(async () => { await Promise.resolve(); });
     expect(asked(fetchMock)).toBe(false);
+    expect(screen.queryByTestId('today-paragraph-shimmer')).toBeNull();
+    expect(screen.queryByTestId('attention-brief-toggle')).toBeNull();
     view.rerender(<DayOnDesk />);
     await waitFor(() => expect(asked(fetchMock)).toBe(true));
   });
@@ -248,6 +251,21 @@ describe('on the Desk', () => {
     answer = () => sentence('It is back.');
     await later(65_000);
     expect(screen.getByTestId('today-paragraph')).toHaveTextContent('It is back.');
+    expect(screen.queryByTestId('attention-source-line')).toBeNull();
+  });
+
+  it('retries a failed sentence from the source line and clears the failure on success', async () => {
+    localStorage.setItem('nerve:attention:introduced', '1');
+    sourcesMock.mockReturnValue(sources({ tasks: [task()] }));
+    let ready = false;
+    serve(() => ready ? sentence('The queue is clear.') : new Response(JSON.stringify({ summary: { status: 'error' } }), JSON_HEADERS));
+    show();
+    const line = await screen.findByTestId('attention-source-line');
+    expect(line).toHaveTextContent(/day’s sentence/);
+    expect(screen.queryByTestId('today-paragraph-shimmer')).toBeNull();
+    ready = true;
+    fireEvent.click(within(line).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByTestId('today-paragraph')).toHaveTextContent('The queue is clear.');
     expect(screen.queryByTestId('attention-source-line')).toBeNull();
   });
 

@@ -205,4 +205,86 @@ describe('a live reply and history\'s copy of it', () => {
 
     expect(result.filter((m) => m.extractedImages?.length)).toHaveLength(0);
   });
+
+  it('does not duplicate an image-only live reply or a delayed text reply when history already recorded it', () => {
+    const imageOnlyLive: ChatMsg = {
+      msgId: 'm-live-img-only',
+      role: 'assistant',
+      html: '',
+      rawText: '',
+      extractedImages: [image],
+      timestamp: new Date(T + 2_000),
+    };
+    const imageOnlyHistory = rows({
+      role: 'assistant',
+      timestamp: T + 1_000,
+      content: [{ type: 'image', url: '/api/chat/media/outgoing/s/img-1/full', alt: 'sheet.png' }] as ContentBlock[],
+      __openclaw: { id: 'a-img' },
+    });
+    const imgResult = keepUnsentMessages([imageOnlyLive], imageOnlyHistory);
+    expect(imgResult).toHaveLength(1);
+    expect(imgResult[0].msgId).toBe('h-a-img-0');
+
+    // A live final arriving 18s after the persisted assistant timestamp (e.g. slow ACP persistence)
+    const delayedLive: ChatMsg = {
+      ...rows(withoutImage('tmp', 'Here it is.', T + 18_000))[0],
+      msgId: 'm-live-18s',
+      extractedImages: [image],
+    };
+    const delayedHistory = rows(withImage('a-18s', 'Here it is.', T));
+    const delayedResult = keepUnsentMessages([delayedLive], delayedHistory);
+    expect(delayedResult).toHaveLength(1);
+    expect(delayedResult[0].msgId).toBe('h-a-18s-0');
+  });
+
+  it('carries shown images onto the recorded row when liveFinal.runId matches terminalRunId even with empty text', () => {
+    const liveShot: ChatMsg = {
+      msgId: 'm-live-shot',
+      role: 'assistant',
+      html: '',
+      rawText: '',
+      extractedImages: [image],
+      timestamp: new Date(T + 180_000),
+      liveFinal: { runId: 'run-shot' },
+    };
+    const historyNoImg = rows({
+      role: 'assistant',
+      timestamp: T,
+      content: 'Here it is.',
+      __openclaw: { id: 'a-shot', runId: 'run-shot', runTerminal: true },
+    });
+    const result = keepUnsentMessages([liveShot], historyNoImg);
+    expect(result.find((m) => m.msgId === 'h-a-shot-0')?.extractedImages).toEqual([image]);
+  });
+});
+
+describe('pictures under one caption', () => {
+  const inline = (content: string) => ({ mimeType: 'image/png', content, preview: `data:image/png;base64,${content}`, name: 'image' });
+  const live = (id: string, ts: number, more: Partial<ChatMsg>): ChatMsg => ({ ...rows(withoutImage('tmp', 'Here it is.', ts))[0], msgId: id, ...more });
+
+  it('keeps a hosted and an inline picture when the read answers with the hosted one alone', () => {
+    const shown = [{ ...rows(withImage('a1', 'Here it is.', T))[0], images: [inline('AAAA')] }];
+
+    const [row] = keepUnsentMessages(shown, rows(withImage('a1', 'Here it is.', T)));
+
+    expect(row.images).toEqual([inline('AAAA')]);
+    expect(row.extractedImages).toEqual([image]);
+  });
+
+  it('does not take the picture of the next turn for the first one with the same caption', () => {
+    const history = rows(prompt('u1', 'One', T), withoutImage('a1', 'Here it is.', T + 1000), prompt('u2', 'Two', T + 3000), withoutImage('a2', 'Here it is.', T + 4000));
+    const shown = [history[0], live('m-1', T + 1500, {}), history[2], live('m-2', T + 2500, { images: [inline('BBBB')] })];
+
+    expect(keepUnsentMessages(shown, history).map((row) => row.images?.length ?? 0)).toEqual([0, 0, 0, 1]);
+  });
+
+  it('does not see one row in two live screenshots with the same caption in a recovered tail', () => {
+    const existing = [live('m-1', T, { images: [inline('AAAA')] })];
+    const recovered = [
+      { ...rows(withoutImage('a0', 'Here it is.', T - 500))[0], images: [inline('BBBB')] },
+      { ...rows(withoutImage('a1', 'Here it is.', T))[0], images: [inline('AAAA')] },
+    ];
+
+    expect(mergeRecoveredTail(existing, recovered).map((row) => row.images?.[0].content)).toEqual(['BBBB', 'AAAA']);
+  });
 });

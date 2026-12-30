@@ -1,0 +1,66 @@
+[
+  {
+    "id": "monokai",
+    "name": "Monokai",
+    "type": "dark",
+    "background": "#272822",
+    "foreground": "#F8F8F2",
+    "accent": "#A6E22E"
+  },
+  {
+    "id": "night-owl",
+    "name": "Night Owl",
+    "type": "dark",
+    "background": "#011627",
+    "foreground": "#D6DEEB",
+    "accent": "#7FDBCA"
+  },
+  {
+    "id": "material-ocean",
+    "name": "Material Ocean",
+    "type": "dark",
+    "background": "#0F111A",
+    "foreground": "#8B93A8",
+    "accent": "#84FFFF"
+  },
+  {
+    "id": "github-dark",
+    "name": "GitHub Dark",
+    "type": "dark",
+    "background": "#0D1117",
+    "foreground": "#E6EDF3",
+    "accent": "#2F81F7"
+  },
+  {
+    "id": "catppuccin-latte",
+    "name": "Catppuccin Latte",
+    "type": "light",
+    "background": "#EFF1F5",
+    "foreground": "#4C4F69",
+    "accent": "#8839EF"
+  },
+  {
+    "id": "solarized-dark",
+    "name": "Solarized Dark",
+    "type": "dark",
+    "background": "#002B36",
+    "foreground": "#93A1A1",
+    "accent": "#268BD2"
+  },
+  {
+    "id": "everforest",
+    "name": "Everforest",
+    "type": "dark",
+    "background": "#2D353B",
+    "foreground": "#D3C6AA",
+    "accent": "#A7C080"
+  },
+  {
+    "id": "rose-pine-dawn",
+    "name": "Rosé Pine Dawn",
+    "type": "light",
+    "background": "#FAF4ED",
+    "foreground": "#575279",
+    "accent": "#286983"
+  }
+]

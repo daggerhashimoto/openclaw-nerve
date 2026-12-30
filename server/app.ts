@@ -43,6 +43,7 @@ import workspaceRoutes from './routes/workspace.js';
 import cronsRoutes from './routes/crons.js';
 import sessionsRoutes from './routes/sessions.js';
 import chatMediaRoutes from './routes/chat-media.js';
+import agentAvatarRoutes from './routes/agent-avatar.js';
 import chatAttachmentRoutes from './routes/chat-attachment.js';
 import apiKeysRoutes from './routes/api-keys.js';
 import skillsRoutes from './routes/skills.js';
@@ -52,6 +53,7 @@ import fileBrowserRoutes from './routes/file-browser.js';
 import uploadConfigRoutes from './routes/upload-config.js';
 import uploadReferenceRoutes from './routes/upload-reference.js';
 import kanbanRoutes from './routes/kanban.js';
+import workboardRoutes from './routes/workboard.js';
 import beadsRoutes from './routes/beads.js';
 import attentionRoutes from './routes/attention.js';
 import pushRoutes from './routes/push.js';
@@ -101,8 +103,8 @@ const routes = [
   tokensRoutes, memoriesRoutes, eventsRoutes, serverInfoRoutes, systemResourcesRoutes,
   codexLimitsRoutes, claudeCodeLimitsRoutes, versionRoutes, versionCheckRoutes,
   gatewayRoutes, modelSettingsRoutes, connectDefaultsRoutes,
-  workspaceRoutes, cronsRoutes, sessionsRoutes, chatMediaRoutes, chatAttachmentRoutes, skillsRoutes, filesRoutes, apiKeysRoutes,
-  voicePhrasesRoutes, fileBrowserRoutes, uploadConfigRoutes, uploadReferenceRoutes, channelsRoutes, kanbanRoutes, beadsRoutes,
+  workspaceRoutes, cronsRoutes, sessionsRoutes, chatMediaRoutes, agentAvatarRoutes, chatAttachmentRoutes, skillsRoutes, filesRoutes, apiKeysRoutes,
+  voicePhrasesRoutes, fileBrowserRoutes, uploadConfigRoutes, uploadReferenceRoutes, channelsRoutes, kanbanRoutes, workboardRoutes, beadsRoutes,
   attentionRoutes,
   pushRoutes,
   voiceCallRoutes, callsRoutes,

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
+import { resetSkills } from '@/features/workspace/hooks/useSkills';
 import { InputBar, resetInputBarComposerSnapshotForTests } from './InputBar';
 import { composerDraftFor } from './composerDrafts';
 
@@ -49,8 +50,151 @@ function type(text: string, caret = text.length) {
 }
 
 describe('InputBar mention pills', () => {
+  const catalog = vi.fn();
   beforeEach(() => {
     resetInputBarComposerSnapshotForTests();
+    resetSkills();
+    catalog.mockReset().mockResolvedValue({ ok: true, json: async () => ({ ok: true, skills: [] }) });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.startsWith('/api/skills?') ? catalog(url) : { ok: false }));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetSkills();
+  });
+
+  it('shows the typed /status pill before a delimiter and while the menu is closed', () => {
+    const { container } = render(<InputBar onSend={vi.fn()} />);
+    const input = type('/status');
+    expect(container.querySelector('.pill-command')).toHaveTextContent('/status');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(container.querySelector('.pill-command')).toHaveTextContent('/status');
+    expect(input.value).toBe('/status');
+    expect(catalog).not.toHaveBeenCalled();
+  });
+
+  it('opens shortcuts without losing a draft or a selection, and inserts commands only at the start', () => {
+    const onSend = vi.fn();
+    const { container } = render(<InputBar onSend={onSend} />);
+    const input = type('compare versions');
+    input.setSelectionRange(8, 16);
+    fireEvent.click(screen.getByRole('button', { name: 'Mention an agent' }));
+    expect(input).toHaveFocus();
+    fireEvent.click(screen.getByRole('option', { name: '@ada' }));
+    expect(input.value).toBe('compare @ada versions');
+    fireEvent.click(screen.getByRole('button', { name: 'Insert a command' }));
+    fireEvent.click(screen.getByRole('option', { name: '/status' }));
+    expect(input).toHaveFocus();
+    expect(input.value).toBe('/status compare @ada versions');
+    expect(input.selectionStart).toBe('/status '.length);
+    expect(container.querySelector('.pill-command')).toHaveTextContent('/status');
+    expect(container.querySelector('.pill-mention')).toHaveTextContent('@ada');
+    expect(onSend).not.toHaveBeenCalled();
+    expect(catalog).not.toHaveBeenCalled();
+  });
+
+  it('loads the current agent’s eligible skills on demand, prevents Enter while loading, and sends only raw text', async () => {
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    catalog.mockReturnValueOnce(promise);
+    const onSend = vi.fn().mockResolvedValue({ ok: true });
+    const { container } = render(<InputBar onSend={onSend} />);
+    const input = type('check, please', 5);
+    expect(catalog).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Use a skill' }));
+    expect(input).toHaveFocus();
+    expect(input.value).toBe('check $, please');
+    expect(screen.getByText('Loading skills…')).toBeVisible();
+    expect(catalog).toHaveBeenCalledWith('/api/skills?agentId=main');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSend).not.toHaveBeenCalled();
+    await act(async () => resolve(Response.json({ ok: true, skills: [
+      { name: 'review-pr', description: 'Review changes', emoji: '🔍', eligible: true },
+      { name: 'secret', description: 'Not allowed', eligible: true, blockedByAllowlist: true },
+      { name: 'disabled', description: 'Turned off', eligible: true, disabled: true },
+      { name: 'missing', description: 'Missing binaries', eligible: false },
+    ] })));
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expect(screen.getByRole('option', { name: '$review-pr' })).toBeVisible();
+    expect(screen.getByRole('option', { name: '$review-pr' }).querySelector('.mention-emblem')).toHaveTextContent('🔍');
+    fireEvent.keyDown(input, { key: 'Tab' });
+    expect(input.value).toBe('check $review-pr, please');
+    expect(input.selectionStart).toBe('check $review-pr'.length);
+    expect(container.querySelector('.pill-skill')).toHaveTextContent('$review-pr');
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('check $review-pr, please', undefined, undefined));
+  });
+
+  it('distinguishes an empty catalog from no matches and keeps a typed skill pill after Escape', async () => {
+    const { container } = render(<InputBar onSend={vi.fn()} />);
+    const input = type('$');
+    expect(await screen.findByText('No available skills')).toBeVisible();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    type('use $weather');
+    expect(await screen.findByText('No matching skills')).toBeVisible();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(container.querySelector('.pill-skill')).toHaveTextContent('$weather');
+    expect(input.value).toBe('use $weather');
+  });
+
+  it('keeps skills editable without a working catalog or unexpected submission', async () => {
+    catalog.mockRejectedValueOnce(new Error('offline'));
+    const onSend = vi.fn();
+    const { container } = render(<InputBar onSend={onSend} />);
+    const input = type('$my-tool');
+    expect(await screen.findByText('Skills unavailable')).toBeVisible();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(container.querySelector('.pill-skill')).toHaveTextContent('$my-tool');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('sends a price and a shell variable with one Enter, and still picks a skill that was chosen', async () => {
+    catalog.mockImplementation(async () => Response.json({ ok: true, skills: [
+      { name: 'pdf', description: 'Reads files', eligible: true }, { name: 'weather', description: 'Forecasts', eligible: true },
+    ] }));
+    const onSend = vi.fn().mockResolvedValue({ ok: true });
+    render(<InputBar onSend={onSend} />);
+    const input = type('how much is it in $');
+    expect(await screen.findByRole('option', { name: '$pdf' })).toHaveAttribute('aria-selected', 'false');
+    expect(input).not.toHaveAttribute('aria-activedescendant');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith('how much is it in $', undefined, undefined));
+
+    type('echo $path');
+    expect(await screen.findByText('No matching skills')).toBeVisible();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith('echo $path', undefined, undefined));
+    expect(onSend).toHaveBeenCalledTimes(2);
+
+    type('use $');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(screen.getByRole('option', { name: '$weather' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input.value).toBe('use $pdf ');
+    type('use $we');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input.value).toBe('use $weather ');
+    type('');
+    fireEvent.click(screen.getByRole('button', { name: 'Use a skill' }));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input.value).toBe('$pdf ');
+    expect(onSend).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])('keeps question fields out of token menus and previews (secret: %s)', secret => {
+    const { container } = render(<InputBar onSend={vi.fn()} question={{
+      id: 'question', text: '$weather @ada', secret, ready: true, busy: false, locked: false,
+      label: 'Submit answer', write: vi.fn(), next: vi.fn(), take: () => false,
+    }} />);
+    expect(screen.queryByRole('group', { name: 'Insert a reference' })).toBeNull();
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(container.querySelector('.pill-mirror')).toBeNull();
+    expect(catalog).not.toHaveBeenCalled();
   });
 
   it('opens the mention menu on @, filters by id and name, and picking one keeps the text around it', async () => {

@@ -29,7 +29,7 @@ Only the TTS, chart and Kanban renderers are markers that Nerve strips from the 
 
 Nerve injects nothing into the prompt except the voice hint for `[tts:...]`, so an agent only uses a renderer it has been taught. Two things teach it:
 
-1. **The `nerve-rich-output` skill.** `install.sh`, `npm run setup`, `npm run skills:install` and `npm run update` put it into `<OpenClaw state dir>/skills`, which every agent reads, together with `nerve-kanban`, `nerve-notes` and `nerve-questions`. The last one teaches no renderer but the question dock: its description alone, which is in every prompt, tells an agent in Nerve to put a choice to the user with `ask_user` rather than as a list in prose, and its body has the limits and the `(Recommended)` label the dock shows as a badge. Its description lists the cases (data, comparisons, processes, formulas, places, images, files), so an agent loads it when it presents one.
+1. **The `nerve-rich-output` skill.** `install.sh`, `npm run setup`, `npm run skills:install` and `npm run update` put it into `<OpenClaw state dir>/skills`, which every agent reads, together with `nerve-kanban`, `nerve-notes`, `nerve-workboard` and `nerve-questions`. The last one teaches no renderer but the question dock: its description alone, which is in every prompt, tells an agent in Nerve to put a choice to the user with `ask_user` rather than as a list in prose, and its body has the limits and the `(Recommended)` label the dock shows as a badge. Its description lists the cases (data, comparisons, processes, formulas, places, images, files), so an agent loads it when it presents one.
 2. **An always-on pointer, optional.** `skills/nerve-rich-output/agent-guidance/nerve-rendering.md` is a short file (18 lines, about 500 tokens) that says what renders in Nerve and points to the skill, with the webchat-only rule first. It also tells the agent to put a choice to the user with OpenClaw's `ask_user` tool, which Nerve shows as a form in the message box, instead of listing the options in prose. OpenClaw's Agent Guidance plugin adds it to the prompt of the agents you list. It is off by default; to turn it on, copy the file to a directory outside every agent workspace and add the plugin entry (add `agent-guidance` to `plugins.allow` too if you use that list), then `openclaw plugins reload agent-guidance`:
 
 ```json
@@ -282,7 +282,7 @@ Task IDs are slugs made from the title: lowercase, non-alphanumeric runs become 
 3. When the run finishes, the server's run poller reads that message. `POST /api/kanban/tasks/:id/complete` does the same for a `result` sent to it, unless the request carries an `error`.
 4. Each valid marker creates a proposal in the kanban store.
 5. The markers are stripped from the result text stored on the task.
-6. The proposal appears on the Desk, and under Proposals at the top of the task board.
+6. The proposal appears on the Desk and under **Proposals** on the local **Nerve** board in Tasks. These proposals do not change Workboard tasks.
 7. The operator approves or rejects it.
 
 When the board config `proposalPolicy` is `"auto"` (the default is `"confirm"`), step 7 is skipped and proposals are applied immediately. That means the task named by an update marker's `id` must already exist: if it does not, no proposal is stored, the server logs a warning, and the marker is still stripped from the result. With `"confirm"`, the same update is stored as a pending proposal and fails when the operator approves it.

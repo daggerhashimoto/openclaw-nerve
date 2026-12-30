@@ -1,10 +1,11 @@
 /** The chat beside the Desk: what it reads, what it follows, where its words go, and that it leaves Chat alone. */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearComposerDrafts, composerDraftFor } from '@/features/chat/composerDrafts';
 import { EMPTY_QUESTIONS_STATE, type QuestionPrompt } from '@/features/questions/questionModel';
 import { noteDeletedChats } from '@/features/sessions/sessionDeletion';
-import type { GatewayEvent } from '@/types';
+import { resetSkills } from '@/features/workspace/hooks/useSkills';
+import type { GatewayEvent, Session } from '@/types';
 import { NOTHING_ON_THE_WAY, publishOnTheWay } from '../onTheWay';
 import { createInlineReplies } from '../useInlineReplies';
 import { ChatBeside } from './ChatBeside';
@@ -17,6 +18,7 @@ type Rpc = (method: string, params: Record<string, unknown>) => Promise<unknown>
 const listeners = new Set<(event: GatewayEvent) => void>();
 let history: unknown[] = [];
 let approvals: unknown[] = [];
+let sessions: Session[] = [];
 const rpc = vi.fn<Rpc>();
 const gateway = {
   connectionState: 'connected', connectionEpoch: 1, rpc, methods: new Set(['exec.approval.list', 'exec.approval.resolve']), nativeAttention: null,
@@ -27,7 +29,7 @@ let prompts: Record<string, QuestionPrompt> = {};
 let drafts: Record<string, unknown> = {};
 const markSessionRead = vi.fn();
 vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => gateway }));
-vi.mock('@/contexts/SessionContext', () => ({ useSessionContext: () => ({ sessions: [{ sessionKey: CHAT }], agentStatus: {}, busyState: {}, agentName: 'Atlas', markSessionRead }) }));
+vi.mock('@/contexts/SessionContext', () => ({ useSessionContext: () => ({ sessions, agentStatus: {}, busyState: {}, agentName: 'Atlas', markSessionRead }) }));
 vi.mock('@/features/questions/QuestionsContext', () => ({
   useQuestionsContext: () => ({ state: { ...EMPTY_QUESTIONS_STATE, prompts, drafts }, setFreeText, setStep: vi.fn(), toggleOption: vi.fn(), dismissNotice: vi.fn(), readTyped: () => false }),
   useAskedQuestions: () => ({ prompts, known: prompts, historyRedactions: [], canResolve: true }),
@@ -63,6 +65,7 @@ beforeEach(() => {
   prompts = {};
   drafts = {};
   approvals = [];
+  sessions = [{ sessionKey: CHAT }];
   history = [said('user', 'Audit the funnel', 120), said('assistant', 'Two steps lose most people.', 60)];
   setFreeText.mockReset();
   rpc.mockReset();
@@ -74,7 +77,27 @@ beforeEach(() => {
   });
 });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetSkills();
+});
+
 describe('the chat beside the Desk', () => {
+  it('reads the skills of the agent a chat belongs to, also where only its parent names that agent', async () => {
+    const skills = vi.fn(async (url: string) => Response.json(String(url).startsWith('/api/skills')
+      ? { ok: true, skills: [{ name: 'review-pr', description: '', emoji: '', eligible: true, disabled: false, blockedByAllowlist: false }] } : {}));
+    vi.stubGlobal('fetch', skills);
+    sessions = [
+      { sessionKey: 'custom-direct-key', parentSessionKey: 'custom-parent' },
+      { sessionKey: 'custom-parent', parentSessionKey: 'agent:forge:main' },
+    ];
+    history = [said('user', 'Use $review-pr here', 60)];
+    const { container } = show({ sessionKey: 'custom-direct-key' });
+    await waitFor(() => expect(container.querySelector('.md-chip-skill')).toHaveTextContent('$review-pr'));
+    expect(skills.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith('/api/skills'))).toEqual(['/api/skills?agentId=forge']);
+    expect(field()).toBeInTheDocument();
+  });
+
   it('reads the chat it is about, by itself, and says whose it is', async () => {
     const { env } = show();
     expect(await screen.findByText('Two steps lose most people.')).toBeInTheDocument();

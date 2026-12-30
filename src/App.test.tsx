@@ -651,8 +651,9 @@ vi.mock('@/features/sessions/SessionList', () => ({
 }));
 
 vi.mock('@/features/workspace/WorkspacePanel', () => ({
-  WorkspacePanel: ({ agents, onOpenCronModels, onOpenPath }: { agents: ReactNode; onOpenCronModels?: (cronId: string) => void; onOpenPath?: (path: string) => void }) => (
+  WorkspacePanel: ({ agents, inView, onOpenCronModels, onOpenPath }: { agents: ReactNode; inView?: boolean; onOpenCronModels?: (cronId: string) => void; onOpenPath?: (path: string) => void }) => (
     <>
+      <span data-testid="panel-in-view">{String(inView)}</span>
       {agents}
       {onOpenCronModels && <button type="button" onClick={() => onOpenCronModels('c1')}>Model of a cron</button>}
       <button type="button" onClick={() => onOpenPath?.('notes/plan.md')}>A file in a note</button>
@@ -2333,6 +2334,31 @@ describe('App pages from the top bar', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Open a window' }));
     expect(main()).not.toHaveAttribute('inert');
+  });
+});
+
+describe('whether the side panel is in view', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+  });
+
+  it.each(['chat', 'attention', 'kanban'])('counts a panel open under the top bar as in view over the %s view', async (view) => {
+    localStorage.setItem('nerve:viewMode', view);
+    mockViewport(true);
+    render(<App />);
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent(view);
+    expect(await within(screen.getByTestId('topbar-workspace-panel')).findByTestId('panel-in-view')).toHaveTextContent('true');
+  });
+
+  it('counts the column beside the chat as in view only while the chat is', async () => {
+    mockViewport(false);
+    render(<App />);
+    expect(await screen.findByTestId('panel-in-view')).toHaveTextContent('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+    expect(screen.getByTestId('panel-in-view')).toHaveTextContent('false');
+    fireEvent.click(screen.getByRole('button', { name: 'Chat chip' }));
+    expect(screen.getByTestId('panel-in-view')).toHaveTextContent('true');
   });
 });
 

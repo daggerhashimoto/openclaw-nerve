@@ -9,6 +9,8 @@ import { useEffect, useState } from 'react';
  * links until the page reloads.
  */
 let availability: Promise<boolean> | null = null;
+/** The server's answer once it is here, so a message mounted later is right from its first frame. */
+let answer = false;
 
 function askServer(): Promise<boolean> {
   if (availability) return availability;
@@ -17,7 +19,11 @@ function askServer(): Promise<boolean> {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return response.json() as Promise<{ available?: unknown } | null>;
     })
-    .then((body) => body?.available === true)
+    .then((body) => {
+      const available = body?.available === true;
+      if (availability === asked) answer = available;
+      return available;
+    })
     .catch(() => {
       if (availability === asked) availability = null;
       return false;
@@ -28,11 +34,12 @@ function askServer(): Promise<boolean> {
 
 export function resetInboundDownloadsForTests() {
   availability = null;
+  answer = false;
 }
 
 /** True once the server has said it can serve inbound files; false while it has not or when it cannot. */
 export function useInboundDownloads(wanted: boolean): boolean {
-  const [available, setAvailable] = useState(false);
+  const [available, setAvailable] = useState(answer);
   useEffect(() => {
     if (!wanted) return;
     let cancelled = false;

@@ -69,6 +69,7 @@ import { buildAgentSidebarTree, flattenAllTreeNodes } from '@/features/sessions/
 import { pruneHiddenRows, useHiddenRows } from '@/features/sessions/hiddenRows';
 import { usePinnedSessions } from '@/features/sessions/pinnedSessions';
 import { createAgentSwitchCommands, createCommands, createModelCommands, createSessionCommands } from '@/features/command-palette/commands';
+import { useInstalledThemes } from '@/lib/useInstalledThemes';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
 import { DEFAULT_CHAT_PATH_LINKS_CONFIG, parseChatPathLinksConfig, type ChatPathLinksConfig } from '@/features/chat/chatPathLinks';
 import { fileTabId, tabFilePath } from '@/features/file-browser/fileTabId';
@@ -85,6 +86,7 @@ import { getInitialViewMode } from '@/features/attention/initialViewMode';
 import {
   AGENTS_WIDTH, PANEL_LEAST, PANEL_WIDTH, useSidePanelState, widestPanel, type PanelTab,
 } from '@/features/workspace/sidePanelState';
+import { PanelSessions } from '@/features/workspace/panel/agentOrder';
 import type { ModelsStore } from '@/features/models/store';
 import type { OpenSettingsRequest } from '@/features/models/types';
 import { type BeadLinkTarget, type OpenBeadTab, buildBeadTabId } from '@/features/beads';
@@ -1075,6 +1077,7 @@ export default function App({ onLogout }: AppProps) {
     setPendingCreateTask(nextOpenRequestNonce());
   }, [chooseViewMode]);
 
+  const installedThemes = useInstalledThemes();
   const staticCommands = useMemo(() => {
     const all = createCommands({
       onNewSession: openSpawnDialog,
@@ -1095,7 +1098,7 @@ export default function App({ onLogout }: AppProps) {
       onCreateTask: openCreateTask,
       canShowKanban: kanbanVisible,
       onOpenModels: canShowModels ? () => openModels() : undefined,
-    });
+    }, installedThemes);
     if (!spawnAbsent && !resetAbsent) return all;
     return all.filter((cmd) => {
       if (spawnAbsent && cmd.id === 'new-session') return false;
@@ -1103,7 +1106,7 @@ export default function App({ onLogout }: AppProps) {
       return true;
     });
   }, [openSpawnDialog, handleReset, toggleSound, handleAbort, intervention?.canStop, openConnectionSettings, openSettings, openSearch,
-    setTheme, setFont, setTtsProvider, handleToggleWakeWord,
+    setTheme, installedThemes, setFont, setTtsProvider, handleToggleWakeWord,
     refreshSessions, chooseViewMode, openToday, openCreateTask, kanbanVisible, canShowModels, openModels, spawnAbsent, resetAbsent]);
 
   // Keyboard shortcut handlers with useCallback
@@ -1727,6 +1730,7 @@ export default function App({ onLogout }: AppProps) {
             title={openChat.title}
             agentLetters={currentRootAgentId ? agentLetters.get(currentRootAgentId) : undefined}
             agentId={currentRootAgentId ?? undefined}
+            agents={knownAgents}
             kind={openChat.kind}
             tasks={kanbanVisible}
             onOpenCron={openCronsTab}
@@ -1825,39 +1829,41 @@ export default function App({ onLogout }: AppProps) {
 
   /** What opens another room or view from the panel under the top bar closes it, so it is not left over the room. */
   const renderSidePanel = (compact: { opensAt: 'agents' | 'wide'; close: () => void } | null) => (
-    <PanelErrorBoundary name="Side panel">
-      <Suspense fallback={<div className="flex-1" />}>
-        <WorkspacePanel
-          agents={renderAgents(compact?.close)}
-          workspaceAgentId={workspaceAgentId}
-          compact={compact !== null}
-          inView={viewMode === 'chat'}
-          opensAt={compact?.opensAt}
-          onOpenBoard={() => {
-            compact?.close();
-            setViewMode('kanban');
-          }}
-          onOpenSession={(key) => {
-            compact?.close();
-            openAgentChat(key);
-          }}
-          onOpenCronModels={canShowModels ? (cronId) => {
-            compact?.close();
-            openCronModels(cronId);
-          } : undefined}
-          focusRequest={workspaceFocusRequest}
-          fileChanges={fileChanges}
-          fileResync={fileTreeResyncRequest}
-          onOpenPath={compact ? (path, basePath) => {
-            // A file opens as a tab over the chat. The panel covers that, and it can stand over the Desk or Tasks
-            compact.close();
-            if (viewMode === 'chat') return openWorkspacePath(path, basePath);
-            setPathForChat({ path, basePath });
-            setViewMode('chat');
-          } : openWorkspacePath}
-        />
-      </Suspense>
-    </PanelErrorBoundary>
+    <PanelSessions.Provider value={sessions}>
+      <PanelErrorBoundary name="Side panel">
+        <Suspense fallback={<div className="flex-1" />}>
+          <WorkspacePanel
+            agents={renderAgents(compact?.close)}
+            workspaceAgentId={workspaceAgentId}
+            compact={compact !== null}
+            inView={compact !== null || viewMode === 'chat'}
+            opensAt={compact?.opensAt}
+            onOpenBoard={() => {
+              compact?.close();
+              setViewMode('kanban');
+            }}
+            onOpenSession={(key) => {
+              compact?.close();
+              openAgentChat(key);
+            }}
+            onOpenCronModels={canShowModels ? (cronId) => {
+              compact?.close();
+              openCronModels(cronId);
+            } : undefined}
+            focusRequest={workspaceFocusRequest}
+            fileChanges={fileChanges}
+            fileResync={fileTreeResyncRequest}
+            onOpenPath={compact ? (path, basePath) => {
+              // A file opens as a tab over the chat. The panel covers that, and it can stand over the Desk or Tasks
+              compact.close();
+              if (viewMode === 'chat') return openWorkspacePath(path, basePath);
+              setPathForChat({ path, basePath });
+              setViewMode('chat');
+            } : openWorkspacePath}
+          />
+        </Suspense>
+      </PanelErrorBoundary>
+    </PanelSessions.Provider>
   );
   const renderRightPanels = () => renderSidePanel(null);
   // Two buttons of the compact top bar lead to the same panel, one of them to its first tab
@@ -2384,6 +2390,7 @@ export default function App({ onLogout }: AppProps) {
           view={incomingCall}
           agentName={incomingCaller.name}
           agentLetters={incomingCaller.letters}
+          agentId={incomingCall.request.agentId}
           onAnswer={() => { void incomingCalls.answer(incomingCall.request.id); }}
           onDecline={() => { void incomingCalls.decline(incomingCall.request.id); }}
         />

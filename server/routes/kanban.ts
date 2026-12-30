@@ -9,6 +9,7 @@
  * POST   /api/kanban/tasks/:id/reorder — Reorder / move a task
  * GET    /api/kanban/config         — Get board config
  * PUT    /api/kanban/config         — Update board config
+ * POST   /api/kanban/triage/sweep   — Plan (and optionally apply) auto-assign + dedupe
  * @module
  */
 
@@ -28,7 +29,26 @@ import {
   ProposalAlreadyResolvedError,
   matchesRunIdentifier,
 } from '../lib/kanban-store.js';
-import { InvalidKanbanAssigneeError, kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
+import { InvalidKanbanAssigneeError, canonicalizeKanbanAssignee, kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from '../lib/kanban-assignee.js';
+import {
+  MAX_LABELS,
+  TRIAGE_ACTOR,
+  TRIAGE_LABEL,
+  createTriageOf,
+  duplicateLabel,
+  isAssignmentDismissed,
+  isDuplicateDismissed,
+  isEnded,
+  isTriageable,
+  isValidTriagePatterns,
+  loadTriageRules,
+  matchRule,
+  normalizeTitle,
+  planSweep,
+  recordTriageLabels,
+  staleDuplicateLabels,
+  triageConfigOf,
+} from '../lib/kanban-triage.js';
 import { invokeGatewayTool } from '../lib/gateway-client.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
 import { listPollSessions } from '../lib/list-poll-sessions.js';
@@ -300,10 +320,11 @@ const KANBAN_PROMPT_MAX_NOTES = 5;
  * The feedback notes a task had at `before`, or all of them when no time is given (a launch builds
  * the instructions from the task as it stands). A note written after a run started — a client can
  * PATCH feedback while the child runs — was in no prompt, so a report of that run must not name it.
+ * Triage writes its own notes into the feedback; they are for the operator, not from them.
  */
 function operatorNotesFor(task: KanbanTask, before?: number): string[] {
   return (task.feedback ?? [])
-    .filter((entry) => entry.note?.trim() && (before === undefined || entry.at <= before))
+    .filter((entry) => entry.by !== TRIAGE_ACTOR && entry.note?.trim() && (before === undefined || entry.at <= before))
     .slice(-KANBAN_PROMPT_MAX_NOTES)
     .map((entry) => entry.note.trim());
 }
@@ -1032,6 +1053,31 @@ const columnSchema = z.object({
   visible: z.boolean(),
 });
 
+function isAssignable(assignee: TaskActor): boolean {
+  try {
+    return canonicalizeKanbanAssignee(assignee) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+const triageRuleSchema = z.object({
+  pattern: z.string().min(1).max(500),
+  not: z.array(z.string().min(1).max(500)).max(20).optional(),
+  // A rule nobody can be assigned by would be passed over, and its cards would go to a later rule
+  assignee: taskActorSchema.refine(isAssignable, { message: 'must be operator or an agent other than agent:main' }),
+  why: z.string().max(300).optional(),
+}).refine((rule) => isValidTriagePatterns(rule.pattern, rule.not), {
+  message: 'pattern and not guards must be valid, bounded regular expressions: at most one open wildcard such as .*, or two after a leading ^',
+});
+
+const triageSchema = z.object({
+  rules: z.array(triageRuleSchema).max(200).optional(),
+  autoAssignOnCreate: z.boolean().optional(),
+  sweepMaxPerRun: z.number().int().min(1).max(200).optional(),
+  duplicateLabels: z.boolean().optional(),
+});
+
 const configSchema = z.object({
   columns: z.array(columnSchema).min(1).max(10).optional(),
   defaults: z.object({
@@ -1041,6 +1087,12 @@ const configSchema = z.object({
   proposalPolicy: z.enum(['confirm', 'auto']).optional(),
   defaultModel: z.string().max(100).optional(),
   defaultThinking: z.string().max(20).optional(),
+  triage: triageSchema.optional(),
+});
+
+const triageSweepSchema = z.object({
+  apply: z.boolean().optional(),
+  max: z.number().int().min(1).max(200).optional(),
 });
 
 // ── Proposal schemas ─────────────────────────────────────────────────
@@ -1254,7 +1306,8 @@ app.post('/api/kanban/tasks', rateLimitGeneral, async (c) => {
 
   try {
     const task = await store.createTask(parsed.data);
-    return c.json(task, 201);
+    const triaged = await triageOnCreate(store, task);
+    return c.json(triaged ?? task, 201);
   } catch (err) {
     const invalidStatusResponse = handleInvalidTaskStatusError(c, err);
     if (invalidStatusResponse) return invalidStatusResponse;
@@ -1475,6 +1528,237 @@ app.put('/api/kanban/config', rateLimitGeneral, async (c) => {
     if (invalidStatusResponse) return invalidStatusResponse;
     throw err;
   }
+});
+
+// ── Triage ───────────────────────────────────────────────────────────
+
+/**
+ * Auto-assign a freshly created task when the board opts into triage and the
+ * title matches a rule. Best effort: any failure returns the untouched task.
+ */
+async function triageOnCreate(store: ReturnType<typeof getKanbanStore>, task: KanbanTask): Promise<KanbanTask | undefined> {
+  try {
+    const decision = createTriageOf(task, await store.getConfig());
+    if (!decision) return undefined;
+    return await store.updateTask(
+      task.id,
+      task.version,
+      {
+        assignee: decision.assignee,
+        labels: decision.labels,
+        feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note: decision.note }],
+      },
+      TRIAGE_ACTOR,
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/** Read every card on the board: listTasks clamps one page to 200 items. */
+async function readAllKanbanTasks(store: ReturnType<typeof getKanbanStore>): Promise<KanbanTask[]> {
+  const items: KanbanTask[] = [];
+  for (let offset = 0; ;) {
+    const page = await store.listTasks({ limit: 200, offset });
+    items.push(...page.items);
+    if (!page.hasMore || page.items.length === 0) break;
+    offset += page.items.length;
+  }
+  return items;
+}
+
+// POST /api/kanban/triage/sweep
+app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
+  const store = getKanbanStore();
+
+  let body: unknown = {};
+  try {
+    const text = await c.req.text();
+    if (text) body = JSON.parse(text);
+  } catch {
+    return c.json({ error: 'validation_error', details: 'Invalid JSON body' }, 400);
+  }
+
+  const parsed = triageSweepSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({
+      error: 'validation_error',
+      details: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+    }, 400);
+  }
+
+  const config = await store.getConfig();
+  const triage = triageConfigOf(config);
+  if (!triage) {
+    return c.json({ error: 'triage_disabled', details: 'Set triage in the board config (PUT /api/kanban/config) to enable the sweep.' }, 409);
+  }
+  const effective: typeof triage = { ...triage, rules: loadTriageRules(config), sweepMaxPerRun: parsed.data.max ?? triage.sweepMaxPerRun };
+  // Read the complete board: listTasks clamps a page to 200 items, so follow
+  // hasMore until every card has been seen before planning anything.
+  const items = await readAllKanbanTasks(store);
+  const plan = planSweep(items, effective);
+  // An id is free again once its card is deleted, and a new card starts at the
+  // same version, so every write below names the creation it was planned for.
+  const plannedCreations = new Map(items.map((item) => [item.id, item.creationId ?? null]));
+
+  if (!parsed.data.apply) {
+    return c.json({ plan, applied: null });
+  }
+
+  const applied: {
+    assignments: Array<{ id: string; to: string }>;
+    duplicates: Array<{ id: string; of: string }>;
+    cleanups: Array<{ id: string; removed: string[] }>;
+    skipped: string[];
+  } = {
+    assignments: [],
+    duplicates: [],
+    cleanups: [],
+    skipped: [],
+  };
+  for (const assignment of plan.assignments) {
+    try {
+      const task = await store.getTask(assignment.id);
+      // Revalidate against the fresh card: planning ran on an earlier snapshot,
+      // so a card that was assigned, started, moved to a protected status or
+      // renamed since then is skipped instead of overwritten.
+      if (task.assignee || isAssignmentDismissed(task) || task.run?.status === 'running' || !isTriageable(task)) {
+        applied.skipped.push(assignment.id);
+        continue;
+      }
+      const rule = matchRule(effective.rules ?? [], task.title);
+      if (!rule || rule.assignee !== assignment.to) {
+        applied.skipped.push(assignment.id);
+        continue;
+      }
+      if (task.labels.length >= MAX_LABELS) {
+        applied.skipped.push(assignment.id);
+        continue;
+      }
+      const labels = [...task.labels, TRIAGE_LABEL];
+      const note = `Nerve triage: auto-assigned via sweep — ${assignment.rule}. Clear the assignee to undo.`;
+      await store.updateTask(
+        assignment.id,
+        task.version,
+        { assignee: assignment.to, labels, feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }] },
+        TRIAGE_ACTOR,
+        { creationId: plannedCreations.get(assignment.id) },
+      );
+      applied.assignments.push({ id: assignment.id, to: assignment.to });
+    } catch (err) {
+      if (err instanceof VersionConflictError || err instanceof TaskNotFoundError) applied.skipped.push(assignment.id);
+      else throw err;
+    }
+  }
+  for (const duplicate of plan.duplicates) {
+    try {
+      const task = await store.getTask(duplicate.id);
+      let twin: KanbanTask | undefined;
+      try {
+        twin = await store.getTask(duplicate.of);
+      } catch (err) {
+        if (!(err instanceof TaskNotFoundError)) throw err;
+      }
+      const stillDuplicate = !!twin &&
+        twin.id !== task.id &&
+        (twin.creationId ?? null) === plannedCreations.get(twin.id) &&
+        !isEnded(twin) &&
+        normalizeTitle(twin.title) === normalizeTitle(task.title) &&
+        (twin.createdAt < task.createdAt || (twin.createdAt === task.createdAt && twin.id.localeCompare(task.id) < 0));
+      if (task.run?.status === 'running' || !isTriageable(task) || !stillDuplicate || isDuplicateDismissed(task, duplicate.of)) {
+        applied.skipped.push(duplicate.id);
+        continue;
+      }
+      const label = duplicateLabel(duplicate.of);
+      // Drop stale duplicate labels while setting the current canonical label.
+      const stale = staleDuplicateLabels(task, duplicate.of);
+      const added = task.labels.includes(label) ? [] : [label];
+      if (added.length === 0 && stale.length === 0) continue;
+      const nextLabels = [...task.labels.filter((existing) => !stale.includes(existing)), ...added];
+      if (nextLabels.length > MAX_LABELS) {
+        applied.skipped.push(duplicate.id);
+        continue;
+      }
+      const undo = [
+        ...added.map((name) => `remove ${name}`),
+        ...(stale.length > 0 ? [`re-add ${stale.join(', ')}`] : []),
+      ];
+      const note = `Nerve triage: possible duplicate of '${duplicate.ofTitle}' (${duplicate.of}).` +
+        (undo.length > 0 ? ` Undo: ${undo.join('; ')}.` : '');
+      await store.updateTask(
+        duplicate.id,
+        task.version,
+        {
+          labels: nextLabels,
+          triageLabels: recordTriageLabels(task, added, stale),
+          feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }],
+        },
+        TRIAGE_ACTOR,
+        { creationId: plannedCreations.get(duplicate.id) },
+      );
+      applied.duplicates.push({ id: duplicate.id, of: duplicate.of });
+    } catch (err) {
+      if (err instanceof VersionConflictError || err instanceof TaskNotFoundError) applied.skipped.push(duplicate.id);
+      else throw err;
+    }
+  }
+  // Re-read the board for cleanups: a twin can appear between planning and
+  // the write, which turns a "stale" marker into the current canonical one.
+  const cleanupItems = plan.cleanups.length > 0 ? await readAllKanbanTasks(store) : [];
+  // Index the refreshed board once by normalized title; each cleanup then
+  // checks its fresh target without rescanning and re-normalizing every card.
+  const cleanupByTitle = new Map<string, KanbanTask[]>();
+  for (const item of cleanupItems) {
+    if (isEnded(item)) continue;
+    const norm = normalizeTitle(item.title);
+    if (!norm) continue;
+    const group = cleanupByTitle.get(norm);
+    if (group) group.push(item);
+    else cleanupByTitle.set(norm, [item]);
+  }
+  for (const cleanup of plan.cleanups) {
+    try {
+      const task = await store.getTask(cleanup.id);
+      if (task.run?.status === 'running' || !isTriageable(task)) {
+        applied.skipped.push(cleanup.id);
+        continue;
+      }
+      const norm = normalizeTitle(task.title);
+      // The fresh card itself plus any non-ended twin from the refreshed board;
+      // a card missing from that snapshot is still matched against itself.
+      const twins = norm ? (cleanupByTitle.get(norm) ?? []).filter((other) => other.id !== task.id) : [];
+      const members = [task, ...twins]
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+      const currentCanonicalId = members[0] && members[0].id !== cleanup.id ? members[0].id : undefined;
+      if (currentCanonicalId !== cleanup.canonicalId) {
+        applied.skipped.push(cleanup.id);
+        continue;
+      }
+      // Recompute stale labels against the fresh card so a concurrent label
+      // edit is never clobbered; only duplicate markers not naming the current
+      // canonical are removed.
+      const stale = staleDuplicateLabels(task, currentCanonicalId);
+      const keep = task.labels.filter((label) => !stale.includes(label));
+      if (stale.length === 0) continue;
+      const note = `Nerve triage: removed obsolete duplicate labels: ${stale.join(', ')}. Re-add them to undo.`;
+      await store.updateTask(
+        cleanup.id,
+        task.version,
+        {
+          labels: keep,
+          triageLabels: recordTriageLabels(task, [], stale),
+          feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }],
+        },
+        TRIAGE_ACTOR,
+        { creationId: plannedCreations.get(cleanup.id) },
+      );
+      applied.cleanups.push({ id: cleanup.id, removed: stale });
+    } catch (err) {
+      if (err instanceof VersionConflictError || err instanceof TaskNotFoundError) applied.skipped.push(cleanup.id);
+      else throw err;
+    }
+  }
+  return c.json({ plan, applied });
 });
 
 // ── Proposal routes ──────────────────────────────────────────────────

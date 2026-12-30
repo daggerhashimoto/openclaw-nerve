@@ -3,10 +3,11 @@
  *
  * Listing them can take the gateway 15 seconds, so nothing waits for it: a list that was read once stays
  * on screen while a newer one is on its way, also after another agent or another tab. It does not
- * update by itself. `readAgain` asks for a newer one, at most once a minute.
+ * update by itself. `readAgain` asks for a newer one, at most once a minute. Everybody who shows an
+ * agent's skills shows the same list, whoever read it.
  */
 
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { fetchGatewayRoute, forgetGatewayRouteAnswer, gatewayRouteEpochNow, gatewayRouteUnsupportedNow, useGatewayRouteEpoch, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 
@@ -35,14 +36,35 @@ export interface Skill {
   missing?: SkillMissing;
 }
 
+/** The agent can use it as things are: nothing is missing, and nobody turned it off or keeps it from the agent. */
+export function isSkillReady(skill: Skill): boolean {
+  return skill.eligible && !skill.disabled && !skill.blockedByAllowlist;
+}
+
 interface SkillsList {
   skills: Skill[];
   readAt: number;
   connection: number;
+  /** Which read it came from, counted by when they were asked. */
+  asked: number;
 }
 
 /** The last list of each agent, for as long as the page is open. */
 const lists = new Map<string, SkillsList>();
+const listeners = new Set<() => void>();
+let reads = 0;
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+/** An answer that was asked for before the one on screen is older news, however late it comes. */
+function keep(agentId: string, list: SkillsList): void {
+  if ((lists.get(agentId)?.asked ?? 0) > list.asked) return;
+  lists.set(agentId, list);
+  for (const listener of listeners) listener();
+}
 
 /** Forget every list (tests). */
 export function resetSkills(): void {
@@ -52,11 +74,13 @@ export function resetSkills(): void {
 const NONE: Skill[] = [];
 
 export function useSkills(agentId: string = 'main', { active = true }: { active?: boolean } = {}) {
-  const [answer, setAnswer] = useState<{ agentId: string; list: SkillsList | null; error: string | null }>(
-    () => ({ agentId, list: lists.get(agentId) ?? null, error: null }),
+  const readList = () => lists.get(agentId) ?? null;
+  const shared = useSyncExternalStore(subscribe, readList, readList);
+  // What became of this caller's own reads. `over` is the list an error left in place
+  const [own, setOwn] = useState<{ agentId: string; loading: boolean; error: string | null; over: SkillsList | null }>(
+    { agentId, loading: false, error: null, over: null },
   );
-  if (answer.agentId !== agentId) setAnswer({ agentId, list: lists.get(agentId) ?? null, error: null });
-  const [loadingFor, setLoadingFor] = useState<string | null>(null);
+  if (own.agentId !== agentId) setOwn({ agentId, loading: false, error: null, over: null });
   const requestRef = useRef<{ agentId: string; controller: AbortController } | null>(null);
   // The listing runs this host's OpenClaw CLI, so only the route can say there is none to run (and
   // the gateway has no skills.status either). It says so once per connection; nothing is asked after.
@@ -68,24 +92,26 @@ export function useSkills(agentId: string = 'main', { active = true }: { active?
     requestRef.current?.controller.abort();
     const request = { agentId, controller: new AbortController() };
     requestRef.current = request;
-    setLoadingFor(agentId);
+    setOwn((now) => (now.agentId === agentId ? { ...now, loading: true } : now));
+    const over = lists.get(agentId) ?? null;
+    reads += 1;
+    const asked = reads;
 
-    let result: Pick<typeof answer, 'error'> & { list?: SkillsList } = { error: null };
+    let result: { error: string | null; list?: SkillsList } = { error: null };
     try {
       const res = await fetchGatewayRoute(`${SKILLS_URL}?${new URLSearchParams({ agentId })}`, { signal: request.controller.signal });
       const data = (await res.json().catch(() => null)) as { ok?: boolean; skills?: Skill[]; error?: string } | null;
       if (!isGatewayUnsupported(data)) {
         if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch skills');
-        result = { error: null, list: { skills: data.skills ?? [], readAt: Date.now(), connection: gatewayRouteEpochNow() } };
+        result = { error: null, list: { skills: data.skills ?? [], readAt: Date.now(), connection: gatewayRouteEpochNow(), asked } };
       }
     } catch (err) {
       result = { error: (err as Error).message };
     }
     if (request.controller.signal.aborted || requestRef.current !== request) return;
     requestRef.current = null;
-    setLoadingFor(null);
-    if (result.list) lists.set(agentId, result.list);
-    setAnswer((now) => (now.agentId === agentId ? { agentId, list: result.list ?? now.list, error: result.error } : now));
+    if (result.list) keep(agentId, result.list);
+    setOwn((now) => (now.agentId === agentId ? { agentId, loading: false, error: result.error, over } : now));
   }, [agentId]);
 
   // Asks also after "not available": an OpenClaw CLI may be on this host by now. That drops the answer,
@@ -117,13 +143,14 @@ export function useSkills(agentId: string = 'main', { active = true }: { active?
     requestRef.current = null;
   }, [agentId]);
 
-  const list = answer.agentId === agentId && !unavailable ? answer.list : null;
+  const list = unavailable ? null : shared;
   return {
     skills: list?.skills ?? NONE,
     /** A list was read, even an empty one. */
     known: list !== null,
-    isLoading: loadingFor === agentId,
-    error: answer.agentId === agentId ? answer.error : null,
+    isLoading: own.loading,
+    /** Why this caller's last read failed, until anybody reads a newer list. */
+    error: own.over === shared ? own.error : null,
     refresh,
     readAgain,
     unavailable,

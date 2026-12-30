@@ -76,7 +76,10 @@ export function checkFileAgainstPolicy(
   const image = isImageFile({ name: file.name, type: file.type ?? '' });
   const limit = image ? policy.maxImageBytes : policy.maxBytes;
   if (file.size <= limit) return null;
-  return `"${file.name}" is ${formatByteLimit(file.size)}, over the Gateway's limit of ${formatByteLimit(limit)} for one ${image ? 'image' : 'attachment'}.`;
+  // A file just over the limit rounds to the same words, which would say that it fits
+  const rounded = formatByteLimit(file.size) !== formatByteLimit(limit);
+  const words = (bytes: number) => (rounded ? formatByteLimit(bytes) : `${bytes.toLocaleString('en-US')} bytes`);
+  return `"${file.name}" is ${words(file.size)}, over the Gateway's limit of ${words(limit)} for one ${image ? 'image' : 'attachment'}.`;
 }
 
 /** The size of the request that carries these files and this text, as the Gateway counts it (base64, then the frame). */

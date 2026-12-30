@@ -597,6 +597,34 @@ describe('with older pages loaded', () => {
     expect(shape(all())).toEqual(rowsOf([...entries.slice(-(historyRowsEntries(rows, entries))), ...arrived]));
   });
 
+  it('keeps the answer to a new prompt through a stale recovery that ends at the same answer to the one before', async () => {
+    const now = Date.now();
+    const entry = (role: 'user' | 'assistant', id: string, at: number, more: Partial<ChatMessage>, meta: Record<string, unknown>) =>
+      ({ role, timestamp: now + at, ...more, __openclaw: { id, ...meta } }) as ChatMessage;
+    const stale = [
+      entry('user', 'u-a', -40_000, { content: 'Run the tests', idempotencyKey: 'run-a:user' }, { idempotencyKey: 'run-a:user' }),
+      entry('assistant', 'a-a', -30_000, { content: 'All green.' }, { runId: 'run-a', runTerminal: true }),
+    ];
+    const rpc = vi.fn(async () => ({ messages: structuredClone(stale), hasMore: false, sessionId: 's' }));
+    const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef: { current: ROOM } }));
+    act(() => { hook.result.current.resetMessageState(ROOM); });
+    await act(async () => { await hook.result.current.loadHistory(ROOM); });
+    const all = () => hook.result.current.getAllMessages();
+    const prompt: ChatMsg = { msgId: 'local-b', role: 'user', html: '', rawText: 'Again', timestamp: new Date(now - 20_000), tempId: 'run-b' };
+    const final = markLiveFinal(processChatMessages([{ role: 'assistant', content: 'All green.', timestamp: now - 10_000 }]), 'run-b');
+    act(() => { hook.result.current.applyMessageWindow(mergeFinalMessages([...all(), prompt], final, 'run-b'), false); });
+
+    for (let i = 0; i < 2; i++) {
+      await act(async () => {
+        const read = await readChatHistory({ rpc, sessionKey: ROOM, limit: 100 });
+        hook.result.current.stageRead(ROOM, read).apply({ merge: true, force: true });
+      });
+    }
+    // The prompt the read lacks is still in front of its answer
+    expect(all().map((row) => row.tempId ?? row.liveFinal?.runId ?? row.terminalRunId ?? row.idempotencyKey)).toEqual(['run-a:user', 'run-a', 'run-b', 'run-b']);
+    expect(all().map((row) => row.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+  });
+
   it('keeps a reply the agent just sent, and the prompt still sending, through a read', async () => {
     const { gateway, hook, all, rows } = await scrolledUp();
     const prompt: ChatMsg = {

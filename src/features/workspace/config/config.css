@@ -57,7 +57,7 @@
     content: "";
     position: absolute;
     inset: 0 calc(-12 * var(--u));
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     pointer-events: none;
     transition: background-color var(--motion-touch) var(--motion-ease);
   }
@@ -293,7 +293,7 @@
   overflow-wrap: anywhere;
 }
 .config-lead {
-  font-family: var(--font-serif);
+  font-family: var(--font-heading);
   font-size: calc(18.4 * var(--u));
   line-height: calc(28 * var(--u));
   letter-spacing: 0;
@@ -312,7 +312,7 @@
   margin-top: calc(12 * var(--u));
 }
 .config-text .markdown-content :is(h1, h2, h3, h4, h5, h6) {
-  font-family: var(--font-serif);
+  font-family: var(--font-heading);
   font-size: 1rem;
   line-height: calc(22 * var(--u));
   letter-spacing: 0;

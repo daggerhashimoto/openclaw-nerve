@@ -2,7 +2,7 @@ import {
   useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref,
 } from 'react';
-import { ArrowUp, Command, Mic, Paperclip, Sparkles, X } from 'lucide-react';
+import { ArrowUp, Command, Mic, Paperclip, Reply, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Keycap } from '@/components/ui/Keycap';
 import { Lamp } from '@/components/ui/Lamp';
@@ -10,36 +10,43 @@ import { ToolButton } from '@/components/ui/ToolButton';
 import { WordButton } from '@/components/ui/WordButton';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { SecretField } from '@/features/questions/SecretField';
+import { getSessionAgentId } from '@/features/sessions/sessionKeys';
+import { useAgents } from '@/features/sessions/useAgents';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { useInputHistory } from '@/hooks/useInputHistory';
 import { useMentionMenu } from '@/hooks/useMentionMenu';
-import { useAgents } from '@/features/sessions/useAgents';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useTabCompletion } from '@/hooks/useTabCompletion';
 import { formatWorkspacePathAddToChat, mergeAddToChatText } from './addToChat';
 import { BetterCard } from './better/BetterCard';
 import { useBetterPrompt } from './better/useBetterPrompt';
-import { AttachedFiles } from './box/AttachedFiles';
+import { AttachedFiles, DropArea } from './box/AttachedFiles';
+import { fileHold, filesSaid, leftOutWords, missingWords } from './box/attachmentWords';
 import { BoxRow } from './box/BoxRow';
+import { ComposerPrediction } from './box/ComposerPrediction';
 import { fieldWords, type BoxState } from './box/boxState';
-import { sendFailureText, type FieldQuestion, type SendMessage } from './box/field';
+import { sendFailureText, withReply, type FieldQuestion, type SendMessage } from './box/field';
 import { MentionMenu } from './box/MentionMenu';
+import { getMentionQuery } from './box/mentions';
 import { PillText } from './box/PillText';
 import { SlashMenu } from './box/SlashMenu';
-import { filterSlashCommands, getSlashCommandQuery, slashTokenEnd, type SlashCommandOption } from './box/slashCommands';
-import { hasResolvableLocalPath, markGatewayFiles } from './box/staging';
+import { filterSlashCommands, getSlashCommandQuery, isKnownSlashCommand, slashTokenEnd, type SlashCommandOption } from './box/slashCommands';
+import { hasResolvableLocalPath, markFiles } from './box/staging';
 import { useAttachments } from './box/useAttachments';
 import { useLeftAnswers } from './box/useLeftAnswers';
 import type { Column } from './box/useColumn';
 import { useVoiceDraft } from './box/useVoiceDraft';
-import { clearComposerDrafts, composerDraftFor, type StagedAttachment } from './composerDrafts';
+import { clearComposerDrafts, composerDraftFor, filesBack, ownFiles, REATTACH, type StagedAttachment } from './composerDrafts';
 import { fileMimeType } from './gatewayAttachments';
+import { appendQuote, type MessageAction } from './messageActions';
 import { UNKNOWN_DELIVERY, type GatewayUploadFile, type OutgoingUploadPayload, type SendResult, type UploadAttachmentDescriptor } from './types';
 
 export interface InputBarProps {
   ref?: Ref<InputBarHandle>;
   /** The open question, while the field writes its answer. */
   question?: FieldQuestion;
+  /** A folded question, approval or waiting message still takes precedence over a suggestion. */
+  predictionsDisabled?: boolean;
   /** Sends the message. A result that says it was not sent keeps the text and the files in the composer. */
   onSend: SendMessage;
   /** What the box is for right now. It says so in the empty field and on the main button. */
@@ -66,6 +73,7 @@ export interface InputBarProps {
 export interface InputBarHandle {
   focus: () => void;
   injectText: (text: string, mode?: 'replace' | 'append') => void;
+  compose?: (action: MessageAction, room?: string) => void;
   addWorkspacePath: (path: string, kind: 'file' | 'directory', agentId?: string) => Promise<void>;
 }
 
@@ -79,7 +87,7 @@ const NOT_YET = 'Not sent';
 /** The field of the message box with its bar, and the lines above it that belong to the draft. */
 export function InputBar({
   ref, onSend, question, state = 'rest', quietMain = false, running, prompts, menus, column = 'wide',
-  onWakeWordState, agentName = 'Agent', onOpenCommandPalette, backEnabled = true,
+  onWakeWordState, agentName = 'Agent', onOpenCommandPalette, backEnabled = true, predictionsDisabled = false,
 }: InputBarProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const secretRef = useRef<HTMLInputElement>(null);
@@ -93,22 +101,26 @@ export function InputBar({
   const questionRef = useRef(question);
   const draft = useMemo(() => composerDraftFor(currentSession ?? ''), [currentSession]);
   const {
-    text: draftText, stagedAttachments, attachmentError, answering, recordings, unknown,
-    sending: isPreparingInline, staging: stagingUploadCount,
+    text: draftText, stagedAttachments, attachmentError, leftOut, missing, answering, recordings, unknown, reply,
+    sending: isSending, sendingIds,
   } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  // What is on its way belongs to the message that took it along, and not to the one being written now
+  const own = useMemo(() => ownFiles({ stagedAttachments, sendingIds }), [stagedAttachments, sendingIds]);
   const { setAttachments: setStagedAttachments, setError: setAttachmentError } = draft;
+  const holdId = useId();
   useLeftAnswers(currentSession);
-  const isStagingAttachments = stagingUploadCount > 0;
   const online = useOnlineStatus();
   const [offlineSendBlocked, setOfflineSendBlocked] = useState(false);
   const [sendError, setSendError] = useState(false);
+  /** The hold somebody tried to send against. It says so until the files stand differently. */
+  const [pressedHold, setPressedHold] = useState<string | null>(null);
 
   // ─── Whose words the field holds ──────────────────────────────────────────
   // The chat's own draft, or the answer to the open question, which lives with the question. A draft
   // that was already there stays a draft: it is not an answer until somebody says so.
   const [setAside, setSetAside] = useState<{ visit: object; id: string } | null>(null);
   const hasDraft = draftText.trim() !== '';
-  const asMessage = !question || (!question.secret && (stagedAttachments.length > 0 || draftText.startsWith('/')));
+  const asMessage = !question || (!question.secret && (own.length > 0 || draftText.startsWith('/')));
   const inTheWay = !asMessage && hasDraft && question.text === '' && !(setAside?.visit === visit && setAside.id === question.id);
   const answer = question && !asMessage && !inTheWay ? question : null;
   // Words that were an answer to a question that is over. They go nowhere before somebody says where.
@@ -123,7 +135,7 @@ export function InputBar({
     const prior = draft.read();
     const open = questionRef.current;
     const command = text.startsWith('/');
-    if (open && !open.secret && prior.stagedAttachments.length === 0) {
+    if (open && !open.secret && ownFiles(prior).length === 0) {
       if (answer && !(command && !prior.text.trim())) {
         open.write(text);
         return;
@@ -177,27 +189,28 @@ export function InputBar({
     (inputRef.current ?? secretRef.current)?.focus();
   }, []);
 
-  // ─── Agents after an at ───────────────────────────────────────────────────
+  const voice = useVoiceDraft({ draft, visit, room: currentSession, question, onSend, agentName });
+  const { recording: isRecording, voiceState, wakeWordEnabled, toggleWakeWord, clearError: clearVoiceError } = voice;
+  const canReference = backEnabled && !question && state !== 'asks' && !leftOver && !isRecording && !voice.isStarting && voiceState !== 'transcribing';
   const agents = useAgents();
-  const agentIds = useMemo(() => new Set(agents.map((agent) => agent.id.toLowerCase())), [agents]);
+  const agentIds = useMemo(() => new Set(agents.map(agent => agent.id.toLowerCase())), [agents]);
   const mention = useMentionMenu({
-    agents,
+    agents, agentId: getSessionAgentId(currentSession), enabled: canReference,
     read: () => ({
       text: inputRef.current?.value ?? '',
-      caret: inputRef.current?.selectionStart ?? inputRef.current?.value.length ?? 0,
-      caretEnd: inputRef.current?.selectionEnd ?? inputRef.current?.value.length ?? 0,
+      caret: inputRef.current?.selectionStart ?? 0,
+      caretEnd: inputRef.current?.selectionEnd,
     }),
     apply: ({ text, caret }) => {
       const input = inputRef.current;
-      // A field that went read-only (an answer on its way) keeps the words it holds, not a new mention
       if (!input || input.readOnly) return;
       input.value = text;
+      setFieldText(text);
+      resetTabCompletion();
+      setSlashCommandQuery(null);
       resizeInput();
       input.focus();
       input.setSelectionRange(caret, caret);
-      setFieldText(text);
-      syncSlashStateFromInput(input);
-      focusInput();
     },
   });
   const { reset: resetMention, sync: syncMention } = mention;
@@ -259,13 +272,39 @@ export function InputBar({
   }, [masked]);
   const noteFocus = { onFocus: () => { wasWriting.current = true; }, onBlur: () => { wasWriting.current = false; } };
 
-  const syncSlashStateFromInput = useCallback((input: HTMLTextAreaElement) => {
-    const nextQuery = getSlashCommandQuery(input.value, input.selectionStart ?? input.value.length);
+  const syncSlashStateFromInput = useCallback((input: HTMLTextAreaElement, reopen = false) => {
+    const nextQuery = getSlashCommandQuery(input.value, input.selectionStart);
     setSlashCommandQuery(nextQuery);
-    if (nextQuery === null) setDismissedSlashQuery(null);
+    if (nextQuery === null || reopen) setDismissedSlashQuery(null);
     setSelectedSlashIndex(0);
-    syncMention(input.value, input.selectionStart ?? input.value.length);
-  }, [syncMention]);
+    if (input.selectionStart === input.selectionEnd) syncMention(input.value, input.selectionStart, reopen);
+    else resetMention();
+  }, [syncMention, resetMention]);
+
+  const openShortcut = (kind: '@' | '/' | '$') => {
+    const input = inputRef.current;
+    if (!input || input.readOnly || !canReference) return;
+    const { value, selectionStart: at } = input;
+    input.focus();
+    if (kind === '/') {
+      // Commands always lead. Keep every existing word as the command's arguments.
+      const first = value.slice(0, slashTokenEnd(value));
+      if (first !== '/' && !isKnownSlashCommand(first.toLowerCase())) {
+        input.setRangeText(first ? '/ ' : '/', 0, 0);
+      }
+      input.setSelectionRange(1, 1);
+    } else if (getMentionQuery(value, at)?.kind !== kind) {
+      const before = at && !/[\s(<[{]/.test(value[at - 1]) ? ' ' : '';
+      const after = at < value.length && !/[\s.,;:!?)}\]]/.test(value[at]) ? ' ' : '';
+      input.setRangeText(before + kind + after, at, at);
+      const caret = at + before.length + 1;
+      input.setSelectionRange(caret, caret);
+    } else input.setSelectionRange(at, at);
+    setFieldText(input.value);
+    resetTabCompletion();
+    syncSlashStateFromInput(input, true);
+    resizeInput();
+  };
 
   const injectComposerText = useCallback((text: string, mode: 'replace' | 'append' = 'append') => {
     const input = inputRef.current;
@@ -281,8 +320,6 @@ export function InputBar({
   }, [focusInput, resetTabCompletion, resizeInput, scheduleDeferredResize, setFieldText, syncSlashStateFromInput]);
 
   // ─── Voice ────────────────────────────────────────────────────────────────
-  const voice = useVoiceDraft({ draft, visit, room: currentSession, question, onSend, agentName });
-  const { recording: isRecording, voiceState, wakeWordEnabled, toggleWakeWord, clearError: clearVoiceError } = voice;
   useEffect(() => {
     onWakeWordState?.(wakeWordEnabled, toggleWakeWord);
   }, [wakeWordEnabled, toggleWakeWord, onWakeWordState]);
@@ -298,23 +335,51 @@ export function InputBar({
     if (of === draft && currentVisitRef.current === visit) focusInput();
   }, [draft, visit, focusInput]);
   const {
-    uploadsEnabled, attachmentPolicy, isDragging, dropHandlers, processFiles, removeStagedAttachment,
+    uploadsEnabled, pickerOff, attachmentPolicy, isDragging, dropHandlers, processFiles, removeStagedAttachment, retryAttachment,
     stageWorkspaceFileReference, buildFileReferenceDescriptor, fileAccept,
-  } = useAttachments({ draft, stagedAttachments, inputRef, enabled: backEnabled, locked: isRecording || Boolean(question?.secret), onStaged });
-  // A file cannot be part of an answer, so what was written goes with it as a message
+  } = useAttachments({ draft, inputRef, enabled: backEnabled, locked: isRecording || Boolean(question?.secret), onStaged });
+  /** The message as it would go out now. The reply is separate from editable text and command history: only an ordinary send takes it along. */
+  const messageOf = useCallback((words: string, to: typeof reply) => {
+    const text = words.trim();
+    const context = !text.startsWith('/') && state !== 'review' ? to : undefined;
+    return { text, context, message: withReply(text, context) };
+  }, [state]);
+  const files = useMemo(
+    () => markFiles(own, messageOf(draftText, reply).message, attachmentPolicy),
+    [own, messageOf, draftText, reply, attachmentPolicy],
+  );
+  const tiles = sendingIds?.size ? [...stagedAttachments.filter(({ id }) => sendingIds.has(id)), ...files] : files;
+  const hold = asMessage ? fileHold(files, leftOut, missing) : null;
+  const holdWords = hold && (pressedHold === hold.key ? hold.pressed : hold.why);
+  // A file cannot be part of an answer, so what was written goes with it as a message. One that came back has
+  // the words of its own message with it
   const hadFiles = useRef(false);
   useLayoutEffect(() => {
-    const files = stagedAttachments.length > 0;
-    const first = files && !hadFiles.current;
-    hadFiles.current = files;
+    const some = own.length > 0;
+    const first = own.some(({ returned }) => !returned) && !hadFiles.current;
+    hadFiles.current = some;
     if (!first || !question || question.secret || !question.text.trim()) return;
     draft.update({ text: [draft.read().text, question.text].filter((words) => words.trim()).join('\n\n') });
     question.write('');
-  }, [stagedAttachments, question, draft]);
+  }, [own, question, draft]);
 
+  // Transcript actions belong to the ordinary message only, never a question, command or recording.
+  const canCompose = !question && state !== 'asks' && state !== 'review' && !leftOver && !draftText.trimStart().startsWith('/')
+    && !isRecording && !voice.isStarting && !isSending && !(unknown && !unknown.checked);
   useImperativeHandle(ref, () => ({
     focus: focusInput,
     injectText: injectComposerText,
+    compose: canCompose ? (action: MessageAction, room?: string) => {
+      const input = inputRef.current;
+      if (!input || input.readOnly || draft.disposed || (room !== undefined && room !== currentSession)) return;
+      if (action.kind === 'reply') {
+        draft.update({ reply: action.reply });
+        focusInput();
+      } else {
+        if (isNavigating()) resetHistory();
+        injectComposerText(appendQuote(input.value, action.text), 'replace');
+      }
+    } : undefined,
     addWorkspacePath: async (path: string, kind: 'file' | 'directory', agentId?: string) => {
       if (kind === 'directory') {
         injectComposerText(formatWorkspacePathAddToChat({ source: 'Workspace', kind, path }), 'append');
@@ -322,7 +387,7 @@ export function InputBar({
       }
       await stageWorkspaceFileReference(path, agentId);
     },
-  }), [focusInput, injectComposerText, stageWorkspaceFileReference]);
+  }), [focusInput, injectComposerText, stageWorkspaceFileReference, canCompose, currentSession, draft, isNavigating, resetHistory]);
 
   // ─── Better ───────────────────────────────────────────────────────────────
   // The button exists only when this Gateway listed the optional plugin's method at connect. The run
@@ -345,8 +410,7 @@ export function InputBar({
     setSelectedSlashIndex(0);
   }, [slashCommandQuery]);
   useBackHandler(showSlashMenu && backEnabled, dismissSlashMenu);
-  const showMentionMenu = mention.open && !isRecording && !question?.secret && !undecided && !answer?.locked;
-  useBackHandler(showMentionMenu && backEnabled, mention.dismiss);
+  useBackHandler(mention.open, mention.dismiss);
 
   // ─── Sending ──────────────────────────────────────────────────────────────
   /** Nothing went out: the button says so without a word, and the text stays. */
@@ -365,6 +429,11 @@ export function InputBar({
     if (isRecording) return;
     if (question && !asMessage) {
       if (question.busy) return;
+      // A file that has only just come in makes a message of what is written, and this press was for the answer
+      if (!question.secret && ownFiles(draft.read()).length > 0) {
+        refuse();
+        return;
+      }
       if (fromField && question.fresh?.()) {
         refuse();
         return;
@@ -383,17 +452,23 @@ export function InputBar({
       if (online) question.next(typed);
       return;
     }
-    // A picker/paste upload has not reached the composer yet. Sending now
-    // would omit it; wait for processFiles to stage it.
-    if (isStagingAttachments || draft.read().staging > 0) return;
     // The last send is still going out (files being read, `chat.send` not answered).
     // Its files stay in the composer until it answers, so sending now would send
     // them again as a second message.
     const delivery = draft.read().unknown;
     if (draft.disposed || draft.read().sending || (delivery && !delivery.checked) || leftOver) return;
-    const rawText = inputRef.current?.value ?? '';
-    const text = rawText.trim();
-    if (!text && stagedAttachments.length === 0) {
+    const { text, context, message } = messageOf(inputRef.current?.value ?? '', draft.read().reply);
+    // The files as they are at this press, which can come before a file just pasted was drawn. All of them go,
+    // or nothing does: a press that comes too early is told so, and is not kept for later.
+    const going = draft.read().stagedAttachments;
+    const { leftOut: without, missing: lost } = draft.read();
+    const held = fileHold(markFiles(going, message, attachmentPolicy), without, lost);
+    if (held) {
+      setPressedHold(held.key);
+      refuse();
+      return;
+    }
+    if (!text && going.length === 0) {
       refuse();
       return;
     }
@@ -406,44 +481,29 @@ export function InputBar({
     }
     setOfflineSendBlocked(false);
 
-    // A file the Gateway would refuse stays marked in the composer; nothing is sent until it is removed.
-    // A mark that says the message is too large was made beside the text of that moment, so each file
-    // is marked again for the message that is about to go out: text deleted since leaves it unmarked.
-    let marked = stagedAttachments;
-    if (attachmentPolicy && stagedAttachments.some((item) => item.mode === 'gateway_attachment')) {
-      marked = markGatewayFiles(stagedAttachments, new TextEncoder().encode(text).length, attachmentPolicy);
-      const errors = new Map(marked.map((item) => [item.id, item.error]));
-      setStagedAttachments((prev) => prev.map((item) => (
-        item.mode === 'gateway_attachment' && errors.has(item.id) && errors.get(item.id) !== item.error
-          ? { ...item, error: errors.get(item.id) }
-          : item
-      )));
-    }
-    if (marked.some((item) => item.mode === 'gateway_attachment' && item.error)) {
-      setAttachmentError('Remove the attachments marked in red, then send again.');
-      return;
-    }
-
-    draft.update({ sending: true });
+    const sentIds = new Set(going.map((item) => item.id));
+    draft.update({ sending: true, sendingIds: sentIds });
     const written = draft.read().text;
-    const sentIds = new Set(stagedAttachments.map((item) => item.id));
     let dispatched = false;
     const recover = (reason: string | null, sent?: Extract<SendResult, { ok: false }>) => {
       const typed = draft.read().text;
       draft.update({
         text: [text, typed.trim() ? typed : ''].filter(Boolean).join('\n\n'),
-        attachmentError: reason,
-        ...(sent?.unconfirmed ? { unknown: { sendKey: sent.sendKey ?? '', text, sentIds, voice: false } } : {}),
+        stagedAttachments: draft.read().stagedAttachments.map((item) => (sentIds.has(item.id) ? { ...item, returned: true } : item)),
+        ...(reason === null ? {} : { attachmentError: reason }),
+        ...(context ? { reply: context } : {}),
+        ...(sent?.unconfirmed ? { unknown: { sendKey: sent.sendKey ?? '', text, reply: context, sentIds, voice: false } } : {}),
       });
     };
     try {
       // Without files it goes out in the same turn as its key
-      const uploadPayload = stagedAttachments.length > 0 ? await payloadFor(stagedAttachments, buildFileReferenceDescriptor) : undefined;
+      const uploadPayload = going.length > 0 ? await payloadFor(going, buildFileReferenceDescriptor) : undefined;
 
       // Reading the files took a moment. Words written on meanwhile stay, and so does a message beside a
       // question that came up. When only another chat was opened, it goes out to its own chat all the same.
       const here = currentVisitRef.current === visit;
-      if (draft.disposed || draft.read().text !== written || (here && questionRef.current?.id !== question?.id)) return;
+      if (draft.disposed || draft.read().text !== written || (context && draft.read().reply !== context)
+        || (here && questionRef.current?.id !== question?.id)) return;
       if (text) inputHistory.addToHistory(text);
 
       const input = inputRef.current;
@@ -451,25 +511,28 @@ export function InputBar({
         input.value = '';
         input.style.height = 'auto';
       }
-      draft.update({ text: '', answering: undefined, outgoing: { text, hadFiles: sentIds.size > 0 } });
+      // From here on the field, its files and what is said of them are those of the next message
+      draft.update({
+        text: '', answering: undefined, attachmentError: null, ...(context ? { reply: undefined } : {}),
+        outgoing: { text, reply: context, hadFiles: sentIds.size > 0 },
+      });
       if (here) {
         resetTabCompletion();
+        resetMention();
         setSlashCommandQuery(null);
         setDismissedSlashQuery(null);
         setSelectedSlashIndex(0);
-        resetMention();
       }
 
       dispatched = true;
       if (delivery) draft.update({ unknown: undefined });
-      const sent = await onSend(text, undefined, uploadPayload);
+      const sent = await onSend(message, undefined, uploadPayload);
       if (draft.disposed) return;
       if (sent && sent.ok === false) {
         recover(sent.unconfirmed ? null : sendFailureText(sent), sent);
         return;
       }
       draft.removeSent(sentIds);
-      setAttachmentError(null);
       if (currentVisitRef.current === visit) clearVoiceError();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to prepare attachment payload.';
@@ -481,13 +544,13 @@ export function InputBar({
         setAttachmentError(message);
       }
     } finally {
-      draft.update({ sending: false, outgoing: undefined });
+      draft.update({ sending: false, sendingIds: undefined, outgoing: undefined });
     }
   }, [
-    isRecording, question, asMessage, inTheWay, answer, leftOver, refuse,
-    isStagingAttachments, stagedAttachments, attachmentPolicy, inputHistory, online,
+    isRecording, question, asMessage, inTheWay, answer, leftOver, refuse, messageOf,
+    attachmentPolicy, inputHistory, online,
     buildFileReferenceDescriptor, onSend, clearVoiceError, draft, visit,
-    setAttachmentError, setStagedAttachments, resetTabCompletion, resetMention,
+    setAttachmentError, resetTabCompletion, resetMention,
   ]);
 
   // ─── Keys ─────────────────────────────────────────────────────────────────
@@ -560,7 +623,7 @@ export function InputBar({
       }
     }
 
-    if (showMentionMenu) {
+    if (mention.open) {
       if (e.key === 'Tab' && e.shiftKey) return;
       if (mention.handleKeyDown(e)) return;
     }
@@ -618,10 +681,9 @@ export function InputBar({
   };
 
   // ─── What it says ─────────────────────────────────────────────────────────
-  const preparing = isPreparingInline || isStagingAttachments;
-  const empty = shown.trim() === '' && stagedAttachments.length === 0;
+  const empty = shown.trim() === '' && own.length === 0;
   const command = shown.startsWith('/') && asMessage;
-  const main = question && !asMessage ? question.label : state === 'review' && !command && stagedAttachments.length === 0 ? 'Send back' : 'Send';
+  const main = question && !asMessage ? question.label : state === 'review' && !command && own.length === 0 ? 'Send back' : 'Send';
   const blocked = question && !asMessage
     ? question.busy || (!question.ready && empty) || (inTheWay && !question.ready) || isRecording
     : isRecording || leftOver || Boolean(unknown && !unknown.checked);
@@ -633,13 +695,17 @@ export function InputBar({
       : voiceState === 'transcribing'
         ? 'Transcribing voice input'
         : isRecording ? 'Stop voice input and send' : 'Start voice input';
+  // An answer does not wait for the message that is still going out
+  const busy = isSending && asMessage;
   const mainButton = (
     <Button
       variant={quietMain ? 'outline' : 'main'}
-      busy={preparing}
+      busy={busy}
       disabled={blocked}
+      aria-disabled={hold ? true : undefined}
+      aria-describedby={hold ? holdId : undefined}
       data-refused={sendError ? '' : undefined}
-      aria-label={preparing ? 'Preparing attachments...' : main === 'Send' ? 'Send message' : undefined}
+      aria-label={busy ? 'Sending message' : main === 'Send' ? 'Send message' : undefined}
       title={main === 'Send' ? 'Enter sends, Shift+Enter makes a new line' : undefined}
       className="box-main"
       // Send, Submit answer, Send back and Stop take each other's place, and with a command open Send denies it
@@ -652,25 +718,34 @@ export function InputBar({
   );
   /** One quiet word on what helps right now. The equalizer and Stop say that the agent works. */
   const hint = question ? 'Answer the question'
-    : stagedAttachments.length > 0 ? `${stagedAttachments.length} attached`
+    : own.length > 0 ? `${own.length} attached`
       : !empty ? <><Keycap>⇧ Enter</Keycap> new line</>
         : running || !onOpenCommandPalette ? null : <><Keycap>⌘K</Keycap> commands</>;
 
   return (
     <div className="box-write" {...dropHandlers}>
-      {isDragging && <div className="box-drop">Drop files here</div>}
+      {isDragging && <DropArea />}
       {showSlashMenu && <SlashMenu id={slashMenuId} commands={slashSuggestions} selected={selectedSlashIndex} onApply={applySlashCommand} />}
-      {showMentionMenu && <MentionMenu id={mention.id} options={mention.options} selected={mention.selected} onPick={mention.pick} />}
+      {mention.open && (
+        <MentionMenu id={mention.id} kind={mention.kind} status={mention.status} options={mention.options}
+          selected={mention.selected} onPick={mention.pick} />
+      )}
 
       {allowBetter && better.run && (
         <BetterCard run={better.run} onCancel={better.cancel} onDismiss={better.dismiss} onApply={better.apply} onUndo={better.undo} />
       )}
       <AttachedFiles
-        items={stagedAttachments}
+        items={tiles}
+        sendingIds={sendingIds}
         onRemove={removeStagedAttachment}
+        onRetry={retryAttachment}
+        onEmptied={focusInput}
         onPreviewFailed={(id) => setStagedAttachments((items) => items.map((item) => (item.id === id
           ? { ...item, previewUrl: undefined, previewFailed: true } : item)))}
       />
+      <p role="status" className="sr-only">
+        {isDragging ? 'Drop files here' : hold && pressedHold === hold.key ? hold.pressed : filesSaid(tiles, sendingIds?.size ?? 0)}
+      </p>
       {unknown && (
         <BoxRow
           role="status"
@@ -681,7 +756,35 @@ export function InputBar({
           {UNKNOWN_DELIVERY}
         </BoxRow>
       )}
-      {attachmentError && <BoxRow role="status" tone="failed" mark={<Lamp state="error" label={NOT_YET} />}>{attachmentError}</BoxRow>}
+      {leftOut && (
+        <BoxRow
+          role="status"
+          tone="failed"
+          mark={<Lamp state="error" />}
+          actions={(
+            <WordButton onClick={() => { draft.update({ leftOut: undefined }); focusInput(); }}>
+              {leftOut.length === 1 ? 'Continue without it' : 'Continue without them'}
+            </WordButton>
+          )}
+        >
+          {leftOutWords(leftOut)}
+        </BoxRow>
+      )}
+      {missing && (
+        <BoxRow
+          role="status"
+          tone="failed"
+          mark={<Lamp state="error" label={NOT_YET} />}
+          actions={(
+            <WordButton onClick={() => { draft.update({ missing: undefined }); focusInput(); }}>
+              {own.length > 0 ? 'Continue as it is' : 'Continue without files'}
+            </WordButton>
+          )}
+        >
+          {missingWords(missing, filesBack(files))}
+        </BoxRow>
+      )}
+      {attachmentError && attachmentError !== REATTACH && <BoxRow role="status" tone="failed" mark={<Lamp state="error" label={NOT_YET} />}>{attachmentError}</BoxRow>}
       {!online && offlineSendBlocked && (
         <BoxRow role="alert" tone="failed" mark={<Lamp state="error" />}>You are offline. This message was not sent.</BoxRow>
       )}
@@ -732,10 +835,11 @@ export function InputBar({
               {!question.secret && (
                 <WordButton
                   tone="ink"
-                  disabled={question.busy}
+                  // An answer has no files, so first somebody has to say that the words may go without them
+                  disabled={question.busy || Boolean(missing || leftOut)}
                   onClick={() => {
                     question.write(draftText);
-                    draft.update({ text: '', answering: undefined, attachmentError: null });
+                    draft.update({ text: '', answering: undefined, reply: undefined, attachmentError: null });
                     focusInput();
                   }}
                 >
@@ -752,6 +856,18 @@ export function InputBar({
         </BoxRow>
       )}
 
+      {reply && !answer && !command && state !== 'review' && (
+        <BoxRow
+          role="status"
+          mark={<Reply aria-hidden="true" />}
+          actions={<ToolButton icon={X} label="Cancel reply" onClick={() => { draft.update({ reply: undefined }); focusInput(); }} />}
+        >
+          <span className="truncate" title={reply.excerpt}>
+            <strong>Replying to {reply.sender}</strong>: {reply.excerpt}
+          </span>
+        </BoxRow>
+      )}
+
       {/* One picker for photos and files. With no capture attribute the system sheet
           offers the photo library, the camera (where the platform supports it) and
           file browsers; the accept list controls which sources the sheet shows. */}
@@ -763,11 +879,22 @@ export function InputBar({
         className="hidden"
         onChange={(e) => {
           if (e.target.files) {
-            void processFiles(e.target.files);
+            processFiles(e.target.files);
             e.target.value = '';
           }
         }}
       />
+      {!predictionsDisabled && backEnabled && online && (state === 'rest' || state === 'working') &&
+        !question && !reply && !recorded && !unknown && !answering && !showSlashMenu && !better.run &&
+        !voice.callActive && !voice.isStarting && voiceState === 'idle' && !isDragging &&
+        draftText === '' && stagedAttachments.length === 0 && (
+          <ComposerPrediction
+            inputRef={inputRef}
+            draft={draft}
+            idle={state === 'rest' && !isSending}
+            onAccept={injectComposerText}
+          />
+        )}
       <div className="box-field">
         {masked && answer ? (
           <SecretField
@@ -800,8 +927,8 @@ export function InputBar({
             placeholder={words}
             aria-label="Message input"
             aria-autocomplete="list"
-            aria-controls={showMentionMenu ? mention.id : showSlashMenu ? slashMenuId : undefined}
-            aria-activedescendant={showMentionMenu ? `${mention.id}-${mention.selected}`
+            aria-controls={mention.open ? mention.id : showSlashMenu ? slashMenuId : undefined}
+            aria-activedescendant={mention.open && mention.options.length && mention.selected >= 0 ? `${mention.id}-${mention.selected}`
               : showSlashMenu ? `${slashMenuId}-${slashSuggestions[selectedSlashIndex].command.slice(1)}` : undefined}
             data-chat-composer=""
             readOnly={isRecording || Boolean(answer?.locked)}
@@ -810,7 +937,7 @@ export function InputBar({
             {...noteFocus}
           />
         )}
-        {!masked && <PillText text={shown} agentIds={agentIds} source={inputRef} className="box-text" />}
+        {!answer && !undecided && <PillText text={shown} agentIds={agentIds} source={inputRef} className="box-text" />}
         {/* Live transcription preview: its own line under the draft, never written into the textarea */}
         {voice.words && <div ref={voicePreviewRef} aria-live="polite" className="box-spoken type-small">{voice.words}</div>}
       </div>
@@ -820,7 +947,13 @@ export function InputBar({
           icon={Paperclip}
           label={uploadsEnabled ? 'Attach photos or files' : 'Uploads disabled by configuration'}
           disabled={!uploadsEnabled || Boolean(question?.secret)}
-          onClick={() => fileInputRef.current?.click()}
+          aria-disabled={pickerOff ? true : undefined}
+          title={pickerOff ?? undefined}
+          onClick={() => {
+            // A finger sees no tooltip, so a press says what to do instead
+            if (pickerOff) setAttachmentError(pickerOff);
+            else fileInputRef.current?.click();
+          }}
         />
         <ToolButton
           icon={Mic}
@@ -841,6 +974,18 @@ export function InputBar({
           <span className="box-voice"><Lamp state="live" /><span className="text-live-text">Transcribing</span></span>
         ) : (
           <>
+            {canReference && (
+              <div className="box-shortcuts" role="group" aria-label="Insert a reference">
+                {(['@', '/', '$'] as const).map(kind => {
+                  const label = kind === '@' ? 'Mention an agent' : kind === '/' ? 'Insert a command' : 'Use a skill';
+                  return (
+                    <button key={kind} type="button" aria-label={label} title={label} data-token={kind}
+                      onMouseDown={event => event.preventDefault()} onClick={() => openShortcut(kind)}
+                    >{kind}</button>
+                  );
+                })}
+              </div>
+            )}
             {prompts}
             {onOpenCommandPalette && column !== 'slim' && (
               <ToolButton icon={Command} label="Commands" title="Open the command palette (⌘K)" onClick={onOpenCommandPalette} />
@@ -849,7 +994,8 @@ export function InputBar({
           </>
         )}
         <div className="box-end">
-          {!isRecording && hint && <span className="box-hint type-small">{hint}</span>}
+          {!isRecording && hold && <span id={holdId} className="box-hint type-small" data-hold="">{holdWords}</span>}
+          {!isRecording && !hold && hint && <span className="box-hint type-small">{hint}</span>}
           {allowBetter && !empty && (
             <ToolButton
               icon={Sparkles}

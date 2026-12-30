@@ -74,10 +74,10 @@ function panel(raw: ChatMessage[], isGenerating = false) {
 const groupButton = (count: number) => screen.getByRole('button', { name: `Ran ${count} commands` });
 
 describe('ChatPanel work line as calls are added', () => {
-  it('stands open while the agent works, with nothing to press', () => {
+  it('stands open while the agent works, grouping completed probes above the active step', () => {
     render(panel([prompt, ...calls], true));
     expect(screen.queryByRole('button', { name: /^Ran 3 commands/ })).toBeNull();
-    expect(screen.getAllByRole('listitem').map((step) => step.dataset.state)).toEqual(['done', 'done', 'done', 'now']);
+    expect(screen.getAllByRole('listitem').map((step) => step.dataset.state)).toEqual(['done', 'now']);
   });
 
   it('opens on the first click', () => {
@@ -99,7 +99,7 @@ describe('ChatPanel work line as calls are added', () => {
     rerender(panel([prompt, ...calls]));
 
     expect(groupButton(3)).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText(/ls src/)).toBeVisible();
+    expect(screen.getByText('Listed files')).toBeVisible();
   });
 
   it('stays closed when the operator closed it', () => {

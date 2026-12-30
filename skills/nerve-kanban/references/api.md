@@ -76,7 +76,8 @@ interface KanbanTask {
   dueAt?: number;            // epoch ms
   estimateMin?: number;
   actualMin?: number;
-  feedback: TaskFeedback[];  // added by approve (with note), reject, abort (with note)
+  feedback: TaskFeedback[];  // added by approve (with note), reject, abort (with note), triage (as agent:nerve-triage)
+  triageLabels?: Record<string, 'added' | 'removed'>; // read-only; what the triage sweep last did with each duplicate label
 }
 ```
 

@@ -376,6 +376,8 @@ The server log has the details under `[crons]` and `[gateway-rpc]`.
    splits longer spoken replies into smaller clips automatically; callers using
    the endpoint directly must split their own requests.
 
+**Desktop media controls:** While a reply is playing, look for **Spoken reply** by **Nerve** in your system media controls. You can pause or resume without focusing Nerve. Where available, Stop cancels the rest of the reply, not just the current clip. Nerve never puts the reply text in Now Playing. The controls available depend on your OS and browser; some systems omit short clips.
+
 **Automatic provider:** a request without a provider uses OpenAI if its key is set, then Replicate if its key is set, then Edge. The browser always sends its selected provider. Xiaomi MiMo is used only when selected.
 
 **Caching:** TTS audio is cached in memory (1 hour by default, `TTS_CACHE_TTL_MS`). The cache key includes the resolved provider, model, voice (including Qwen voice/language settings for Replicate), style/instructions, and text, so changing the voice or style in Settings takes effect immediately without replaying stale audio.

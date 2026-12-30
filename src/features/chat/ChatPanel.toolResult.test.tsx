@@ -218,7 +218,7 @@ describe('tool results from history', () => {
     const { container } = render(panel(processChatMessages([prompt, call, plain, blocks])));
 
     expect(container.textContent).not.toContain('top-level output');
-    fireEvent.click(toolRow(/^Ran ls/));
+    fireEvent.click(toolRow(/^Listed files/));
 
     expect(shownResult(container).textContent).toBe('top-level output');
     expect(container.textContent).not.toContain('block output');

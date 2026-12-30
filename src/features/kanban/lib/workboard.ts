@@ -2,6 +2,11 @@ import { isGatewayRefusal } from '@/lib/gatewayRequestError';
 
 export const WORKBOARD_STATUSES = ['triage', 'backlog', 'todo', 'scheduled', 'ready', 'running', 'review', 'blocked', 'done'] as const;
 export type WorkboardStatus = typeof WORKBOARD_STATUSES[number];
+/** In the order that asks for attention first. */
+export const WORKBOARD_LANES: Record<WorkboardStatus, string> = {
+  running: 'Running', blocked: 'Blocked', review: 'Review', ready: 'Ready', todo: 'To do',
+  scheduled: 'Scheduled', triage: 'Triage', backlog: 'Backlog', done: 'Done',
+};
 export const NERVE_BOARD = Symbol('Nerve Tasks');
 export type BoardSelection = string | null | typeof NERVE_BOARD;
 
@@ -10,6 +15,12 @@ export interface WorkboardBoard {
   name: string;
   /** Unarchived cards, including Done. */
   active: number;
+}
+
+/** Which of two cards waits for the other. Links that only relate cards, or lead to a web page, are not kept. */
+export interface CardLink {
+  type: 'parent' | 'child' | 'blocks' | 'blocked_by';
+  targetCardId: string;
 }
 
 export interface WorkboardCard {
@@ -21,6 +32,7 @@ export interface WorkboardCard {
   agentId?: string;
   labels: string[];
   notes?: string;
+  links?: CardLink[];
   createdAt: number;
   updatedAt: number;
 }
@@ -57,6 +69,13 @@ export async function readBoards(rpc: WorkboardRead): Promise<Summary[]> {
   return boards;
 }
 
+function linksOf(links: unknown): CardLink[] {
+  if (!Array.isArray(links)) return [];
+  return links.flatMap((link) => (record(link) && typeof link.targetCardId === 'string'
+    && (link.type === 'parent' || link.type === 'child' || link.type === 'blocks' || link.type === 'blocked_by')
+    ? [{ type: link.type, targetCardId: link.targetCardId }] : []));
+}
+
 /** Keep only fields the view uses. The wire rows also contain worker history and artifacts. */
 function cardOf(row: Row, boardId: string): WorkboardCard | null {
   const metadata = record(row.metadata) ? row.metadata : undefined;
@@ -69,11 +88,13 @@ function cardOf(row: Row, boardId: string): WorkboardCard | null {
     || (priority !== 'low' && priority !== 'normal' && priority !== 'high' && priority !== 'urgent')) {
     throw new Error('Invalid Workboard card');
   }
+  const links = linksOf(metadata?.links);
   return {
     id, boardId, title, status: status as WorkboardStatus, priority, createdAt, updatedAt,
     labels: Array.isArray(labels) ? labels.filter((label): label is string => typeof label === 'string') : [],
     ...(typeof notes === 'string' && { notes }),
     ...(typeof agentId === 'string' && { agentId }),
+    ...(links.length > 0 && { links }),
   };
 }
 

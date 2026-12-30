@@ -85,6 +85,167 @@
     margin-bottom: calc(6 * var(--u));
   }
 
+  /* === Linked tasks as a graph === */
+  .workboard-dag-caption {
+    padding: calc(8 * var(--u)) var(--panel-side, calc(24 * var(--u)));
+    color: var(--color-muted-foreground);
+    overflow-wrap: anywhere;
+  }
+  .workboard-dag {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-edge) transparent;
+  }
+  .workboard-dag-canvas {
+    position: relative;
+    margin-inline: auto;
+  }
+  /* Its box is as large as the canvas, so the lines grow with the cards */
+  .workboard-dag-edges {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+  .workboard-dag-edges marker path {
+    fill: var(--color-muted-foreground);
+    fill: context-stroke;
+  }
+  .workboard-dag-edge {
+    fill: none;
+    stroke: var(--color-muted-foreground);
+    stroke-width: 1.25;
+    opacity: 0.6;
+    transition: opacity var(--motion-touch) var(--motion-ease);
+  }
+  .workboard-dag-edge[data-running] {
+    stroke: var(--color-info);
+    stroke-dasharray: 5 4;
+    opacity: 0.9;
+  }
+  /* Dotted, as a link of a running task is dashed */
+  .workboard-dag-edge[data-hint] {
+    stroke-dasharray: 1 3.5;
+    stroke-linecap: round;
+    opacity: 0.8;
+  }
+  .workboard-dag-edge[data-dim] {
+    opacity: 0.12;
+  }
+  .workboard-dag-edge[data-lit] {
+    stroke: var(--color-info);
+    stroke-width: 1.75;
+    opacity: 1;
+  }
+
+  .workboard-dag-node {
+    --dot: var(--color-muted-foreground);
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: calc(4 * var(--u));
+    padding: calc(5 * var(--u)) calc(10 * var(--u));
+    border: 1px solid var(--color-border);
+    border-inline-start: calc(3 * var(--u)) solid var(--dot);
+    border-radius: calc(6 * var(--u));
+    background: linear-gradient(var(--color-card), var(--color-card)) var(--color-background);
+    text-align: start;
+    cursor: pointer;
+    transition: opacity var(--motion-touch) var(--motion-ease), border-color var(--motion-touch) var(--motion-ease);
+  }
+  .workboard-dag-node:hover,
+  .workboard-dag-node[aria-pressed='true'] {
+    border-color: var(--color-info);
+    border-inline-start-color: var(--dot);
+  }
+  .workboard-dag-node[aria-pressed='true'] {
+    box-shadow: 0 0 0 1px var(--color-info);
+    background: linear-gradient(color-mix(in srgb, var(--color-info) 10%, var(--color-card)), color-mix(in srgb, var(--color-info) 10%, var(--color-card))) var(--color-background);
+  }
+  /* Dim the words, not the card, so edges behind a dimmed card stay hidden. */
+  .workboard-dag-node[data-dim] > :not(.workboard-dag-title-preview) {
+    opacity: 0.4;
+  }
+  .workboard-dag-node[data-dim] {
+    border-inline-start-color: color-mix(in srgb, var(--dot) 40%, transparent);
+  }
+  /* The same lights as on the cards of the list */
+  .workboard-dag-node[data-status='running'] { --dot: var(--color-live); }
+  .workboard-dag-node:is([data-status='review'], [data-status='blocked']) { --dot: var(--color-operator); }
+  .workboard-dag-node[data-status='done'] .workboard-dag-title {
+    color: var(--color-muted-foreground);
+  }
+  .workboard-dag-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    flex: none;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    color: var(--color-heading);
+    line-height: 1.25;
+  }
+  .workboard-dag-meta {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: calc(5 * var(--u));
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--color-muted-foreground);
+  }
+  .workboard-dag-title-preview:not(:popover-open) { display: none; }
+  .workboard-dag-title-preview {
+    inset: auto auto calc(12 * var(--u)) calc(12 * var(--u));
+    margin: 0;
+    min-inline-size: min(15rem, calc(100vw - 24 * var(--u)));
+    max-inline-size: min(20rem, calc(100vw - 24 * var(--u)));
+    padding: calc(6 * var(--u)) calc(10 * var(--u));
+    border: 1px solid var(--color-edge-soft);
+    border-radius: calc(6 * var(--u));
+    background: var(--color-background);
+    text-align: start;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+  @supports (position-area: block-end) {
+    .workboard-dag-title-preview {
+      inset: auto;
+      position-area: inline-end span-block-end;
+      position-try-fallbacks: flip-inline, --workboard-tip-below, --workboard-tip-above;
+      align-self: start;
+    }
+    @position-try --workboard-tip-below { position-area: block-end center; align-self: normal; }
+    @position-try --workboard-tip-above { position-area: block-start center; align-self: normal; }
+  }
+  .workboard-dag-dot {
+    flex: none;
+    width: calc(6 * var(--u));
+    height: calc(6 * var(--u));
+    border-radius: 50%;
+    background: var(--dot);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .workboard-dag-edge[data-running] {
+      animation: workboard-dag-flow 0.9s linear infinite;
+    }
+    .workboard-dag-node[data-status='running'] .workboard-dag-dot {
+      animation: workboard-dag-pulse 1.6s ease-in-out infinite;
+    }
+  }
+  @keyframes workboard-dag-flow {
+    to { stroke-dashoffset: -9; }
+  }
+  @keyframes workboard-dag-pulse {
+    50% { opacity: 0.35; }
+  }
+
   .workboard[data-stacked] .board-scroll,
   .workboard[data-stacked] .board-lanes {
     display: block;
@@ -102,11 +263,11 @@
   .workboard[data-stacked] .workboard-source {
     flex: 1 1 calc(120 * var(--u));
   }
-  /* Keep the source and board link together, then search and its two controls. */
+  /* Keep the source and board link together, then search and its controls. */
   @container panel (width < 34.667rem) {
     .workboard-tools {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) auto auto;
+      grid-template-columns: minmax(0, 1fr) auto auto auto;
     }
     .workboard-tools .open-board {
       grid-column: 2 / -1;
@@ -123,7 +284,7 @@
     }
     .workboard:not([data-stacked]) .workboard-tools {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) auto auto;
+      grid-template-columns: minmax(0, 1fr) auto auto auto;
     }
     .workboard:not([data-stacked]) .workboard-source {
       grid-column: 2 / -1;

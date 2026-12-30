@@ -138,26 +138,28 @@ export function renderInlinePathReferences(
     prefixes?: string[];
     aliases?: Record<string, string>;
     onOpenPath?: (path: string) => void | Promise<void>;
-    renderPlainText?: (text: string) => React.ReactNode;
+    /** `atStart` says that the piece is what the text begins with, `atEnd` that it is what the text ends with. */
+    renderPlainText?: (text: string, atStart?: boolean, atEnd?: boolean) => React.ReactNode;
   } = {},
 ): React.ReactNode {
   const { prefixes = [], aliases = {}, onOpenPath, renderPlainText = (value: string) => value } = options;
   if (!text || !onOpenPath || (prefixes.length === 0 && Object.keys(aliases).length === 0)) {
-    return renderPlainText(text);
+    return renderPlainText(text, true, true);
   }
 
   const tokens = text.split(/(\s+)/);
+  const last = tokens.length - 1;
   let hasLink = false;
 
   const rendered = tokens.map((token, index) => {
     if (!token) return null;
     if (/^\s+$/.test(token)) {
-      return <React.Fragment key={`ws-${index}-${token}`}>{renderPlainText(token)}</React.Fragment>;
+      return <React.Fragment key={`ws-${index}-${token}`}>{renderPlainText(token, index === 0, index === last)}</React.Fragment>;
     }
 
     const pathSlice = findConfiguredPathSlice(token, prefixes, aliases);
     if (!pathSlice) {
-      return <React.Fragment key={`txt-${index}-${token}`}>{renderPlainText(token)}</React.Fragment>;
+      return <React.Fragment key={`txt-${index}-${token}`}>{renderPlainText(token, index === 0, index === last)}</React.Fragment>;
     }
 
     hasLink = true;
@@ -165,7 +167,7 @@ export function renderInlinePathReferences(
 
     return (
       <React.Fragment key={`path-${index}-${display}-${candidate}-${before}-${after}`}>
-        {before ? renderPlainText(before) : null}
+        {before ? renderPlainText(before, index === 0) : null}
         <a
           href={candidate}
           className="markdown-link"
@@ -178,10 +180,10 @@ export function renderInlinePathReferences(
         >
           {display}
         </a>
-        {after ? renderPlainText(after) : null}
+        {after ? renderPlainText(after, false, index === last) : null}
       </React.Fragment>
     );
   });
 
-  return hasLink ? rendered : renderPlainText(text);
+  return hasLink ? rendered : renderPlainText(text, true, true);
 }

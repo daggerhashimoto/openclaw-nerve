@@ -26,6 +26,7 @@ export function Reading({ text, searchQuery, withoutPictures = false, previews =
         suppressImages={withoutPictures}
         reviewedPreviews={previews}
         arriving={arriving}
+        references
         embedGoogleMaps
         onOpenWorkspacePath={onOpenWorkspacePath}
         pathLinkPrefixes={pathLinkPrefixes}

@@ -17,7 +17,9 @@ import { FlowBlock } from './FlowBlock';
 import { parseFlowSpec } from './flowSpec';
 import { parseBeadLinkHref, type BeadLinkTarget } from '@/features/beads';
 import { DiffBlock } from '@/features/chat/DiffView';
+import { carryLine, peekLine } from '@/features/chat/box/mentions';
 import { parsePatch } from '@/features/chat/patch';
+import { renderInlineChips } from './inlineChips';
 import { renderInlinePathReferences } from './inlineReferences';
 import { remarkDetails } from './remarkDetails';
 import { remarkTexMath } from './remarkTexMath';
@@ -110,6 +112,8 @@ interface MarkdownRendererProps {
   pathLinkAliases?: Record<string, string>;
   onOpenBeadId?: (target: BeadLinkTarget) => void | Promise<void>;
   workspaceAgentId?: string;
+  /** An @agent or $skill the `References` around it know is drawn as a chip. */
+  references?: boolean;
   /** Render Google's share-generated map embeds in chat messages. */
   embedGoogleMaps?: boolean;
   /** The text is still being written: the blue block (`.arriving`) stands at its true end. */
@@ -284,6 +288,57 @@ function highlightText(text: string, query: string): React.ReactNode {
   );
 }
 
+type ParsedElement = React.ReactElement<{ children?: React.ReactNode; node?: { tagName?: string }; className?: string }>;
+
+/** Code, links and formulas are drawn as they are, with no paths, references or matches looked for in them. */
+function isLeftAlone({ type, props }: ParsedElement): boolean {
+  const tagName = typeof type === 'string' ? type : '';
+  const markdownTagName = props.node?.tagName ?? '';
+  if (tagName === 'code' || tagName === 'pre' || tagName === 'a' || markdownTagName === 'code' || markdownTagName === 'pre' || markdownTagName === 'a') {
+    return true;
+  }
+
+  // Skip KaTeX subtrees: their inner spans are pure presentation (math
+  // glyphs) and walking them for path-linkification / search-highlighting
+  // is both pointless and a real cost on every render of a message that
+  // contains equations.
+  const className = props.className ?? '';
+  return typeof className === 'string' && (className.includes('katex') || className === 'math');
+}
+
+/** Stands for code, a link, a formula, a picture or a chip: no reference begins right after one, and no name goes on in one. */
+const NO_BOUNDARY = '\uFFFC';
+
+/** What an element that is not walked into adds to the line. */
+const lineMark = ({ type }: ParsedElement) => (type === 'br' ? '\n' : NO_BOUNDARY);
+
+/** What `peekLine` sees after each piece that `processChildren` passes, the first piece last. The line is read once, from its end. */
+function readAhead(children: React.ReactNode): string[] {
+  // null is the edge of a block, where a line ends without a character for it
+  const pieces: Array<string | null> = [];
+  const walk = (nodes: React.ReactNode) => React.Children.forEach(nodes, (child) => {
+    if (typeof child === 'string') pieces.push(child);
+    if (!React.isValidElement<ParsedElement['props']>(child)) return;
+    if (isLeftAlone(child) || !child.props.children) {
+      pieces.push(lineMark(child));
+      return;
+    }
+    const isBlock = BLOCKS.has((typeof child.type === 'string' ? child.type : child.props.node?.tagName) ?? '');
+    if (isBlock) pieces.push(null);
+    walk(child.props.children);
+    if (isBlock) pieces.push(null);
+  });
+  walk(children);
+
+  const ahead: string[] = [];
+  let after = '';
+  for (const piece of pieces.reverse()) {
+    if (piece !== null) ahead.push(after);
+    after = piece === null ? '\n' : peekLine(piece, after);
+  }
+  return ahead;
+}
+
 function processChildren(
   children: React.ReactNode,
   options: {
@@ -291,13 +346,24 @@ function processChildren(
     pathLinkPrefixes?: string[];
     pathLinkAliases?: Record<string, string>;
     onOpenWorkspacePath?: (path: string) => void | Promise<void>;
+    references?: boolean;
   } = {},
+  /** The line the children go on with, through any formatting. The walk adds each piece as it passes it, once, and takes what follows it off `ahead`. */
+  line = { before: '', ahead: options.references ? readAhead(children) : [] },
 ): React.ReactNode {
-  const { searchQuery, pathLinkPrefixes, pathLinkAliases, onOpenWorkspacePath } = options;
-  const renderPlainText = (text: string) => highlightText(text, searchQuery ?? '');
+  const { searchQuery, pathLinkPrefixes, pathLinkAliases, onOpenWorkspacePath, references } = options;
+  const renderWords = (text: string) => highlightText(text, searchQuery ?? '');
 
   return React.Children.map(children, (child) => {
     if (typeof child === 'string') {
+      const { before } = line;
+      const after = line.ahead.pop();
+      line.before = carryLine(before, child);
+      const renderPlainText = references
+        ? (text: string, atStart?: boolean, atEnd?: boolean) => renderInlineChips(text, {
+            renderText: renderWords, searchQuery, before: atStart ? before : '', after: atEnd ? after : '',
+          })
+        : renderWords;
       return renderInlinePathReferences(child, {
         prefixes: pathLinkPrefixes,
         aliases: pathLinkAliases,
@@ -306,29 +372,16 @@ function processChildren(
       });
     }
 
-    if (React.isValidElement<{ children?: React.ReactNode; node?: { tagName?: string }; className?: string }>(child)) {
-      const tagName = typeof child.type === 'string' ? child.type : '';
-      const markdownTagName = child.props.node?.tagName ?? '';
-      if (tagName === 'code' || tagName === 'pre' || tagName === 'a' || markdownTagName === 'code' || markdownTagName === 'pre' || markdownTagName === 'a') {
-        return child;
-      }
+    if (!React.isValidElement<ParsedElement['props']>(child)) return child;
 
-      // Skip KaTeX subtrees: their inner spans are pure presentation (math
-      // glyphs) and walking them for path-linkification / search-highlighting
-      // is both pointless and a real cost on every render of a message that
-      // contains equations.
-      const className = child.props.className ?? '';
-      if (typeof className === 'string' && (className.includes('katex') || className === 'math')) {
-        return child;
-      }
-
-      if (child.props.children) {
-        return React.cloneElement(child, {
-          children: processChildren(child.props.children, options),
-        });
-      }
+    if (!isLeftAlone(child) && child.props.children) {
+      return React.cloneElement(child, {
+        children: processChildren(child.props.children, options, line),
+      });
     }
 
+    line.before = carryLine(line.before, lineMark(child));
+    line.ahead.pop();
     return child;
   });
 }
@@ -472,6 +525,7 @@ export function MarkdownRenderer({
   pathLinkAliases,
   onOpenBeadId,
   workspaceAgentId,
+  references = false,
   embedGoogleMaps = false,
   arriving = false,
   syncLocationHash = false,
@@ -485,7 +539,8 @@ export function MarkdownRenderer({
     onOpenWorkspacePath: onOpenWorkspacePath
       ? (path: string) => onOpenWorkspacePath(path, currentDocumentPath)
       : undefined,
-  }), [searchQuery, pathLinkPrefixes, pathLinkAliases, onOpenWorkspacePath, currentDocumentPath]);
+    references,
+  }), [searchQuery, pathLinkPrefixes, pathLinkAliases, onOpenWorkspacePath, currentDocumentPath, references]);
 
   const scrollToAnchorId = useCallback((anchorId: string, behavior: ScrollBehavior = 'smooth') => {
     const root = containerRef.current;

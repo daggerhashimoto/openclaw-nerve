@@ -1,11 +1,90 @@
 import { describe, expect, it } from 'vitest';
-import { applyMention, getMentionQuery } from './mentions';
+import { applyMention, carryLine, getMentionQuery, mentionTokens, peekLine } from './mentions';
 import { pillSegments } from './pills';
 
 const agents = new Set(['ada', 'main']);
 const pills = (text: string) => pillSegments(text, agents)
   .filter((segment) => segment.kind === 'pill')
   .map((segment) => segment.text);
+
+describe('references in text that is parsed already', () => {
+  const words = (text: string, parsed: boolean) => [...mentionTokens(text, { parsed })]
+    .map(({ start, end }) => text.slice(start, end)).filter((word) => word.length > 1);
+
+  it.each(['a ` then @ada', '~~~ @ada', '\\ @ada', '    @ada', '$$ and @ada'])('finds what no Markdown hides in %s', (text) => {
+    expect(words(text, true)).toEqual(['@ada']);
+  });
+
+  it('keeps the rules of the message box for what is still Markdown', () => {
+    expect(words('a ` then @ada`', false)).toEqual([]);
+    expect(words('$$ and $review', false)).toEqual([]);
+    expect(words('$$ and $review', true)).toEqual(['$review']);
+  });
+
+  it.each(['person@ada', 'https://example.test/(@ada)', '$5', '$PATH', '5$review'])('leaves %s alone', (text) => {
+    expect(words(text, true)).toEqual([]);
+  });
+});
+
+describe('a line that comes in pieces', () => {
+  /** The references that begin in a piece, as the renderer finds them. */
+  const inPieces = (pieces: string[]) => {
+    const ahead: string[] = [];
+    pieces.reduceRight((after, piece) => {
+      ahead.unshift(after);
+      return peekLine(piece, after);
+    }, '');
+    let before = '';
+    return pieces.flatMap((piece, index) => {
+      const line = before + piece + ahead[index];
+      const from = before.length;
+      const to = from + piece.length;
+      before = carryLine(before, piece);
+      return [...mentionTokens(line, { parsed: true })].filter(({ start, end }) => start >= from && end <= to).map(({ start, end }) => line.slice(start, end));
+    });
+  };
+
+  it.each([
+    'obsidian://x/(@ada)', '(see obsidian://x/(@ada))', 'a+b.c-1://(@ada)', 'obsidian://x/(@ada) then (@main)', 'obsidian://x\n(@ada)',
+    'word (@ada)', 'me@ada', '(@ada)', '://(@ada)', '(://(@ada)', 'a:/ /(@ada)', 'a: //(@ada)', 'x/(@ada)', '@@ada',
+    '@mainframe', '@main-frame (@ada)', '@main:frame', '@main. @ada!', '$review-code', '$review: now', '$review::', '$review::code', '$review:-(', '$PATHs $5x',
+  ])('reads %s as the whole line, wherever it is cut', (text) => {
+    const whole = [...mentionTokens(text, { parsed: true })];
+    for (let first = 0; first <= text.length; first += 1) {
+      for (let second = first; second <= text.length; second += 1) {
+        // A name that is cut through is in no piece, and none of its parts stands for it
+        const uncut = whole.filter(({ start, end }) => ![first, second].some((at) => at > start && at < end));
+        expect(inPieces([text.slice(0, first), text.slice(first, second), text.slice(second)]))
+          .toEqual(uncut.map(({ start, end }) => text.slice(start, end)));
+      }
+    }
+  });
+
+  it('sees whether a name goes on, in any script', () => {
+    expect(inPieces(['@ada', 'é'])).toEqual([]);
+    expect(inPieces(['@ada', '\u0301'])).toEqual([]);
+    expect(inPieces(['@ada', '𝒜'])).toEqual([]);
+    expect(inPieces(['@ada', '🎨'])).toEqual(['@ada']);
+  });
+
+  it('looks ahead a few characters, however long the line is', () => {
+    let after = 'code';
+    for (let count = 0; count < 20_000; count += 1) after = peekLine('::', after);
+    expect(after).toBe(':c');
+    expect(peekLine('words'.repeat(20_000), after)).toBe('w');
+  });
+
+  it('hands on a few characters, however long the line is', () => {
+    let url = 'obsidian://x/';
+    let words = '';
+    for (let count = 0; count < 20_000; count += 1) {
+      url = carryLine(url, '(@ada)');
+      words = carryLine(words, '(@ada)');
+    }
+    expect(url).toBe('x://)');
+    expect(words).toBe('da)');
+  });
+});
 
 describe('composer references', () => {
   it.each([

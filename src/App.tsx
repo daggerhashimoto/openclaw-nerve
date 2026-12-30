@@ -1691,6 +1691,7 @@ export default function App({ onLogout }: AppProps) {
             title={openChat.title}
             agentLetters={currentRootAgentId ? agentLetters.get(currentRootAgentId) : undefined}
             agentId={currentRootAgentId ?? undefined}
+            agents={knownAgents}
             kind={openChat.kind}
             tasks={kanbanVisible}
             onOpenCron={openCronsTab}

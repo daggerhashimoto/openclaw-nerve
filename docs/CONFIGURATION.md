@@ -541,6 +541,14 @@ curl -X PUT http://localhost:3080/api/kanban/config \
 
 With auth on, these calls need the session cookie.
 
+### Automatic launch retries
+
+`NERVE_KANBAN_AUTO_SINCE` is unset by default. Set it to a positive Unix timestamp in milliseconds to enable retries for qualifying operator-created, agent-assigned To Do cards created at or after that time (older cards also need the `auto-run` label). This does not start unlaunched cards. It applies only to the local Nerve board with a single Nerve server writing its data.
+
+A retry requires a recorded `sessions.create` transport failure that occurred before Nerve called `sessions.send`. Nerve may leave an empty child session if a create reply was lost. It never retries an ambiguous send, a stopped or held card, a worker failure, or a legacy error without proof of the launch phase. It waits for a free board slot, all prerequisites to be done, and a gateway that reports `ready: true` at `/readyz`. Gateways without that readiness endpoint leave the card unchanged.
+
+Nerve makes at most two automatic retries, waiting at least 60 seconds after the first failure and 120 seconds after the next. The schedule and attempt count persist across restarts. Editing or moving the card before a retry is claimed cancels its pending automatic retry. If a server restarts with a claim already written, it reconciles the existing run rather than sending the task again.
+
 ### Board configuration
 
 | Field | Type | Default | Description |

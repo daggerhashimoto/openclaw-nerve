@@ -15,6 +15,7 @@
 import { randomUUID } from 'node:crypto';
 import { kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from './kanban-assignee.js';
 import { GatewayRpcTransportError, gatewayRpcCall } from './gateway-rpc.js';
+import { KanbanPreSendCreateError } from './kanban-launch-retry.js';
 
 export interface KanbanFallbackLaunchResult {
   /** Deterministic correlation key stored on the task run link. */
@@ -72,6 +73,7 @@ export async function launchKanbanFallbackSubagentViaRpc(params: {
   parentSessionKey: string;
   model?: string;
   thinking?: string;
+  beforeSend?: () => Promise<void>;
 }): Promise<KanbanFallbackLaunchResult> {
   const sessionKey = buildKanbanFallbackRunKey(params.label);
   const childSessionKey = buildChildSessionKey(params.parentSessionKey);
@@ -94,7 +96,7 @@ export async function launchKanbanFallbackSubagentViaRpc(params: {
       ? reply.sessions.find(session => (session?.key ?? session?.sessionKey) === childSessionKey)
       : undefined;
     if (!child) {
-      throw new Error(`Could not confirm sessions.create for ${childSessionKey}. No task message was sent. Try again when the gateway is responsive.`, { cause: error });
+      throw new KanbanPreSendCreateError(childSessionKey, error);
     }
     createResponse = child;
   }
@@ -113,6 +115,7 @@ export async function launchKanbanFallbackSubagentViaRpc(params: {
   };
   // Both OpenClaw and the Hermes sidecar use the send idempotency key as the run ID.
   const idempotencyKey = `kanban-subagent:${resolvedChildSessionKey}`;
+  if (params.beforeSend) await params.beforeSend();
   try {
     const sendResponse = await gatewayRpcCall('sessions.send', {
       key: resolvedChildSessionKey,

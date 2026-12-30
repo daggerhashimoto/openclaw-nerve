@@ -17,6 +17,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { canonicalizeKanbanAssignee, InvalidKanbanAssigneeError } from './kanban-assignee.js';
 import { createMutex } from './mutex.js';
+import { launchRetryCandidates, LAUNCH_RETRY_BASE_MS, type LaunchRetry } from './kanban-launch-retry.js';
 import { createTriageOf, TRIAGE_ACTOR } from './kanban-triage.js';
 import type { KanbanTriageConfig, TriageLabelRecord } from './kanban-triage.js';
 
@@ -133,6 +134,8 @@ export interface TaskRunLink {
   resultUnavailable?: boolean;
   /** The send acknowledgement was lost; the linked child may already be working. */
   launchUnconfirmed?: boolean;
+  /** Server-owned launch phase and retry budget; never inferred for a legacy run. */
+  launchRetry?: LaunchRetry;
   childSessionKey?: string;
   sessionId?: string;
   runId?: string;
@@ -680,6 +683,13 @@ export class KanbanStore {
     return page.result!;
   }
 
+  async launchRetryQueue(since: number): Promise<KanbanTask[]> {
+    return this.withStore(async () => {
+      const { data } = await this.readSnapshot();
+      return structuredClone(launchRetryCandidates(data.tasks, since));
+    });
+  }
+
   async runningTasks(): Promise<KanbanTask[]> {
     return this.withStore(async () => {
       const { data } = await this.readSnapshot();
@@ -1096,7 +1106,15 @@ export class KanbanStore {
 
   async executeTask(
     id: string,
-    options?: { model?: string; thinking?: KanbanTask['thinking']; sessionKey?: string; parentSessionKey?: string; version?: number; creationId?: string | null },
+    options?: {
+      model?: string;
+      thinking?: KanbanTask['thinking'];
+      sessionKey?: string;
+      parentSessionKey?: string;
+      version?: number;
+      creationId?: string | null;
+      launchRetry?: 'track-first-attempt' | { since: number; signal?: AbortSignal };
+    },
     actor?: string,
   ): Promise<KanbanTask> {
     return this.withStore(async () => {
@@ -1109,6 +1127,19 @@ export class KanbanStore {
       if ((options?.version !== undefined && task.version !== options.version)
         || (options?.creationId !== undefined && (task.creationId ?? null) !== options.creationId)) {
         throw new VersionConflictError(task.version, task);
+      }
+
+      const retry = options?.launchRetry;
+      let launchAttempt: number | undefined;
+      if (typeof retry === 'object') {
+        retry.signal?.throwIfAborted();
+        // Recheck the board while claiming the slot and spending the attempt, before any launch RPC.
+        if (!launchRetryCandidates(data.tasks, retry.since).includes(task)) {
+          throw new InvalidTransitionError(task.status, 'in-progress', 'The task is not eligible for automatic launch retry.');
+        }
+        launchAttempt = task.run!.launchRetry!.attempt + 1;
+      } else if (retry === 'track-first-attempt' && task.status === 'todo' && !task.run) {
+        launchAttempt = 0;
       }
 
       // Idempotency: if already in-progress with an active run, return as-is
@@ -1136,6 +1167,9 @@ export class KanbanStore {
         startedAt: now,
         status: 'running',
       };
+      if (launchAttempt !== undefined) {
+        task.run.launchRetry = { phase: 'launching', attempt: launchAttempt, taskVersion: task.version + 1 };
+      }
       task.result = undefined;
       task.resultAt = undefined;
       if (options?.model) task.model = options.model;
@@ -1419,6 +1453,7 @@ export class KanbanStore {
       runId?: string;
       terminalAt?: number;
       resultUnavailable?: boolean;
+      preSendCreateFailure?: boolean;
       retryVersion?: number;
       proposals?: CreateProposalInput[];
       onApplied?: (before: KanbanTask, after: KanbanTask) => void;
@@ -1444,7 +1479,7 @@ export class KanbanStore {
       }
 
       if (!matchesRunIdentifier(task.run, sessionKey)
-        || ((recovering || options.childSessionKey) && task.run.sessionKey !== sessionKey)
+        || ((recovering || options.childSessionKey || options.preSendCreateFailure) && task.run.sessionKey !== sessionKey)
         || (options.childSessionKey && task.run.childSessionKey && task.run.childSessionKey !== options.childSessionKey)) {
         throw new InvalidTransitionError(
           task.status,
@@ -1463,6 +1498,19 @@ export class KanbanStore {
       }
       if (options.resultUnavailable) task.run.resultUnavailable = true;
       else delete task.run.resultUnavailable;
+
+      const launchRetry = task.run.launchRetry;
+      delete task.run.launchRetry;
+      if (error && options.preSendCreateFailure && launchRetry?.phase === 'launching'
+        && launchRetry.taskVersion === task.version && !task.run.runId && !task.run.childSessionKey
+        && !task.run.sessionId && !task.run.launchUnconfirmed && !task.run.resultUnavailable) {
+        task.run.launchRetry = {
+          phase: 'create-transport-no-send',
+          attempt: launchRetry.attempt,
+          taskVersion: task.version + 1,
+          notBefore: now + LAUNCH_RETRY_BASE_MS * 2 ** launchRetry.attempt,
+        };
+      }
 
       if (error) {
         // Error path: mark run as error, move back to todo

@@ -5164,6 +5164,148 @@ describe('POST /api/kanban/tasks/:id/complete — run key integrity', () => {
     return (await (await app.request(`/api/kanban/tasks/${id}`)).json()) as KanbanTask;
   }
 
+  it('retries an unconfirmed create after persisted backoff, without sending the task twice', async () => {
+    vi.useFakeTimers();
+    vi.doUnmock('../lib/kanban-subagent-fallback.js');
+    let creates = 0;
+    const rpc = vi.fn(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'sessions.list') return { sessions: [{ key: 'agent:reviewer:main' }] };
+      if (method === 'sessions.create') {
+        if (++creates > 1) return { key: params.key };
+        const { GatewayRpcTransportError } = await import('../lib/gateway-rpc.js');
+        throw new GatewayRpcTransportError('create timed out');
+      }
+      if (method === 'sessions.send') return { runId: params.idempotencyKey };
+      return {};
+    });
+    const since = Date.now();
+    const app = await buildApp({ gatewayRpcMock: rpc });
+    const task = await createTask(app, { status: 'todo', assignee: 'agent:reviewer' });
+    expect((await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).status).toBe(200);
+    await waitInRealTime(async () => {
+      expect(await storedTaskById(app, task.id)).toMatchObject({ status: 'todo', run: { status: 'error' } });
+    });
+    expect(rpc.mock.calls.filter(([method]) => method === 'sessions.send')).toHaveLength(0);
+
+    await (await import('./kanban.js')).cleanupKanbanPollers();
+    vi.resetModules();
+    const restarted = await buildApp({ gatewayRpcMock: rpc });
+    const { makeKanbanLaunchRetryTick } = await import('./kanban.js');
+    const ready = vi.fn(async () => false);
+    const tick = makeKanbanLaunchRetryTick(since, ready);
+    await tick();
+    expect(creates).toBe(1);
+    expect(ready).not.toHaveBeenCalled();
+    vi.setSystemTime(Date.now() + 60_000);
+    await tick();
+    expect(creates).toBe(1);
+    expect(ready).toHaveBeenCalledTimes(1);
+
+    // Occupy the slot after the tick read its queue, but before the locked claim.
+    const { getKanbanStore } = await import('../lib/kanban-store.js');
+    const store = getKanbanStore();
+    const blocker = await createTask(restarted, { title: 'Other task' });
+    await makeKanbanLaunchRetryTick(since, async () => {
+      await store.executeTask(blocker.id);
+      return true;
+    })();
+    expect(creates).toBe(1);
+    expect((await storedTaskById(restarted, task.id)).run?.launchRetry?.attempt).toBe(0);
+    await store.abortTask(blocker.id);
+
+    ready.mockResolvedValue(true);
+    await Promise.all([tick(), tick(), makeKanbanLaunchRetryTick(since, async () => true)()]);
+    await waitInRealTime(async () => {
+      expect((await storedTaskById(restarted, task.id)).run?.runId).toMatch(/^kanban-subagent:/);
+    });
+    await makeKanbanLaunchRetryTick(since, async () => true)();
+    expect(creates).toBe(2);
+    expect(rpc.mock.calls.filter(([method]) => method === 'sessions.send')).toHaveLength(1);
+  });
+
+  it('stops after two retries with a persisted 60s then 120s backoff', async () => {
+    vi.useFakeTimers();
+    vi.doUnmock('../lib/kanban-subagent-fallback.js');
+    const rpc = vi.fn(async (method: string) => {
+      if (method === 'sessions.list') return { sessions: [{ key: 'agent:reviewer:main' }] };
+      if (method === 'sessions.create') {
+        const { GatewayRpcTransportError } = await import('../lib/gateway-rpc.js');
+        throw new GatewayRpcTransportError('create timed out');
+      }
+      return {};
+    });
+    const since = Date.now();
+    const app = await buildApp({ gatewayRpcMock: rpc });
+    const task = await createTask(app, { status: 'todo', assignee: 'agent:reviewer' });
+    expect((await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).status).toBe(200);
+    const expectFailure = (attempt: number) => waitInRealTime(async () => {
+      expect(await storedTaskById(app, task.id)).toMatchObject({
+        status: 'todo', run: { status: 'error', launchRetry: { attempt } },
+      });
+    });
+    const { makeKanbanLaunchRetryTick } = await import('./kanban.js');
+    const tick = makeKanbanLaunchRetryTick(since, async () => true);
+    const creates = () => rpc.mock.calls.filter(([method]) => method === 'sessions.create').length;
+    await expectFailure(0);
+    for (const [attempt, delay] of [[1, 60_000], [2, 120_000]]) {
+      vi.setSystemTime(Date.now() + delay - 1);
+      await tick();
+      expect(creates()).toBe(attempt);
+      vi.setSystemTime(Date.now() + 1);
+      await tick();
+      await expectFailure(attempt);
+    }
+    vi.setSystemTime(Date.now() + 600_000);
+    await makeKanbanLaunchRetryTick(since, async () => true)();
+    expect(creates()).toBe(3);
+    expect(rpc.mock.calls.filter(([method]) => method === 'sessions.send')).toHaveLength(0);
+  });
+
+  it('will not submit an automatic retry stopped during session creation', async () => {
+    vi.useFakeTimers();
+    vi.doUnmock('../lib/kanban-subagent-fallback.js');
+    let creates = 0;
+    let permitCreate!: () => void;
+    const createBarrier = new Promise<void>(resolve => { permitCreate = resolve; });
+    const rpc = vi.fn(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'sessions.list') return { sessions: [{ key: 'agent:reviewer:main' }] };
+      if (method === 'sessions.create') {
+        if (++creates === 2) {
+          await createBarrier;
+          return { key: params.key };
+        }
+        const { GatewayRpcTransportError } = await import('../lib/gateway-rpc.js');
+        throw new GatewayRpcTransportError('create timed out');
+      }
+      return {};
+    });
+    const since = Date.now();
+    const app = await buildApp({ gatewayRpcMock: rpc });
+    const task = await createTask(app, { status: 'todo', assignee: 'agent:reviewer' });
+    expect((await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).status).toBe(200);
+    await waitInRealTime(async () => {
+      expect(await storedTaskById(app, task.id)).toMatchObject({ status: 'todo', run: { status: 'error' } });
+    });
+    const { cleanupKanbanPollers, makeKanbanLaunchRetryTick } = await import('./kanban.js');
+    const tick = makeKanbanLaunchRetryTick(since, async () => true);
+    vi.setSystemTime(Date.now() + 60_000);
+    try {
+      await tick();
+      await waitInRealTime(() => expect(creates).toBe(2));
+      const running = await storedTaskById(app, task.id);
+      const stopped = await app.request(`/api/kanban/tasks/${task.id}/abort`, json({ sessionKey: running.run?.sessionKey }));
+      expect(stopped.status).toBe(200);
+    } finally {
+      permitCreate();
+    }
+    await cleanupKanbanPollers();
+    expect(await storedTaskById(app, task.id)).toMatchObject({ status: 'todo', run: { status: 'aborted' } });
+    vi.setSystemTime(Date.now() + 600_000);
+    await tick();
+    expect(creates).toBe(2);
+    expect(rpc.mock.calls.filter(([method]) => method === 'sessions.send')).toHaveLength(0);
+  });
+
   it.each(['late reply', 'polling limit'] as const)('reconciles an ambiguous send after restart through %s without relaunching', async (scenario) => {
     vi.useFakeTimers();
     vi.doUnmock('../lib/kanban-subagent-fallback.js');
@@ -5200,7 +5342,7 @@ describe('POST /api/kanban/tasks/:id/complete — run key integrity', () => {
       } });
     });
 
-    const { cleanupKanbanPollers, resumeKanbanRuns } = await import('./kanban.js');
+    const { cleanupKanbanPollers, resumeKanbanRuns, makeKanbanLaunchRetryTick } = await import('./kanban.js');
     await cleanupKanbanPollers();
     if (scenario === 'polling limit') vi.setSystemTime(Date.now() + 61 * 60_000);
     expect(await resumeKanbanRuns()).toBe(1);
@@ -5221,6 +5363,7 @@ describe('POST /api/kanban/tasks/:id/complete — run key integrity', () => {
       expect(rpc.mock.calls.filter(([method]) => method === 'sessions.get')).toHaveLength(1);
       expect((await execute()).status).toBe(409);
     }
+    await makeKanbanLaunchRetryTick(task.createdAt, async () => true)();
     expect(rpc.mock.calls.filter(([method, params]) => method === 'sessions.send' && params.key === childKey)).toHaveLength(1);
     expect(rpc.mock.calls.filter(([method]) => method === 'sessions.create')).toHaveLength(1);
     expect(rpc.mock.calls.map(([method]) => method)).not.toContain('sessions.delete');

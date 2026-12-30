@@ -43,6 +43,31 @@ describe('references in a message', () => {
     expect(drawn('one\\\n@designer').chips()).toEqual(['@designer']);
   });
 
+  it.each([
+    'obsidian://x/(@designer)', 'obsidian://x/**(**@designer)', 'obsidian://x/**(@designer)**', '**obsidian://x/**(@designer)',
+    '*obsidian://x/**(***@designer)', 'obsidian:**//x/(**@designer)', 'obsidian://x/`code`(@designer)', 'obsidian://x/**a**/~~b~~/*(*$web-search)',
+  ])('keeps a reference within a URL plain, through its formatting: %s', (written) => {
+    expect(drawn(written).chips()).toEqual([]);
+    expect(drawn(`- first\n\n- ${written}`).chips()).toEqual([]);
+    expect(drawn(`${written} then **(**@main)`).chips()).toEqual(['@main']);
+  });
+
+  it('ends a URL at white space, also within formatting and at a line break', () => {
+    expect(drawn('obsidian://x/ **(**@designer)').chips()).toEqual(['@designer']);
+    expect(drawn('obsidian://x/**a (**@designer)').chips()).toEqual(['@designer']);
+    expect(drawn('**obsidian://x/ (**@designer)').chips()).toEqual(['@designer']);
+    expect(drawn('obsidian://x/\\\n(@designer)').chips()).toEqual(['@designer']);
+    expect(drawn('| a | b |\n| - | - |\n| obsidian://x/ | (@designer) |').chips()).toEqual(['@designer']);
+    expect(drawn('obsidian://x/\n\n(@designer)').chips()).toEqual(['@designer']);
+  });
+
+  it('keeps a URL whole where a match of a search or a link to a file cuts the text', () => {
+    expect(drawn('- one\n\n- obsidian://x/(@designer)', { searchQuery: '://x/' }).chips()).toEqual([]);
+    expect(drawn('obsidian://x/**(**@designer) in /workspace/notes.md for (@main)', {
+      pathLinkPrefixes: ['/workspace/'], onOpenWorkspacePath: vi.fn(),
+    }).chips()).toEqual(['@main']);
+  });
+
   it('tells a reference after a formatted word from the same one later in the text', () => {
     const { chips } = drawn('**bold**@designer and @designer in /workspace/notes.md', {
       pathLinkPrefixes: ['/workspace/'], onOpenWorkspacePath: vi.fn(),

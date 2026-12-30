@@ -19,7 +19,7 @@ export interface MentionQuery extends MentionToken {
 }
 
 /** What a reference may follow, besides the start of the text. */
-export const MENTION_BOUNDARY = /[\s(<[{]/;
+const MENTION_BOUNDARY = /[\s(<[{]/;
 
 /** A name may be written in any script. */
 const MENTION_BODY = /[\p{L}\p{M}\p{N}_-]/u;
@@ -195,6 +195,20 @@ export function* mentionTokens(text: string, { parsed = false } = {}): Generator
       at = end;
     } else at += 1;
   }
+}
+
+/** The same rule as in the walk above: a scheme, then `://`. */
+const URL_START = /[A-Za-z0-9+.-]:\/\//;
+
+/**
+ * What a line that comes in pieces hands on to its next piece: a few characters that `mentionTokens` reads as it would the whole line.
+ * They are the last ones, and stand for the URL the line is still in. Their number does not grow with the line.
+ */
+export function carryLine(before: string, piece: string): string {
+  const line = before + piece;
+  let word = line.length;
+  while (word > 0 && !/\s/.test(line[word - 1])) word -= 1;
+  return URL_START.test(line.slice(word)) ? `x://${line.slice(-1)}` : line.slice(-3);
 }
 
 export function getMentionQuery(text: string, cursor: number): MentionQuery | null {

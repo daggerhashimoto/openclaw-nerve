@@ -17,7 +17,7 @@ import { FlowBlock } from './FlowBlock';
 import { parseFlowSpec } from './flowSpec';
 import { parseBeadLinkHref, type BeadLinkTarget } from '@/features/beads';
 import { DiffBlock } from '@/features/chat/DiffView';
-import { MENTION_BOUNDARY } from '@/features/chat/box/mentions';
+import { carryLine } from '@/features/chat/box/mentions';
 import { parsePatch } from '@/features/chat/patch';
 import { renderInlineChips } from './inlineChips';
 import { renderInlinePathReferences } from './inlineReferences';
@@ -309,22 +309,6 @@ function isLeftAlone({ type, props }: ParsedElement): boolean {
 /** Stands for code, a link, a formula, a picture or a chip: no reference begins right after one. */
 const NO_BOUNDARY = '\uFFFC';
 
-/** The character a node ends in, through any formatting around it, or nothing for a node without any. */
-function lastCharacter(node: React.ReactNode): string {
-  if (typeof node === 'string') return node.slice(-1);
-  if (Array.isArray(node)) {
-    for (let at = node.length - 1; at >= 0; at -= 1) {
-      const last = lastCharacter(node[at]);
-      if (last) return last;
-    }
-    return '';
-  }
-  if (!React.isValidElement(node)) return '';
-  if (node.type === 'br') return '\n';
-  const element = node as ParsedElement;
-  return isLeftAlone(element) || !element.props.children ? NO_BOUNDARY : lastCharacter(element.props.children);
-}
-
 function processChildren(
   children: React.ReactNode,
   options: {
@@ -334,20 +318,19 @@ function processChildren(
     onOpenWorkspacePath?: (path: string) => void | Promise<void>;
     references?: boolean;
   } = {},
-  /** The character before the children, where they go on within a line. */
-  before = '',
+  /** The line the children go on with, through any formatting. The walk adds each piece as it passes it, once. */
+  line = { before: '' },
 ): React.ReactNode {
   const { searchQuery, pathLinkPrefixes, pathLinkAliases, onOpenWorkspacePath, references } = options;
   const renderWords = (text: string) => highlightText(text, searchQuery ?? '');
-  let last = before;
 
   return React.Children.map(children, (child) => {
-    const previous = last;
-    last = lastCharacter(child) || previous;
     if (typeof child === 'string') {
+      const { before } = line;
+      line.before = carryLine(before, child);
       const renderPlainText = references
         ? (text: string, atStart?: boolean) => renderInlineChips(text, {
-            renderText: renderWords, searchQuery, glued: Boolean(atStart && previous) && !MENTION_BOUNDARY.test(previous),
+            renderText: renderWords, searchQuery, before: atStart ? before : '',
           })
         : renderWords;
       return renderInlinePathReferences(child, {
@@ -358,12 +341,15 @@ function processChildren(
       });
     }
 
-    if (React.isValidElement<ParsedElement['props']>(child) && !isLeftAlone(child) && child.props.children) {
+    if (!React.isValidElement<ParsedElement['props']>(child)) return child;
+
+    if (!isLeftAlone(child) && child.props.children) {
       return React.cloneElement(child, {
-        children: processChildren(child.props.children, options, previous),
+        children: processChildren(child.props.children, options, line),
       });
     }
 
+    line.before = carryLine(line.before, child.type === 'br' ? '\n' : NO_BOUNDARY);
     return child;
   });
 }

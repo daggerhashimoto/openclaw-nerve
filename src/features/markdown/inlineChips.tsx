@@ -45,13 +45,15 @@ interface InlineChipOptions {
   /** Draws words, with the matches of a search marked. */
   renderText: (text: string) => ReactNode;
   searchQuery?: string;
-  /** The text goes on right after a letter, a link or the like, so what it begins with is no word of its own. */
-  glued?: boolean;
+  /** What `carryLine` kept of the line the text goes on with: after a letter, a link or within a URL its first word is no reference. */
+  before?: string;
 }
 
 /** The @ and $ references of a text from parsed Markdown, found by the rules of the message box, with the words between them left as they are. */
-export function renderInlineChips(text: string, { renderText, searchQuery = '', glued = false }: InlineChipOptions): ReactNode {
-  let found = [...mentionTokens(text, { parsed: true })].filter(({ start, end }) => end > start + 1 && !(glued && start === 0));
+export function renderInlineChips(text: string, { renderText, searchQuery = '', before = '' }: InlineChipOptions): ReactNode {
+  let found = [...mentionTokens(before + text, { parsed: true })]
+    .map(({ start, end }) => ({ start: start - before.length, end: end - before.length }))
+    .filter(({ start, end }) => start >= 0 && end > start + 1);
   if (found.length > 0 && searchQuery.trim()) {
     // A match that runs over the edge of a reference is marked in one piece, so that reference stays plain
     const matches = [...text.matchAll(new RegExp(escapeRegex(searchQuery), 'gi'))].map((match) => ({ from: match.index, to: match.index + match[0].length }));

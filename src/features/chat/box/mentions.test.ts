@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyMention, getMentionQuery, mentionTokens } from './mentions';
+import { applyMention, carryLine, getMentionQuery, mentionTokens } from './mentions';
 import { pillSegments } from './pills';
 
 const agents = new Set(['ada', 'main']);
@@ -23,6 +23,44 @@ describe('references in text that is parsed already', () => {
 
   it.each(['person@ada', 'https://example.test/(@ada)', '$5', '$PATH', '5$review'])('leaves %s alone', (text) => {
     expect(words(text, true)).toEqual([]);
+  });
+});
+
+describe('a line that comes in pieces', () => {
+  /** The references that begin in a piece, as the renderer finds them. */
+  const inPieces = (pieces: string[]) => {
+    let before = '';
+    return pieces.flatMap((piece) => {
+      const line = before + piece;
+      const from = before.length;
+      before = carryLine(before, piece);
+      return [...mentionTokens(line, { parsed: true })].filter(({ start }) => start >= from).map(({ start, end }) => line.slice(start, end));
+    });
+  };
+
+  it.each([
+    'obsidian://x/(@ada)', '(see obsidian://x/(@ada))', 'a+b.c-1://(@ada)', 'obsidian://x/(@ada) then (@main)', 'obsidian://x\n(@ada)',
+    'word (@ada)', 'me@ada', '(@ada)', '://(@ada)', '(://(@ada)', 'a:/ /(@ada)', 'a: //(@ada)', 'x/(@ada)', '@@ada',
+  ])('reads %s as the whole line, wherever it is cut', (text) => {
+    const whole = [...mentionTokens(text, { parsed: true })].map(({ start, end }) => text.slice(start, end));
+    const names = [...text.matchAll(/@(?:ada|main)/g)].map((match) => ({ from: match.index, to: match.index + match[0].length }));
+    const cuts = Array.from({ length: text.length + 1 }, (_, at) => at).filter((at) => !names.some(({ from, to }) => at > from && at < to));
+    for (const first of cuts) {
+      for (const second of cuts.filter((at) => at >= first)) {
+        expect(inPieces([text.slice(0, first), text.slice(first, second), text.slice(second)])).toEqual(whole);
+      }
+    }
+  });
+
+  it('hands on a few characters, however long the line is', () => {
+    let url = 'obsidian://x/';
+    let words = '';
+    for (let count = 0; count < 20_000; count += 1) {
+      url = carryLine(url, '(@ada)');
+      words = carryLine(words, '(@ada)');
+    }
+    expect(url).toBe('x://)');
+    expect(words).toBe('da)');
   });
 });
 

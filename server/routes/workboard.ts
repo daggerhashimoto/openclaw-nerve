@@ -182,12 +182,9 @@ app.get('/api/workboard/cards', rateLimitPolling, async (c) => {
         break;
       }
       cards.push(...matching);
-      if (cards.length >= limit) {
-        nextCursor = result.nextCursor;
-        break;
-      }
-      if (result.nextCursor === undefined) break;
-      after = result.nextCursor as WorkboardCardCursor;
+      nextCursor = result.nextCursor;
+      if (nextCursor === undefined) break;
+      after = nextCursor as WorkboardCardCursor;
     }
     return c.json({
       ok: true,

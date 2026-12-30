@@ -17,12 +17,13 @@ beforeEach(() => {
   ) }));
 });
 
-async function open() {
+async function open(expected = card.title) {
   const { container } = render(<WorkboardSection agents={[{ id: 'nexus', name: 'Nexus' }, { id: 'tether', name: 'Tether' }]} />);
   const details = container.querySelector('details')!;
   details.open = true;
   fireEvent(details, new Event('toggle'));
-  await screen.findByText(card.title);
+  await screen.findByText(expected);
+  return details;
 }
 
 describe('Workboard in Tasks', () => {
@@ -75,6 +76,33 @@ describe('Workboard in Tasks', () => {
     fetchRoute.mockResolvedValueOnce(Response.json({ ok: true, cards: [{ ...card, status: 'review' }] }));
     finish(Response.json({ ok: true }));
     expect(await screen.findByLabelText('Status for ' + card.title)).toHaveValue('review');
+  });
+
+  it('waits for an outstanding move across collapse and reopen', async () => {
+    const details = await open();
+    let finish!: (response: Response) => void;
+    fetchRoute.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    fireEvent.change(screen.getByLabelText('Status for ' + card.title), { target: { value: 'review' } });
+    details.open = false;
+    fireEvent(details, new Event('toggle'));
+    expect(screen.queryByText(card.title)).not.toBeInTheDocument();
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    await screen.findByLabelText('Workboard board');
+    expect(fetchRoute.mock.calls.filter(([path]) => path.includes('boardId=ops'))).toHaveLength(1);
+    fetchRoute.mockResolvedValueOnce(Response.json({ ok: true, cards: [{ ...card, status: 'review' }] }));
+    finish(Response.json({ ok: true }));
+    expect(await screen.findByLabelText('Status for ' + card.title)).toHaveValue('review');
+  });
+
+  it('loads more from an empty filtered page', async () => {
+    fetchRoute.mockResolvedValueOnce(Response.json({ ok: true, boards: [{ id: 'ops' }] }))
+      .mockResolvedValueOnce(Response.json({ ok: true, cards: [], nextCursor: { id: 'x' } }))
+      .mockResolvedValueOnce(Response.json({ ok: true, cards: [card] }));
+    await open('Load more cards');
+    fireEvent.click(screen.getByText('Load more cards'));
+    expect(await screen.findByText(card.title)).toBeInTheDocument();
+    expect(screen.queryByText('Load more cards')).not.toBeInTheDocument();
   });
 
   it('restarts from page one when revisions differ', async () => {

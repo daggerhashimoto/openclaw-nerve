@@ -57,6 +57,23 @@ describe('workboard routes', () => {
     expect(gatewayRpcCallMock).toHaveBeenCalledWith('workboard.cards.list', { boardId: 'default' }, expect.any(Number));
   });
 
+  it('continues after the scan budget even when every card was archived', async () => {
+    for (let position = 1; position <= 50; position++) {
+      const nextCursor = { id: String(position), position, createdAt: 10 };
+      gatewayRpcCallMock.mockResolvedValueOnce({ cards: [{ ...nextCursor, title: 'Old', status: 'done', archivedAt: 20 }], nextCursor });
+    }
+    const active = { id: 'active', title: 'Active', status: 'todo' };
+    gatewayRpcCallMock.mockResolvedValueOnce({ cards: [active] });
+    const app = await buildApp();
+    const first = await app.request('/api/workboard/cards');
+    const after = { id: '50', position: 50, createdAt: 10 };
+    await expect(first.json()).resolves.toEqual({ ok: true, cards: [], nextCursor: after });
+    expect(gatewayRpcCallMock).toHaveBeenCalledTimes(50);
+    const second = await app.request('/api/workboard/cards?after=' + encodeURIComponent(JSON.stringify(after)));
+    await expect(second.json()).resolves.toEqual({ ok: true, cards: [active] });
+    expect(gatewayRpcCallMock).toHaveBeenLastCalledWith('workboard.cards.list', { after }, expect.any(Number));
+  });
+
   it('hides metadata archives unless explicitly included', async () => {
     const archived = { id: 'old', title: 'Old', status: 'done', metadata: { archivedAt: 10 } };
     gatewayRpcCallMock.mockResolvedValue({ cards: [archived] });

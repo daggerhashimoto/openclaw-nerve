@@ -100,10 +100,10 @@ function BoardCards({ boardId, boardName, agents, writes }: { boardId: string; b
 
   if (readError) return <Failure text={readError} retryWord="Retry cards" onRetry={() => { setReadError(''); retry(attempt + 1); }} />;
   if (!list) return <p role="status" className="workboard-note type-small text-muted-foreground">Loading cards…</p>;
-  if (!list.cards.length) return <p className="workboard-note type-small text-muted-foreground">No cards on {boardName}.</p>;
+  if (!list.cards.length && !list.nextCursor) return <p className="workboard-note type-small text-muted-foreground">No cards on {boardName}.</p>;
   return <>
     {(list.nextCursor || (list.total ?? 0) > list.cards.length) ? <p className="workboard-note type-small text-muted-foreground">
-      Showing the first {list.cards.length} cards.
+      {list.cards.length ? `Showing the first ${list.cards.length} cards.` : 'No matching cards yet.'}
       {Boolean(list.nextCursor) && <WordButton tone="ink" className="workboard-more" disabled={loadingMore || pending !== undefined} onClick={() => void loadMore()}>{loadingMore ? 'Loading…' : 'Load more cards'}</WordButton>}
     </p> : null}
     {actionError && <p role="alert" className="workboard-note type-small text-red-text">{actionError}</p>}
@@ -130,8 +130,7 @@ function BoardCards({ boardId, boardName, agents, writes }: { boardId: string; b
   </>;
 }
 
-function WorkboardList({ agents }: { agents: Agents }) {
-  const [writes] = useState<BoardWrites>(() => new Map());
+function WorkboardList({ agents, writes }: { agents: Agents; writes: BoardWrites }) {
   const [boards, setBoards] = useState<WorkboardBoard[]>();
   const [boardId, pick] = useState('');
   const [error, setError] = useState('');
@@ -157,6 +156,7 @@ function WorkboardList({ agents }: { agents: Agents }) {
 }
 
 export function WorkboardSection({ agents }: { agents: Agents }) {
+  const [writes] = useState<BoardWrites>(() => new Map());
   const [open, setOpen] = useState(false);
   const word = open ? 'Hide cards' : 'Show cards';
   return <details className="workboard-section" onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -164,6 +164,6 @@ export function WorkboardSection({ agents }: { agents: Agents }) {
       <span className="type-card">Workboard</span>
       <span className="workboard-toggle type-small"><ChevronRight aria-hidden="true" />{word}</span>
     </summary>
-    {open && <div className="workboard-body"><WorkboardList agents={agents} /></div>}
+    {open && <div className="workboard-body"><WorkboardList agents={agents} writes={writes} /></div>}
   </details>;
 }

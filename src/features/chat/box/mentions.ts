@@ -211,6 +211,17 @@ export function carryLine(before: string, piece: string): string {
   return URL_START.test(line.slice(word)) ? `x://${line.slice(-1)}` : line.slice(-3);
 }
 
+/**
+ * What a piece of a line hands back to the piece before it, as `carryLine` hands on: the few characters that decide whether a name goes on.
+ * Colons end the name of a skill, unless more of it follows them.
+ */
+export function peekLine(piece: string, after: string): string {
+  const line = piece + after;
+  let at = 0;
+  while (line[at] === ':') at += 1;
+  return (at > 0 ? ':' : '') + (at < line.length ? String.fromCodePoint(line.codePointAt(at)!) : '');
+}
+
 export function getMentionQuery(text: string, cursor: number): MentionQuery | null {
   for (const token of mentionTokens(text)) {
     if (token.start >= cursor) break;

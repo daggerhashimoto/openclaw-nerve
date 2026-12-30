@@ -61,6 +61,44 @@ describe('references in a message', () => {
     expect(drawn('obsidian://x/\n\n(@designer)').chips()).toEqual(['@designer']);
   });
 
+  it.each([
+    '**@main**frame', '@main**frame**', '***@main**fr*ame', '*@main*~~-frame~~', '**@ma**in', '@**main**', '**@main**é',
+    '**$web-search**-private', '$web-search**private**', '*$web*-search', '**$web-search**:private', '**$web-search:***:private*',
+  ])('draws no chip for a name that goes on through its formatting: %s', (written) => {
+    const { chips, container } = drawn(written);
+    expect(container.textContent).not.toMatch(/[*~]/);
+    expect(chips()).toEqual([]);
+    expect(drawn(`- first\n\n- ${written}`).chips()).toEqual([]);
+    expect(drawn(`${written} and **@designer**`).chips()).toEqual(['@designer']);
+  });
+
+  it.each([
+    ['**@main** frame', '@main'], ['**@main**, *then*', '@main'], ['**@main**.', '@main'], ['(**@main**)', '@main'], ['**@main**’s', '@main'],
+    ['**@main**: yes', '@main'], ['**@main**:yes', '@main'], ['**@main**** @ghost**', '@main'], ['**@main**\\\nframe', '@main'], ['**@main**\nframe', '@main'],
+    ['**$web-search** private', '$web-search'], ['**$web-search**: private', '$web-search'], ['**$web-search:** private', '$web-search'],
+    ['*$web-search*:**:**', '$web-search'], ['**$web-search**, *then*', '$web-search'], ['**$web-search**?', '$web-search'],
+    ['**@main**`frame`', '@main'], ['**@main**[1](https://x.com)', '@main'],
+  ])('keeps the chip of a name that ends with its formatting: %s', (written, name) => {
+    expect(drawn(written).chips()).toEqual([name]);
+    expect(drawn(`- first\n\n- ${written}`).chips()).toEqual([name]);
+  });
+
+  it('ends a name with its block', () => {
+    expect(drawn('- one\n\n  | a | b |\n  | - | - |\n  | @main | frame |').chips()).toEqual(['@main']);
+    expect(drawn('- @main\n  - frame\n  - @designer\n- frame').chips()).toEqual(['@main', '@designer']);
+    expect(drawn('- one\n\n  <details><summary>@main</summary>frame</details>').chips()).toEqual(['@main']);
+  });
+
+  it('sees that a name goes on where a match of a search or a link to a file cuts the text', () => {
+    expect(drawn('- one\n\n- @mainframe now', { searchQuery: 'frame now' }).chips()).toEqual([]);
+    expect(drawn('- one\n\n- **@main**frame', { searchQuery: 'ma' }).chips()).toEqual([]);
+    const paths = { pathLinkPrefixes: ['/workspace/'], onOpenWorkspacePath: vi.fn() };
+    expect(drawn('/workspace/notes.md for **@main**frame', paths).chips()).toEqual([]);
+    expect(drawn('**/workspace/notes.md for @main**frame', paths).chips()).toEqual([]);
+    expect(drawn('**/workspace/notes.md for @main** frame', paths).chips()).toEqual(['@main']);
+    expect(drawn('**@main in /workspace/notes.md**frame', paths).chips()).toEqual(['@main']);
+  });
+
   it('keeps a URL whole where a match of a search or a link to a file cuts the text', () => {
     expect(drawn('- one\n\n- obsidian://x/(@designer)', { searchQuery: '://x/' }).chips()).toEqual([]);
     expect(drawn('obsidian://x/**(**@designer) in /workspace/notes.md for (@main)', {

@@ -35,13 +35,14 @@ List cards, newest first, with keyset paging.
 | `limit` | `number` | Page size, 1 to 200 |
 | `after` | `string` | URL-encoded JSON object from the previous page’s `nextCursor` |
 
-**Response (200):** `{ "ok": true, "cards": [...], "total": <number?>, "nextCursor": <object?>, "revision": <object?> }`. Pass `nextCursor` back as `after` for the next page; it is absent on the last page.
+**Response (200):** `{ "ok": true, "cards": [...], "total": <number?>, "nextCursor": <object?>, "revision": <object?> }`. Nerve filters each Gateway page by status and owner and excludes archived cards unless requested. `total` is the Gateway total, not a count of local matches. Even an empty page can have a `nextCursor`; pass it back as `after` until absent.
 
 **Errors:**
 
 | Status | Body | Condition |
 |--------|------|-------------|
 | 400 | `{ "error": "invalid_request", "details": "...", "allowed": [...] }` | Invalid cursor, unknown `status`, or `limit` out of range |
+| 422 | `{ "error": "unsupported_limit", "details": "..." }` | More matches than requested; retry without `limit` rather than skipping cards |
 
 ### `GET /api/workboard/stats`
 

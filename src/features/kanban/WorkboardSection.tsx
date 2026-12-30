@@ -85,13 +85,14 @@ function BoardCards({ boardId, boardName, agents, view, setView, showDone, setSh
 
   // Inferred dependencies: drawn dashed in the graph, and written as parents on cards still
   // in triage. Each pair is written once, so a link someone removes stays removed.
+  const partial = !!list && (Boolean(list.nextCursor) || (list.total ?? 0) > list.cards.length);
   const deps = useMemo(() => inferDeps(list?.cards ?? []), [list]);
   // Recompute the next write against the latest list. Retry failures only on reopening.
   const writing = useRef(false);
   const attempted = useRef(new Set<string>());
   const [completed, advance] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
-    if (!list || writing.current) return;
+    if (!list || partial || writing.current) return;
     const skipped = readApplied();
     for (const pair of attempted.current) skipped.add(pair);
     const next = triagePatches(list.cards, deps, skipped)[0];
@@ -109,7 +110,10 @@ function BoardCards({ boardId, boardName, agents, view, setView, showDone, setSh
           throw new Error('The gateway did not confirm the dependency.');
         }
         setList((previous) => previous && ({ ...previous, cards: previous.cards.map((row) => row.id === card.id
-          ? { ...row, parents: saved.parents, metadata: saved.metadata } : row) }));
+          ? {
+            ...row, parents: saved.parents, metadata: saved.metadata,
+            status: row.status === card.status ? saved.status ?? row.status : row.status,
+          } : row) }));
         const applied = readApplied();
         applied.add(pair);
         try {
@@ -124,13 +128,12 @@ function BoardCards({ boardId, boardName, agents, view, setView, showDone, setSh
         advance();
       }
     })();
-  }, [list, deps, completed]);
+  }, [list, deps, completed, partial]);
 
   if (readError) return <Failure text={readError} retryWord="Retry cards" onRetry={() => { setReadError(''); retry(attempt + 1); }} />;
   if (!list) return <p role="status" className="workboard-note type-small text-muted-foreground">Loading cards…</p>;
   const doneCount = list.cards.filter((card) => card.status === 'done').length;
   const cards = showDone ? list.cards : list.cards.filter((card) => card.status !== 'done');
-  const partial = Boolean(list.nextCursor) || (list.total ?? 0) > list.cards.length;
   return <>
     <div className="workboard-views">
       <div className="workboard-views" role="radiogroup" aria-label="Workboard view" onKeyDown={(event) => {

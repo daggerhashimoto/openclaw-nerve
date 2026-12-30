@@ -195,6 +195,9 @@ export async function createWorkboardCard(input: CreateCardInput): Promise<Workb
 /** Patch a card (title, notes, priority, labels, owner, and more). */
 export async function updateWorkboardCard(id: string, patch: UpdateCardPatch): Promise<WorkboardCard | undefined> {
   const { parents, ...fields } = patch;
+  if (parents?.length && gatewayLacksMethod(WORKBOARD_METHODS.linkDependency)) {
+    throw new WorkboardUnsupportedError(WORKBOARD_METHODS.linkDependency);
+  }
   let card: WorkboardCard | undefined;
   if (Object.keys(fields).length) {
     card = readCard(await callWorkboard(WORKBOARD_METHODS.updateCard, { id, patch: fields }));

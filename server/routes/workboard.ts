@@ -117,6 +117,8 @@ app.get('/api/workboard/cards', rateLimitPolling, async (c) => {
     }
   }
   const status = query.status?.trim() || undefined;
+  const agentId = query.agentId?.trim() || undefined;
+  const includeArchived = query.includeArchived === 'true';
   if (status && !(CARD_STATUSES as readonly string[]).includes(status)) {
     return c.json({ error: 'invalid_request', details: 'unknown status', allowed: CARD_STATUSES }, 400);
   }
@@ -124,12 +126,18 @@ app.get('/api/workboard/cards', rateLimitPolling, async (c) => {
     const result = await listWorkboardCards({
       boardId: query.boardId?.trim() || undefined,
       status,
-      agentId: query.agentId?.trim() || undefined,
-      includeArchived: query.includeArchived === 'true' ? true : undefined,
+      agentId,
+      includeArchived: includeArchived || undefined,
       limit,
       after,
     });
-    return c.json({ ok: true, ...result });
+    const cards = result.cards.filter((card) =>
+      (!status || card.status === status) && (!agentId || card.agentId === agentId)
+      && (includeArchived || card.archivedAt == null));
+    if (limit !== undefined && cards.length > limit) {
+      return c.json({ error: 'unsupported_limit', details: 'Gateway exceeded limit; retry without limit to avoid skipping cards.' }, 422);
+    }
+    return c.json({ ok: true, ...result, cards });
   } catch (err) {
     return unsupportedOrThrow(c, err, false);
   }

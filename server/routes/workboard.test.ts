@@ -42,19 +42,41 @@ describe('workboard routes', () => {
   });
 
   it('lists cards with board, status, owner and paging filters', async () => {
-    gatewayRpcCallMock.mockResolvedValue({ cards: [{ id: 'c1', title: 'Card', status: 'todo' }], total: 1, nextCursor: { position: 1 } });
+    const match = { id: 'c1', title: 'Card', status: 'todo', agentId: 'nexus', archivedAt: 1 };
+    gatewayRpcCallMock.mockResolvedValue({ cards: [match, { ...match, status: 'done' }, { ...match, agentId: 'other' }], total: 3, nextCursor: { position: 1 } });
     const app = await buildApp();
     const res = await app.request('/api/workboard/cards?boardId=default&status=todo&agentId=nexus&limit=25&includeArchived=true');
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toEqual({
       ok: true,
-      cards: [{ id: 'c1', title: 'Card', status: 'todo' }],
-      total: 1,
+      cards: [match],
+      total: 3,
       nextCursor: { position: 1 },
     });
     expect(gatewayRpcCallMock).toHaveBeenCalledWith('workboard.cards.list', {
       boardId: 'default', status: 'todo', agentId: 'nexus', includeArchived: true, limit: 25,
     }, expect.any(Number));
+  });
+
+  it('keeps the cursor on empty filtered pages and refuses unsafe truncation', async () => {
+    const app = await buildApp();
+    const nextCursor = { position: 3 };
+    gatewayRpcCallMock.mockResolvedValue({ cards: [
+      { status: 'triage', archivedAt: 1 }, { status: 'todo' }, { status: 'done' },
+    ], nextCursor });
+    const empty = await app.request('/api/workboard/cards?status=triage');
+    expect(await empty.json()).toEqual({ ok: true, cards: [], nextCursor });
+    expect((await app.request('/api/workboard/cards?limit=1')).status).toBe(422);
+  });
+
+  it('refuses a mixed patch before writing fields when links are unavailable', async () => {
+    gatewayLacksMethodMock.mockImplementation((method) => method === 'workboard.cards.linkDependency');
+    const app = await buildApp();
+    const res = await app.request('/api/workboard/cards/c1', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'New', parents: ['p'] }),
+    });
+    expect(res.status).toBe(501);
+    expect(gatewayRpcCallMock).not.toHaveBeenCalled();
   });
 
   it('forwards a JSON cursor and rejects malformed cursors before RPC', async () => {

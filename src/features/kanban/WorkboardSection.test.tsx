@@ -119,6 +119,35 @@ describe('Workboard in Tasks', () => {
     expect(screen.getByRole('combobox', { name: 'Status for ' + card.title })).toHaveValue('done');
   });
 
+  it.each([{ total: 4 }, { nextCursor: { position: 3 } }])('never links on partial pages: %j', async (page) => {
+    const cards = [card, { id: 'p', title: 'Plan: step 1', status: 'todo' }, { id: 'c', title: 'Plan: step 2', status: 'triage' }];
+    fetchRoute.mockImplementation(async (path) => Response.json({ ok: true, ...(
+      path.endsWith('/boards') ? { boards: [{ id: 'ops' }] } : { cards, ...page }
+    ) }));
+    await open();
+    expect(screen.getByText('Showing the first 3 cards.')).toBeInTheDocument();
+    expect(fetchRoute.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
+  });
+
+  it.each(['todo', 'review'])('keeps the latest status after linking: %s', async (expected) => {
+    const child = { id: 'c', title: 'Plan: step 2', status: 'triage' };
+    const cards = [card, { id: 'p', title: 'Plan: step 1', status: 'todo' }, child];
+    let finish!: (response: Response) => void;
+    fetchRoute.mockImplementation(async (path, init) => {
+      if (init?.method === 'PATCH') return new Promise<Response>((resolve) => { finish = resolve; });
+      return Response.json({ ok: true, ...(path.endsWith('/boards') ? { boards: [{ id: 'ops' }] } : { cards }) });
+    });
+    await open();
+    const status = screen.getByRole('combobox', { name: 'Status for ' + child.title });
+    if (expected === 'review') {
+      fireEvent.change(status, { target: { value: 'review' } });
+      await waitFor(() => expect(status).toHaveValue('review'));
+    }
+    finish(Response.json({ ok: true, card: { ...child, status: 'todo', parents: ['p'] } }));
+    await waitFor(() => expect(localStorage.getItem('nerve.workboard.triageDeps.applied')).toContain('p>c'));
+    expect(status).toHaveValue(expected);
+  });
+
   it('does not remember a successful PATCH when the child lacks the requested parent', async () => {
     const parent = { ...card, id: 'p', title: 'Plan: step 1' };
     const child = { ...card, id: 'c', title: 'Plan: step 2', status: 'triage' };

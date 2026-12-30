@@ -256,7 +256,7 @@ describe('useTTS and the UI sound volume', () => {
     expect(session.playbackState).toBe('playing');
   });
 
-  it('keeps a clip resumable when Pause rejects its pending play()', async () => {
+  it.each(['before', 'after'])('resumes %s the paused play() rejection settles', async (timing) => {
     const { session, actions } = stubMediaSession();
     let rejectPlay: ((reason: unknown) => void) | null = null;
     const audio = Object.assign(new EventTarget(), {
@@ -276,15 +276,18 @@ describe('useTTS and the UI sound volume', () => {
     let speaking: Promise<void> | null = null;
     act(() => { speaking = result.current.speak('Loading clip.'); });
     await waitFor(() => expect(audio.play).toHaveBeenCalledOnce());
+    audio.play.mockResolvedValueOnce(undefined);
     await act(async () => {
       actions.get('pause')?.({ action: 'pause' });
+      if (timing === 'before') await actions.get('play')?.({ action: 'play' });
       await speaking;
     });
     expect(session.metadata).not.toBeNull();
     expect(actions.has('play')).toBe(true);
-    expect(session.playbackState).toBe('paused');
-    audio.play.mockResolvedValueOnce(undefined);
-    await act(async () => { await actions.get('play')?.({ action: 'play' }); });
+    if (timing === 'after') {
+      expect(session.playbackState).toBe('paused');
+      await act(async () => { await actions.get('play')?.({ action: 'play' }); });
+    }
     expect(audio.play).toHaveBeenCalledTimes(2);
     expect(session.playbackState).toBe('playing');
   });

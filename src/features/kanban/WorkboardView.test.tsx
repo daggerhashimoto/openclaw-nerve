@@ -303,6 +303,57 @@ describe('OpenClaw Workboard', () => {
       expect(new Set(gateway.rpc.mock.calls.map(([method]) => method))).toEqual(new Set([LIST_BOARDS, LIST_CARDS]));
     });
 
+    it('says what the lines show, and the chain of a picked task', async () => {
+      cards = [
+        card('root', { title: 'Plan: step 1', links: [{ type: 'child', targetCardId: 'far' }] }),
+        card('leaf', { title: 'Plan: step 2', links: [{ type: 'blocks', targetCardId: 'end' }] }),
+        card('end', { title: 'Ship it' }),
+        card('far', { title: 'Tell the others' }),
+      ];
+      const user = await showGraph();
+      const task = (name: RegExp) => screen.getByRole('button', { name });
+      expect(task(/step 1/)).toHaveAccessibleDescription('Followed by 2 tasks: Tell the others, Plan: step 2 (guessed).');
+      expect(task(/step 2/)).toHaveAccessibleDescription('Waits for 1 task: Plan: step 1 (guessed). Followed by 1 task: Ship it.');
+      expect(task(/Ship it/)).toHaveAccessibleDescription('Waits for 1 task: Plan: step 2.');
+      await user.click(task(/Ship it/));
+      const said = screen.getByText('Chain of Ship it. Waits for 2 tasks: Plan: step 2, Plan: step 1 (guessed).');
+      expect(said).toHaveAttribute('role', 'status');
+      await user.click(task(/Ship it/));
+      expect(said).toBeEmptyDOMElement();
+    });
+
+    it('keeps cards of one id on two boards apart, in their links, text and trace', async () => {
+      cards = [
+        card('a', { title: 'Inbox start', links: [{ type: 'blocks', targetCardId: 'b' }] }),
+        card('b', { title: 'Inbox end' }),
+        card('a', { boardId: 'nerve', title: 'Release: step 1' }),
+        card('b', { boardId: 'nerve', title: 'Release: step 2' }),
+        card('c', { boardId: 'nerve', title: 'Release notes' }),
+      ];
+      const user = await showGraph();
+      expect(screen.getByText(/4 linked tasks, 1 without links not shown, 1 link guessed/)).toBeVisible();
+      const task = (name: string) => screen.getByRole('button', { name: new RegExp(name) });
+      expect(task('Inbox end')).toHaveAccessibleDescription('Waits for 1 task: Inbox start.');
+      expect(task('Release: step 2')).toHaveAccessibleDescription('Waits for 1 task: Release: step 1 (guessed).');
+      await user.click(task('Inbox start'));
+      expect(task('Inbox start')).toHaveAttribute('aria-pressed', 'true');
+      expect(task('Inbox end')).not.toHaveAttribute('data-dim');
+      expect(task('Release: step 1')).toHaveAttribute('aria-pressed', 'false');
+      expect(task('Release: step 1')).toHaveAttribute('data-dim');
+      expect(task('Release: step 2')).toHaveAttribute('data-dim');
+    });
+
+    it('grows with the text size, lines and all', async () => {
+      cards = [card('one', { links: [{ type: 'blocks', targetCardId: 'two' }] }), card('two')];
+      await showGraph();
+      const { style } = screen.getByRole('button', { name: /Inspect one/ });
+      for (const side of ['left', 'top', 'width', 'height'] as const) expect(style[side]).toMatch(/^calc\(\d+ \* var\(--u\)\)$/);
+      const canvas = document.querySelector<HTMLElement>('.workboard-dag-canvas')!;
+      const [, , width, height] = canvas.querySelector('svg')!.getAttribute('viewBox')!.split(' ');
+      expect(canvas.style.width).toBe(`calc(${width} * var(--u))`);
+      expect(canvas.style.height).toBe(`calc(${height} * var(--u))`);
+    });
+
     it('waits for the last page, and says so on a board without links', async () => {
       const { resolve } = holdLastPage(card('first'));
       await showGraph();

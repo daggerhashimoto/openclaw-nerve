@@ -13,6 +13,7 @@ import { WorkboardDag } from './WorkboardDag';
 import { useWorkboard, type Workboard } from './hooks/useWorkboard';
 import { People } from './lib/people';
 import { NERVE_BOARD, WORKBOARD_LANES, WORKBOARD_STATUSES, type CardChange, type WorkboardCard, type WorkboardStatus } from './lib/workboard';
+import { cardKey, type DagEdge } from './lib/workboardDag';
 import { inferDeps } from './lib/workboardDeps';
 import './board.css';
 import './workboard.css';
@@ -81,6 +82,14 @@ function matches(card: WorkboardCard, query: string, { names, people }: CardList
     || (card.agentId && contains(people.agent(card.agentId).name)) || contains(card.notes);
 }
 
+/** Links read off the text of the cards, board by board: an id says which card only within its board. */
+function guessLinks(cards: readonly WorkboardCard[]): DagEdge[] {
+  return [...new Set(cards.map(({ boardId }) => boardId))].flatMap((boardId) => (
+    inferDeps(cards.filter((card) => card.boardId === boardId))
+      .map(({ from, to }) => ({ from: cardKey(boardId, from), to: cardKey(boardId, to) }))
+  ));
+}
+
 interface RemoteBoardProps {
   active: boolean;
   board: Workboard;
@@ -114,7 +123,7 @@ function RemoteBoard({ active, board, stacked, onOpenBoard }: RemoteBoardProps) 
   // Laid out once the board is read in full, not again for each page of it. Links are looked for
   // among all tasks: a step can wait for one that is Done and not on show.
   const drawn = graph && !progress && lanes.length > 0;
-  const suggested = useMemo(() => (drawn ? inferDeps(all) : null), [drawn, all]);
+  const suggested = useMemo(() => (drawn ? guessLinks(all) : null), [drawn, all]);
 
   const [selection, setSelection] = useState<Pick<WorkboardCard, 'boardId' | 'id'> | null>(null);
   // One moved to Done stays open, though the list no longer shows it
@@ -184,7 +193,7 @@ function RemoteBoard({ active, board, stacked, onOpenBoard }: RemoteBoardProps) 
           </p>
         )}
         {graph && progress && <p className="board-note type-text">The graph shows once all tasks are read.</p>}
-        {suggested && <WorkboardDag cards={shown} people={list.people} suggested={suggested} />}
+        {suggested && <WorkboardDag cards={shown} all={all} people={list.people} suggested={suggested} />}
         {!graph && !stacked && lanes.length > 1 && <LaneNames lanes={lanes} scroller={scroller} />}
         {!graph && lanes.length > 0 && (
           <div className="board-scroll" key={pageKey} ref={scroller}>

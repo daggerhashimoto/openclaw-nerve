@@ -296,6 +296,52 @@ describe('mergeFinalMessages', () => {
 
       expect(texts(result)).toEqual(['First request', 'Done.', 'Second request', 'Done.']);
     });
+
+    it('matches image-only ending replies by image signature without collapsing distinct image-only replies', () => {
+      const shotA = { url: '/api/chat-media?path=%2Fapi%2Fchat%2Fmedia%2Foutgoing%2Fsess%2Fa%2Ffull', alt: 'A' };
+      const shotB = { url: '/api/chat-media?path=%2Fapi%2Fchat%2Fmedia%2Foutgoing%2Fsess%2Fb%2Ffull', alt: 'B' };
+      const recorded: ChatMsg = {
+        ...runReply('placeholder', 'e2', T + 1000, 'run-1'),
+        html: '',
+        rawText: '',
+        extractedImages: [shotA],
+      };
+      const existing = [
+        historyRow('user', 'Show shot', 'e1', T),
+        recorded,
+      ];
+
+      const sameImage: ChatMsg = {
+        ...liveRow('placeholder', T + 120_000),
+        html: '',
+        rawText: '',
+        extractedImages: [shotA],
+      };
+      expect(mergeFinalMessages(existing, [sameImage], 'client-run-9')).toEqual(existing);
+
+      const otherImage: ChatMsg = {
+        ...liveRow('placeholder', T + 120_000),
+        html: '',
+        rawText: '',
+        extractedImages: [shotB],
+      };
+      expect(mergeFinalMessages(existing, [otherImage], 'client-run-9')).toHaveLength(3);
+    });
+
+    it('prefers the primary terminal row over an earlier split fragment when matching by runId', () => {
+      const existing = [
+        historyRow('user', 'Run check', 'e1', T),
+        { ...runReply('Part one', 'e2', T + 1000, 'run-1'), msgId: 'h-e2-0', terminalPart: 0 },
+        { ...runReply('Final part', 'e2', T + 1000, 'run-1'), msgId: 'h-e2-1' },
+      ];
+      const image = { mimeType: 'image/png', content: 'AAAA', preview: 'data:image/png;base64,AAAA', name: 'shot.png' };
+      const live = { ...liveRow('Final part (reworded)', T + 2000), images: [image] };
+
+      const result = mergeFinalMessages(existing, [live], 'run-1');
+      expect(result).toHaveLength(3);
+      expect(result[1].images).toBeUndefined();
+      expect(result[2].images).toEqual([image]);
+    });
   });
 });
 
@@ -319,5 +365,53 @@ describe('isLikelyDuplicateMessage', () => {
 
   it('treats identical replies further apart as two', () => {
     expect(isLikelyDuplicateMessage(liveRow('Working on it.', T), liveRow('Working on it.', T + 61_000))).toBe(false);
+  });
+});
+
+describe('a live final beside a reply with the same words', () => {
+  const shot = (content: string) => ({ mimeType: 'image/png', content, preview: `data:image/png;base64,${content}`, name: 'image' });
+  const recorded = (text: string, id: string, ts: number, meta: Record<string, unknown>): ChatMsg =>
+    processChatMessages([{ role: 'assistant', content: text, stopReason: 'stop', timestamp: ts, __openclaw: { id, ...meta } }])[0];
+  const localPrompt = (key: string, ts: number, state: Partial<ChatMsg>): ChatMsg => ({
+    msgId: `m-${key}`, role: 'user', html: '', rawText: 'Again', timestamp: new Date(ts), tempId: key, ...state,
+  });
+
+  it('keeps the live final of another run', () => {
+    const [first] = markLiveFinal([liveRow('Done.', T)], 'run-1');
+    const existing = [historyRow('user', 'Go', 'e1', T - 1000), first];
+
+    const result = mergeFinalMessages(existing, markLiveFinal([liveRow('Done.', T + 5000)], 'run-2'), 'run-2');
+
+    expect(result.slice(1).map((row) => row.liveFinal?.runId)).toEqual(['run-1', 'run-2']);
+  });
+
+  it('keeps the answer that beat the acknowledgement of its own prompt', () => {
+    const existing = [
+      historyRow('user', 'Go', 'e1', T),
+      recorded('Done.', 'e2', T + 1000, { runId: 'internal-1', runTerminal: true }),
+      localPrompt('run-2', T + 3000, { pending: true }),
+    ];
+
+    expect(texts(mergeFinalMessages(existing, [liveRow('Done.', T + 5000)], 'run-2'))).toEqual(['Go', 'Done.', 'Again', 'Done.']);
+  });
+
+  it('tells two inline screenshots under one caption apart', () => {
+    const one = { ...liveRow('Here it is.', T), images: [shot('AAAA')] };
+    const two = { ...liveRow('Here it is.', T + 4000), images: [shot('BBBB')] };
+
+    expect(isLikelyDuplicateMessage(one, two)).toBe(false);
+    expect(isLikelyDuplicateMessage(one, { ...one, timestamp: new Date(T + 4000) })).toBe(true);
+    expect(mergeFinalMessages([historyRow('user', 'Show both', 'e1', T - 1000), one], [two])).toHaveLength(3);
+  });
+
+  it('does not give the final to words of its run from before a tool call', () => {
+    const narration = recorded('Checking GitHub.', 'e2', T + 1000, { runId: 'run-1' });
+    const existing = [historyRow('user', 'Open pull requests?', 'e1', T), narration];
+
+    const result = mergeFinalMessages(existing, [liveRow('Two are open.', T + 9000)], 'run-1');
+
+    expect(texts(result)).toEqual(['Open pull requests?', 'Checking GitHub.', 'Two are open.']);
+    // A frame that repeats the recorded words with more around them is still that reply
+    expect(mergeFinalMessages(existing, [liveRow('Checking GitHub. Done.', T + 2000)], 'run-1')).toEqual(existing);
   });
 });

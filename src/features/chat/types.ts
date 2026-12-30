@@ -222,6 +222,12 @@ export interface ChatMsg {
   fromElsewhere?: string;
   /** On a reply from history that ended its run: the run's id, which its live final carries too */
   terminalRunId?: string;
+  /**
+   * With `terminalRunId`: the gateway did not say this reply ended the run. It is the last of the run
+   * read so far and the model stopped on it, which words before a tool call do too. Enough to tell a
+   * live final's copy by, not to call the run over (see runEnding in loadHistory).
+   */
+  terminalInferred?: true;
   /** The gateway explicitly marked that terminal reply as an error. */
   terminalError?: true;
   /** Position of an earlier answer in a multi-part terminal entry. The last answer keeps the live final's key. */

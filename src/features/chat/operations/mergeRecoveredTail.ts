@@ -1,6 +1,7 @@
 import type { ChatMsg } from '@/features/chat/types';
 import { transcriptRowId } from './loadHistory';
 import { TWIN_WINDOW_MS, normalizePromptText } from './cliImportedPrompt';
+import { fromDifferentRuns, hasImages, pictureKeys, recordedReplies, recordsPrompt, samePromptRow, withShownImages } from './replyCopies';
 
 function hashString(input: string): number {
   let hash = 0;
@@ -17,14 +18,18 @@ function messageSignature(msg: ChatMsg): string {
     .slice(0, 4000);
   const textHash = hashString(normalizedText).toString(16);
   const tsBucket = Math.floor(msg.timestamp.getTime() / 30_000);
+  // Two replies with one caption are told apart by which pictures they show. A prompt's local preview has
+  // another address than the picture history gives back, so a prompt's are only counted.
+  const pictures = (kind: string, keys: string[]) => (keys.length === 0 ? ''
+    : `${kind}:${msg.role === 'assistant' ? hashString(keys.sort().join('|')).toString(16) : keys.length}`);
   const flags = [
     msg.isThinking ? 'thinking' : '',
     msg.intermediate ? 'intermediate' : '',
     msg.toolGroup ? `toolGroup:${msg.toolGroup.length}` : '',
-    msg.images?.length ? `images:${msg.images.length}` : '',
+    pictures('images', pictureKeys({ ...msg, extractedImages: undefined })),
     // A reply whose attachment (a generated image) only arrives with history must not match its
     // image-less live copy, or the recovered version is dropped as a duplicate.
-    msg.extractedImages?.length ? `extracted:${msg.extractedImages.length}` : '',
+    pictures('extracted', pictureKeys({ ...msg, images: undefined })),
   ].filter(Boolean).join(',');
 
   return `${msg.role}|${textHash}|${tsBucket}|${flags}`;
@@ -60,40 +65,10 @@ function isUnrecordedPrompt(msg: ChatMsg): boolean {
   return Date.now() - msg.timestamp.getTime() < LOCAL_PROMPT_GRACE_MS;
 }
 
-/**
- * Whether a history row is the gateway's record of a prompt sent from here. A
- * 2026.9 gateway records a chat.send prompt under `<idempotency key>:user`
- * (its buildRunUserTurnIdempotencyKey); the bare key is accepted as well.
- */
-function recordsPrompt(row: ChatMsg, prompt: ChatMsg): boolean {
-  if (row.role !== 'user' || !row.idempotencyKey || !prompt.tempId) return false;
-  return row.idempotencyKey === `${prompt.tempId}:user` || row.idempotencyKey === prompt.tempId;
-}
-
 /** Matched by transcript id or by send key rather than by content. */
 function isExactMatch(existingRow: ChatMsg, recoveredRow: ChatMsg): boolean {
   const id = transcriptRowId(recoveredRow);
   return (id !== null && id === transcriptRowId(existingRow)) || recordsPrompt(recoveredRow, existingRow);
-}
-
-const hasImages = (row: ChatMsg) => Boolean(row.images?.length || row.extractedImages?.length);
-
-/** How far apart a live reply and history's copy of it may be in time (the live final comes stamped when it arrived). */
-const SAME_REPLY_WINDOW_MS = 60_000;
-
-function comparableText(row: ChatMsg): string {
-  return (row.rawText || '').trim().replace(/\s+/g, ' ');
-}
-
-/**
- * Whether `live`, a reply on screen that has no transcript id (a chat final), is the reply
- * history recorded as `recorded`: the same words close in time, or the same run's last reply.
- */
-function isLiveCopyOf(live: ChatMsg, recorded: ChatMsg): boolean {
-  if (live.terminalRunId && live.terminalRunId === recorded.terminalRunId) return true;
-  const text = comparableText(live);
-  return text !== '' && text === comparableText(recorded)
-    && Math.abs(live.timestamp.getTime() - recorded.timestamp.getTime()) < SAME_REPLY_WINDOW_MS;
 }
 
 /**
@@ -101,11 +76,16 @@ function isLiveCopyOf(live: ChatMsg, recorded: ChatMsg): boolean {
  * has none. A read can answer a message without them (an entry cut down to a placeholder, images the
  * gateway left out), and a row never loses its images that way. A prompt sent from here and history's
  * record of it count as one row, so a prompt's local preview carries over to the recorded copy, and so
- * do a live reply (a chat final has no transcript id) and the reply history recorded for it: each live
- * row gives its images to one copy only. Carrying them over also makes the two rows look alike to the
- * matcher (see messageSignature), so a merge sees one row where it would see two.
+ * do a live reply (a chat final has no transcript id) and the reply history recorded for it (`replies`,
+ * see recordedReplies): each live row gives its images to its own record only. Carrying them over also
+ * makes the two rows look alike to the matcher (see messageSignature), so a merge sees one row where it
+ * would see two.
  */
-export function keepingShownImages(rows: ChatMsg[], shown: readonly ChatMsg[]): ChatMsg[] {
+export function keepingShownImages(
+  rows: ChatMsg[],
+  shown: readonly ChatMsg[],
+  replies: ReadonlyMap<ChatMsg, number> = recordedReplies(shown, rows, { anyTurn: true }),
+): ChatMsg[] {
   const withImages = shown.filter(hasImages);
   if (withImages.length === 0) return rows;
   const byId = new Map<string, ChatMsg>();
@@ -113,25 +93,12 @@ export function keepingShownImages(rows: ChatMsg[], shown: readonly ChatMsg[]): 
     const id = transcriptRowId(row);
     if (id) byId.set(id, row);
   }
-  const liveReplies = withImages.filter((row) => row.role === 'assistant' && transcriptRowId(row) === null);
-  const claimed = new Set<ChatMsg>();
-  return rows.map((row) => {
-    if (hasImages(row)) return row;
+  const byRecord = new Map<number, ChatMsg>();
+  for (const [live, at] of replies) if (hasImages(live) && !byRecord.has(at)) byRecord.set(at, live);
+  return rows.map((row, i) => {
     const id = transcriptRowId(row);
-    let before = (id ? byId.get(id) : undefined) ?? withImages.find((prompt) => recordsPrompt(row, prompt));
-    if (!before && id && row.role === 'assistant') {
-      // The nearest unclaimed live reply that is this reply
-      before = liveReplies
-        .filter((live) => !claimed.has(live) && isLiveCopyOf(live, row))
-        .sort((a, b) => Math.abs(a.timestamp.getTime() - row.timestamp.getTime()) - Math.abs(b.timestamp.getTime() - row.timestamp.getTime()))[0];
-      if (before) claimed.add(before);
-    }
-    if (!before) return row;
-    return {
-      ...row,
-      ...(before.images?.length ? { images: before.images } : {}),
-      ...(before.extractedImages?.length ? { extractedImages: before.extractedImages } : {}),
-    };
+    const before = (id ? byId.get(id) : undefined) ?? withImages.find((prompt) => recordsPrompt(row, prompt)) ?? byRecord.get(i);
+    return before ? withShownImages(row, before) : row;
   });
 }
 
@@ -146,7 +113,7 @@ type RowMatcher = (existingIdx: number, recoveredIdx: number) => boolean;
  * without an id (a live final, a row from a gateway that sends no ids) falls back
  * to its content signature, but never onto a row whose id appears on the other
  * side too: that row already has its own counterpart, so a look-alike is a
- * different message.
+ * different message. Nor onto a reply of another run.
  */
 function createRowMatcher(existing: ChatMsg[], recovered: ChatMsg[]): RowMatcher {
   const existingIds = existing.map(transcriptRowId);
@@ -166,6 +133,7 @@ function createRowMatcher(existing: ChatMsg[], recovered: ChatMsg[]): RowMatcher
     if (existing[existingIdx].unconfirmed) return false;
     if (existingId && recoveredIdSet.has(existingId)) return false;
     if (recoveredId && existingIdSet.has(recoveredId)) return false;
+    if (fromDifferentRuns(existing[existingIdx], recovered[recoveredIdx])) return false;
     return existingSigs[existingIdx] === recoveredSigs[recoveredIdx];
   };
 }
@@ -238,11 +206,11 @@ function isRowOnScreen(merged: ChatMsg[], row: ChatMsg): boolean {
   const id = transcriptRowId(row);
   if (id && merged.some((msg) => transcriptRowId(msg) === id)) return true;
   // A live reply (a chat final) has no id yet; history's copy is the same row when
-  // their content and time agree. Rows that both carry ids are compared by id only,
-  // so two identical replies from different turns stay apart.
+  // their content and time agree and they do not name two runs. Rows that both carry ids
+  // are compared by id only, so two identical replies from different turns stay apart.
   if (id && row.role === 'assistant') {
     const signature = messageSignature(row);
-    if (merged.some((msg) => transcriptRowId(msg) === null && messageSignature(msg) === signature)) return true;
+    if (merged.some((msg) => transcriptRowId(msg) === null && !fromDifferentRuns(msg, row) && messageSignature(msg) === signature)) return true;
   }
   // A recovered tool group cut by the window's start repeats calls already shown;
   // match the calls' transcript ids, not their text, so a later identical group
@@ -334,6 +302,8 @@ function withoutRecoveredEntries(kept: ChatMsg[], recoveredRows: ChatMsg[]): Cha
  * Put back the prompts a merge replaced that history does not hold yet. One still
  * sending goes at the end, where the gateway will record it; a failed one goes
  * where it falls in time among the rows that replaced it (from regionStart on).
+ * One the screen already holds an answer to goes back in front of that answer,
+ * which would otherwise read as the answer to the prompt before.
  * A prompt is never put back once a row in the result records it, so on a
  * gateway that records send keys it cannot show twice.
  */
@@ -363,78 +333,76 @@ function restoreUnsentPrompts(merged: ChatMsg[], replaced: ChatMsg[], regionStar
     const later = result.findIndex((row, i) => i >= regionStart && row.timestamp.getTime() > msg.timestamp.getTime());
     result.splice(later < 0 ? result.length : later, 0, msg);
   }
-  return [...result, ...lost.filter((msg) => !msg.failed && !msg.unconfirmed)];
-}
-
-/** A row histories the same prompt even when it carries no idempotency key. */
-function samePromptRow(row: ChatMsg, prompt: ChatMsg): boolean {
-  if (row.role !== 'user' || row.idempotencyKey) return false;
-  const rowText = (row.rawText || '').trim();
-  const promptText = (prompt.rawText || '').trim();
-  if (!rowText || rowText !== promptText) return false;
-  return Math.abs(row.timestamp.getTime() - prompt.timestamp.getTime()) < LOCAL_PROMPT_GRACE_MS;
+  for (const msg of lost) {
+    if (msg.failed || msg.unconfirmed) continue;
+    const following = new Set(replaced.slice(replaced.indexOf(msg) + 1));
+    const answer = result.findIndex((row) => following.has(row)
+      && row.role === 'assistant'
+      && transcriptRowId(row) === null
+      && (!msg.pending || row.liveFinal?.runId === msg.tempId));
+    result.splice(answer < 0 ? result.length : answer, 0, msg);
+  }
+  return result;
 }
 
 /**
- * Keep the rows the previous transcript gained after the history window ends.
+ * The rows the previous transcript gained after the history window ends.
  * Reads are answered out of order, so a full read handled before a row was
  * committed can land after a newer read put that row on screen; history only
  * grows, so dropping such a row is wrong. The previous rows strictly newer than
  * the last history row were necessarily committed after this read's snapshot.
  */
-function restoreRowsAfterWindow(merged: ChatMsg[], previous: ChatMsg[], history: ChatMsg[]): ChatMsg[] {
-  if (history.length === 0) return merged;
+function rowsAfterWindow(previous: ChatMsg[], history: ChatMsg[]): ChatMsg[] {
+  if (history.length === 0) return [];
   const lastAt = history[history.length - 1].timestamp.getTime();
   const firstNewer = previous.findIndex((msg) => msg.timestamp.getTime() > lastAt);
-  if (firstNewer < 0) return merged;
+  if (firstNewer < 0) return [];
 
-  const present = new Set(merged);
-  const ids = new Set(merged.map(transcriptRowId).filter(Boolean));
-  // A live reply with no transcript id and history's copy are one row; keep the
-  // copy that carries the id. The two clocks can differ by a few seconds (and a
-  // 30-second content bucket would miss a boundary), so compare the text and a
-  // short window rather than the bucket. Rows that both carry ids are compared
-  // by id only, so two identical replies from different turns stay apart.
-  const recordedReplies = merged
-    .filter((msg) => msg.role === 'assistant' && transcriptRowId(msg) !== null)
-    .map((msg) => ({ text: (msg.rawText || '').trim(), at: msg.timestamp.getTime() }));
-  const isRecordedReply = (msg: ChatMsg) => {
-    const text = (msg.rawText || '').trim();
-    if (!text) return false;
-    return recordedReplies.some((row) => row.text === text && Math.abs(row.at - msg.timestamp.getTime()) < 10_000);
-  };
-  const result = [...merged];
-  for (const msg of previous.slice(firstNewer)) {
+  const present = new Set(history);
+  const ids = new Set(history.map(transcriptRowId).filter(Boolean));
+  return previous.slice(firstNewer).filter((msg) => {
     // Prompts are restored separately, with the send-key and grace checks; a
     // recorded later in this same suffix collapses its local copy there. Local
     // notices (a send error) belong to that prompt and a reload drops them too.
-    if (isLocalPrompt(msg)) continue;
-    if (msg.role === 'system' && transcriptRowId(msg) === null) continue;
-    if (present.has(msg)) continue;
+    if (isLocalPrompt(msg)) return false;
     const id = transcriptRowId(msg);
-    if (id && ids.has(id)) continue;
-    // Background finals can follow a prompt missing from this read. Their
-    // confirmed copies have already been removed by screenRows.
-    if (!id && msg.role === 'assistant' && !msg.liveFinal?.background && isRecordedReply(msg)) continue;
-    result.push(msg);
+    if (msg.role === 'system' && id === null) return false;
+    if (present.has(msg) || (id && ids.has(id))) return false;
     present.add(msg);
-    if (id) {
-      ids.add(id);
-      if (msg.role === 'assistant') recordedReplies.push({ text: (msg.rawText || '').trim(), at: msg.timestamp.getTime() });
-    }
-  }
-  return result;
+    if (id) ids.add(id);
+    return true;
+  });
+}
+
+/** What the caller of keepUnsentMessages knows beyond the rows it puts back. */
+interface ScreenContext {
+  /** Everything on screen, when `previous` is only a part of it: it says whose turn and run a reply is of */
+  screen?: readonly ChatMsg[];
+  /** Replies on screen already matched with a row of `history`, by its index (see recordedLiveFinals) */
+  recorded?: ReadonlyMap<ChatMsg, number>;
 }
 
 /**
  * A transcript rebuilt from a full history read, keeping the prompts from the
  * previous transcript that are still sending, failed, or too recently accepted
  * for the read to hold their row yet, and any rows on screen that are newer
- * than the read's window.
+ * than the read's window. A live reply with no transcript id and history's copy
+ * are one row, the copy that carries the id; which copy is whose is decided once
+ * (recordedReplies), for the row and for its images alike.
  */
-export function keepUnsentMessages(previous: ChatMsg[], history: ChatMsg[]): ChatMsg[] {
-  const rows = keepingShownImages(history, previous);
-  const kept = restoreUnsentPrompts(restoreRowsAfterWindow(rows, previous, rows), previous, 0);
+export function keepUnsentMessages(previous: ChatMsg[], history: ChatMsg[], { screen = previous, recorded }: ScreenContext = {}): ChatMsg[] {
+  const newer = rowsAfterWindow(previous, history);
+  const transcript = [...history, ...newer.filter((row) => transcriptRowId(row) !== null)];
+  const replies = recordedReplies(screen, transcript, { known: recorded });
+  const pictured = keepingShownImages(transcript, screen, replies);
+
+  const rows = pictured.slice(0, history.length);
+  let next = history.length;
+  for (const row of newer) {
+    if (transcriptRowId(row) !== null) rows.push(pictured[next++]);
+    else if (!replies.has(row)) rows.push(row);
+  }
+  const kept = restoreUnsentPrompts(rows, previous, 0);
   return withoutRepeatedPromptCopies(restoreLocalNotices(kept, previous));
 }
 

@@ -768,3 +768,56 @@ describe('gateway error notices', () => {
   });
 });
 
+describe('two runs with the same words', () => {
+  const reply = (runId: string, id: string, ts: number, text = 'Done.') =>
+    historyRow('assistant', text, id, ts, { __openclaw: { id, runId, runTerminal: true } });
+  const final = (runId: string | undefined, ts: number, text = 'Done.'): ChatMsg => ({
+    ...liveRow('assistant', text, ts), msgId: `m-live-${ts}`, liveFinal: runId ? { runId } : {},
+  });
+
+  it('keeps a live reply of another run beside the recorded one, however close in time', () => {
+    const first = historyRow('user', 'First', 'u1', T);
+    const kept = final('run-2', T + 3000);
+
+    const result = keepUnsentMessages([first, reply('run-1', 'a1', T + 1000), kept], [first, reply('run-1', 'a1', T + 1000)]);
+
+    expect(texts(result)).toEqual(['First', 'Done.', 'Done.']);
+    expect(result.at(-1)).toBe(kept);
+  });
+
+  it('lets one record take the place of one live reply that names no run', () => {
+    const first = historyRow('user', 'First', 'u1', T);
+    const [one, two] = [final(undefined, T + 1500), final(undefined, T + 40_000)];
+
+    const result = keepUnsentMessages([first, one, two], [first, historyRow('assistant', 'Done.', 'a1', T + 1000)]);
+
+    expect(result.map((row) => row.msgId)).toEqual(['h-u1-0', 'h-a1-0', two.msgId]);
+  });
+
+  it('knows the reply to a prompt from before a read that begins in the middle of its turn', () => {
+    const asked = historyRow('user', 'First', 'u1', T);
+
+    const result = keepUnsentMessages([asked, final(undefined, T + 4000)], [historyRow('assistant', 'Done.', 'a1', T + 2000)]);
+
+    expect(result.map((row) => row.msgId)).toEqual(['h-a1-0']);
+  });
+
+  it('does not anchor a live reply on the record of another run in a recovered tail', () => {
+    const existing = [
+      historyRow('user', 'First', 'u1', T),
+      reply('run-1', 'a1', T + 1000),
+      historyRow('user', 'Second', 'u2', T + 2000),
+      final('run-2', T + 4000),
+    ];
+    const recovered = [
+      historyRow('user', 'Second', 'u2', T + 2000),
+      reply('run-wake', 'a-wake', T + 3000),
+      reply('run-2', 'a2', T + 4000),
+    ];
+
+    const result = mergeRecoveredTail(existing, recovered);
+
+    expect(result.map((row) => row.msgId)).toEqual(['h-u1-0', 'h-a1-0', 'h-u2-0', 'h-a-wake-0', expect.any(String)]);
+    expect(result.at(-1)).toMatchObject({ rawText: 'Done.' });
+  });
+});

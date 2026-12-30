@@ -264,6 +264,23 @@ describe('a failing model provider', () => {
       }
     });
 
+    it.each(['other', undefined])('takes back an offer known only from history when another run fails (%s)', async (runId) => {
+      const kit = await setup();
+      kit.state.history = { messages: [
+        { role: 'user', content: 'Send the invoice', timestamp: Date.now() - 1_000, idempotencyKey: 'elsewhere:user', __openclaw: { id: 'p1', seq: 1 } },
+        { role: 'assistant', content: FAILURE, stopReason: 'error', timestamp: Date.now(), __openclaw: { id: 'a1', seq: 2, runId: 'elsewhere', runTerminal: true } },
+      ] };
+      await kit.set({ room: 'agent:ada:main' });
+      await kit.set({ room: ROOM });
+      await kit.pass(400);
+      const offer = kit.get().failedTurn!;
+      expect(offer).toMatchObject({ sessionKey: ROOM, key: 'elsewhere' });
+      kit.emit({ type: 'event', event: 'chat', payload: { sessionKey: ROOM, runId, state: 'error', errorMessage: FAILURE } });
+      expect(kit.get().failedTurn).toBeNull();
+      expect((await offer.send()).ok).toBe(false);
+      expect(kit.sends()).toHaveLength(0);
+    });
+
     it('consumes the offer only once when both Retry and Try again are pressed', async () => {
       const kit = await setup();
       await kit.fail(await kit.send('Read this', undefined, withFile()));
@@ -400,6 +417,226 @@ describe('a failing model provider', () => {
       await kit.set({ connectionState: 'connected' });
       await kit.pass(400);
       expect(kit.get().failedTurn).toBeNull();
+    });
+
+    /** A turn as the gateway records it: the prompt under its send key, and how its run ended. */
+    let entrySeq = 0;
+    const recordedTurn = (key: string, text: string, more: { end?: 'error' | 'stop' | null; prompt?: Record<string, unknown>; meta?: Record<string, unknown> } = {}) => {
+      const { end = 'error', prompt = {}, meta = {} } = more;
+      const entry = () => ({ id: `e${++entrySeq}`, seq: entrySeq });
+      return [
+        { role: 'user', content: text, timestamp: Date.now(), idempotencyKey: `${key}:user`, ...prompt, __openclaw: { ...entry(), ...meta } },
+        ...(end ? [{ role: 'assistant', content: end === 'error' ? FAILURE : 'Done.', stopReason: end, timestamp: Date.now(), __openclaw: { ...entry(), runId: key, runTerminal: true } }] : []),
+      ];
+    };
+    const AWAY = 'agent:ada:main';
+    type Kit = Awaited<ReturnType<typeof setup>>;
+    /** Leave the chat, let something happen, and come back to what the transcript then holds. */
+    const away = async (kit: Kit, messages: unknown[], meanwhile?: () => void | Promise<void>) => {
+      await kit.set({ room: AWAY });
+      await meanwhile?.();
+      await kit.set({ history: { messages }, room: ROOM });
+      await kit.pass(400);
+    };
+
+    describe('goes by the newest outcome', () => {
+      it('offers no older prompt after another run failed in the background, and the newer one once it is recorded', async () => {
+        const kit = await setup();
+        const first = recordedTurn('first', 'Send the invoice');
+        await away(kit, first);
+        expect(kit.get().failedTurn).toMatchObject({ key: 'first' });
+        await away(kit, first, () => kit.emit(...failingRun(ROOM, 'second').fail(FAILURE)));
+        expect(kit.get().messages.some(msg => msg.rawText === 'Send the invoice')).toBe(true);
+        expect(kit.get().failedTurn).toBeNull();
+        await away(kit, [...first, ...recordedTurn('second', 'Send the reminder')]);
+        expect(kit.get().failedTurn).toMatchObject({ key: 'second' });
+        expect(await kit.again()).toEqual({ ok: true });
+        expect(kit.sends().map(sent => sent.message)).toEqual(['Send the reminder']);
+      });
+
+      it.each(['first', 'automation-run'])('offers a newer failure learned from history alone, after %s failed live', async (heard) => {
+        const kit = await setup();
+        const first = recordedTurn('first', 'Send the invoice');
+        await away(kit, first);
+        await kit.fail(failingRun(ROOM, heard));
+        // The computer sleeps meanwhile: no frame of the second run comes.
+        await kit.set({ connectionState: 'reconnecting' });
+        await kit.pass(5 * 60_000);
+        await kit.set({ history: { messages: [...first, ...recordedTurn('second', 'Send the reminder')] }, connectionState: 'connected' });
+        await kit.pass(400);
+        expect(kit.get().failedTurn).toMatchObject({ key: 'second' });
+        expect(await kit.again()).toEqual({ ok: true });
+        expect(kit.sends().map(sent => sent.message)).toEqual(['Send the reminder']);
+      });
+
+      it.each(['final', 'abort'] as const)('offers no older prompt after another run’s %s in the background', async (end) => {
+        const kit = await setup();
+        const first = recordedTurn('first', 'Send the invoice');
+        await away(kit, first);
+        expect(kit.get().failedTurn).not.toBeNull();
+        const other = failingRun(ROOM, 'second');
+        await away(kit, first, () => kit.emit(...(end === 'final' ? other.final('Sent.') : other.abort())));
+        expect(kit.get().failedTurn).toBeNull();
+      });
+
+      it('offers nothing when the transcript holds an answer of the same run after its error', async () => {
+        const kit = await setup();
+        const answer = { role: 'assistant', content: 'Here it is.', stopReason: 'stop', timestamp: Date.now(), __openclaw: { id: 'late', seq: 99, runId: 'first', runTerminal: true } };
+        await away(kit, [...recordedTurn('first', 'Send the invoice'), answer]);
+        expect(kit.get().messages.at(-1)?.rawText).toBe('Here it is.');
+        expect(kit.get().failedTurn).toBeNull();
+      });
+
+      it.each(['on screen', 'in the background'])('takes the offer back when the same run answers after all, %s', async (where) => {
+        const kit = await setup();
+        const run = await kit.send('Send the invoice');
+        const key = String(kit.sends()[0].idempotencyKey);
+        await kit.fail(run);
+        expect(kit.get().failedTurn).toMatchObject({ key });
+        const behind = recordedTurn(key, 'Send the invoice');
+        kit.state.history = { messages: behind };
+        if (where === 'on screen') {
+          kit.emit(...run.final('Sent after all.'));
+          await kit.pass(400);
+        } else await away(kit, behind, () => kit.emit(...run.final('Sent after all.')));
+        expect(kit.get().failedTurn).toBeNull();
+      });
+
+      it('offers nothing for a run the operator stopped once history records its error', async () => {
+        const kit = await setup();
+        await kit.set({ sessions: [] });
+        const run = await kit.send('Hello');
+        const key = String(kit.sends()[0].idempotencyKey);
+        kit.emit(...run.attempt());
+        await act(async () => { await kit.get().handleAbort(); });
+        await kit.fail(run);
+        await kit.set({ sessions: [{ key: ROOM, sessionId: 's' }] });
+        await away(kit, recordedTurn(key, 'Hello'));
+        expect(kit.get().failedTurn).toBeNull();
+      });
+
+      it('keeps the offer when a frame says late that the failed run was aborted', async () => {
+        const kit = await setup();
+        const run = await kit.send('Hello');
+        await kit.fail(run);
+        kit.emit(...run.abort());
+        await kit.pass(100);
+        expect(kit.get().failedTurn).not.toBeNull();
+      });
+
+      it('offers nothing read from a conversation a reset has replaced', async () => {
+        const kit = await setup();
+        await kit.set({ room: AWAY });
+        await kit.set({ history: { sessionId: 's', messages: recordedTurn('first', 'Send the invoice') }, room: ROOM });
+        await kit.pass(400);
+        const offer = kit.get().failedTurn!;
+        expect(offer).toMatchObject({ key: 'first' });
+        await kit.set({ sessions: [{ key: ROOM, sessionId: 'new' }] });
+        expect(kit.get().failedTurn).toBeNull();
+        expect(await offer.send()).toEqual({ ok: false, error: 'The chat has moved on.' });
+        expect(kit.sends()).toHaveLength(0);
+      });
+
+      it('reads the chat again before it sends, and sends nothing once that has gone on unheard', async () => {
+        const kit = await setup();
+        const first = recordedTurn('first', 'Send the invoice');
+        await away(kit, first);
+        kit.state.history = { messages: [...first, ...recordedTurn('second', 'Never mind', { end: 'stop' })] };
+        expect(await kit.again()).toEqual({ ok: false, error: 'The chat has moved on.' });
+        await kit.pass(400);
+        expect(kit.sends()).toHaveLength(0);
+        expect(kit.get().messages.some(msg => msg.rawText === 'Never mind')).toBe(true);
+        expect(kit.get().failedTurn).toBeNull();
+      });
+
+      it('does so for a message of its own as well', async () => {
+        const kit = await setup();
+        await kit.fail(await kit.send('Send the invoice'));
+        const key = String(kit.sends()[0].idempotencyKey);
+        kit.state.history = { messages: [...recordedTurn(key, 'Send the invoice'), ...recordedTurn('phone', 'Never mind', { end: 'stop' })] };
+        expect(await kit.again()).toEqual({ ok: false, error: 'The chat has moved on.' });
+        expect(kit.sends()).toHaveLength(1);
+      });
+    });
+
+    describe('with the files history records', () => {
+      afterEach(() => { vi.unstubAllGlobals(); });
+      const serve = (status: number) => {
+        const mock = vi.fn(async (url: string) => { void url; return new Response(status === 200 ? new Uint8Array([1, 2, 3]) : null, { status }); });
+        vi.stubGlobal('fetch', mock);
+        return mock;
+      };
+      const manifest = (path: string) => `\n\n<nerve-upload-manifest>${JSON.stringify({ version: 1, attachments: [{
+        id: 'r', origin: 'server_path', mode: 'file_reference', name: 'plan.md', mimeType: 'text/markdown', sizeBytes: 3,
+        reference: { kind: 'local_path', path }, policy: { forwardToSubagents: true },
+      }] })}</nerve-upload-manifest>`;
+      const media = [{ url: 'media://inbound/shot', contentType: 'image/png', kind: 'image', fileName: 'shot.png' }];
+      const omitted = { content: [{ type: 'text', text: 'Use this' }, { type: 'image', omitted: true, mimeType: 'image/png', bytes: 3, artifactId: 'artifact_1' }] };
+      const cases = {
+        'a workspace file': { turn: () => recordedTurn('k', `Use this${manifest('/work/plan.md')}`), name: 'plan.md' },
+        'an image left out': { turn: () => recordedTurn('k', 'Use this', { prompt: omitted }), name: 'image-1.png' },
+        'an image only the metadata names': { turn: () => recordedTurn('k', 'Use this', { meta: { media } }), name: 'shot.png' },
+      };
+
+      it.each(Object.keys(cases) as (keyof typeof cases)[])('sends %s again', async (kind) => {
+        const kit = await setup();
+        await away(kit, cases[kind].turn());
+        const fetched = serve(200);
+        expect(await kit.again()).toEqual({ ok: true });
+        const [sent] = kit.sends();
+        if (kind === 'a workspace file') {
+          expect(sent.message).toMatch(/^Use this\n\n<nerve-upload-manifest>/);
+          expect(sent.message).toContain('"path":"/work/plan.md"');
+          expect(sent.attachments).toBeUndefined();
+        } else {
+          expect(sent).toMatchObject({ message: 'Use this', attachments: [{ fileName: cases[kind].name, mimeType: 'image/png', content: 'AQID' }] });
+          expect(fetched.mock.calls[0][0]).toContain(kind === 'an image left out' ? '/api/sessions/media?' : '/api/chat-attachment?ref=media%3A%2F%2Finbound%2Fshot');
+        }
+      });
+
+      it.each(Object.keys(cases) as (keyof typeof cases)[])('sends nothing when %s is gone, says which, and goes without it only when asked', async (kind) => {
+        const kit = await setup();
+        await away(kit, cases[kind].turn());
+        serve(404);
+        expect(await kit.again()).toEqual({ ok: false, missing: [cases[kind].name], rest: true });
+        expect(kit.sends()).toHaveLength(0);
+        expect(await kit.again(true)).toEqual({ ok: true });
+        expect(kit.sends()).toHaveLength(1);
+        expect(kit.sends()[0].message).toBe('Use this');
+        expect(kit.sends()[0].attachments).toBeUndefined();
+      });
+
+      it('sends nothing while the prompt cannot be read back whole', async () => {
+        const kit = await setup();
+        const turn = recordedTurn('k', 'The start...(truncated)...', { meta: { truncated: true, reason: 'display-cap' } });
+        await away(kit, turn);
+        expect(kit.get().failedTurn).not.toBeNull();
+        expect(await kit.again()).toEqual({ ok: false, error: expect.stringContaining('could not be read back') });
+        const answer = kit.rpc.getMockImplementation()!;
+        kit.rpc.mockImplementation(async (method, params) => {
+          if (method === 'chat.history') throw new Error('timeout');
+          return answer(method, params);
+        });
+        expect(await kit.again()).toEqual({ ok: false, error: expect.stringContaining('could not be read to check') });
+        expect(kit.sends()).toHaveLength(0);
+        // The gateway gives the rest of it.
+        kit.rpc.mockImplementation(async (method, params) => (method === 'chat.message.get'
+          ? { message: { ...turn[0], content: 'The start and the end', __openclaw: { id: 'whole' } } } : answer(method, params)));
+        expect(await kit.again()).toEqual({ ok: true });
+        expect(kit.sends()[0].message).toBe('The start and the end');
+      });
+
+      it('has the files again after the gateway refused it', async () => {
+        const kit = await setup();
+        await away(kit, cases['an image only the metadata names'].turn());
+        serve(200);
+        kit.state.refuse = 'agent is busy';
+        expect(await kit.again()).toEqual({ ok: false, error: 'agent is busy' });
+        expect(kit.get().failedTurn).toMatchObject({ key: 'k', refused: 'agent is busy' });
+        kit.state.refuse = null;
+        expect(await kit.again()).toEqual({ ok: true });
+        expect(kit.sends().at(-1)!.attachments).toHaveLength(1);
+      });
     });
 
     it('leaves no "Not sent" copy when the gateway refuses it, says why and offers it again', async () => {

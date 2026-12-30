@@ -11,6 +11,9 @@ export { buildUserMessage, sendChatMessage } from './sendMessage';
 export type { ChatSendAck, ChatSendStatus } from './sendMessage';
 export { canSendAgain, filesToSendAgain, sendAgainFromHistory } from './retryTurn';
 export type { RetryResult, SentPrompt } from './retryTurn';
+export { readRecordedPrompt } from './recordedPrompt';
+export { isNewestOutcome, nextWord, outcomeOfFinal } from './runOutcome';
+export type { LastWord, RunOutcome } from './runOutcome';
 export {
   classifyCommittedRow,
   classifyStreamEvent,

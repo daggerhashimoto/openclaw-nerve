@@ -31,7 +31,7 @@ https://raw.githubusercontent.com/daggerhashimoto/openclaw-nerve/master/docs/INS
 curl -fsSL https://nerve.zone/i | bash
 ```
 
-[What the agent does](docs/AI_SETUP.md) · [Setup requirements](#get-started) · [Hermes Agent preview](docs/HERMES.md)
+[What the agent does](docs/AI_SETUP.md) · [Setup requirements](#get-started) · [Hermes Agent preview](docs/HERMES.md) · [macOS desktop app](integrations/desktop/README.md)
 
 <div align="center">
 

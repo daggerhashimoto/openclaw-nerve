@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'">
+    <title>Connect to Nerve</title>
+    <link rel="stylesheet" href="connect.css">
+    <script defer src="connect.js"></script>
+  </head>
+  <body>
+    <main>
+      <img width="44" height="44" src="favicon.svg" alt="">
+      <h1>Connect to Nerve</h1>
+      <p role="status">Enter the address you use to open Nerve in a browser.</p>
+      <form method="get" action="connect.html">
+        <label for="server">Nerve server</label>
+        <input name="server" id="server" type="url" required placeholder="https://nerve.example.com" autofocus autocomplete="off" spellcheck="false" aria-describedby="help">
+        <p id="help">Use HTTPS, or HTTP on localhost. Leave out paths and tokens.</p>
+        <button>Connect</button>
+      </form>
+    </main>
+  </body>
+</html>

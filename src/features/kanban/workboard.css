@@ -44,8 +44,10 @@
     transform: rotate(90deg);
   }
 
+  /* Graph mode gives the whole panel to the graph: no list indent, no width cap. */
   .workboard-body:has(.workboard-dag) {
     max-width: none;
+    margin-inline-start: 0;
   }
   .workboard-body {
     --workboard-indent: calc(136 * var(--u));
@@ -161,14 +163,14 @@
   }
 
   .workboard-dag-caption {
-    margin-inline-start: calc(-1 * var(--workboard-indent));
-    padding-block: calc(6 * var(--u));
+    padding-block: calc(2 * var(--u));
     overflow-wrap: anywhere;
   }
 
   .workboard-dag {
     overflow: auto;
-    max-height: min(70dvh, 40rem);
+    /* Fill the window below the header and toolbar instead of a fixed 40rem box. */
+    height: max(calc(320 * var(--u)), calc(100dvh - calc(230 * var(--u))));
     border: 1px solid var(--color-border);
     border-radius: calc(8 * var(--u));
     background: var(--color-background);

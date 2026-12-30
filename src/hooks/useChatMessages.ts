@@ -21,6 +21,7 @@ import {
   withEntry,
 } from '@/features/chat/operations/historyPaging';
 import { clearRecoveredRows, clearSessionRecoveredRows, readWholeMessage } from '@/features/chat/operations/oversizedRows';
+import { canBeFinalOfRun, isReplyOfOtherRun, saysTheSame, withShownImages } from '@/features/chat/operations/replyCopies';
 import type { ChatHistoryRead, RoomHistory } from '@/features/chat/operations/historyPaging';
 import { generateMsgId, systemNotice } from '@/features/chat/types';
 import type { ChatMsg } from '@/features/chat/types';
@@ -136,8 +137,6 @@ export interface StagedRead {
 
 // ─── Pure helpers (exported for testing / reuse) ────────────────────────────────
 
-const hasImages = (row: ChatMsg) => Boolean(row.images?.length || row.extractedImages?.length);
-
 export function normalizeComparableText(text: string): string {
   return text.trim().replace(/\s+/g, ' ');
 }
@@ -150,13 +149,18 @@ export function isLikelyDuplicateMessage(a: ChatMsg, b: ChatMsg): boolean {
   // Compare extracted image URLs — same text with different images is NOT a duplicate.
   const aImgs = (a.extractedImages || []).map(i => i.url).sort().join('|');
   const bImgs = (b.extractedImages || []).map(i => i.url).sort().join('|');
+  // Inline images of a reply are compared by their bytes, for two screenshots under one caption. A
+  // prompt's local preview is not the picture history gives back, so a prompt's are only counted.
+  const inline = (row: ChatMsg) => (row.role === 'assistant'
+    ? (row.images || []).map(i => i.preview || `${i.mimeType}:${i.content}`).sort().join('|')
+    : row.images?.length || 0);
 
   return (
     a.role === b.role &&
     normalizeComparableText(a.rawText) === normalizeComparableText(b.rawText) &&
     Boolean(a.isThinking) === Boolean(b.isThinking) &&
     (a.toolGroup?.length || 0) === (b.toolGroup?.length || 0) &&
-    (a.images?.length || 0) === (b.images?.length || 0) &&
+    inline(a) === inline(b) &&
     aImgs === bImgs
   );
 }
@@ -164,11 +168,11 @@ export function isLikelyDuplicateMessage(a: ChatMsg, b: ChatMsg): boolean {
 /**
  * Index of the first row of the turn a live final belongs to: the row after the
  * latest prompt. A prompt still sending or not sent is not in the transcript yet,
- * so it does not start a turn.
+ * so it does not start a turn, unless the final names it: the run goes by its send key.
  */
-function currentTurnStart(msgs: ChatMsg[]): number {
+function currentTurnStart(msgs: ChatMsg[], runId?: string): number {
   for (let i = msgs.length - 1; i >= 0; i--) {
-    if (msgs[i].role === 'user' && !isUnsentPrompt(msgs[i])) return i + 1;
+    if (msgs[i].role === 'user' && (!isUnsentPrompt(msgs[i]) || (runId && msgs[i].tempId === runId))) return i + 1;
   }
   return 0;
 }
@@ -179,33 +183,41 @@ function currentTurnStart(msgs: ChatMsg[]): number {
  * their times are and however the words differ: a compaction can hold the final back for
  * minutes, a prompt sent meanwhile starts a new turn, and the final's text can be worded
  * a little differently from the record (`endsRun`: the last reply of the frame, which is the one
- * that ends the run). A reply with the live final's words comes first.
+ * that ends the run). A reply with the live final's words comes first. One only inferred to
+ * be the last has to hold the final's words, or they its own (see canBeFinalOfRun).
  * The history copy can also carry an attachment the final lacks.
  */
 function runTerminalCopy(msgs: ChatMsg[], live: ChatMsg, runId: string | undefined, claimed: Set<ChatMsg>, endsRun: boolean): number {
   if (!runId || live.role !== 'assistant' || live.isThinking) return -1;
-  const text = normalizeComparableText(live.rawText);
+  let primary = -1;
   let found = -1;
   for (let i = msgs.length - 1; i >= 0; i--) {
-    if (msgs[i].terminalRunId !== runId || claimed.has(msgs[i])) continue;
-    if (normalizeComparableText(msgs[i].rawText) === text) return i;
+    if (msgs[i].isThinking || msgs[i].terminalRunId !== runId || claimed.has(msgs[i])) continue;
+    if (!canBeFinalOfRun(msgs[i], live)) continue;
+    if (saysTheSame(live, msgs[i])) return i;
+    if (msgs[i].terminalPart === undefined && primary < 0) primary = i;
     if (found < 0) found = i;
   }
   // The run id alone says it only for the reply that ends the run; an earlier reply of the frame has its words or nothing
-  return endsRun ? found : -1;
+  return endsRun ? (primary >= 0 ? primary : found) : -1;
 }
 
 /**
- * A reply history recorded as the end of a run, with the live final's words: the final's
- * copy when the frame names no run history knows. Meant for the rows of the current turn, so
- * how long ago it was recorded does not matter.
+ * A reply history recorded as the end of a run, with the live final's words (or images when
+ * text-less): the final's copy when the frame names no run history knows. Meant for the rows
+ * of the current turn, so how long ago it was recorded does not matter.
  */
 function isRecordedEndingReply(row: ChatMsg, live: ChatMsg): boolean {
-  return live.role === 'assistant'
-    && Boolean(row.terminalRunId)
-    && Boolean(transcriptRowId(row))
-    && row.role === 'assistant'
-    && normalizeComparableText(row.rawText) === normalizeComparableText(live.rawText);
+  if (
+    live.role !== 'assistant'
+    || row.role !== 'assistant'
+    || row.isThinking
+    || !row.terminalRunId
+    || !transcriptRowId(row)
+  ) {
+    return false;
+  }
+  return saysTheSame(live, row);
 }
 
 /**
@@ -242,9 +254,9 @@ function mergeFinalRows(existing: ChatMsg[], incoming: ChatMsg[], runId?: string
     // by then other rows can follow it (a tool result, a system line), so the whole
     // turn is searched, not just the last row. A live final carries no transcript id,
     // so the match is by content and time (isLikelyDuplicateMessage).
-    const turnStart = currentTurnStart(merged);
+    const turnStart = currentTurnStart(merged, runId);
     for (let i = merged.length - 1; match < 0 && i >= turnStart; i--) {
-      if (claimed.has(merged[i])) continue;
+      if (claimed.has(merged[i]) || isReplyOfOtherRun(merged[i], msg, runId, merged)) continue;
       // A background prompt may be missing. A nearby timestamp and repeated
       // words cannot establish that the cached answer belongs to this turn.
       if (msg.liveFinal?.background) {
@@ -258,14 +270,8 @@ function mergeFinalRows(existing: ChatMsg[], incoming: ChatMsg[], runId?: string
     if (match >= 0) {
       // The history copy stays: it has the transcript id and whatever history adds to it.
       if (transcriptRowId(merged[match])) {
-        // ...with the images the live reply carries, when history's copy has none
-        if (hasImages(msg) && !hasImages(merged[match])) {
-          merged[match] = {
-            ...merged[match],
-            ...(msg.images?.length ? { images: msg.images } : {}),
-            ...(msg.extractedImages?.length ? { extractedImages: msg.extractedImages } : {}),
-          };
-        }
+        // ...with the images the live reply carries, when history's copy lacks them
+        merged[match] = withShownImages(merged[match], msg);
         if (index === endsRun) final = merged[match];
         claimed.add(merged[match]);
       } else {

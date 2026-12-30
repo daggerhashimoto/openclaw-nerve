@@ -26,7 +26,7 @@ import { extractChartMarkers } from '@/features/charts/extractCharts';
 import { extractEditBlocks, extractWriteBlocks } from '@/features/chat/edit-blocks';
 import { extractImages } from '@/features/chat/extractImages';
 import { isClaudeCliImport, isImportedPromptCopy, stripCliImportedPrompt, withoutImportedPromptTwins } from './cliImportedPrompt';
-import { mediaAttachmentChips } from './inboundMedia';
+import { base64Bytes, hasRecordedMedia, mediaAttachmentChips, mediaPictures, type ShownPicture } from './inboundMedia';
 import { CUT_MARKER, isCutShort } from './oversizedRows';
 import { receivedAgentMessage, sentAgentMessage, withSendResult } from '@/features/chat/agentMessages';
 import type { MessageImage } from '@/features/chat/types';
@@ -55,6 +55,16 @@ function dedupeExtractedImages(images: Array<{ url: string; alt?: string }>): Ar
   return images.filter((image) => {
     if (seen.has(image.url)) return false;
     seen.add(image.url);
+    return true;
+  });
+}
+
+function dedupeMessageImages(images: MessageImage[]): MessageImage[] {
+  const seen = new Set<string>();
+  return images.filter((image) => {
+    const key = image.preview || `${image.mimeType}:${image.content}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
     return true;
   });
 }
@@ -138,6 +148,16 @@ function hasImageBlocks(message: ChatMessage, sessionKey: string | undefined, me
     && (extractImageBlocks(content).length > 0 || extractBlockImages(content, { sessionKey, messageTimestampMs }).length > 0);
 }
 
+/** The pictures a prompt's content blocks show, each with its size where that is known (see mediaPictures). */
+function contentPictures(message: ChatMessage, options: { sessionKey?: string; messageTimestampMs?: number }): ShownPicture[] {
+  if (!Array.isArray(message.content)) return [];
+  return message.content.flatMap((block) => {
+    if (extractImageBlocks([block]).length === 0 && extractBlockImages([block], options).length === 0) return [];
+    const data = block.data ?? block.source?.data;
+    return [{ sizeBytes: data ? base64Bytes(data) : block.bytes }];
+  });
+}
+
 function extractLegacyMessageImages(
   message: ChatMessage,
   options: { sessionKey?: string; messageTimestampMs?: number },
@@ -182,10 +202,10 @@ function imageBlockToMessageImage(block: ContentBlock): MessageImage | null {
   return null;
 }
 
-/** Extract MessageImage[] from content blocks. */
+/** Extract MessageImage[] from content blocks, skipping gateway-hosted media handled by extractBlockImages. */
 function extractImageBlocks(content: ContentBlock[]): MessageImage[] {
   return content
-    .filter(b => b.type === 'image')
+    .filter(b => b.type === 'image' && !gatewayMediaImage(b, ''))
     .map(imageBlockToMessageImage)
     .filter((img): img is MessageImage => img !== null);
 }
@@ -332,8 +352,8 @@ function isShownBlock(block: ContentBlock): boolean {
 function hasVisibleContent(message: ChatMessage, trimmedText: string): boolean {
   if (trimmedText) return true;
   if (Array.isArray(message.content) && message.content.some(isShownBlock)) return true;
-  // A prompt of files alone: its words are empty and its chips are the message
-  if (mediaAttachmentChips(message).length > 0) return true;
+  // A prompt of files or images alone: its words are empty and they are the message
+  if (hasRecordedMedia(message)) return true;
   return Boolean(
     message.MediaPath
     || message.MediaPaths?.length
@@ -843,7 +863,9 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
         // images, so one on it would never be seen.
         const lastAssistant = [...result].reverse().find(r => !r.isThinking && (r.role === 'assistant' || r.role === m.role as ChatMsgRole));
         if (lastAssistant) {
-          if (contentImages.length > 0) lastAssistant.images = [...(lastAssistant.images || []), ...contentImages];
+          if (contentImages.length > 0) {
+            lastAssistant.images = dedupeMessageImages([...(lastAssistant.images || []), ...contentImages]);
+          }
           if (gatewayImages.length > 0) {
             lastAssistant.extractedImages = dedupeExtractedImages([...(lastAssistant.extractedImages || []), ...gatewayImages]);
           }
@@ -853,8 +875,8 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
             html: '',
             rawText: '',
             timestamp,
-            ...(contentImages.length > 0 ? { images: contentImages } : {}),
-            ...(gatewayImages.length > 0 ? { extractedImages: gatewayImages } : {}),
+            ...(contentImages.length > 0 ? { images: dedupeMessageImages(contentImages) } : {}),
+            ...(gatewayImages.length > 0 ? { extractedImages: dedupeExtractedImages(gatewayImages) } : {}),
           });
         }
       }
@@ -917,14 +939,19 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
     // After all decorations are removed, a voice-only message with no
     // transcription text becomes empty: drop it to avoid a ghost bubble
     // (a prompt of files alone has its chips to show, and one of images alone has its images).
-    if (!rawText.trim() && mediaAttachmentChips(m).length === 0 && !hasImageBlocks(m, options.sessionKey, hasPersistedTimestamp ? timestamp.getTime() : undefined)) return [];
+    if (!rawText.trim() && !hasRecordedMedia(m) && !hasImageBlocks(m, options.sessionKey, hasPersistedTimestamp ? timestamp.getTime() : undefined)) return [];
   }
 
   const { cleanedText: uploadManifestStripped, uploadAttachments: manifestAttachments } = m.role === 'user'
     ? extractUploadAttachments(rawText)
     : { cleanedText: rawText, uploadAttachments: undefined };
-  // Files that came as `chat.send` attachments are listed by the gateway beside the text, not in it
-  const attachmentChips = [...(manifestAttachments ?? []), ...mediaAttachmentChips(m)];
+  // Files that came as `chat.send` attachments are listed by the gateway beside the text, not in it.
+  // An image is taken from that list only when no content block shows it.
+  const recordedPictures = mediaPictures(m, contentPictures(m, {
+    sessionKey: options.sessionKey,
+    messageTimestampMs: hasPersistedTimestamp ? timestamp.getTime() : undefined,
+  }));
+  const attachmentChips = [...(manifestAttachments ?? []), ...mediaAttachmentChips(m), ...recordedPictures];
   const uploadAttachments = attachmentChips.length > 0 ? attachmentChips : undefined;
 
   rawText = uploadManifestStripped;
@@ -1074,7 +1101,7 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
       if ((pendingImages.length > 0 || pendingExtracted.length > 0) && msg.role === 'assistant' && !msg.isThinking) {
         grouped.push({
           ...msg,
-          ...(pendingImages.length > 0 ? { images: [...(msg.images || []), ...pendingImages] } : {}),
+          ...(pendingImages.length > 0 ? { images: dedupeMessageImages([...(msg.images || []), ...pendingImages]) } : {}),
           ...(pendingExtracted.length > 0 ? { extractedImages: dedupeExtractedImages([...(msg.extractedImages || []), ...pendingExtracted]) } : {}),
         });
         pendingImages = [];
@@ -1095,7 +1122,7 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
       html: '',
       rawText: '',
       timestamp: lastTs,
-      ...(pendingImages.length > 0 ? { images: pendingImages } : {}),
+      ...(pendingImages.length > 0 ? { images: dedupeMessageImages(pendingImages) } : {}),
       ...(pendingExtracted.length > 0 ? { extractedImages: dedupeExtractedImages(pendingExtracted) } : {}),
     });
     pendingImages = [];
@@ -1158,24 +1185,106 @@ export function tagIntermediateMessages(msgs: ChatMsg[]): ChatMsg[] {
 
 /** The idempotency key prefix of a Claude CLI run's final reply: `cli-assistant:<runId>`. */
 const CLI_REPLY_KEY_PREFIX = 'cli-assistant:';
+/** The idempotency key suffix of an ACP harness run's final reply: `...:acp:assistant`. */
+const ACP_ASSISTANT_KEY_SUFFIX = ':acp:assistant';
+/** Model stop reasons that end a run rather than pausing for tool execution. */
+const TERMINAL_STOP_REASONS = new Set([
+  'stop',
+  'end_turn',
+  'length',
+  'max_tokens',
+  'error',
+  'aborted',
+  'cancelled',
+  'canceled',
+  'timeout',
+  'timed_out',
+]);
+
+/** The run a reply ended, and whether that is only inferred from the model having stopped. */
+interface RunEnding {
+  runId: string;
+  inferred: boolean;
+}
 
 /**
  * The run a reply ended, or undefined when the entry ended none.
  *
- * The gateway marks the last reply of an embedded run `runTerminal`. A Claude CLI
- * run's final is not marked; its idempotency key says it is the run's reply
- * (`cli-assistant:<runId>`, extended for runs the gateway names itself). The rest of a
- * CLI run (narration, tool rows) is imported without a runId. A reply a run posted
- * along the way (the message tool's post has a runId and a stop reason too) is no
- * run's last reply.
+ * The gateway marks some final replies `runTerminal: true` (e.g. Codex app-server).
+ * Other runtimes omit `runTerminal`:
+ * - Claude CLI finals carry `cli-assistant:<runId>` (excluding `:interim:` narration);
+ * - ACP (`acpx`) finals carry `...:acp:assistant` with a non-tool stop reason;
+ * - Embedded pi-agent finals have no `mirrorOrigin`, no stream-fallback or async-delivery
+ *   marker, no tool calls, and a terminal `stopReason`. Narration before a tool call can look
+ *   the same, so this one is `inferred`: it holds only while nothing of the run follows it
+ *   (see withoutPassedEndings), and it does not prove that the run is over.
+ * Delivery mirrors (message tool posts) and self-arriving messages never end a run.
  */
-function endedRunId(message: ChatMessage): string | undefined {
-  const runId = message.__openclaw?.runId;
+function runEnding(message: ChatMessage): RunEnding | undefined {
+  const meta = message.__openclaw;
+  const runId = meta?.runId;
   if (message.role !== 'assistant' || !runId) return undefined;
-  if (message.__openclaw?.runTerminal === true) return runId;
-  const key = message.idempotencyKey ?? message.__openclaw?.idempotencyKey;
+  const stated = { runId, inferred: false };
+  if (meta?.runTerminal === true) return stated;
+  if (meta?.runTerminal === false) return undefined;
+  if (isDeliveryMirror(message) || arrivesOnItsOwn(message)) return undefined;
+  const key = message.idempotencyKey ?? meta?.idempotencyKey;
+  if (key?.startsWith(CLI_REPLY_KEY_PREFIX) && key.includes(':interim:')) return undefined;
   const replyKey = `${CLI_REPLY_KEY_PREFIX}${runId}`;
-  return key === replyKey || key?.startsWith(`${replyKey}:`) ? runId : undefined;
+  if (key === replyKey || key?.startsWith(`${replyKey}:`)) return stated;
+  const stopReason = typeof message.stopReason === 'string' ? message.stopReason.toLowerCase() : undefined;
+  const hasToolCalls = Array.isArray(message.content) && message.content.some(isToolCallBlock);
+  if (key?.endsWith(ACP_ASSISTANT_KEY_SUFFIX)) {
+    return stopReason === 'tooluse' || stopReason === 'tool_use' || hasToolCalls ? undefined : stated;
+  }
+  if (
+    meta?.mirrorOrigin === undefined
+    && !message.openclawStreamFallback
+    && !message.openclawAsyncDelivery
+    && !hasToolCalls
+    && stopReason !== undefined
+    && TERMINAL_STOP_REASONS.has(stopReason)
+  ) {
+    return { runId, inferred: true };
+  }
+  return undefined;
+}
+
+/**
+ * Whether an entry is work of its run: a call, a result, or words of the agent. What the gateway mirrors
+ * into the transcript beside a run (a post, a streamed segment, an async delivery) can follow its last reply.
+ */
+function isRunWork(message: ChatMessage): boolean {
+  if (message.role === 'toolResult' || message.role === 'tool') return true;
+  return message.role === 'assistant'
+    && !isDeliveryMirror(message)
+    && !arrivesOnItsOwn(message)
+    && !message.openclawStreamFallback
+    && !message.openclawAsyncDelivery;
+}
+
+/**
+ * The entries with every inferred ending its run went past marked as not terminal. The model stops on the
+ * words before a tool call the way it stops on its answer, so the stop reason says a run ended only for the
+ * last work of the run, and not when another reply is marked as its end. The mark is on a copy of the entry,
+ * so a turn read before its run went on is processed again (see sameTurn in historyPaging).
+ */
+function withoutPassedEndings(messages: ChatMessage[]): ChatMessage[] {
+  const endings = messages.map(runEnding);
+  if (!endings.some((ending) => ending?.inferred)) return messages;
+  const wentOn = new Set<string>();
+  for (const ending of endings) if (ending && !ending.inferred) wentOn.add(ending.runId);
+  const result = [...messages];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    const runId = message.__openclaw?.runId;
+    if (!runId) continue;
+    if (endings[i]?.inferred && wentOn.has(runId)) {
+      result[i] = { ...message, __openclaw: { ...message.__openclaw, runTerminal: false } };
+    }
+    if (isRunWork(message)) wentOn.add(runId);
+  }
+  return result;
 }
 
 /**
@@ -1207,14 +1316,15 @@ function startsWork(message: ChatMessage): boolean {
 }
 
 /**
- * A user entry the operator did not write: one with no text and no image (an image block,
- * or an attachment that is an image), only tool results or nothing. The Claude CLI records
+ * A user entry the operator did not write: one with no text, no image (an image block, or an
+ * attachment that is an image) and no recorded file, only tool results or nothing. The Claude CLI records
  * a run's tool results as user entries, and pairing a result with its call leaves the entry
  * behind empty. Such an entry is part of the run, so it does not start a turn.
  */
 function carriesNoPrompt(message: ChatMessage): boolean {
   return message.role === 'user'
     && Array.isArray(message.content)
+    && !hasRecordedMedia(message)
     && !message.content.some((block) => block.type === 'image' || attachmentImage(block) !== null
       || (block.type === 'text' && Boolean(block.text?.trim())));
 }
@@ -1248,8 +1358,8 @@ export function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
     if (startsTurn || turns.length === 0) turns.push([]);
     turns[turns.length - 1].push(message);
     if (runId) previousRunId = runId;
-    const ended = endedRunId(message);
-    if (ended) endedRun = ended;
+    const ended = runEnding(message);
+    if (ended) endedRun = ended.runId;
     else if (startsTurn) endedRun = undefined;
   }
 
@@ -1259,7 +1369,7 @@ export function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
 /**
  * The turns of a raw history read, after the steps that look across entries: heartbeat
  * calls are taken out, an imported copy of a prompt is dropped, a tool result moves to
- * its call, a search call learns its query.
+ * its call, a search call learns its query, a reply its run went past ends no run.
  *
  * Entries before a turn can change it: the CLI's copy of a prompt is dropped once an older
  * page brings the gateway's row of it, and a result moves to a call an older page holds. So
@@ -1269,7 +1379,7 @@ export function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
  */
 export function prepareTurns(messages: ChatMessage[], onHeartbeat?: (at: number | null) => void): ChatMessage[][] {
   const stripped = stripHeartbeatToolCalls(messages, onHeartbeat);
-  return splitIntoTurns(withPairedToolResults(withSearchQueries(withoutImportedPromptTwins(stripped))));
+  return splitIntoTurns(withoutPassedEndings(withPairedToolResults(withSearchQueries(withoutImportedPromptTwins(stripped)))));
 }
 
 /**
@@ -1497,19 +1607,20 @@ function withPromptSource(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
 
 /**
  * The reply that ended its run keeps the run's id, so the run's live final can
- * tell it is this reply (mergeFinalMessages). One reply per run is marked: the one
- * the gateway marks `runTerminal`, or a Claude CLI run's final (see endedRunId).
+ * tell it is this reply (mergeFinalMessages). One reply per run is marked: the one the
+ * gateway or its key names as the final, or else the last one read of the run (see runEnding).
  */
 function withRunTerminal(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
-  const runId = endedRunId(source);
-  if (!runId) return parts;
+  const ending = runEnding(source);
+  if (!ending) return parts;
+  const mark = { terminalRunId: ending.runId, ...(ending.inferred ? { terminalInferred: true as const } : {}) };
   const answers = parts.filter(part => part.role === 'assistant' && !part.isThinking);
   const final = answers.at(-1);
   return parts.map((part, index) => {
     if (part.role !== 'assistant' || part.isThinking) return part;
     return part === final
-      ? { ...part, terminalRunId: runId, ...(source.stopReason === 'error' ? { terminalError: true as const } : {}) }
-      : { ...part, terminalRunId: runId, terminalPart: index };
+      ? { ...part, ...mark, ...(source.stopReason === 'error' ? { terminalError: true as const } : {}) }
+      : { ...part, ...mark, terminalPart: index };
   });
 }
 

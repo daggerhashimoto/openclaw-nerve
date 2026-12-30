@@ -40,6 +40,10 @@ import {
   canSendAgain,
   filesToSendAgain,
   sendAgainFromHistory,
+  readRecordedPrompt,
+  isNewestOutcome,
+  nextWord,
+  outcomeOfFinal,
   classifyCommittedRow,
   classifyStreamEvent,
   extractStreamDelta,
@@ -75,7 +79,7 @@ import { SESSIONS_STALE_MESSAGE } from '@/features/sessions/staleSessions';
 import { isLostAnswer } from '@/lib/lostAnswer';
 import { isSessionLive } from '@/lib/paneState';
 import type { ImageAttachment, ChatMsg, OutgoingUploadPayload, SendResult } from '@/features/chat/types';
-import type { RecoveryReason, RetryResult, RunReport, RunState, SentPrompt } from '@/features/chat/operations';
+import type { LastWord, RecoveryReason, RetryResult, RunOutcome, RunReport, RunState, SentPrompt } from '@/features/chat/operations';
 import { writable } from '@/features/chat/intervention';
 import { carriesNoText, latestRetry, readRunRetry } from '@/lib/runRetry';
 
@@ -199,6 +203,9 @@ const MAX_RESET_RUNS = 128;
 const NO_SESSIONS: Session[] = [];
 /** Rooms whose last message is kept with its files, for a turn that fails. */
 const MAX_SENT_KEPT = 8;
+/** Rooms whose last word is kept: every run that ends in any room is one, and a word is small. */
+const MAX_WORDS_KEPT = 64;
+const MOVED_ON: RetryResult = { ok: false, error: 'The chat has moved on.' };
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const gateway = useGateway();
@@ -287,26 +294,34 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, []);
   // The last message sent from this tab in each room, with its files, until its run ends well.
   const sentRef = useRef(new Map<string, SentPrompt>());
-  // A history-recovered offer key superseded by a different or unidentified run's error.
-  const supersededHistoryRef = useRef(new Map<string, string>());
   const [sentRevision, setSentRevision] = useState(0);
-  /** An error for a different or unidentified run supersedes any earlier offer, even one recovered
-   * solely from history. Two consecutive errors may leave the same notice and no new message. */
-  const noteSentEnd = useCallback((room: string, runId: string | undefined, well: boolean) => {
-    const sent = sentRef.current.get(room);
-    if (!well && currentSessionRef.current === room) {
-      const offered = eligibleRef.current;
-      if (offered && (runId === undefined || runId !== offered.key)) {
-        supersededHistoryRef.current.set(room, offered.key);
-      }
-    }
-    if (sent) {
-      if (well && sent.key !== runId && !sent.failed) return;
-      if (!well && sent.key === runId) sentRef.current.set(room, { ...sent, failed: true });
-      else sentRef.current.delete(room);
-    }
-    if (currentSessionRef.current === room) setSentRevision(revision => revision + 1);
+  // The last thing heard of each room: a message sent from here, or a run that ended, on screen or not.
+  // The transcript may hold no trace of it, and may hold something newer.
+  const lastWordRef = useRef(new Map<string, LastWord>());
+  const putWord = useCallback((room: string, word: LastWord | undefined) => {
+    const words = lastWordRef.current;
+    words.delete(room);
+    if (word) words.set(room, word);
+    if (words.size > MAX_WORDS_KEPT) words.delete(words.keys().next().value as string);
   }, []);
+  const noteWord = useCallback((room: string, key: string | null, outcome: RunOutcome) => {
+    const sessionId = sessionsRef.current.find(row => getSessionKey(row) === room)?.sessionId;
+    putWord(room, nextWord(lastWordRef.current.get(room), { key, outcome, at: Date.now(), ...(sessionId ? { sessionId } : {}) }));
+  }, [putWord]);
+  /** The end of a different or unidentified run supersedes any earlier offer, even one recovered
+   * solely from history. Two consecutive errors may leave the same notice and no new message. */
+  const noteRunOutcome = useCallback((room: string, runId: string | undefined, outcome: Exclude<RunOutcome, 'sent'>) => {
+    // A run that has failed already is not stopped by a frame that says so late.
+    const word = lastWordRef.current.get(room);
+    if (outcome === 'stopped' && word?.outcome === 'failed' && word.key === (runId ?? null)) return;
+    noteWord(room, runId ?? null, outcome);
+    if (currentSessionRef.current === room) setSentRevision(revision => revision + 1);
+    const sent = sentRef.current.get(room);
+    if (!sent) return;
+    if (outcome !== 'failed' && sent.key !== runId && !sent.failed) return;
+    if (outcome === 'failed' && sent.key === runId) sentRef.current.set(room, { ...sent, failed: true, failedAt: Date.now() });
+    else sentRef.current.delete(room);
+  }, [noteWord]);
   // Stop was pressed in this tab for the run on screen.
   const stopPressedRef = useRef(false);
   const voiceSendSeqRef = useRef(0);
@@ -831,7 +846,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [connectionState, forgetRooms, runClocks, resetRunsRef]);
   // The operator's words and files stay in this tab only while it is the same viewer's.
   const viewer = connectionState === 'connected' || connectionState === 'reconnecting' ? viewerEpoch : null;
-  useEffect(() => () => { sentRef.current.clear(); }, [viewer]);
+  useEffect(() => () => {
+    sentRef.current.clear();
+    lastWordRef.current.clear();
+  }, [viewer]);
 
   // ─── Subscribe to the open session ────────────────────────────────────────
   // The gateway sends a run started outside the Control UI (a Telegram or
@@ -1023,8 +1041,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const resetRoom = classified.runId && resetRunsRef.current.get(classified.runId);
       if (resetRoom && isFrameOfRoom(room, resetRoom)) return;
       if (!isFrameOfRoom(classified.sessionKey, currentSk)) {
-        if (room && (classified.type === 'chat_final' || classified.type === 'chat_error')) {
-          for (const key of roomKeysForFrame(room)) noteSentEnd(key, classified.runId, classified.type === 'chat_final');
+        const outcome = classified.type === 'chat_final' ? outcomeOfFinal(classified.chatPayload ?? {})
+          : classified.type === 'chat_error' ? 'failed' : classified.type === 'chat_aborted' ? 'stopped' : null;
+        if (room && outcome) {
+          for (const key of roomKeysForFrame(room)) noteRunOutcome(key, classified.runId, outcome);
         }
         // The unread mark can be clicked before history catches up. Only keep
         // completed assistant replies, without changing the open chat or playing TTS.
@@ -1357,7 +1377,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       if (type === 'chat_final') {
         noteRunEnded(classified.runId);
+        // The run chosen for display can be a fallback; only the gateway's own key proves a failure.
+        const outcome = outcomeOfFinal(cp);
+        const outcomeOf = outcome === 'failed' ? classified.runId : runId;
         if (run.finalized) {
+          // The gateway can answer after all once it had reported an error. A run that ended before the
+          // last one heard of changes nothing.
+          if (lastWordRef.current.get(currentSk)?.key === runId) noteRunOutcome(currentSk, outcomeOf, outcome);
           // A second final for a settled run delivers an interim reply (for
           // example from the message tool) after the answer is on screen.
           // Appending it would misorder the transcript, so reconcile instead.
@@ -1365,7 +1391,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        noteSentEnd(currentSk, runId, true);
+        noteRunOutcome(currentSk, outcomeOf, outcome);
         const endedJustBefore = endedRunIdRef.current === runId;
         if (endedJustBefore) endedRunIdRef.current = null;
         const isActiveRun = activeRunBefore !== null
@@ -1425,6 +1451,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       if (type === 'chat_aborted') {
         noteRunEnded(classified.runId);
+        noteRunOutcome(currentSk, runId, 'stopped');
         const isActiveRun = activeRunBefore !== null
           ? activeRunBefore === runId
           : isGeneratingRef.current;
@@ -1491,7 +1518,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         // lights the pane red) instead of letting it vanish with the run.
         const errorText = chatErrorText(cp);
         // The run chosen for display can be a fallback; only the gateway's own key proves a failure.
-        noteSentEnd(currentSk, classified.runId, false);
+        noteRunOutcome(currentSk, classified.runId, 'failed');
         if (errorText && !noticedErrorRunsRef.current.has(runId)) {
           noticedErrorRunsRef.current.add(runId);
           while (noticedErrorRunsRef.current.size > 64) {
@@ -1568,7 +1595,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     observeRoomRunStart,
     scheduleHistoryRefresh,
     recordHeartbeat,
-    noteSentEnd,
+    noteRunOutcome,
     setLastFrameAt,
     setRetry,
   ]);
@@ -1616,6 +1643,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     sentRef.current.delete(sendSession);
     sentRef.current.set(sendSession, sending);
     if (sentRef.current.size > MAX_SENT_KEPT) sentRef.current.delete(sentRef.current.keys().next().value as string);
+    const wordBefore = lastWordRef.current.get(sendSession);
+    noteWord(sendSession, tempId, 'sent');
+    const sentWord = lastWordRef.current.get(sendSession);
     if (onScreen && !runOnScreen) {
       setLastFrameAt(Date.now());
       setRetry(null);
@@ -1759,6 +1789,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         voiceRunRef.current = null;
       }
 
+      // A message the gateway refused never became the newest one.
+      if (!unconfirmed && lastWordRef.current.get(sendSession) === sentWord) putWord(sendSession, wordBefore);
       if (retryOf && !unconfirmed && sentRef.current.get(sendSession) === sending) {
         sentRef.current.set(sendSession, { ...retryOf, refused: errMsg });
       }
@@ -1788,7 +1820,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
       return unconfirmed ? { ok: false, error: errMsg, unconfirmed: true, sendKey: idempotencyKey } : { ok: false, error: errMsg };
     }
-  }, [rpc, track, msgHook, ttsHook, clearVoiceMessage, incrementGeneration, setStream, setProcessingStage, setLastFrameAt, setRetry, startThinking, runClocks, readTail, stageRead, restoreRun, recordHistoryHeartbeat, getGeneration, scheduleHistoryRefresh, triggerRecovery, isRecoveryInFlight, isRecoveryPending]);
+  }, [rpc, track, msgHook, ttsHook, noteWord, putWord, clearVoiceMessage, incrementGeneration, setStream, setProcessingStage, setLastFrameAt, setRetry, startThinking, runClocks, readTail, stageRead, restoreRun, recordHistoryHeartbeat, getGeneration, scheduleHistoryRefresh, triggerRecovery, isRecoveryInFlight, isRecoveryPending]);
 
   // Each chat has a send of its own. Whoever holds one while something is waited for still has the right chat.
   const handleSend = useCallback((text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => (
@@ -1800,31 +1832,48 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const handleAbort = useCallback(async () => {
     // A run that ends in an error after a Stop did not fail the operator: nothing is offered for it.
     if (canStop) {
-      sentRef.current.delete(currentSessionRef.current);
+      const room = currentSessionRef.current;
+      const stopping = activeRunIdRef.current ?? sentRef.current.get(room)?.key ?? restoredRunIdRef.current;
+      if (stopping) noteWord(room, stopping, 'stopped');
+      sentRef.current.delete(room);
       stopPressedRef.current = true;
     }
     await stopRun();
-  }, [canStop, stopRun]);
+  }, [canStop, stopRun, noteWord]);
 
   // ─── Send a failed turn again ─────────────────────────────────────────────
   const idle = !isGenerating && connectionState === 'connected' && !sessionsStale
     && session && writable(session) && !isSessionLive(session) && !session.hasActiveRun && !session.activeRunIds?.length
     // A queued message still runs; one that was withdrawn does not.
     && !intervention?.rows.some(row => row.state !== 'cancelled' && row.state !== 'revoked');
+  const { heldSessionId } = msgHook;
+  const sessionId = session?.sessionId;
+  const offerIn = useCallback((room: string, messages: readonly ChatMsg[]): SentPrompt | null => {
+    const sent = sentRef.current.get(room);
+    if (sent && (!sent.sessionId || sent.sessionId === sessionId) && canSendAgain(messages, sent)) return sent;
+    // The rows are of a conversation a reset has replaced since.
+    const shown = heldSessionId(room);
+    if (shown && sessionId && shown !== sessionId) return null;
+    // A failure this tab never saw sent — a reload, another window — the keyed transcript can still offer.
+    // Whatever was heard since then supersedes it: its Retry must not send these older words.
+    const recorded = sendAgainFromHistory(messages);
+    if (!recorded || !isNewestOutcome(getAllMessages(), recorded.key, lastWordRef.current.get(room), sessionId)) return null;
+    return { ...recorded, ...(sessionId ? { sessionId } : {}) };
+  }, [sessionId, heldSessionId, getAllMessages]);
   const eligible = useMemo(() => {
     void sentRevision;
-    const sent = sentRef.current.get(currentSession);
-    if (idle && sent && (!sent.sessionId || sent.sessionId === session?.sessionId) && canSendAgain(msgHook.messages, sent)) return sent;
-    // A failure this tab never saw sent — a reload, another window — the keyed transcript can still offer.
-    if (!idle) return null;
-    const fromHistory = sendAgainFromHistory(msgHook.messages);
-    return fromHistory && supersededHistoryRef.current.get(currentSession) !== fromHistory.key ? fromHistory : null;
-  }, [idle, session?.sessionId, msgHook.messages, currentSession, sentRevision]);
+    return idle ? offerIn(currentSession, msgHook.messages) : null;
+  }, [idle, offerIn, msgHook.messages, currentSession, sentRevision]);
   const eligibleRef = useRef<SentPrompt | null>(null);
   useLayoutEffect(() => {
     eligibleRef.current = eligible;
+    // A failure read from the transcript is heard of as well: what comes next is newer than it.
+    if (eligible) {
+      const word = lastWordRef.current.get(currentSession);
+      if (word?.key !== eligible.key || word.outcome !== 'failed') noteWord(currentSession, eligible.key, 'failed');
+    }
     return () => { eligibleRef.current = null; };
-  }, [eligible]);
+  }, [eligible, currentSession, noteWord]);
   const failedTurn = useMemo(() => {
     if (!eligible) return null;
     const sent = eligible;
@@ -1832,22 +1881,46 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     return {
       sessionKey: room, key: sent.key, refused: sent.refused,
       async send(withoutMissing = false): Promise<RetryResult> {
-        // Both the banner and transcript hold this offer. Recheck it after reading files: the first
-        // send consumes it synchronously, and even a refused send restores a different offer.
+        // Both the banner and transcript hold this offer. Recheck it after every wait: the first send
+        // starts a new epoch synchronously, and so does a run that begins meanwhile.
         const epoch = getRunEpoch();
-        const current = () => eligibleRef.current === sent && (sent.fromHistory || sentRef.current.get(room) === sent)
+        const current = () => eligibleRef.current?.key === sent.key
           && currentSessionRef.current === room && !activeRunIdRef.current && epoch === getRunEpoch()
-          && canSendAgain(getAllMessages(), sent);
-        if (!current()) return { ok: false, error: 'The chat has moved on.' };
-        const { uploadPayload, missing } = await filesToSendAgain(sent, getSessionAgentId(room));
-        if (!current()) return { ok: false, error: 'The chat has moved on.' };
-        const rest = Boolean(sent.text.trim() || sent.images?.length || uploadPayload);
+          && offerIn(room, getAllMessages())?.key === sent.key;
+        if (!current()) return MOVED_ON;
+        // Frames can have been missed, so the transcript is read again: the chat may have gone on, and a
+        // prompt known only from there has to be had whole, with every file it came with.
+        let prompt = sent;
+        try {
+          const before = readsApplied();
+          const read = await readTail(room, HISTORY_LIMIT, { join: false });
+          if (!current()) return MOVED_ON;
+          const staged = stageRead(room, read);
+          if (staged.replaces) {
+            scheduleHistoryRefresh();
+            return MOVED_ON;
+          }
+          staged.apply({ merge: true, after: before });
+          if (!current()) return MOVED_ON;
+          if (sent.fromHistory) {
+            const recorded = await readRecordedPrompt({ rpc: historyRpc, sessionKey: room, key: sent.key, read });
+            if (!recorded) return { ok: false, error: 'The whole message could not be read back, and part of it would be missing. Write it again as a new message.' };
+            prompt = { ...sent, files: undefined, ...recorded };
+          }
+        } catch {
+          // What this tab sent itself it still has, words and files.
+          if (sent.fromHistory) return { ok: false, error: 'The chat could not be read to check the message and its files.' };
+        }
+        if (!current()) return MOVED_ON;
+        const { uploadPayload, missing } = await filesToSendAgain(prompt, getSessionAgentId(room));
+        if (!current()) return MOVED_ON;
+        const rest = Boolean(prompt.text.trim() || prompt.images?.length || uploadPayload);
         if (missing.length && !(withoutMissing && rest)) return { ok: false, missing, rest };
-        const result = await sendPrompt(room, sent.text, sent.images, uploadPayload, sent);
+        const result = await sendPrompt(room, prompt.text, prompt.images, uploadPayload, sent);
         return result.ok || result.unconfirmed ? { ok: true } : { ok: false, error: result.error };
       },
     };
-  }, [eligible, currentSession, getRunEpoch, getAllMessages, sendPrompt]);
+  }, [eligible, currentSession, getRunEpoch, getAllMessages, sendPrompt, offerIn, readsApplied, readTail, stageRead, scheduleHistoryRefresh, historyRpc]);
 
   const resetTarget = useRef<{ key: string; id?: string; epoch: number } | null>(null);
   const guarded = (interventionAccess?.guarded ?? Boolean(session?.sessionId)) || Array.isArray(session?.activeRunIds);
@@ -1895,6 +1968,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       while (resetRuns.size > MAX_RESET_RUNS) resetRuns.delete(resetRuns.keys().next().value as string);
       if (!replaced || ids.has(runClocks.get(resetSession)?.runId ?? '')) runClocks.clear(resetSession);
       sentRef.current.delete(resetSession);
+      putWord(resetSession, undefined);
       // Evict cached room and oversized-row state for the reset session even if the user switched rooms.
       msgHook.discardHistory(resetSession);
       // The old conversation's replies go with it, also those still owed a marker.
@@ -1967,7 +2041,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, msg]);
     }
   }, [getAllMessages, msgHook, recoveryHook, resetStreamState, cancelPendingPing, rpc, runClocks, resetRunsRef, replyMarkers, markSessionRead,
-    guarded, connectionEpoch, session?.sessionId, clearIntervention, loadHistory]);
+    guarded, connectionEpoch, session?.sessionId, clearIntervention, loadHistory, putWord]);
 
   const cancelReset = useCallback(() => {
     resetTarget.current = null;

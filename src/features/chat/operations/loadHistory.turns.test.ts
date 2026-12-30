@@ -572,3 +572,170 @@ describe('what the transcript needs to know of a row', () => {
     expect(rows.some((row) => row.role === 'toolResult')).toBe(false);
   });
 });
+
+describe('recognising terminal replies across runtimes', () => {
+  it('marks an ACP (acpx/antigravity) final reply with terminalRunId despite missing runTerminal', () => {
+    const runId = '35ce64cb-1bd0-4f5f-8739-5422a6037d4f';
+    const userId = '819acecf-e496-4c9e-8e3d-2393208c4464';
+    const turnId = '8b292d87-fc1a-4be9-928b-399afd00903f';
+    const rows = processChatMessages([
+      prompt(runId, 'do it again', 0),
+      {
+        role: 'assistant',
+        content: blocks([{ type: 'toolCall', id: 'call_1', name: 'execute', arguments: { CommandLine: 'npm test' } }]),
+        stopReason: 'toolUse',
+        timestamp: T + 1_000,
+        idempotencyKey: `${userId}:acp:${turnId}:acp:tool:call_1:call`,
+        __openclaw: { id: entryId(), runId, idempotencyKey: `${userId}:acp:${turnId}:acp:tool:call_1:call` },
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'call_1',
+        toolName: 'execute',
+        content: blocks([{ type: 'text', text: 'Command exited with code 0.' }]),
+        timestamp: T + 2_000,
+        idempotencyKey: `${userId}:acp:${turnId}:acp:tool:call_1:result`,
+        __openclaw: { id: entryId(), runId, idempotencyKey: `${userId}:acp:${turnId}:acp:tool:call_1:result` },
+      },
+      {
+        role: 'assistant',
+        content: blocks([
+          { type: 'thinking', thinking: 'All tests passed.' },
+          { type: 'text', text: '\n\nDone — 314/314 tests passed and lint is clean. How did that look live?' },
+        ]),
+        stopReason: 'stop',
+        timestamp: T + 3_000,
+        idempotencyKey: `${userId}:acp:${turnId}:acp:assistant`,
+        __openclaw: { id: entryId(), runId, idempotencyKey: `${userId}:acp:${turnId}:acp:assistant` },
+      },
+    ]);
+
+    const answer = rowWith(rows, 'Done — 314/314 tests passed and lint is clean. How did that look live?');
+    expect(answer.terminalRunId).toBe(runId);
+    expect(answer.intermediate).toBeFalsy();
+    const thinking = rows.find((m) => m.isThinking);
+    expect(thinking?.terminalRunId).toBeUndefined();
+  });
+
+  it('marks an embedded pi-agent final reply with stopReason=stop, while keeping Codex commentary non-terminal', () => {
+    const embeddedRows = processChatMessages([
+      prompt('run-emb', 'Check status', 0),
+      {
+        role: 'assistant',
+        content: blocks([{ type: 'toolCall', id: 'c1', name: 'read', arguments: { path: 'a.md' } }]),
+        stopReason: 'toolUse',
+        timestamp: T + 1_000,
+        __openclaw: { id: entryId(), runId: 'run-emb' },
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'c1',
+        toolName: 'read',
+        content: blocks([{ type: 'text', text: 'ok' }]),
+        timestamp: T + 1_500,
+        __openclaw: { id: entryId(), runId: 'run-emb' },
+      },
+      {
+        role: 'assistant',
+        content: blocks([{ type: 'text', text: 'All green.' }]),
+        stopReason: 'stop',
+        timestamp: T + 2_000,
+        __openclaw: { id: entryId(), runId: 'run-emb' },
+      },
+    ]);
+    expect(rowWith(embeddedRows, 'All green.').terminalRunId).toBe('run-emb');
+
+    const codexRows = processChatMessages([
+      prompt('run-codex', 'Make it dark', 0),
+      {
+        role: 'assistant',
+        content: blocks([{ type: 'text', text: 'Updating the CSS now.' }]),
+        stopReason: 'stop',
+        timestamp: T + 1_000,
+        idempotencyKey: 'codex-app-server:s1:t1:commentary:m1',
+        openclawStreamFallback: { source: 'segment' },
+        __openclaw: { id: entryId(), runId: 'run-codex', mirrorOrigin: 'codex-app-server', idempotencyKey: 'codex-app-server:s1:t1:commentary:m1' },
+      },
+      {
+        role: 'assistant',
+        content: blocks([{ type: 'toolCall', id: 'c2', name: 'exec', arguments: { command: 'ls' } }]),
+        stopReason: 'toolUse',
+        timestamp: T + 2_000,
+        __openclaw: { id: entryId(), runId: 'run-codex', mirrorOrigin: 'codex-app-server' },
+      },
+      {
+        role: 'assistant',
+        content: blocks([{ type: 'text', text: 'Dark mode is live.' }]),
+        stopReason: 'stop',
+        timestamp: T + 3_000,
+        idempotencyKey: 'codex-app-server:s1:t1:assistant',
+        __openclaw: { id: entryId(), runId: 'run-codex', mirrorOrigin: 'codex-app-server', runTerminal: true, idempotencyKey: 'codex-app-server:s1:t1:assistant' },
+      },
+    ]);
+    expect(rowWith(codexRows, 'Updating the CSS now.').terminalRunId).toBeUndefined();
+    expect(rowWith(codexRows, 'Updating the CSS now.').intermediate).toBe(true);
+    expect(rowWith(codexRows, 'Dark mode is live.').terminalRunId).toBe('run-codex');
+    expect(rowWith(codexRows, 'Dark mode is live.').intermediate).toBeFalsy();
+  });
+
+  it('does not mark Claude CLI interim narration as terminal', () => {
+    const runId = '4b2a9137-c3b8-40e7-b913-137d6e2d218e';
+    const interimKey = `cli-assistant:${runId}:interim:4cdb3281:26bc1abb`;
+    const rows = processChatMessages([
+      prompt(runId, 'Audit the PR', 0),
+      {
+        role: 'assistant',
+        content: blocks([{ type: 'text', text: 'Checking the diff first.' }]),
+        timestamp: T + 1_000,
+        idempotencyKey: interimKey,
+        __openclaw: { id: entryId(), runId, idempotencyKey: interimKey },
+      },
+      importedTools(2_000),
+      cliFinal(runId, 'PR looks clean.', 3_000),
+    ]);
+
+    expect(rowWith(rows, 'Checking the diff first.').terminalRunId).toBeUndefined();
+    expect(rowWith(rows, 'Checking the diff first.').intermediate).toBe(true);
+    expect(rowWith(rows, 'PR looks clean.').terminalRunId).toBe(runId);
+    expect(rowWith(rows, 'PR looks clean.').intermediate).toBeFalsy();
+  });
+});
+
+describe('an ending the gateway does not state', () => {
+  const words = (runId: string, text: string, at: number, more: Partial<ChatMessage> = {}, meta: Record<string, unknown> = {}): ChatMessage => ({
+    role: 'assistant', content: blocks([{ type: 'text', text }]), stopReason: 'stop', timestamp: T + at, __openclaw: { id: entryId(), runId, ...meta }, ...more,
+  });
+  const call = (runId: string, at: number): ChatMessage => ({
+    role: 'assistant', content: blocks([{ type: 'toolCall', id: `c-${at}`, name: 'exec', arguments: { command: 'ls' } }]), stopReason: 'toolUse', timestamp: T + at, __openclaw: { id: entryId(), runId },
+  });
+  const endings = (entries: ChatMessage[]) => processChatMessages(entries)
+    .filter((row) => row.terminalRunId)
+    .map((row) => [row.rawText, Boolean(row.terminalInferred)]);
+
+  it('is the last reply of the run read so far, and says that it is inferred', () => {
+    expect(endings([prompt('k', 'Check', 0), words('r', 'Looking.', 1_000)])).toEqual([['Looking.', true]]);
+    expect(endings([prompt('k', 'Check', 0), words('r', 'Looking.', 1_000), call('r', 2_000), words('r', 'All green.', 3_000)])).toEqual([['All green.', true]]);
+  });
+
+  it('is none once the run went on, and the words are narration', () => {
+    const rows = processChatMessages([prompt('k', 'Check', 0), words('r', 'Looking.', 1_000), call('r', 2_000)]);
+    expect(rowWith(rows, 'Looking.')).toMatchObject({ intermediate: true });
+    expect(rowWith(rows, 'Looking.').terminalRunId).toBeUndefined();
+  });
+
+  it('is none when the run went on after a prompt steered into it', () => {
+    expect(endings([prompt('k', 'Check', 0), words('r', 'Looking.', 1_000), prompt('k2', 'The logs too', 1_500), words('r', 'All green.', 3_000)]))
+      .toEqual([['All green.', true]]);
+  });
+
+  it('gives way to the reply the gateway names, which is not inferred', () => {
+    expect(endings([prompt('k', 'Check', 0), words('r', 'Looking.', 1_000), words('r', 'All green.', 3_000, {}, { runTerminal: true })])).toEqual([['All green.', false]]);
+    expect(endings([prompt('k', 'Check', 0), cliFinal('r', 'All green.', 3_000)])).toEqual([['All green.', false]]);
+  });
+
+  it('stays when only a post or another run follows it', () => {
+    const post = words('r', 'Posted.', 4_000, { idempotencyKey: 'r:message-tool:1' });
+    expect(endings([prompt('k', 'Check', 0), words('r', 'All green.', 3_000), post])).toEqual([['All green.', true]]);
+    expect(endings([prompt('k', 'Check', 0), words('r', 'All green.', 3_000), prompt('k2', 'More', 5_000), call('r2', 6_000)])).toEqual([['All green.', true]]);
+  });
+});

@@ -176,6 +176,10 @@ export interface ChatMessage {
   openclawAutomation?: { kind?: string; jobId?: string; runId?: string };
   /** On a message the gateway mirrored into the transcript as a delivery (a message tool post). */
   openclawDeliveryMirror?: { kind?: string; final?: boolean };
+  /** On a streamed commentary segment mirrored by the gateway (not a run's final reply). */
+  openclawStreamFallback?: unknown;
+  /** On an async delivery mirrored by the gateway (not a run's final reply). */
+  openclawAsyncDelivery?: unknown;
   /** The model that wrote the entry; `delivery-mirror` on a delivery the gateway recorded. */
   model?: string;
   /** Gateway transcript metadata (chat.history). */
@@ -192,6 +196,8 @@ export interface ChatMessage {
     id?: string;
     /** The entry was written by a CLI session import (`claude-cli`), not by the gateway when it took the message. */
     importedFrom?: string;
+    /** Non-embedded backend that mirrored the entry into the transcript (e.g. `codex-app-server`). */
+    mirrorOrigin?: string;
     /**
      * On a prompt: the files that came with it as `chat.send` attachments (the text stays the
      * words alone). Each is a reference into the gateway's media store, not bytes.

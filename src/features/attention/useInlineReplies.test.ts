@@ -438,6 +438,46 @@ describe('a reply that finishes while the connection is down', () => {
     expect(store.get(MAIN)).toMatchObject({ status: 'error', error: TIMEOUT_MESSAGE });
   });
 
+  describe('for an agent whose replies the gateway does not mark as ending their run', () => {
+    /** The run's entries up to `count`, none of them marked. */
+    const unmarked = (count: number) => embeddedTranscript().slice(0, count).map((entry) => {
+      const meta = { ...entry.__openclaw };
+      delete meta.runTerminal;
+      return { ...entry, __openclaw: meta };
+    });
+    const ANSWER = 'Two pull requests are open: 12 and 13.';
+    const start = async (history: () => Promise<unknown>) => {
+      const gateway = fakeGateway(ackRun('r1'), history);
+      const store = createInlineReplies(gateway);
+      sendsWithKey('s1');
+      await sendAndAck(store, MAIN, 'List the open pull requests');
+      return { gateway, store };
+    };
+
+    it('takes the last words of the run once the gateway says none is going', async () => {
+      const { store } = await start(async () => historyOf(unmarked(7), false));
+      await act(async () => { store.recover(); });
+      expect(store.get(MAIN)).toMatchObject({ status: 'done', text: ANSWER });
+    });
+
+    it.each([['is going', true], ['may be going', undefined]])('waits while a run %s, with nothing read after the words it stopped on', async (_name, active) => {
+      const { gateway, store } = await start(async () => historyOf(unmarked(2), active));
+      await act(async () => { store.recover(); });
+      expect(store.get(MAIN)).toMatchObject({ status: 'working', text: '' });
+
+      gateway.emit('chat', { sessionKey: MAIN, runId: 'r1', state: 'final', seq: 9, message: ANSWER });
+      expect(store.get(MAIN)).toMatchObject({ status: 'done', text: ANSWER });
+    });
+
+    it('reads once more when the run ended between the transcript and the run state of a read', async () => {
+      const reads = [unmarked(2), unmarked(7)];
+      const { gateway, store } = await start(async () => historyOf(reads.shift() ?? unmarked(7), false));
+      await act(async () => { store.recover(); });
+      expect(store.get(MAIN)).toMatchObject({ status: 'done', text: ANSWER });
+      expect(gateway.rpc.mock.calls.filter(([method]) => method === 'chat.history')).toHaveLength(2);
+    });
+  });
+
   it('gives the run up as an error only when the history it reads holds no reply to the send', async () => {
     const gateway = fakeGateway(undefined, async () => historyOf(embeddedTranscript(), false));
     const store = createInlineReplies(gateway);

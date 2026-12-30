@@ -5,9 +5,9 @@
  * git" and a program it does not know "Running terraform", never "Checking": that would promise that
  * nothing changes.
  */
-import { firstOperand, SEARCH_VALUE_FLAGS } from './helpers';
+import { firstOperand, redactSecrets, SEARCH_VALUE_FLAGS } from './helpers';
 import { readShellCommands, type ShellCommand } from './shellCommands';
-import { fileLabel, filesLabel, hostLabel, readableTerm } from './toolLabels';
+import { fileKey, fileLabel, filesLabel, hostLabel, readableTerm, SOME_FILES } from './toolLabels';
 
 /**
  * What one command of a script does. The highest rank speaks for the script, so looking around first
@@ -16,6 +16,29 @@ import { fileLabel, filesLabel, hostLabel, readableTerm } from './toolLabels';
 interface Step {
   says: string;
   rank: number;
+  /** Author-written comment/title: keep verbatim rather than trying to conjugate it to past tense. */
+  verbatim?: boolean;
+  /** The files it looked at. */
+  files?: LookedAt[];
+  /** It leaves a file or a folder behind, although it only sets the scene. */
+  leaves?: boolean;
+  /** What else the script left behind, when the words above tell only of looking. */
+  left?: string[];
+}
+
+/** A file a command looked at, by its path and by the name it goes by. */
+export interface LookedAt {
+  path: string;
+  label: string;
+}
+
+export interface CommandExplanation {
+  /** Present-tense phrase while running, e.g. "Searching the files for “foo”". */
+  running: string;
+  /** Past-tense phrase once finished, e.g. "Searched the files for “foo”". */
+  finished: string;
+  /** 0 = aside, 1 = look (read-only), 2 = change, 3 = run, 4 = main, 5 = reach. */
+  rank: number;
 }
 
 type Explain = Step | ((args: string[], command: ShellCommand) => Step | null);
@@ -23,8 +46,11 @@ type Explain = Step | ((args: string[], command: ShellCommand) => Step | null);
 const ranked = (rank: number) => (says: string): Step => ({ says, rank });
 /** Sets the scene: a folder made, a pause. */
 const aside = ranked(0);
+/** Leaves something behind on the way: a folder made, an output kept. */
+const leaves = (says: string): Step => ({ ...aside(says), leaves: true });
 /** Reads, and changes nothing. */
 const look = ranked(1);
+const reading = (paths: string[]): Step => ({ ...look(`Reading ${filesLabel(paths)}`), files: paths.map((path) => ({ path, label: fileLabel(path) })) });
 /** Changes files, branches or processes, or may. */
 const change = ranked(2);
 /** Runs a script of the project or the agent's own. */
@@ -178,12 +204,153 @@ const PYTHON_MODULES: Record<string, Step> = {
 /** `-c`, `-e`, `-pe`: the next argument is the code itself. */
 const CODE_FLAG = /^-(?:[0-9a-z]{0,5}[ce]|-eval|-print)$/;
 
+/** Signals that an inline script may change files, spawn commands, or mutate external state. */
+const MAY_CHANGE_SCRIPT = new RegExp([
+  String.raw`\b(?:write_text|write_bytes|writelines|writeFile(?:Sync)?|appendFile(?:Sync)?|unlink(?:Sync)?|rmdir(?:Sync)?|rmSync|rename(?:Sync)?|makedirs|mkdir(?:Sync)?|chmod(?:Sync)?|chown(?:Sync)?|rmtree|copyfile|copytree|Popen|check_call|check_output|execSync|execFileSync|spawn(?:Sync)?)\s*\(`,
+  String.raw`\.write\s*\(`,
+  String.raw`\b(?:os\.(?:remove|unlink|rmdir|rename|replace|chmod|chown|system|popen|mkdir|makedirs)|shutil\.|subprocess\.|fs\.promises\.(?:writeFile|appendFile|rm|unlink|rmdir|rename|mkdir))`,
+  String.raw`(?:^|[^\w.])(?:eval|exec)\s*\(`,
+  String.raw`\b(?:requests|httpx|axios|session|client|http)\.(?:post|put|patch|delete)\s*\(`,
+  String.raw`\bmethod\s*[:=]\s*['"](?:POST|PUT|PATCH|DELETE)['"]`,
+  String.raw`\bopen\s*\([^)\n]{0,200},\s*['"][^'"]*[wax+]`,
+  String.raw`\bmode\s*=\s*['"][^'"]*[wax+]`,
+  String.raw`\bsqlite3\b[\s\S]{0,240}\b(?:INSERT|UPDATE|DELETE|DROP|ALTER)\b`,
+].join('|'));
+
+/** Clear inspection/read signals in an inline script. */
+const READS_SCRIPT = /\b(?:open|Path|read_text|read_bytes|readFile(?:Sync)?|readdir(?:Sync)?|glob|iglob|listdir|scandir|walk|stat(?:Sync)?|exists(?:Sync)?|load|loads|JSON\.parse|print|console\.log|os\.environ|process\.env)\b/;
+
+/** Boilerplate paths, MIME types, or regex-like strings that should never be reported as script targets. */
+const SKIP_TARGET = /^(?:\/(?:dev|bin|sbin|usr\/bin|usr\/sbin|usr\/local\/bin|proc|sys)\b|\/etc\/os-release$|application\/|text\/|image\/|audio\/|video\/|multipart\/|utf-?8$|https?:\/\/)/i;
+const BARE_FILE_EXT = /^[A-Za-z0-9._-]+\.(?:[cm]?[jt]sx?|json|jsonl|md|css|html|py|rb|go|rs|sh|ya?ml|toml|lock|txt|log|sql|sqlite|db|env|conf|ini|cfg|csv|xml|svg|png|jpg|webp|pdf|tgz|zip)$/i;
+const GENERIC_DIR = /^(?:\.+|~|home|root|ubuntu|user|users|tmp|var|etc|usr|opt|srv|src|workspace|agent|agents|sessions)$/i;
+const COMMENT_LIMIT = 90;
+
+function sanitizeComment(raw: string): string {
+  const clean = redactSecrets(raw.replace(/`/g, '').replace(/\s+/g, ' ').trim()).replace(/\.$/, '').trim();
+  if (!/\p{L}+\s+\p{L}+/u.test(clean) || clean.length < 6) return '';
+  const capped = clean.length > COMMENT_LIMIT ? `${clean.slice(0, COMMENT_LIMIT - 1).trimEnd()}…` : clean;
+  return capped.charAt(0).toUpperCase() + capped.slice(1);
+}
+
+/** First meaningful comment or docstring at the top of an inline script. */
+function leadingComment(lang: string, code: string): string {
+  const lines = code.slice(0, 1024).split('\n');
+  const isHash = lang === 'Python' || lang === 'Ruby';
+  let seen = 0;
+  for (let i = 0; i < lines.length && seen < 6; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    seen += 1;
+    if (isHash) {
+      if (line.startsWith('#')) {
+        if (/^#(?:!|\s*-\*-|\s*coding[:=]|\s*(?:noqa|type:|pylint:|pragma:))/i.test(line)) continue;
+        const found = sanitizeComment(line.replace(/^#+\s*/, ''));
+        if (found) return found;
+        continue;
+      }
+      const doc = /^(?:[rRuU]?"""|[rRuU]?''')([\s\S]*)$/.exec(line);
+      if (doc) {
+        const first = doc[1].replace(/(?:"""|''').*$/, '').trim();
+        const found = sanitizeComment(first || (lines[i + 1] ?? '').replace(/(?:"""|''').*$/, ''));
+        if (found) return found;
+        continue;
+      }
+      // Imports can precede a top-level comment on line 2-3
+      if (/^(?:import |from \S+ import )/.test(line)) continue;
+      break;
+    }
+    if (line.startsWith('//')) {
+      if (/^\/\/\s*(?:eslint-|@ts-|prettier-|vite-)/i.test(line)) continue;
+      const found = sanitizeComment(line.replace(/^\/\/+\s*/, ''));
+      if (found) return found;
+      continue;
+    }
+    const block = /^\/\*+\s*([\s\S]*)$/.exec(line);
+    if (block) {
+      const first = block[1].replace(/\*\/.*$/, '').replace(/^\*\s*/, '').trim();
+      const found = sanitizeComment(first || (lines[i + 1] ?? '').replace(/^\s*\*\s*/, '').replace(/\*\/.*$/, ''));
+      if (found) return found;
+      continue;
+    }
+    if (/^(?:['"]use strict['"];?|import |const |require\()/.test(line)) continue;
+    break;
+  }
+  return '';
+}
+
+function scriptTargetLabel(raw: string): string {
+  const cleaned = raw.replace(/\/\*+(?:\.[A-Za-z0-9]+)?$/, '').replace(/\/+$/, '');
+  if (!cleaned || cleaned === '.' || cleaned === '..') return '';
+  const tail = cleaned.split('/').filter(Boolean).at(-1) ?? '';
+  if (!tail || !/^[A-Za-z0-9._@-]+$/.test(tail) || tail === '.' || tail === '..') return '';
+  if (tail.includes('.')) {
+    const label = fileLabel(cleaned);
+    return label === 'some files' ? '' : label;
+  }
+  return GENERIC_DIR.test(tail) ? '' : tail;
+}
+
+/** File/folder targets and URLs referenced by quoted strings inside an inline script. */
+function inlineTargets(code: string): { targets: LookedAt[]; urls: string[] } {
+  const targets = new Map<string, LookedAt>();
+  const urls: string[] = [];
+  const sample = code.slice(0, 4096);
+  for (const match of sample.matchAll(/'([^'\n]{2,180})'|"([^"\n]{2,180})"/g)) {
+    const raw = (match[1] ?? match[2] ?? '').trim();
+    if (!raw || /[\s{}$\\^|()]/.test(raw)) continue;
+    if (/(?:token|api_key|password|secret|auth)=|Bearer\s/i.test(raw)) continue;
+    if (/^https?:\/\/[^\s'"]+$/i.test(raw)) {
+      if (urls.length < 3) urls.push(raw);
+      continue;
+    }
+    if (SKIP_TARGET.test(raw)) continue;
+    const looksLikePath = raw.includes('/') && /^(?:~\/|\/|\.\.?\/|[A-Za-z0-9._-]+\/)/.test(raw);
+    const looksLikeFile = !raw.includes('/') && BARE_FILE_EXT.test(raw);
+    if (!looksLikePath && !looksLikeFile) continue;
+    const label = scriptTargetLabel(raw);
+    // Two files can go by the same name
+    if (label && !targets.has(fileKey(raw))) targets.set(fileKey(raw), { path: raw, label });
+  }
+  return { targets: [...targets.values()], urls };
+}
+
+function formatTargets(targets: LookedAt[]): string {
+  const [first, ...others] = targets;
+  return others.length === 0 ? first.label : `${first.label} and ${others.length} more`;
+}
+
+function explainInlineCode(lang: string, code: string, serving: boolean): Step {
+  const trimmed = code.trim();
+  const mayChange = trimmed !== '' && MAY_CHANGE_SCRIPT.test(trimmed);
+  if (trimmed) {
+    const comment = leadingComment(lang, trimmed);
+    if (comment) {
+      const rank = mayChange ? 2 : READS_SCRIPT.test(trimmed) ? 1 : 2;
+      return { says: comment, rank, verbatim: true };
+    }
+    const { targets, urls } = inlineTargets(trimmed);
+    if (targets.length > 0) {
+      const what = formatTargets(targets);
+      if (!mayChange && READS_SCRIPT.test(trimmed)) return { ...look(`Inspecting ${what}`), files: targets };
+      return change(`Running a ${lang} script on ${what}`);
+    }
+    if (urls.length > 0) {
+      const host = hostLabel(urls[0]);
+      if (mayChange) return reach(host ? `Sending a request to ${host}` : 'Sending a request');
+      return look(host ? `Fetching from ${host}` : 'Fetching a page');
+    }
+  }
+  return (serving ? look : change)(`Running a ${lang} script`);
+}
+
 /** Runs code from a file, or a few lines given on the spot. */
-const interpreter: Explain = (args, command) => {
+const interpreter = (lang: string): Explain => (args, command) => {
   if (args.includes('--test')) return TESTS;
   const at = args.findIndex((arg) => arg === '-m' || CODE_FLAG.test(arg) || SCRIPT_FILE.test(arg));
   // Lines given on the spot may change anything. After a pipe they pick through what comes in.
-  if (at < 0 || CODE_FLAG.test(args[at])) return (command.serving ? look : change)(SHORT_SCRIPT);
+  if (at < 0) return explainInlineCode(lang, command.heredoc ?? '', command.serving);
+  if (CODE_FLAG.test(args[at])) return explainInlineCode(lang, args[at + 1] ?? '', command.serving);
   if (args[at] !== '-m') return explainScript(args[at]);
   const module = args[at + 1];
   return own(PYTHON_MODULES, module)
@@ -193,7 +360,12 @@ const interpreter: Explain = (args, command) => {
 
 /** Perl edits files in place with `-i`, as sed does. */
 const perl: Explain = (args, command) => {
-  if (!args.some((arg) => /^-[0-9lnpaw]*i/.test(arg))) return interpreter(args, command);
+  if (!args.some((arg) => /^-[0-9lnpaw]*i/.test(arg))) {
+    if (args.includes('--test')) return TESTS;
+    const at = args.findIndex((arg) => CODE_FLAG.test(arg) || SCRIPT_FILE.test(arg));
+    if (at < 0 || CODE_FLAG.test(args[at])) return (command.serving ? look : change)(SHORT_SCRIPT);
+    return explainScript(args[at]);
+  }
   return change(`Editing ${filesLabel(operands(args.filter((_, i) => !CODE_FLAG.test(args[i - 1] ?? ''))))}`);
 };
 
@@ -201,8 +373,10 @@ const shell: Explain = (args, command) => {
   const inline = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
   if (inline >= 0) return explainAll(args[inline + 1] ?? '');
   const [file] = operands(args);
+  if (file) return run(`Running ${fileLabel(file)}`);
+  if (command.heredoc) return explainAll(command.heredoc) ?? (command.serving ? run : change)(SHORT_SCRIPT);
   // `curl ... | bash` runs what comes in
-  return file ? run(`Running ${fileLabel(file)}`) : (command.serving ? run : change)(SHORT_SCRIPT);
+  return (command.serving ? run : change)(SHORT_SCRIPT);
 };
 
 // ─── Files ───
@@ -212,7 +386,7 @@ function reads(valued = '', script = false): (args: string[]) => Step | null {
   return (args) => {
     const scriptGiven = !script || has(args, '-e', '-f');
     const files = operands(args, valued).slice(scriptGiven ? 0 : 1).filter((file) => file !== '-' && !/^\w+=/.test(file));
-    return files.length > 0 ? look(`Reading ${filesLabel(files)}`) : null;
+    return files.length > 0 ? reading(files) : null;
   };
 }
 
@@ -235,7 +409,7 @@ function converts(valued: string): Explain {
 const sed: Explain = (args) => {
   const files = operands(args, '-e -f -l').slice(has(args, '-e', '-f') ? 0 : 1);
   if (args.some((arg) => /^(?:-[a-zA-Z]*i|--in-place)/.test(arg))) return change(`Editing ${filesLabel(files)}`);
-  return files.length > 0 ? look(`Reading ${filesLabel(files)}`) : null;
+  return files.length > 0 ? reading(files) : null;
 };
 
 const search: Explain = (args) => {
@@ -444,6 +618,7 @@ function explainService(verb: string | undefined, unit: string | undefined): Ste
 const OPENCLAW = look('Checking OpenClaw');
 
 const openclaw: Explain = (args) => {
+  if (has(args, '--help', '-h', '--version')) return OPENCLAW;
   const [noun, verb, name] = operands(args, '--params --timeout --token --url --profile');
   const settings = main('Changing OpenClaw settings');
   if (noun === 'gateway' && verb === 'restart') return reach('Restarting OpenClaw');
@@ -497,8 +672,9 @@ const PROGRAMS: Record<string, Explain> = {
   pip: (args) => explainPackages(operands(args)),
   apt: (args) => (operands(args)[0] === 'update' ? change('Checking for package updates') : explainPackages(operands(args))),
   cargo: toolchain('Cargo'), go: toolchain('Go'), deno: toolchain('Deno'),
-  node: interpreter, tsx: interpreter, 'ts-node': interpreter, python: interpreter, python3: interpreter,
-  ruby: interpreter, php: interpreter, perl,
+  node: interpreter('Node'), tsx: interpreter('Node'), 'ts-node': interpreter('Node'),
+  python: interpreter('Python'), python3: interpreter('Python'),
+  ruby: interpreter('Ruby'), php: interpreter('PHP'), perl,
   vitest: TESTS, jest: TESTS, mocha: TESTS, pytest: TESTS, unittest: TESTS,
   playwright: (args) => (args[0] === 'test' ? main('Running the browser tests') : args[0] === 'install' ? INSTALL : change('Running playwright')),
   tsc: TYPES, mypy: TYPES, pyright: TYPES,
@@ -516,8 +692,8 @@ const PROGRAMS: Record<string, Explain> = {
   grep: search, rg: search, egrep: search, fgrep: search, ag: search,
   rm: remove, rmdir: remove, unlink: remove, trash: remove, shred: remove,
   mv: relocate('Moving'), cp: relocate('Copying'), scp: COPY, rsync: COPY,
-  tee: (args, command) => (command.serving ? aside : change)(`Writing ${filesLabel(operands(args))}`),
-  mkdir: aside('Creating a folder'), mktemp: aside('Creating a scratch file'), touch: aside('Creating a file'),
+  tee: (args, command) => (command.serving ? leaves : change)(`Writing ${filesLabel(operands(args))}`),
+  mkdir: leaves('Creating a folder'), mktemp: leaves('Creating a scratch file'), touch: leaves('Creating a file'),
   sleep: aside('Waiting'), date: aside('Checking the time'),
   chmod: PERMISSIONS, chown: PERMISSIONS, ln: change('Linking files'),
   ls: LIST, tree: LIST, du: DISK, df: DISK, wc: look('Counting lines'), stat: CHECK_FILE, file: CHECK_FILE,
@@ -558,23 +734,149 @@ function explain(command: ShellCommand): Step | null {
   return /^[a-zA-Z][\w.+-]+$/.test(program) && !command.serving ? change(`Running ${program}`) : null;
 }
 
-/** The step that speaks for a whole script; the first one, among equals. */
+const isReading = (step: Step) => step.files !== undefined && step.says.startsWith('Reading ');
+
+/**
+ * The step that speaks for a whole script; the first one, among equals. One that only looked speaks for
+ * every file that was read, and says what was left behind.
+ */
 function explainAll(script: string): Step | null {
   let best: Step | null = null;
+  let folder = '';
+  const read: string[] = [];
+  const left: string[] = [];
   for (const command of readShellCommands(script)) {
+    if (command.words[0] === 'cd') folder = fileKey(command.words[1] ?? '~', folder);
     const step = explain(command);
     if (!step) continue;
     // Looking something up for another command is no purpose of its own
     const found = command.serving && step.rank === 1 ? aside(step.says) : step;
+    if (isReading(found)) read.push(...found.files!.map(({ path }) => fileKey(path, folder)));
+    if (step.leaves) left.push(step.says);
+    else if (command.writes && step.rank <= 1) left.push(`Writing ${fileLabel(command.writes).replace(SOME_FILES, 'a file')}`);
+    left.push(...step.left ?? []);
     if (!best || found.rank > best.rank) best = found;
   }
-  return best;
+  if (!best || best.rank > 1) return best;
+  const others = [...new Set(left)].filter((says) => says !== best.says);
+  return { ...(isReading(best) ? reading([...new Set(read)]) : best), ...(others.length > 0 && { left: others }) };
 }
+
+/** Every leading gerund of this module and its neighbours, with its past tense and its plain form. */
+const VERB_FORMS: Record<string, readonly [past: string, plain: string]> = {
+  Adding: ['Added', 'add'],
+  Amending: ['Amended', 'amend'],
+  Applying: ['Applied', 'apply'],
+  Bringing: ['Brought', 'bring'],
+  Building: ['Built', 'build'],
+  Cancelling: ['Cancelled', 'cancel'],
+  Changing: ['Changed', 'change'],
+  Checking: ['Checked', 'check'],
+  Cleaning: ['Cleaned', 'clean'],
+  Closing: ['Closed', 'close'],
+  Commenting: ['Commented', 'comment'],
+  Committing: ['Committed', 'commit'],
+  Comparing: ['Compared', 'compare'],
+  Copying: ['Copied', 'copy'],
+  Counting: ['Counted', 'count'],
+  Creating: ['Created', 'create'],
+  Deleting: ['Deleted', 'delete'],
+  Deploying: ['Deployed', 'deploy'],
+  Downloading: ['Downloaded', 'download'],
+  Editing: ['Edited', 'edit'],
+  Fetching: ['Fetched', 'fetch'],
+  Finding: ['Found', 'find'],
+  Fixing: ['Fixed', 'fix'],
+  'Force-pushing': ['Force-pushed', 'force-push'],
+  Formatting: ['Formatted', 'format'],
+  Getting: ['Got', 'get'],
+  Going: ['Went', 'go'],
+  Inspecting: ['Inspected', 'inspect'],
+  Installing: ['Installed', 'install'],
+  Linking: ['Linked', 'link'],
+  Listing: ['Listed', 'list'],
+  Looking: ['Looked', 'look'],
+  Marking: ['Marked', 'mark'],
+  Merging: ['Merged', 'merge'],
+  Moving: ['Moved', 'move'],
+  Opening: ['Opened', 'open'],
+  Packing: ['Packed', 'pack'],
+  Processing: ['Processed', 'process'],
+  Publishing: ['Published', 'publish'],
+  Pushing: ['Pushed', 'push'],
+  Reading: ['Read', 'read'],
+  Rebasing: ['Rebased', 'rebase'],
+  Reloading: ['Reloaded', 'reload'],
+  Removing: ['Removed', 'remove'],
+  Renaming: ['Renamed', 'rename'],
+  Reopening: ['Reopened', 'reopen'],
+  Repairing: ['Repaired', 'repair'],
+  Resetting: ['Reset', 'reset'],
+  Restarting: ['Restarted', 'restart'],
+  Reviewing: ['Reviewed', 'review'],
+  Running: ['Ran', 'run'],
+  Searching: ['Searched', 'search'],
+  Sending: ['Sent', 'send'],
+  Setting: ['Set', 'set'],
+  Shutting: ['Shut', 'shut'],
+  Staging: ['Staged', 'stage'],
+  Starting: ['Started', 'start'],
+  Stopping: ['Stopped', 'stop'],
+  Switching: ['Switched', 'switch'],
+  Tagging: ['Tagged', 'tag'],
+  Throwing: ['Threw', 'throw'],
+  Turning: ['Turned', 'turn'],
+  Undoing: ['Undid', 'undo'],
+  Unpacking: ['Unpacked', 'unpack'],
+  Unstaging: ['Unstaged', 'unstage'],
+  Updating: ['Updated', 'update'],
+  Waiting: ['Waited', 'wait'],
+  Working: ['Worked', 'work'],
+  Writing: ['Wrote', 'write'],
+};
+
+/** How a call ended, as far as its words may claim: it did it, it did not manage to, or it still goes on. */
+export type Ending = 'done' | 'tried' | 'begun';
+
+/** "Pushed changes", "Tried to push changes" or "Started to push changes". */
+export function wordsFor(ending: Ending, past: string, plain: string, rest: string): string {
+  // A command that failed did run, and one that goes on did start
+  if (ending === 'done' || (ending === 'tried' && plain === 'run') || (ending === 'begun' && plain === 'start')) return `${past}${rest}`;
+  return `${ending === 'tried' ? 'Tried' : 'Started'} to ${plain}${rest}`;
+}
+
+/** Puts one of this module's present-tense phrases into words that claim no more than its ending allows. */
+export function toEnding(says: string, ending: Ending): string {
+  const [first] = says.split(' ', 1);
+  const forms = own(VERB_FORMS, first);
+  return forms ? wordsFor(ending, ...forms, says.slice(first.length)) : says;
+}
+
+/** Converts one of this module's present-tense phrases to past tense. */
+export const toPastTense = (says: string): string => toEnding(says, 'done');
 
 /** Enough of a script to say what it is for; it keeps a script of megabytes quick. */
 const SCRIPT_LIMIT = 100_000;
 
+/** Structured explanation for a command: present tense, past tense, and impact rank. */
+export function analyzeCommand(script: string): CommandExplanation | null {
+  const step = explainAll(script.slice(0, SCRIPT_LIMIT));
+  if (!step) return null;
+  const running = redactSecrets(step.says);
+  const [left, ...more] = step.left ?? [];
+  const also = left ? `, ${uncapitalized(redactSecrets(toPastTense(left)))}${more.length > 0 ? ' and more' : ''}` : '';
+  return { running, finished: `${step.verbatim ? running : toPastTense(running)}${also}`, rank: step.rank };
+}
+
+const uncapitalized = (words: string) => words.charAt(0).toLowerCase() + words.slice(1);
+
+/** The files a command looked at, when that is what it was for; each once, by its path from where the command stood. */
+export function filesLookedAt(script: string, folder = ''): LookedAt[] {
+  const files = explainAll(script.slice(0, SCRIPT_LIMIT))?.files ?? [];
+  return [...new Map(files.map(({ path, label }) => [fileKey(path, folder), label]))].map(([path, label]) => ({ path, label }));
+}
+
 /** What a command is for, or null when it says nothing about that. */
 export function explainCommand(script: string): string | null {
-  return explainAll(script.slice(0, SCRIPT_LIMIT))?.says ?? null;
+  return analyzeCommand(script)?.running ?? null;
 }

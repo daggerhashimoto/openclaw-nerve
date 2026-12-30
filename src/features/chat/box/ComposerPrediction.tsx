@@ -16,7 +16,7 @@ interface PredictionProps {
   inputRef: RefObject<HTMLTextAreaElement | null>;
   draft: {
     disposed: boolean;
-    read(): { text: string; sending: boolean; staging: number; stagedAttachments: readonly unknown[]; reply?: unknown };
+    read(): { text: string; sending: boolean; stagedAttachments: readonly unknown[]; reply?: unknown };
   };
   idle: boolean;
   onAccept: (text: string) => void;
@@ -70,7 +70,7 @@ function LivePrediction({ inputRef, draft, idle, onAccept, sessionKey, resetRuns
     const now = draft.read();
     return document.visibilityState !== 'hidden' && !composing.current && !resetRunsRef?.current.has(runId) &&
       input && !input.readOnly && !input.disabled && !input.value && !draft.disposed && !now.text && !now.reply &&
-      !now.staging && !now.stagedAttachments.length;
+      !now.stagedAttachments.length;
   }, [draft, inputRef, resetRunsRef]);
 
   useLayoutEffect(() => () => { active.current = null; }, []);

@@ -6,10 +6,11 @@
  */
 
 import type { ActivityLogEntry } from '@/contexts/ChatContext';
-import { outcomeOf } from '@/utils/callOutcome';
+import { commandEndOf, outcomeOf, type CommandEnd } from '@/utils/callOutcome';
 import { canonicalTool, filePathOf } from '@/utils/explainToolUse';
 import { describeFinishedWork, type FinishedWork, type ToolCall, type WorkNames } from '@/utils/finishedWork';
 import { commandText, redactSecrets, unwrapShell } from '@/utils/helpers';
+import { mayFindNothing } from '@/utils/readOnlyCommand';
 import { decodeHtmlEntities } from '@/lib/formatting';
 import { durationInWords } from '@/lib/timeWords';
 import { toolCallText } from '../operations/loadHistory';
@@ -44,6 +45,13 @@ export interface WorkStep {
 
 const stepsByRow = new WeakMap<ChatMsg, WorkStep[]>();
 
+/** How the command of a call ended, when its result says so. A search that found nothing did what it was for. */
+function endOfCommand(call: ToolCall | null, result: string | undefined): CommandEnd {
+  if (!call || canonicalTool(call.name) !== 'exec') return {};
+  const end = commandEndOf(result);
+  return end.exitCode === 1 && mayFindNothing(commandText(call.input ?? {})) ? {} : end;
+}
+
 function readSteps(row: ChatMsg): WorkStep[] {
   const key = rowKey(row);
   const base = { row, at: row.timestamp.getTime(), call: null, rawText: row.rawText, preview: '', failed: false };
@@ -74,7 +82,7 @@ function readSteps(row: ChatMsg): WorkStep[] {
       key: i === 0 ? key : `${key}#${i}`,
       kind: 'call' as const,
       callId,
-      call: call && end ? { ...call, end } : call,
+      call: call && { ...call, ...(end ? { end } : endOfCommand(call, result)) },
       rawText,
       preview: preview || rawText.slice(0, 80).replace(/\s+/g, ' '),
       result,
@@ -94,7 +102,10 @@ function variantOf(change: (step: WorkStep) => WorkStep): (step: WorkStep) => Wo
   };
 }
 const asCameBack = variantOf((step) => ({ ...step, cameBack: true }));
-const asOpen = variantOf((step) => ({ ...step, call: step.call && { ...step.call, end: 'open' as const } }));
+const asEnding = (end: NonNullable<ToolCall['end']>) => variantOf((step) => ({ ...step, failed: false, call: step.call && { ...step.call, failed: false, end } }));
+const asOpen = asEnding('open');
+const asRefused = asEnding('refused');
+const asAsked = asEnding('asked');
 
 /** The steps of some rows. The same row gives the same steps, so that they are not drawn again. */
 export function stepsOf(rows: readonly ChatMsg[]): WorkStep[] {
@@ -210,6 +221,34 @@ export function decisionsFor(steps: readonly WorkStep[], commands: readonly Comm
   return found;
 }
 
+/** The steps as the decisions on their commands leave them: what waits only asked, and what got a no did not run. */
+export function withDecisions(steps: readonly WorkStep[], decisions: ReadonlyMap<string, StepDecision>): readonly WorkStep[] {
+  if (decisions.size === 0) return steps;
+  return steps.map((step) => {
+    const decision = decisions.get(step.key);
+    return decision === undefined ? step : decision === 'waiting' ? asAsked(step) : asRefused(step);
+  });
+}
+
+/**
+ * What a step is called for as long as its work is on screen, by the id of its call. The key of a step is that of
+ * its row, and a call has none until history holds it. Some providers number their calls from the start again.
+ */
+export function namesOf(steps: readonly WorkStep[]): ReadonlyMap<WorkStep, string> {
+  const names = new Map<WorkStep, string>();
+  const times = new Map<string, number>();
+  for (const step of steps) {
+    if (step.callId === undefined) {
+      names.set(step, step.key);
+      continue;
+    }
+    const time = times.get(step.callId) ?? 0;
+    times.set(step.callId, time + 1);
+    names.set(step, `call-${step.callId}${time > 0 ? `#${time}` : ''}`);
+  }
+  return names;
+}
+
 /** The agent's own housekeeping of its plan: the plan shows it, so the sentence need not. */
 export function isPlanUpdate(step: WorkStep): boolean {
   return step.kind === 'call' && /^(?:progress_card|update_plan|todowrite)$/.test(canonicalTool(step.call?.name ?? ''));
@@ -248,10 +287,22 @@ export function sentenceOf(steps: readonly WorkStep[], names: WorkNames = {}): F
 /** The call was refused, or nothing ever came back from it. */
 export const didNotFinish = ({ call }: WorkStep) => call?.end === 'open' || call?.end === 'refused';
 
+/** Whether the call is known to have done what it was for: it came back, nothing went wrong, and nothing goes on. */
+export function hasSucceeded({ call, failed, result, cameBack, live }: WorkStep): boolean {
+  const back = result !== undefined || cameBack === true || live?.phase === 'completed';
+  return back && !failed && call !== null && !call.end && call.exitCode === undefined && !call.stillRuns;
+}
+
+/** How a step that is over stands. A call that only asked for an OK neither did anything nor was stopped. */
+export function endStateOf(step: WorkStep): 'done' | 'failed' | 'stopped' | 'nothing' {
+  if (step.failed) return 'failed';
+  if (step.kind === 'stopped' || didNotFinish(step)) return 'stopped';
+  return step.call?.end === 'asked' ? 'nothing' : 'done';
+}
+
 /** Up to five diamonds for the line, a failed step and a stop always among them. */
-export function diamondsOf(steps: readonly WorkStep[], most = 5): ('done' | 'failed' | 'stopped')[] {
-  const stateOf = (step: WorkStep): 'done' | 'failed' | 'stopped' => (step.failed ? 'failed' : step.kind === 'stopped' || didNotFinish(step) ? 'stopped' : 'done');
-  const places = steps.map((step, i) => ({ i, state: stateOf(step) }));
+export function diamondsOf(steps: readonly WorkStep[], most = 5): ReturnType<typeof endStateOf>[] {
+  const places = steps.map((step, i) => ({ i, state: endStateOf(step) }));
   const chosen = [...places.filter(({ state }) => state !== 'done'), ...places.filter(({ state }) => state === 'done')].slice(0, most);
   return chosen.sort((a, b) => a.i - b.i).map(({ state }) => state);
 }

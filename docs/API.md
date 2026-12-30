@@ -3242,16 +3242,20 @@ Downloads a file that came with a chat prompt. A prompt sent with files (`chat.s
 |-----------------|----------|-------------|
 | `ref` | Yes | The reference: `media://inbound/<id>`, where `<id>` is one file name (no `/`, `\`, leading dot, query or fragment) |
 | `name` | No | File name for the download. Control characters, quotes, `/` and `\` are removed. Defaults to the stored name without the id the Gateway adds |
+| `view` | No | `image` sends a raster image to be drawn in the chat. Any other value is refused |
 
-The response is always a download: `Content-Type: application/octet-stream`, `Content-Disposition: attachment` (with an ASCII `filename` and a UTF-8 `filename*`), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`. An uploaded HTML or SVG file is never rendered from Nerve's origin.
+Without `view` the response is a download: `Content-Type: application/octet-stream`, `Content-Disposition: attachment` (with an ASCII `filename` and a UTF-8 `filename*`), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`. An uploaded HTML or SVG file is never rendered from Nerve's origin.
+
+With `view=image` the file is sent as `Content-Disposition: inline` with `nosniff` and `Cache-Control: private, no-cache`, only when its first bytes are those of a PNG, JPEG, GIF, WebP or AVIF image. `Content-Type` comes from those bytes, not from the file's name or recorded type.
 
 **Errors:** all bodies are `{ "ok": false, "error": "<message>" }`.
 
 | Status | Condition |
 |--------|-----------|
-| 400 | `ref` is missing or not an inbound media reference |
+| 400 | `ref` is missing or not an inbound media reference, or `view` is not `image` |
 | 403 | The client is not trusted (auth is off and the request is not from loopback) |
 | 404 | Downloads are not available from this server, or the file is not in the media directory, or it is a link or a directory |
+| 415 | `view=image` and the file is not one of those image types |
 
 ---
 

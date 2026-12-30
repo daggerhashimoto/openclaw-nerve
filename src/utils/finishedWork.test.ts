@@ -98,7 +98,7 @@ describe('the command it names', () => {
     ['CI=1 TOKEN=abc npm test', '`npm test`'],
     ['npm test; echo "exit $?"', '`npm test`'],
     ['git commit -m "one; two && three"', '`git commit -m "one; two && three"`'],
-    ["python3 - <<'PY'\nprint(1)\nPY", '`python3 -`'],
+    ["python3 - <<'PY'\nprint(1)\nPY", 'a Python script'],
     ['curl -H "Authorization: Bearer abc" https://example.com', '`curl -H "Authorization: [REDACTED]"…`'],
     ['cd /home/u/app', '`cd ~/app`'],
     ['', 'a command'],
@@ -194,5 +194,76 @@ describe('describeFinishedCall', () => {
     expect(marked(describeFinishedCall(call('read', { path: 'src/a.ts' })))).toBe('Read [a.ts](src/a.ts)');
     expect(marked(describeFinishedCall(call('edit', { path: 'src/a.ts' }, true)))).toBe('Tried to change [a.ts](src/a.ts)');
     expect(describeFinishedCall(call(''))).toEqual([]);
+  });
+
+  it('keeps author titles and humanizes inline scripts and wrapped shell commands', () => {
+    expect(marked(describeFinishedCall(call('Bash', { command: 'cd /u && timeout 30 openclaw codex --help', description: 'Check Codex CLI and login state' }))))
+      .toBe('Checked Codex CLI and login state');
+    expect(marked(describeFinishedCall(call('exec', { command: "python3 - <<'PY'\nprint(open('/home/u/auth-profiles.json').read())\nPY" }))))
+      .toBe('Inspected auth-profiles.json');
+    expect(marked(describeFinishedCall(call('exec', { command: 'timeout 90 grep -ln "prepareSessionPatchRuntime" dist' }))))
+      .toBe('Searched the files for “prepareSessionPatchRuntime”');
+    expect(marked(describeFinishedCall(call('Grep', { pattern: 'useChat' }))))
+      .toBe('Searched the files for “useChat”');
+  });
+});
+
+describe('the words for a call that did not end well', () => {
+  const push = { command: 'git push' };
+  const told = (call: ToolCall) => marked(describeFinishedCall(call));
+
+  it('claims nothing of a command that failed but that it ran', () => {
+    expect(told(call('exec', push))).toBe('Pushed changes');
+    expect(told(call('exec', push, true))).toBe('Tried to push changes');
+    expect(told({ ...call('exec', push), exitCode: 1 })).toBe('Tried to push changes');
+    expect(told(call('exec', { command: 'npm test' }, true))).toBe('Ran the tests');
+    expect(told(call('exec', { command: 'git commit -m x && git push --force' }, true))).toBe('Tried to force-push changes');
+    expect(told(call('exec', { command: 'cat a.ts > b.ts' }, true))).toBe('Tried to write b.ts');
+    expect(told(call('Grep', { pattern: 'foo' }, true))).toBe('Tried to search the files for “foo”');
+    expect(told(call('Glob', { pattern: '*.ts' }, true))).toBe('Tried to look for files');
+    expect(told(call('exec', { input: 'await tools.exec_command({cmd:"git push"})' }, true))).toBe('Tried to push changes');
+  });
+
+  it('nor of one whose author gave it a title', () => {
+    const titled = (title: string, failed = true) => told(call('exec', { ...push, title }, failed));
+    expect(titled('Push the branch', false)).toBe('Pushed the branch');
+    expect(titled('Push the branch')).toBe('Tried to push the branch');
+    expect(titled('Pushing the branch')).toBe('Tried to push the branch');
+    expect(titled('Pushed the branch')).toBe('Tried to push the branch');
+    expect(titled('Back up the notes')).toBe('Tried to back up the notes');
+    expect(titled('Run the release')).toBe('Ran the release');
+    expect(titled('Release execution')).toBe('Release execution');
+  });
+
+  it('says of one that still runs only that it began', () => {
+    expect(told({ ...call('exec', { command: 'npm run build' }), stillRuns: true })).toBe('Started to build the project');
+    expect(told({ ...call('exec', { command: 'npx vite' }), stillRuns: true })).toBe('Started the app');
+  });
+
+  it('keeps the same care in the sentence for all of them', () => {
+    const inspect = { command: "python3 - <<'PY'\nprint(open('/w/a.json').read())\nPY" };
+    expect(said(call('exec', inspect))).toBe('Inspected a.json');
+    expect(said(call('exec', inspect, true))).toBe('Tried to inspect a.json, 1 failed');
+    expect(said({ ...call('exec', inspect), exitCode: 1 })).toBe('Tried to inspect a.json');
+  });
+});
+
+describe('the words for a command that did more than look', () => {
+  it.each([
+    ['git status && touch flag', 'Checked what has changed, created a file'],
+    ['rg foo src > report.txt', 'Searched the files for “foo”, wrote report.txt'],
+    ['ls | tee listing.txt', 'Listed files, wrote listing.txt'],
+    ['mkdir -p out && cat notes.md > /dev/null && touch out/a out/b', 'Read notes.md, created a folder and more'],
+    ['pwd && mkdir sample', 'Created a folder'],
+    ['cat a.ts; sed -n 1,5p b.ts; cat a.ts', 'Read a.ts and 1 more file'],
+    ['cat x/a.ts y/a.ts', 'Read a.ts and 1 more file'],
+    ['cat a.ts src/*.ts', 'Read a.ts and other files'],
+  ])('%j', (command, words) => {
+    expect(marked(describeFinishedCall(call('exec', { command })))).toBe(words);
+  });
+
+  it('counts a file once under all the ways to write its path', () => {
+    expect(said(call('read', { path: 'src/a.ts' }), call('read', { path: './src/a.ts' }))).toBe('Read a.ts');
+    expect(said(call('read', { path: 'src/a/index.ts' }), call('read', { path: 'src/b/index.ts' }))).toBe('Read 2 files');
   });
 });

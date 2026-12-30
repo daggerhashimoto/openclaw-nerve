@@ -11,13 +11,15 @@
  */
 
 import { capitalized, moreWords, timesWord } from '@/lib/text/lists';
-import { canonicalTool, filePathOf, patchPaths, PRODUCT_NAMES } from './explainToolUse';
+import type { CommandEnd } from './callOutcome';
+import { analyzeCommand, toEnding, type Ending } from './explainCommand';
+import { authorLabelOf, canonicalTool, explainExecFinished, filePathOf, patchPaths, PRODUCT_NAMES } from './explainToolUse';
 import { commandSegments, commandText, redactSecrets, toolDisplayName, toolScriptCalls, unwrapShell } from './helpers';
-import { hostLabel } from './toolLabels';
+import { fileKey, hostLabel, readableTerm } from './toolLabels';
 
 type Input = Record<string, unknown>;
 
-export interface ToolCall {
+export interface ToolCall extends CommandEnd {
   /** Empty for a result without a call; then only its failure counts. */
   name: string;
   input?: Input | null;
@@ -111,13 +113,20 @@ function commandLabel(input: Input): string {
   return deeds.length > 1 && !label.endsWith('…') ? `${label} …` : label;
 }
 
+/** An opaque bare interpreter invocation left over after stripping a here-document (`python3 -`, `node -`, `bash`). */
+const OPAQUE_INLINE = /^(?:python3?|node|tsx|ts-node|ruby|php|bash|sh|zsh)(?:\s+-[a-zA-Z]*)?(?:\s+…)?$/;
+
+/** Strip wrapper prefixes (`timeout 90`, `sudo`, `flock`, `nice`) before shortening a raw command. */
+const WRAPPER_PREFIX = /^(?:(?:sudo(?:\s+-[ugphCD]\s+\S+|\s+-\S+)*|timeout(?:\s+-[ks]\s+\S+|\s+--\S+)*\s+\S+|nice(?:\s+-n\s+\S+|\s+-\S+)*|flock(?:\s+-[wE]\s+\S+|\s+-\S+)*\s+\S+|nohup|time)\s+)+/;
+
 function shortCommand(main: string): string {
   const label = redactSecrets(main)
     .replace(/\s*<<-?\s*\S+.*$/, '')
     .replace(/\s+(?:\d|&)?>{1,2}\s*(?:&\d|\S+)/g, '')
     .replace(/(^|[\s"'=:])\/(?:home\/[^/\s]+|root)\//g, '$1~/')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    .replace(WRAPPER_PREFIX, '');
   return label.length > MOST_COMMAND ? `${label.slice(0, MOST_COMMAND - 1).trimEnd()}…` : label;
 }
 
@@ -128,9 +137,16 @@ interface Deed {
   group: string;
   about: string;
   failed: boolean;
+  /** Plain-English substitute for opaque inline scripts when combined with a verb ("a Python script"). */
+  plain?: string;
+  /** Complete standalone past-tense phrase for a single finished call (e.g. "Inspected auth-profiles.json"). */
+  whole?: string;
 }
 
 type End = NonNullable<ToolCall['end']>;
+
+/** What may be said of a call that came back: a command that ended badly was only tried, one that still runs only begun. */
+const endingOf = ({ failed, exitCode, stillRuns }: ToolCall): Ending => (failed || exitCode !== undefined ? 'tried' : stillRuns ? 'begun' : 'done');
 
 /** Before what it would have done, for a call that did not simply come back. */
 const INSTEAD: Record<End, string> = { open: 'started to', refused: 'did not', asked: 'asked to' };
@@ -142,7 +158,7 @@ interface Group {
   to: string;
   /** A call that failed did it all the same: a failed command did run. */
   evenFailed?: boolean;
-  rest: (group: { about: string; count: number; calls: number }, names: WorkNames) => WorkPart[];
+  rest: (group: { about: string; count: number; calls: number; plain?: string }, names: WorkNames) => WorkPart[];
 }
 
 const times = (words: string) => ({ calls }: { calls: number }) => [say(`${words}${calls === 1 ? '' : ` ${timesWord(calls)}`}`)];
@@ -156,7 +172,14 @@ const files: Group['rest'] = ({ about, count }) => {
 const GROUPS: Record<string, Group> = {
   read: { did: 'read', to: 'read', rest: files },
   change: { did: 'changed', to: 'change', rest: files },
-  run: { did: 'ran', to: 'run', evenFailed: true, rest: ({ about, calls }) => [calls > 1 ? say(`${calls} commands`) : about ? mono(about) : say('a command')] },
+  run: {
+    did: 'ran', to: 'run', evenFailed: true,
+    rest: ({ about, calls, plain }) => {
+      if (calls > 1) return [say(`${calls} commands`)];
+      if (about) return [mono(about)];
+      return [say(plain || 'a command')];
+    },
+  },
   search: { did: 'searched', to: 'search', rest: times('the web') },
   page: {
     did: 'opened', to: 'open',
@@ -185,9 +208,10 @@ const GROUPS: Record<string, Group> = {
 
 /** What was done with a command that runs on its own (`process`), by its action. */
 function tendGroup(action: string): string {
-  if (/^(?:write|send-keys|submit|paste)$/.test(action)) return 'type';
-  if (/^(?:kill|stop|terminate)$/.test(action)) return 'kill';
-  return /^(?:clear|remove)$/.test(action) ? 'clear' : 'tend';
+  const lower = action.toLowerCase();
+  if (/^(?:write|send-keys|send_input|submit|paste)$/.test(lower)) return 'type';
+  if (/^(?:kill|stop|terminate)$/.test(lower)) return 'kill';
+  return /^(?:clear|remove)$/.test(lower) ? 'clear' : 'tend';
 }
 
 /** Any tool without a kind of its own: "used calendar twice". */
@@ -208,10 +232,14 @@ function toolWords(name: string): string {
 /** What sends words to somebody, among the many things the message tool can do. */
 const SENDS = /^(?:send|reply|thread-reply|broadcast|poll|sticker|sendWithEffect|sendAttachment)$/;
 
-function deedsOf({ name, input, failed = false }: ToolCall): Deed[] {
+function deedsOf(call: ToolCall): Deed[] {
+  const { name, input, failed = false } = call;
   const p = input && typeof input === 'object' ? input : {};
   const deed = (group: string, about = ''): Deed[] => [{ group, about, failed }];
-  const tool = canonicalTool(name);
+  const rawTool = canonicalTool(name);
+  const tool = rawTool === 'tool' && typeof p.Action === 'string' && ('TaskId' in p || /^(?:list|status|kill|send_input)$/i.test(p.Action))
+    ? 'process'
+    : rawTool;
   switch (tool) {
     case 'read': return deed('read', filePathOf(p));
     case 'edit':
@@ -221,7 +249,18 @@ function deedsOf({ name, input, failed = false }: ToolCall): Deed[] {
       return paths.length > 0 ? paths.flatMap((path) => deed('change', path)) : deed('change');
     }
     case 'exec': {
-      if (commandText(p).trim() !== '' || typeof p.input !== 'string') return deed('run', commandLabel(p));
+      const cmd = commandText(p).trim();
+      if (cmd !== '' || typeof p.input !== 'string') {
+        const label = commandLabel(p);
+        if (OPAQUE_INLINE.test(label)) {
+          const running = analyzeCommand(cmd)?.running ?? '';
+          const plain = /^Running\s+/i.test(running) ? running.slice('Running '.length) : 'a short script';
+          const told = explainExecFinished(p, endingOf(call));
+          const whole = told && (authorLabelOf(p) || !/^(?:Ran|Started to run)\s+/i.test(told)) ? told : undefined;
+          return [{ group: 'run', about: '', failed, plain, ...(whole ? { whole } : {}) }];
+        }
+        return deed('run', label);
+      }
       // Codex code mode: one call is a script with calls of its own.
       const { commands, queries, opens, finds, stdin } = toolScriptCalls(p.input);
       const inside = [
@@ -233,7 +272,7 @@ function deedsOf({ name, input, failed = false }: ToolCall): Deed[] {
       ];
       return inside.length > 0 ? inside : deed('run');
     }
-    case 'process': return deed(tendGroup(text(p.action)));
+    case 'process': return deed(tendGroup(text(p.action) || text(p.Action)));
     case 'write_stdin': return deed(typeof p.chars === 'string' && p.chars !== '' ? 'type' : 'tend');
     case 'web_search': {
       const page = text(p.url);
@@ -273,9 +312,13 @@ function clauseOf(name: string, end: End | undefined, deeds: readonly Deed[], na
   const done = group.evenFailed ? deeds : deeds.filter((deed) => !deed.failed);
   const all = done.length > 0 ? done : deeds;
   // The same file read twice is one file. A call that names none may have been about any.
-  const count = new Set(all.map((deed, i) => deed.about || `#${i}`)).size;
+  const count = new Set(all.map((deed, i) => (group.rest === files ? fileKey(deed.about) : deed.about) || `#${i}`)).size;
   const verb = end ? `${INSTEAD[end]} ${group.to}` : done.length > 0 ? group.did : `tried to ${group.to}`;
-  return { words: [say(`${verb} `), ...group.rest({ about: all[0].about, count, calls: all.length }, names)] };
+  if (!end && all.length === 1 && all[0].whole) {
+    const whole = all[0].whole;
+    return { words: [say(whole.charAt(0).toLowerCase() + whole.slice(1))] };
+  }
+  return { words: [say(`${verb} `), ...group.rest({ about: all[0].about, count, calls: all.length, plain: all[0].plain }, names)] };
 }
 
 function clausesOf(calls: readonly ToolCall[], names: WorkNames): Clause[] {
@@ -321,7 +364,25 @@ export function describeFinishedWork(calls: readonly ToolCall[], names: WorkName
   return { parts, text: parts.map((part) => part.text).join(''), failed };
 }
 
-/** One call as a step of its own: "Read parser.ts". The step shows its failure itself. */
+/** One call as a step of its own: "Read parser.ts" or "Check Codex CLI and login state". The step shows its failure itself. */
 export function describeFinishedCall(call: ToolCall, names: WorkNames = {}): WorkPart[] {
+  const tool = canonicalTool(call.name);
+  if (tool === 'exec') {
+    const input = call.input && typeof call.input === 'object' ? call.input : {};
+    if (!call.end) {
+      const plain = explainExecFinished(input, endingOf(call));
+      if (plain) return [say(plain)];
+    } else {
+      const author = authorLabelOf(input);
+      if (author) return [say(`${capitalized(INSTEAD[call.end])} run ${author}`)];
+    }
+  }
+  if (tool === 'grep' && !call.end) {
+    const input = call.input && typeof call.input === 'object' ? call.input : {};
+    const term = readableTerm(text(input.pattern));
+    return [say(toEnding(term ? `Searching the files for ${term}` : 'Searching the files', endingOf(call)))];
+  }
+  if (tool === 'glob' && !call.end) return [say(toEnding('Looking for files', endingOf(call)))];
+  if (tool === 'ls' && !call.end) return [say(toEnding('Listing files', endingOf(call)))];
   return sentence(clausesOf([call], names).flatMap(({ words }, i) => (i === 0 ? words : [say(', '), ...words])));
 }

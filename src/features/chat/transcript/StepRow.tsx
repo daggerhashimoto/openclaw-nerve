@@ -17,11 +17,11 @@ import { ShowMoreButton } from '../components/ShowMoreButton';
 import { PartyIcon } from './AgentAttribution';
 import { Charts } from './Charts';
 import { agentNameFrom, useTranscriptEnv } from './env';
+import { useStepDisclosure, useStepNames } from './keptSteps';
 import { Reading } from './Reading';
 import type { StepDecision } from './run';
 import { timeTaken, useChanges } from './stepDetails';
-import { didNotFinish, isRunning, subjectOf, thoughtWords, type WorkStep } from './steps';
-import { useDisclosure } from './useDisclosure';
+import { endStateOf, isRunning, subjectOf, thoughtWords, type WorkStep } from './steps';
 
 /** A call shorter than this shows no clock, so quick ones do not flash 0:00. */
 const CLOCK_AFTER_MS = 2000;
@@ -78,27 +78,29 @@ interface OpenableProps {
   under?: ReactNode;
   reveal: string | null;
   title?: string;
+  className?: string;
   onOpened?: () => void;
 }
 
 /** A step that opens when pressed. Links in its line stay links. */
-function Openable({ step, state, words, on, time, inside, under, reveal, title, onOpened }: OpenableProps) {
-  const { open, toggle } = useDisclosure(false, reveal);
+function Openable({ step, state, words, on, time, inside, under, reveal, title, className, onOpened }: OpenableProps) {
+  const name = useStepNames()(step);
+  const { open, toggle } = useStepDisclosure(name, reveal);
   return (
     <Step
       state={state}
-      className="turn-step"
+      className={cn('turn-step', className)}
       time={time}
       below={(under || (open && inside)) && <div className="step-below">{under}{open && inside}</div>}
     >
       {inside
         ? (
-          <button type="button" data-row-key={step.key} className="step-open reach" aria-expanded={open} title={title}
+          <button type="button" data-row-key={step.key} data-step-name={name} className="step-open reach" aria-expanded={open} title={title}
             onClick={() => { onOpened?.(); toggle(); }}>
             {words}
           </button>
         )
-        : <span data-row-key={step.key} title={title}>{words}</span>}
+        : <span data-row-key={step.key} data-step-name={name} title={title}>{words}</span>}
       {on && <> {on}</>}
       {inside && <ChevronRight className="step-arrow" data-open={open || undefined} aria-hidden="true" />}
     </Step>
@@ -141,7 +143,7 @@ function CallStep({ step, search, decision, onOpened }: StepRowProps) {
 
   if (decision) {
     return (
-      <Openable step={step} state={decision === 'waiting' ? 'needs' : 'stopped'} reveal={reveal} title={step.preview}
+      <Openable step={step} state={decision === 'waiting' ? 'needs' : 'stopped'} reveal={reveal} title={step.preview} onOpened={onOpened}
         inside={input && <CallText input={input} failed={false} query={query} />}
         words="Run" on={<><span className="step-subject">{subject}</span> <span className="type-small">{DECIDED[decision]}</span></>} />
     );
@@ -152,7 +154,7 @@ function CallStep({ step, search, decision, onOpened }: StepRowProps) {
       <Openable step={step} state={asks ? 'needs' : 'now'} time={asks ? undefined : time} reveal={null} title={step.preview} onOpened={onOpened}
         inside={!asks && input && <CallText input={input} failed={false} query={query} />}
         words={<span aria-live="polite">{asks ? 'A question' : explainToolUse(step.call?.name ?? '', step.call?.input)}</span>}
-        on={asks ? <span className="type-small">asks you</span> : step.call && /exec|bash|shell|command/.test(step.call.name) && subject ? <span className="step-subject">{subject}</span> : undefined} />
+        on={asks ? <span className="type-small">asks you</span> : undefined} />
     );
   }
 
@@ -166,12 +168,14 @@ function CallStep({ step, search, decision, onOpened }: StepRowProps) {
     )
     : undefined;
   // The start of the error stands on the line; the whole of it is inside
-  const error = step.failed ? firstLine(step.result) : step.call?.end === 'refused' ? refusalWords(step.result ?? '') : '';
+  const error = step.failed ? firstLine(step.result)
+    : step.call?.end === 'refused' ? refusalWords(step.result ?? '')
+      : step.call?.exitCode !== undefined ? `exit code ${step.call.exitCode}` : '';
   const parts = step.call ? describeFinishedCall({ ...step.call, failed: step.failed }, { agentName: agentNameFrom(describeParty) }) : [];
   // The first words are the control, so a file named after them can be a link of its own
   const [first, ...rest] = parts.length > 0 ? parts : [{ kind: 'text' as const, text: step.preview }];
   return (
-    <Openable step={step} state={step.failed ? 'failed' : didNotFinish(step) ? 'stopped' : 'done'} time={time} reveal={reveal} title={step.preview} onOpened={onOpened}
+    <Openable step={step} state={endStateOf(step)} time={time} reveal={reveal} title={step.preview} onOpened={onOpened}
       words={<Words parts={[{ ...first, text: first.text.trimEnd() }]} query={query} asLinks={false} />}
       on={rest.length > 0 || error ? <><Words parts={rest} query={query} />{error && <> <span className="type-small"><SearchHighlight text={error} query={query} /></span></>}</> : undefined}
       under={edits.length > 0 ? <Edits step={step} /> : undefined}

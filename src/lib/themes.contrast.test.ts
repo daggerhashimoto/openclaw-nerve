@@ -48,6 +48,13 @@ describe.each([...Object.values(themes), ...imported])('$name', ({ colors, schem
     for (const value of Object.values(colors)) expect(() => shown(value)).not.toThrow();
   });
 
+  it('says that a file is ready in words that can be read on its tile', () => {
+    const heading = color('heading');
+    // As box.css mixes it: 70% green in the heading color
+    const ready = color('green').map((channel, index) => channel * 0.7 + heading[index] * 0.3) as unknown as Rgb;
+    expect(contrast(ready, color('background'))).toBeGreaterThanOrEqual(4.8);
+  });
+
   it('writes every word at 4.8 to 1 or better on the ground and on cards', () => {
     for (const ground of GROUNDS) {
       for (const word of WORDS) {

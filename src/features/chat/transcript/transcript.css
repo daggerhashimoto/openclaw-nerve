@@ -3,7 +3,9 @@
 @layer components {
   /* === The column === */
   .chat {
-    --chat-canvas: calc(880 * var(--u));
+    /* Room for tables, code and cards; running text keeps a line of its own, --chat-line */
+    --chat-canvas: calc(1200 * var(--u));
+    --chat-line: calc(752 * var(--u));
     position: relative;
     display: flex;
     flex-direction: column;
@@ -152,7 +154,7 @@
   .divider-line.is-day {
     box-sizing: border-box;
     width: 100%;
-    max-width: var(--chat-canvas, calc(880 * var(--u)));
+    max-width: var(--chat-canvas, calc(1200 * var(--u)));
     margin-inline: auto;
     padding: calc(20 * var(--u)) calc(56 * var(--u)) 0 calc(72 * var(--u));
   }
@@ -176,7 +178,7 @@
     grid-template-columns: calc(48 * var(--u)) minmax(0, 1fr);
     box-sizing: border-box;
     width: 100%;
-    max-width: var(--chat-canvas, calc(880 * var(--u)));
+    max-width: var(--chat-canvas, calc(1200 * var(--u)));
     margin-inline: auto;
     padding: calc(24 * var(--u)) calc(56 * var(--u)) calc(32 * var(--u)) calc(24 * var(--u));
     /* The browser remembers the height it had */
@@ -231,6 +233,47 @@
   }
   .turn-work:empty {
     display: none;
+  }
+
+  /* === Your own words stand on the right, under their time ===
+     Crons and other agents write into a chat too: they stay on the left */
+  .turn[data-own] > .turn-side {
+    grid-row: 1;
+    grid-column: 2;
+    flex-direction: row-reverse;
+    align-items: baseline;
+    justify-self: end;
+    gap: calc(8 * var(--u));
+    margin: 0 calc(4 * var(--u)) calc(4 * var(--u)) 0;
+  }
+  .turn[data-own] > .turn-side > .turn-time {
+    padding: 0;
+  }
+  .turn[data-own] > .turn-head {
+    display: flex;
+    grid-row: 2;
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: calc(6 * var(--u));
+  }
+  .turn[data-own] > .turn-head > :first-child {
+    max-width: min(75%, var(--chat-line));
+  }
+  .turn[data-own] > .turn-head > :has(> .turn-charts) {
+    flex: 1;
+  }
+  .turn[data-own] > :is(.turn-key, .turn-reply) {
+    grid-row: 3;
+  }
+  .turn[data-own] .turn-ask {
+    margin-left: auto;
+    border-end-end-radius: var(--r-sm);
+  }
+  .turn[data-own] .turn-under {
+    text-align: end;
+  }
+  .turn[data-own] .turn-pictures {
+    justify-content: flex-end;
   }
 
   /* === What was asked === */
@@ -474,7 +517,22 @@
     color: var(--color-heading);
   }
   .turn-step .step-words {
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+  }
+  .step-count {
+    font-variant-numeric: tabular-nums;
+    color: var(--color-muted-foreground);
+  }
+  .step-group > .step-words > .type-text > .step-open > .step-arrow {
+    opacity: 0.7;
+    vertical-align: -1px;
+  }
+  .step-group > .step-words > .type-text > .step-open:hover > .step-arrow,
+  .step-group > .step-words > .type-text > .step-open:focus-visible > .step-arrow {
+    opacity: 1;
+  }
+  .step-below > .steps {
+    padding-left: calc(2 * var(--u));
   }
   .step-subject {
     font-family: var(--font-mono);
@@ -505,6 +563,8 @@
     opacity: 0;
     transition: opacity var(--motion-touch) var(--motion-ease), transform var(--motion-touch) var(--motion-ease);
   }
+  .step-words:hover > .type-text > .step-arrow,
+  .step-words:focus-within > .type-text > .step-arrow,
   .step-words:hover > .step-arrow,
   .step-words:focus-within > .step-arrow,
   .step-arrow[data-open] {
@@ -866,6 +926,9 @@
       flex-wrap: wrap;
       row-gap: 0;
     }
+    .turn[data-own] > .turn-head > :first-child {
+      max-width: 88%;
+    }
     .turn-head > .turn-message-tools {
       margin-top: 0;
     }
@@ -917,6 +980,12 @@
 }
 
 /* Texts read as Markdown. The renderer's own rules (index.css) stand outside the layers, so these do too. */
+/* Outside the layer, as the width of Markdown parts is: tables, code and charts take the canvas, sentences do not */
+:is(.turn-body, .step-said, .step-thought) > .markdown-content > :is(p, ul, ol, dl, blockquote, h1, h2, h3, h4, h5, h6),
+:is(.turn-body, .step-said, .step-thought) > p {
+  max-width: min(100%, var(--chat-line, 100%));
+}
+
 .turn-ask .markdown-content {
   font: inherit;
   letter-spacing: inherit;

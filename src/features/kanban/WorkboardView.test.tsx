@@ -35,7 +35,7 @@ const gateway = {
     }
     if (method !== LIST_CARDS) throw new Error(`Unexpected method ${method}`);
     return { cards: cards.filter((item) => item.boardId === params.boardId).map((item) => ({
-      ...item, metadata: { automation: { boardId: item.boardId } },
+      ...item, metadata: { automation: { boardId: item.boardId }, links: item.links },
     })) };
   }),
 };
@@ -254,6 +254,62 @@ describe('OpenClaw Workboard', () => {
     expect(field).toHaveFocus();
     expect(field).toHaveValue('Keep this');
     await user.keyboard('{Escape}');
+  });
+
+  describe('as a graph', () => {
+    const showGraph = async () => {
+      const user = userEvent.setup();
+      render(<KanbanPanel />);
+      await user.click(await screen.findByRole('button', { name: 'Show as a graph' }));
+      return user;
+    };
+
+    it('draws linked tasks, traces the chain of one, and follows the search and Done', async () => {
+      cards = [
+        card('root', { title: 'Ship the feature', agentId: 'ops', links: [{ type: 'child', targetCardId: 'leaf' }] }),
+        card('leaf', { title: 'Write the tests', status: 'todo', links: [{ type: 'parent', targetCardId: 'root' }] }),
+        card('side', { title: 'Unrelated chore', status: 'todo', links: [{ type: 'blocks', targetCardId: 'old' }] }),
+        card('old', { title: 'Finished chore', status: 'done' }),
+        card('alone'),
+      ];
+      const user = await showGraph();
+      const graph = screen.getByRole('group', { name: 'Task graph' });
+      expect(graph.querySelectorAll('.workboard-dag-edge')).toHaveLength(1);
+      expect(screen.getByText(/2 linked tasks, 2 without links not shown/)).toBeVisible();
+      expect(screen.queryByRole('region')).toBeNull();
+      await user.click(screen.getByRole('button', { name: 'Show completed' }));
+      expect(screen.getByText(/4 linked tasks, 1 without/)).toBeVisible();
+      const root = screen.getByRole('button', { name: /Ship the feature/ });
+      expect(root).toHaveTextContent('Running · Ada');
+      await user.click(root);
+      expect(root).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('button', { name: /Unrelated chore/ })).toHaveAttribute('data-dim');
+      expect(screen.getByRole('button', { name: /Write the tests/ })).not.toHaveAttribute('data-dim');
+      await user.type(screen.getByRole('searchbox'), 'chore');
+      expect(screen.queryByRole('button', { name: /Ship the feature/ })).toBeNull();
+      expect(screen.getByRole('button', { name: /Unrelated chore/ })).not.toHaveAttribute('data-dim');
+      await user.keyboard('{Escape}');
+      await user.click(screen.getByRole('button', { name: 'Show as a graph' }));
+      expect(screen.getByText('Inspect alone')).toBeVisible();
+    });
+
+    it('only draws a link it guessed, and writes nothing', async () => {
+      cards = [card('one', { title: 'Plan: step 1' }), card('two', { title: 'Plan: step 2', status: 'triage' })];
+      gateway.methods.add(MOVE_CARD).add(UPDATE_CARD);
+      gateway.rpc.mockClear();
+      await showGraph();
+      expect(screen.getByRole('group', { name: 'Task graph' }).querySelectorAll('.workboard-dag-edge[data-hint]')).toHaveLength(1);
+      expect(screen.getByText(/1 link guessed from the text dotted/)).toBeVisible();
+      expect(new Set(gateway.rpc.mock.calls.map(([method]) => method))).toEqual(new Set([LIST_BOARDS, LIST_CARDS]));
+    });
+
+    it('waits for the last page, and says so on a board without links', async () => {
+      const { resolve } = holdLastPage(card('first'));
+      await showGraph();
+      expect(screen.getByText('The graph shows once all tasks are read.')).toBeVisible();
+      await act(async () => resolve({ cards: [card('last')] }));
+      expect(await screen.findByText(/No linked tasks here/)).toBeVisible();
+    });
   });
 
   describe('with a gateway that takes changes', () => {

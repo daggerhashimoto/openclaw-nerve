@@ -30,7 +30,7 @@ import { SecretField } from '@/features/questions/SecretField';
 import { questionStands, useQuestionControl } from '@/features/questions/useQuestionControl';
 import { replyIndex } from '@/features/sessions/replyMarkers';
 import { isDeletedChat } from '@/features/sessions/sessionDeletion';
-import { getSessionAgentId } from '@/features/sessions/sessionKeys';
+import { resolveAgentFamilyId } from '@/features/sessions/sessionKeys';
 import { useAgents } from '@/features/sessions/useAgents';
 import { FRESH } from '@/lib/freshPress';
 import { isComposing } from '@/lib/isComposing';
@@ -72,7 +72,7 @@ function Beside({ sessionKey, active, board, onClose, onAnswer }: ChatBesideProp
   const needs = useChatNeeds(sessionKey, active);
   const waits = useMemo(() => transcriptWaits(needs), [needs]);
   const asked = useAskedQuestions();
-  const agentId = getSessionAgentId(sessionKey) ?? undefined;
+  const agentId = useMemo(() => resolveAgentFamilyId(sessionKey, sessions) ?? undefined, [sessionKey, sessions]);
   const agents = useAgents();
   const agent = person(agentId);
   const name = agent?.name ?? 'Agent';

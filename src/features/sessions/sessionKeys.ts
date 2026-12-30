@@ -303,7 +303,7 @@ function getKeyAgentId(sessionKey: string): string | null {
  * the row: the first candidate that names an agent or is a loaded session, up to a session whose
  * key names its agent. A parent cycle names no family.
  */
-function resolveAgentFamilyId(sessionKey: string, sessions: Session[]): string | null {
+export function resolveAgentFamilyId(sessionKey: string, sessions: Session[]): string | null {
   const byKey = new Map(sessions.map((candidate) => [getSessionKey(candidate), candidate]));
   const visited = new Set<string>();
   let key: string | undefined = sessionKey;

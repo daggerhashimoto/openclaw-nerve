@@ -1,0 +1,106 @@
+import { useMemo, useState } from 'react';
+import type { WorkboardCard } from '../../../server/lib/workboard-client';
+import { dagSize, layoutDag, lineage, type DagEdge } from './lib/workboardDag';
+
+type Agents = readonly { id: string; name: string }[];
+
+const pad = 12;
+
+function statusWord(status: string) {
+  return status === 'todo' ? 'To do' : status[0].toUpperCase() + status.slice(1);
+}
+
+/** Leave the source box and enter the target box on the sides that face each other. */
+function edgePath(a: { x: number; y: number }, b: { x: number; y: number }) {
+  const w = dagSize.nodeWidth, h = dagSize.nodeHeight;
+  const ax = pad + a.x + w / 2, ay = pad + a.y + h / 2, bx = pad + b.x + w / 2, by = pad + b.y + h / 2;
+  const dx = bx - ax, dy = by - ay;
+  const vertical = Math.abs(dy) / h >= Math.abs(dx) / w;
+  if (vertical) {
+    const s = Math.sign(dy) || 1;
+    const y1 = ay + s * h / 2, y2 = by - s * (h / 2 + 2), bend = (y2 - y1) / 2;
+    return `M ${ax} ${y1} C ${ax} ${y1 + bend}, ${bx} ${y2 - bend}, ${bx} ${y2}`;
+  }
+  const s = Math.sign(dx) || 1;
+  const x1 = ax + s * w / 2, x2 = bx - s * (w / 2 + 2), bend = (x2 - x1) / 2;
+  return `M ${x1} ${ay} C ${x1 + bend} ${ay}, ${x2 - bend} ${by}, ${x2} ${by}`;
+}
+
+function showFullTitle(node: HTMLButtonElement) {
+  const title = node.querySelector<HTMLElement>('.workboard-dag-title');
+  // The DOM library predates the source option for implicit CSS anchoring.
+  const preview = node.querySelector<HTMLElement & { showPopover(options: { source: HTMLElement }): void }>('.workboard-dag-title-preview');
+  if (title && title.scrollHeight > title.clientHeight) preview?.showPopover?.({ source: node });
+}
+
+function hideFullTitle(node: HTMLButtonElement) {
+  node.querySelector<HTMLElement>('.workboard-dag-title-preview')?.hidePopover?.();
+}
+
+/** Linked Workboard cards as a top-down dependency graph, laid out automatically. */
+export function WorkboardDag({ cards, boardName, agents, suggested = [] }: { cards: readonly WorkboardCard[]; boardName: string; agents: Agents; suggested?: readonly DagEdge[] }) {
+  const layout = useMemo(() => layoutDag(cards, dagSize, suggested), [cards, suggested]);
+  const [focus, setFocus] = useState<string>();
+  const lit = useMemo(() => (focus ? lineage(focus, [...layout.edges, ...layout.suggested]) : undefined), [focus, layout.edges, layout.suggested]);
+  const at = useMemo(() => new Map(layout.nodes.map((node) => [node.card.id, node])), [layout.nodes]);
+  const owner = (id: string | null | undefined) => (id ? agents.find((agent) => agent.id === id)?.name ?? id : 'Unassigned');
+
+  if (!layout.nodes.length) {
+    return <p className="workboard-dag-caption type-small text-muted-foreground">No linked cards on {boardName}. Parent, child and blocking links show up here.</p>;
+  }
+  const width = layout.width + pad * 2;
+  const height = layout.height + pad * 2;
+  return <>
+    <p className="workboard-dag-caption type-small text-muted-foreground">
+      {layout.nodes.length} linked cards{layout.unlinked.length ? `, ${layout.unlinked.length} without links not shown` : ''}{layout.suggested.length ? `, ${layout.suggested.length} inferred links dashed` : ''}{layout.dropped.length ? `, ${layout.dropped.length} circular links left out` : ''}. Select a card to trace its chain.
+    </p>
+    <div className="workboard-dag" role="group" aria-label={'Card graph for ' + boardName} onKeyDown={(event) => {
+      if (event.key !== 'Escape') return;
+      event.currentTarget.querySelectorAll<HTMLElement>('.workboard-dag-title-preview').forEach((preview) => preview.hidePopover?.());
+      setFocus(undefined);
+    }}>
+      <div className="workboard-dag-canvas" style={{ width, height }}>
+        <svg className="workboard-dag-edges" width={width} height={height} aria-hidden="true">
+          <defs>
+            <marker id="workboard-dag-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 8 4 L 0 8 z" fill="context-stroke" />
+            </marker>
+          </defs>
+          {[...layout.edges, ...layout.suggested.map((edge) => ({ ...edge, hint: true }))].map((edge: DagEdge & { hint?: boolean }) => {
+            const from = at.get(edge.from)!;
+            const to = at.get(edge.to)!;
+            const on = lit ? lit.has(edge.from) && lit.has(edge.to) : undefined;
+            return <path
+              key={(edge.hint ? '~' : '') + edge.from + '>' + edge.to}
+              className="workboard-dag-edge"
+              data-running={from.card.status === 'running' || to.card.status === 'running' ? '' : undefined}
+              data-dim={on === false ? '' : undefined}
+              data-lit={on ? '' : undefined}
+              data-hint={edge.hint ? '' : undefined}
+              markerEnd="url(#workboard-dag-arrow)"
+              d={edgePath(from, to)}
+            />;
+          })}
+        </svg>
+        {layout.nodes.map((node) => <button
+          key={node.card.id}
+          type="button"
+          className="workboard-dag-node type-small"
+          data-status={node.card.status}
+          data-dim={lit && !lit.has(node.card.id) ? '' : undefined}
+          aria-pressed={focus === node.card.id}
+          style={{ left: pad + node.x, top: pad + node.y, width: dagSize.nodeWidth, height: dagSize.nodeHeight }}
+          onClick={() => setFocus((current) => (current === node.card.id ? undefined : node.card.id))}
+          onMouseEnter={(event) => showFullTitle(event.currentTarget)}
+          onMouseLeave={(event) => { if (!event.currentTarget.matches(':focus-visible')) hideFullTitle(event.currentTarget); }}
+          onFocus={(event) => { if (event.currentTarget.matches(':focus-visible')) showFullTitle(event.currentTarget); }}
+          onBlur={(event) => { if (!event.currentTarget.matches(':hover')) hideFullTitle(event.currentTarget); }}
+        >
+          <span className="workboard-dag-title">{node.card.title}</span>
+          <span className="workboard-dag-meta"><span className="workboard-dag-dot" aria-hidden="true" />{statusWord(node.card.status)} · {owner(node.card.agentId)}</span>
+          <span className="workboard-dag-title-preview type-small" popover="manual" aria-hidden="true">{node.card.title}</span>
+        </button>)}
+      </div>
+    </div>
+  </>;
+}

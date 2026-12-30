@@ -100,6 +100,11 @@ describe('manifest', () => {
         expect(published).toBeUndefined();
         continue;
       }
+      // Workboard is an OpenClaw plugin absent from the pinned gateway schema.
+      if (entry.name.startsWith('workboard.')) {
+        expect(published).toBeUndefined();
+        continue;
+      }
       expect(entry.scope, entry.name).toBe(published);
     }
   });

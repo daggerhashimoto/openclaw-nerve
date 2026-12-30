@@ -1,0 +1,335 @@
+/*
+ * The Workboard in Tasks: a part like a lane, with its name in the margin and its cards in the
+ * column of the lanes' cards. Each card shows its title, then its owner and status side by side.
+ */
+@layer components {
+  .workboard-section {
+    padding: calc(10 * var(--u)) var(--panel-side, calc(24 * var(--u)));
+    border-top: 1px solid var(--color-border);
+  }
+
+  .workboard-section > summary {
+    display: grid;
+    grid-template-columns: calc(120 * var(--u)) minmax(0, 1fr);
+    column-gap: calc(16 * var(--u));
+    align-items: baseline;
+    padding-block: calc(11 * var(--u)) calc(4 * var(--u));
+    list-style: none;
+    cursor: pointer;
+  }
+  .workboard-section > summary::-webkit-details-marker {
+    display: none;
+  }
+  .workboard-section > summary:focus-visible {
+    outline-offset: calc(4 * var(--u));
+  }
+
+  .workboard-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(4 * var(--u));
+    justify-self: start;
+    color: var(--color-muted-foreground);
+    transition: color var(--motion-touch) var(--motion-ease);
+  }
+  .workboard-section > summary:is(:hover, :focus-visible) .workboard-toggle {
+    color: var(--color-heading);
+  }
+  .workboard-toggle > svg {
+    width: calc(14 * var(--u));
+    height: calc(14 * var(--u));
+    transition: transform var(--motion-touch) var(--motion-ease);
+  }
+  .workboard-section[open] .workboard-toggle > svg {
+    transform: rotate(90deg);
+  }
+
+  .workboard-body:has(.workboard-dag) {
+    max-width: none;
+  }
+  .workboard-body {
+    --workboard-indent: calc(136 * var(--u));
+    display: flex;
+    flex-direction: column;
+    gap: calc(8 * var(--u));
+    margin-inline-start: var(--workboard-indent);
+    max-width: calc(620 * var(--u));
+    min-width: 0;
+    padding-block: calc(8 * var(--u)) calc(10 * var(--u));
+  }
+
+  .workboard-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: calc(4 * var(--u)) calc(12 * var(--u));
+    padding-block: calc(2 * var(--u));
+    overflow-wrap: anywhere;
+  }
+  .workboard-retry {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(4 * var(--u));
+  }
+  .workboard-retry > svg {
+    width: calc(12 * var(--u));
+    height: calc(12 * var(--u));
+  }
+
+  .workboard-field {
+    display: flex;
+    flex-direction: column;
+    gap: calc(4 * var(--u));
+    min-width: 0;
+  }
+  .workboard-field > .select {
+    width: 100%;
+  }
+  .workboard-field > .select:focus-visible {
+    border-color: var(--color-info);
+  }
+  .workboard-board {
+    max-width: calc(320 * var(--u));
+  }
+
+  .workboard-cards {
+    display: flex;
+    flex-direction: column;
+  }
+  .workboard-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: calc(8 * var(--u)) calc(12 * var(--u));
+    padding-block: calc(12 * var(--u));
+    border-top: 1px solid var(--color-border);
+  }
+  .workboard-card-title {
+    grid-column: 1 / -1;
+    color: var(--color-heading);
+    overflow-wrap: anywhere;
+  }
+  .workboard-saving {
+    grid-column: 1 / -1;
+  }
+  .workboard-card[data-pending] .workboard-card-title {
+    color: var(--color-muted-foreground);
+  }
+
+  .workboard-views {
+    display: flex;
+    flex-wrap: wrap;
+    align-self: start;
+    gap: calc(6 * var(--u));
+  }
+  .workboard-view {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(5 * var(--u));
+    padding: calc(3 * var(--u)) calc(10 * var(--u));
+    border: 1px solid var(--color-edge-soft);
+    border-radius: calc(6 * var(--u));
+    color: var(--color-muted-foreground);
+    cursor: pointer;
+  }
+  .workboard-view:hover {
+    border-color: var(--color-edge);
+    background-color: var(--color-hover);
+    color: var(--color-heading);
+  }
+  .workboard-view:focus-visible {
+    outline: calc(3 * var(--u)) solid var(--color-ring);
+    outline-offset: calc(2 * var(--u));
+  }
+  .workboard-view > svg {
+    flex: none;
+    width: calc(13 * var(--u));
+    height: calc(13 * var(--u));
+  }
+  .workboard-view:is([aria-checked='true'], [aria-pressed='true']) {
+    border-color: var(--color-info);
+    background-color: var(--color-picked);
+    color: var(--color-heading);
+  }
+  .workboard-view:is([aria-checked='true'], [aria-pressed='true']):hover {
+    background-color: color-mix(in srgb, var(--color-info) 14%, var(--color-picked));
+  }
+
+  .workboard-dag-caption {
+    margin-inline-start: calc(-1 * var(--workboard-indent));
+    padding-block: calc(6 * var(--u));
+    overflow-wrap: anywhere;
+  }
+
+  .workboard-dag {
+    overflow: auto;
+    max-height: min(70dvh, 40rem);
+    border: 1px solid var(--color-border);
+    border-radius: calc(8 * var(--u));
+    background: var(--color-background);
+  }
+  .workboard-dag-canvas {
+    position: relative;
+    margin-inline: auto;
+  }
+  .workboard-dag-edges {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+  }
+  .workboard-dag-edges marker path {
+    fill: var(--color-muted-foreground);
+    fill: context-stroke;
+  }
+  .workboard-dag-edge {
+    fill: none;
+    stroke: var(--color-muted-foreground);
+    stroke-width: 1.25;
+    opacity: 0.6;
+    transition: opacity var(--motion-touch) var(--motion-ease);
+  }
+  .workboard-dag-edge[data-running] {
+    stroke: var(--color-info);
+    stroke-dasharray: 5 4;
+    opacity: 0.9;
+  }
+  .workboard-dag-edge[data-dim] {
+    opacity: 0.12;
+  }
+  .workboard-dag-edge[data-lit] {
+    stroke: var(--color-info);
+    stroke-width: 1.75;
+    opacity: 1;
+  }
+
+  .workboard-dag-node {
+    --dot: var(--color-muted-foreground);
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: calc(4 * var(--u));
+    padding: calc(5 * var(--u)) calc(10 * var(--u));
+    border: 1px solid var(--color-border);
+    border-inline-start: calc(3 * var(--u)) solid var(--dot);
+    border-radius: calc(6 * var(--u));
+    background: linear-gradient(var(--color-card), var(--color-card)) var(--color-background);
+    text-align: start;
+    cursor: pointer;
+    transition: opacity var(--motion-touch) var(--motion-ease), border-color var(--motion-touch) var(--motion-ease);
+  }
+  .workboard-dag-node:hover,
+  .workboard-dag-node[aria-pressed='true'] {
+    border-color: var(--color-info);
+    border-inline-start-color: var(--dot);
+  }
+  .workboard-dag-node[aria-pressed='true'] {
+    box-shadow: 0 0 0 1px var(--color-info);
+    background: linear-gradient(color-mix(in srgb, var(--color-info) 10%, var(--color-card)), color-mix(in srgb, var(--color-info) 10%, var(--color-card))) var(--color-background);
+  }
+  /* Dim the words, not the card, so edges behind a dimmed card stay hidden. */
+  .workboard-dag-node[data-dim] > :not(.workboard-dag-title-preview) {
+    opacity: 0.4;
+  }
+  .workboard-dag-node[data-dim] {
+    border-inline-start-color: color-mix(in srgb, var(--dot) 40%, transparent);
+  }
+  .workboard-dag-node[data-status='running'] { --dot: var(--color-info); }
+  .workboard-dag-node[data-status='review'] { --dot: var(--color-purple); }
+  .workboard-dag-node[data-status='blocked'] { --dot: var(--color-red); }
+  .workboard-dag-node[data-status='done'] { --dot: var(--color-green); }
+  .workboard-dag-node[data-status='done'] .workboard-dag-title {
+    color: var(--color-muted-foreground);
+  }
+  .workboard-dag-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    flex: none;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    color: var(--color-heading);
+    line-height: 1.25;
+  }
+  .workboard-dag-meta {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: calc(5 * var(--u));
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--color-muted-foreground);
+  }
+  .workboard-dag-title-preview:not(:popover-open) { display: none; }
+  .workboard-dag-title-preview {
+    inset: auto auto calc(12 * var(--u)) calc(12 * var(--u));
+    margin: 0;
+    min-inline-size: min(15rem, calc(100vw - 24 * var(--u)));
+    max-inline-size: min(20rem, calc(100vw - 24 * var(--u)));
+    padding: calc(6 * var(--u)) calc(10 * var(--u));
+    border: 1px solid var(--color-edge-soft);
+    border-radius: calc(6 * var(--u));
+    background: var(--color-background);
+    text-align: start;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+  @supports (position-area: block-end) {
+    .workboard-dag-title-preview {
+      inset: auto;
+      position-area: inline-end span-block-end;
+      position-try-fallbacks: flip-inline, --workboard-tip-below, --workboard-tip-above;
+      align-self: start;
+    }
+    @position-try --workboard-tip-below { position-area: block-end center; align-self: normal; }
+    @position-try --workboard-tip-above { position-area: block-start center; align-self: normal; }
+  }
+  .workboard-dag-dot {
+    flex: none;
+    width: calc(6 * var(--u));
+    height: calc(6 * var(--u));
+    border-radius: 50%;
+    background: var(--dot);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .workboard-dag-edge[data-running] {
+      animation: workboard-dag-flow 0.9s linear infinite;
+    }
+    .workboard-dag-node[data-status='running'] .workboard-dag-dot {
+      animation: workboard-dag-pulse 1.6s ease-in-out infinite;
+    }
+  }
+  @keyframes workboard-dag-flow {
+    to { stroke-dashoffset: -9; }
+  }
+  @keyframes workboard-dag-pulse {
+    50% { opacity: 0.35; }
+  }
+
+  @container panel (width < 34.667rem) {
+    .workboard-section > summary {
+      grid-template-columns: minmax(0, 1fr) auto;
+      padding-top: calc(6 * var(--u));
+    }
+    .workboard-body {
+      --workboard-indent: 0px;
+    }
+  }
+  @container panel (width < 22.667rem) {
+    .workboard-card {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .task-board > .workboard-section {
+    container: panel / inline-size;
+    flex: none;
+    max-height: min(42dvh, 24rem);
+    overflow: auto;
+  }
+}
+
+.workboard-dag-edge[data-hint] {
+  stroke-dasharray: 5 4;
+  opacity: 0.7;
+}

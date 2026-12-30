@@ -81,6 +81,11 @@ describe('useDaySummary regressions (D-05, D-46)', () => {
     expect(result.current?.text).toBe('Fresh 11:56 brief.');
   });
 
+  it('keeps today’s previous brief and its stale status on timeout', () => {
+    const previous = { status: 'error' as const, error: 'Timed out', text: 'Earlier brief.', stale: true };
+    expect(dayReading(previous, BASE_FACTS)).toBe(previous);
+  });
+
   it('D-05b: recovers when Day Brief stays pending past DAY_SUMMARY_MAX_POLLS and later becomes ready', async () => {
     let calls = 0;
     const fetchMock = vi.fn<typeof fetch>(async () => {

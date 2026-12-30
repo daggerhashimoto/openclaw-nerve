@@ -131,6 +131,8 @@ export interface TaskRunLink {
   parentSessionKey?: string;
   /** The worker finished, but its result could not be read. Retry only reads history. */
   resultUnavailable?: boolean;
+  /** The send acknowledgement was lost; the linked child may already be working. */
+  launchUnconfirmed?: boolean;
   childSessionKey?: string;
   sessionId?: string;
   runId?: string;
@@ -1158,7 +1160,7 @@ export class KanbanStore {
   async attachRunIdentifiers(
     taskId: string,
     sessionKey: string,
-    identifiers: { childSessionKey?: string; runId?: string },
+    identifiers: { childSessionKey?: string; runId?: string; launchUnconfirmed?: boolean },
   ): Promise<KanbanTask | null> {
     return this.withStore(async () => {
       const data = await this.readRaw();
@@ -1173,11 +1175,13 @@ export class KanbanStore {
       const nextChildSessionKey = identifiers.childSessionKey ?? task.run.childSessionKey ?? task.run.sessionId;
       const nextRunId = identifiers.runId ?? task.run.runId;
       const nextSessionId = task.run.sessionId ?? nextChildSessionKey;
+      const launchUnconfirmed = identifiers.launchUnconfirmed ?? task.run.launchUnconfirmed;
 
       if (
         nextChildSessionKey === task.run.childSessionKey
         && nextRunId === task.run.runId
         && nextSessionId === task.run.sessionId
+        && launchUnconfirmed === task.run.launchUnconfirmed
       ) {
         return task;
       }
@@ -1188,6 +1192,8 @@ export class KanbanStore {
         sessionId: nextSessionId,
         runId: nextRunId,
       };
+      if (launchUnconfirmed) task.run.launchUnconfirmed = true;
+      else delete task.run.launchUnconfirmed;
       data.tasks[idx] = task;
       await this.writeRaw(data);
       return task;

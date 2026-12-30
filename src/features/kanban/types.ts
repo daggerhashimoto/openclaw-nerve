@@ -36,6 +36,7 @@ export interface TaskRunLink {
   sessionKey: string;
   parentSessionKey?: string;
   resultUnavailable?: boolean;
+  launchUnconfirmed?: boolean;
   /** Worker session spawned for the run, when it differs from sessionKey. */
   childSessionKey?: string;
   sessionId?: string;

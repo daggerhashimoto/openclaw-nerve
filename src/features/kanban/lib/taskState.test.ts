@@ -36,6 +36,12 @@ describe('where a task stands', () => {
     expect(reasonOf(makeTask({ run: ended('aborted') }))).toBeNull();
     expect(reasonOf(makeTask({ status: 'done', run: ended('error', { error: 'No answer' }) }))).toBeNull();
   });
+
+  it('shows how to check an unconfirmed launch without treating it as failed', () => {
+    const task = makeTask({ status: 'in-progress', run: { ...running, launchUnconfirmed: true } });
+    expect(taskState(task)).toBe('working');
+    expect(reasonOf(task)).toContain('Check the linked session');
+  });
 });
 
 describe('the agent behind a task', () => {

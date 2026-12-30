@@ -109,7 +109,8 @@ async function buildApp(options: { invokeGatewayToolMock?: GatewayToolMock; gate
   vi.doMock('../lib/gateway-client.js', () => ({
     invokeGatewayTool: invokeGatewayToolMock,
   }));
-  vi.doMock('../lib/gateway-rpc.js', () => ({
+  vi.doMock('../lib/gateway-rpc.js', async (importOriginal) => ({
+    ...await importOriginal<typeof import('../lib/gateway-rpc.js')>(),
     gatewayRpcCall: gatewayRpcMock,
   }));
 
@@ -5162,6 +5163,69 @@ describe('POST /api/kanban/tasks/:id/complete — run key integrity', () => {
   async function storedTaskById(app: Hono, id: string): Promise<KanbanTask> {
     return (await (await app.request(`/api/kanban/tasks/${id}`)).json()) as KanbanTask;
   }
+
+  it.each(['late reply', 'polling limit'] as const)('reconciles an ambiguous send after restart through %s without relaunching', async (scenario) => {
+    vi.useFakeTimers();
+    vi.doUnmock('../lib/kanban-subagent-fallback.js');
+    let childKey: string | undefined;
+    let runId: string | undefined;
+    let completed = false;
+    const rpc = vi.fn(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'sessions.list') return { sessions: [
+        { key: 'agent:reviewer:main' },
+        ...(childKey ? [{ key: childKey, agentState: 'idle' }] : []),
+      ] };
+      if (method === 'sessions.create') {
+        childKey = String(params.key);
+        return { key: childKey };
+      }
+      if (method === 'sessions.send' && params.key === childKey) {
+        runId = String(params.idempotencyKey);
+        const { GatewayRpcTransportError } = await import('../lib/gateway-rpc.js');
+        throw new GatewayRpcTransportError('Gateway RPC timeout after 10000ms calling sessions.send');
+      }
+      if (method === 'sessions.get' && params.key === childKey) {
+        const reply = (id: string | undefined) => ({ role: 'assistant', content: 'Late accepted result', __openclaw: { runId: id, runTerminal: true } });
+        return { messages: completed ? [reply(runId)] : scenario === 'polling limit' ? [reply('unrelated-run')] : [] };
+      }
+      return {};
+    });
+    const app = await buildApp({ gatewayRpcMock: rpc });
+    const task = await createTask(app, { status: 'todo', assignee: 'agent:reviewer' });
+    const execute = () => app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
+    expect((await execute()).status).toBe(200);
+    await waitInRealTime(async () => {
+      expect(await storedTaskById(app, task.id)).toMatchObject({ status: 'in-progress', run: {
+        childSessionKey: childKey, runId, launchUnconfirmed: true,
+      } });
+    });
+
+    const { cleanupKanbanPollers, resumeKanbanRuns } = await import('./kanban.js');
+    await cleanupKanbanPollers();
+    if (scenario === 'polling limit') vi.setSystemTime(Date.now() + 61 * 60_000);
+    expect(await resumeKanbanRuns()).toBe(1);
+    await runFirstPoll(() => {
+      expect(rpc).toHaveBeenCalledWith('sessions.get', expect.objectContaining({ key: childKey }));
+    });
+    expect(await storedTaskById(app, task.id)).toMatchObject({ status: 'in-progress', run: { launchUnconfirmed: true } });
+    expect((await execute()).status).toBe(409);
+
+    completed = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    if (scenario === 'late reply') {
+      await waitInRealTime(async () => {
+        expect(await storedTaskById(app, task.id)).toMatchObject({ status: 'review', result: 'Late accepted result' });
+      });
+    } else {
+      expect(await storedTaskById(app, task.id)).toMatchObject({ status: 'in-progress', run: { launchUnconfirmed: true } });
+      expect(rpc.mock.calls.filter(([method]) => method === 'sessions.get')).toHaveLength(1);
+      expect((await execute()).status).toBe(409);
+    }
+    expect(rpc.mock.calls.filter(([method, params]) => method === 'sessions.send' && params.key === childKey)).toHaveLength(1);
+    expect(rpc.mock.calls.filter(([method]) => method === 'sessions.create')).toHaveLength(1);
+    expect(rpc.mock.calls.map(([method]) => method)).not.toContain('sessions.delete');
+    expect(rpc.mock.calls.map(([method]) => method)).not.toContain('chat.abort');
+  });
 
   it('does not complete a freshly created child that looks idle before its run starts', async () => {
     vi.useFakeTimers();

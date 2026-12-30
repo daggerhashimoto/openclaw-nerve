@@ -165,6 +165,7 @@ interface KanbanFallbackRunIdentity {
   expectedChildLabel: string;
   knownSessionKeysBefore: string[];
   runId?: string;
+  launchUnconfirmed?: boolean;
 }
 
 interface PendingFallbackLaunch {
@@ -733,12 +734,16 @@ function pollFallbackSessionCompletion(
 ): void {
   let attempts = 0;
   const resumed = resumedRunStartedAt !== undefined;
-  let observedRunStart = resumed;
+  let launchUnconfirmed = identity.launchUnconfirmed === true;
+  let observedRunStart = resumed && !launchUnconfirmed;
   const countRunAge = createRunAgeCounter(resumedRunStartedAt, intervalMs);
 
   const poll = async () => {
     attempts++;
     if (attempts > maxAttempts) {
+      // No acknowledgement is not a failure verdict. Leave the linked card in progress for
+      // operator inspection instead of releasing it for another launch or aborting the worker.
+      if (launchUnconfirmed) return;
       console.warn(`[kanban] Polling timed out for task ${taskId} (runKey: ${identity.correlationKey})`);
       await finishPolledRun(store, taskId, { sessionKey: identity.correlationKey, error: 'Run timed out (polling limit reached)' }, intervalMs);
       return;
@@ -801,7 +806,28 @@ function pollFallbackSessionCompletion(
       let session = sessions.find((candidate) => getSessionKey(candidate) === activeSessionKey);
       // The history that showed the run was over, for the completion below to use
       let finalMessages: Array<Record<string, unknown>> | undefined;
-      if (!session && resumed) {
+      if (launchUnconfirmed) {
+        const reportedIds = [session?.runId, session?.currentRunId, session?.latestRunId].filter(Boolean);
+        const showsRun = session && (sessionMentionsRunId(session, identity.runId)
+          || (!reportedIds.length && (isBusySession(session) || unfinishedRunError(session, 'Session failed'))));
+        if (!showsRun) {
+          // An idle, empty child (or absent row) does not establish acceptance. Only a final
+          // reply for this launch in its freshly created child can prove it already finished.
+          const messages = await readFallbackChildMessages(activeSessionKey);
+          const last = messages.at(-1);
+          const replyRunId = (last?.__openclaw as { runId?: unknown } | undefined)?.runId ?? last?.runId;
+          if (!endsWithFinalReply(messages) || (replyRunId ? replyRunId !== identity.runId : reportedIds.length > 0)) {
+            attempts = countRunAge(attempts);
+            trackTimeout(poll, intervalMs);
+            return;
+          }
+          session = { sessionKey: activeSessionKey, status: 'done' };
+          finalMessages = messages;
+        }
+        if (!await store.attachRunIdentifiers(taskId, identity.correlationKey, { launchUnconfirmed: false })) return;
+        launchUnconfirmed = false;
+        observedRunStart = true;
+      } else if (!session && resumed) {
         // The list is a window of recent sessions: a run that finished before it has left it, and
         // the pages above did not have the child. Only a history that ends with the run's final
         // reply says the run is over: anything else leaves the run going, and so does a read that
@@ -930,6 +956,7 @@ export async function resumeKanbanRuns(): Promise<number> {
           expectedChildLabel: run.sessionKey.replace(/^kanban-root:/, ''),
           knownSessionKeysBefore: [parentSessionKey],
           runId: run.runId,
+          launchUnconfirmed: run.launchUnconfirmed,
         }, { resumedRunStartedAt: run.startedAt });
       } else {
         pollSessionCompletion(store, task.id, {
@@ -2071,6 +2098,7 @@ async function startTaskRun(store: ReturnType<typeof getKanbanStore>, id: string
       childSessionKey?: string;
       knownSessionKeysBefore: string[];
       runId?: string;
+      launchUnconfirmed?: boolean;
     };
     try {
       launchResult = await launchKanbanFallbackSubagentViaRpc({
@@ -2103,6 +2131,7 @@ async function startTaskRun(store: ReturnType<typeof getKanbanStore>, id: string
         const attached = await store.attachRunIdentifiers(id, fallbackLaunch.sessionKey, {
           childSessionKey: launchResult.childSessionKey,
           runId: launchResult.runId,
+          ...(launchResult.launchUnconfirmed ? { launchUnconfirmed: true } : {}),
         });
         runEnded = attached === null;
       }
@@ -2130,6 +2159,7 @@ async function startTaskRun(store: ReturnType<typeof getKanbanStore>, id: string
       expectedChildLabel: fallbackLaunch.label,
       knownSessionKeysBefore: launchResult.knownSessionKeysBefore,
       runId: launchResult.runId,
+      launchUnconfirmed: launchResult.launchUnconfirmed,
     });
   })());
 

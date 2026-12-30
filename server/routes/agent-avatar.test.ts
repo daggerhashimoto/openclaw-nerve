@@ -104,6 +104,14 @@ describe('GET /api/agent-avatar', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it.each(['a%2Favatar%2Fb', 'bruno%3Fv%3D1', '-bruno', 'bruno%0A', 'a'.repeat(65)])(
+    'takes no path or query for an agent id: %s', async (id) => {
+      const app = new Hono().route('/', agentAvatarRoutes);
+      expect((await app.request(`/api/agent-avatar/${id}`)).status).toBe(400);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
   it('refuses a path outside the gateway avatar routes', async () => {
     for (const path of ['/avatar', '/avatar/../etc/passwd', 'https://tracker.example/pixel', '/workspace/bruno/avatar/x/extra', '/avatar/bruno?next=/share']) {
       expect((await request(path)).status).toBe(400);

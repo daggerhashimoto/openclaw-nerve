@@ -35,7 +35,7 @@ export interface DagSize {
   rowGap: number;
 }
 
-export const dagSize: DagSize = { nodeWidth: 208, nodeHeight: 72, columnGap: 24, rowGap: 56 };
+export const dagSize: DagSize = { nodeWidth: 240, nodeHeight: 84, columnGap: 24, rowGap: 56 };
 
 interface CardLink {
   type?: unknown;

@@ -5,8 +5,8 @@ import { isGatewayRefusal } from '@/lib/gatewayRequestError';
 import { subscribeToOnlineStatus } from '@/pwa/online';
 import type { GatewayEvent } from '@/types';
 import {
-  currentBoard, LIST_BOARDS, LIST_CARDS, NERVE_BOARD, readBoards, readCards,
-  type BoardSelection, type BoardSnapshot, type WorkboardBoard, type WorkboardCard, type WorkboardRead,
+  changeCard, currentBoard, LIST_BOARDS, LIST_CARDS, MOVE_CARD, NERVE_BOARD, readBoards, readCards, UPDATE_CARD,
+  type BoardSelection, type BoardSnapshot, type CardChange, type WorkboardBoard, type WorkboardCard, type WorkboardRead,
 } from '../lib/workboard';
 import { canReadBoard } from './useBoardPoll';
 
@@ -28,7 +28,9 @@ export interface Workboard {
   refreshing: boolean;
   error: string | null;
   boards: WorkboardBoard[];
+  /** What the list shows: `all` without the finished ones, unless they are asked for. */
   cards: WorkboardCard[];
+  all: WorkboardCard[];
   boardId: BoardSelection;
   setBoardId(id: BoardSelection): void;
   showDone: boolean;
@@ -36,6 +38,11 @@ export interface Workboard {
   unfinishedCount: number;
   doneCount: number;
   refresh(): void;
+  /** The gateway takes a new status, a new owner, for a card right now. */
+  canMove: boolean;
+  canAssign: boolean;
+  /** Says why the change did not happen, or nothing. */
+  change(card: WorkboardCard, change: CardChange): Promise<string | undefined>;
 }
 interface View {
   boardId: BoardSelection;
@@ -44,6 +51,8 @@ interface View {
   cards: WorkboardCard[] | null;
   preview?: { cards: WorkboardCard[]; progress: { read: number; total: number } };
   refreshing: boolean;
+  /** Cards changed here, as the gateway answered. A read under way may still bring them as they were. */
+  written: ReadonlyMap<string, WorkboardCard>;
   error: string | null;
   /** This gateway offered Workboard, so its picker stays while the line is down. */
   offered?: boolean;
@@ -57,7 +66,7 @@ let nextScope = 0;
  * visible Tasks surface owns the subscription. A viewer change gets an entirely new store. */
 class WorkboardStore {
   readonly scopeKey = `workboard-${++nextScope}`;
-  private view: View = { boardId: null, showDone: false, boards: [], cards: null, refreshing: false, error: null };
+  private view: View = { boardId: null, showDone: false, boards: [], cards: null, refreshing: false, written: new Map(), error: null };
   private listeners = new Set<() => void>();
   private snapshots = new Map<string, BoardSnapshot>();
   private readers = 0;
@@ -133,6 +142,14 @@ class WorkboardStore {
   };
 
   refresh = () => { void this.load(true); };
+
+  change = async (card: WorkboardCard, change: CardChange): Promise<string | undefined> => {
+    if (!this.connection) return 'Not connected.';
+    const { card: now, problem, unsure } = await changeCard(this.connection.rpc, card, change);
+    if (now) this.publish({ written: new Map(this.view.written).set(now.id, now) });
+    if (unsure) this.invalidate();
+    return problem;
+  };
 
   /** Never put a partial board into the complete snapshot cache. Only copy references to the
    * projected cards when publishing, not a copy per page or any of the raw gateway history. */
@@ -303,7 +320,11 @@ export function useWorkboard(active = true): Workboard {
     return store.activate({ rpc, subscribe, connectionEpoch, isPollDeferred });
   }, [active, connected, store, rpc, subscribe, connectionEpoch, isPollDeferred]);
 
-  const all = view.cards ?? view.preview?.cards ?? EMPTY;
+  const read = view.cards ?? view.preview?.cards ?? EMPTY;
+  const all = useMemo(() => (view.written.size === 0 ? read : read.map((card) => {
+    const mine = view.written.get(card.id);
+    return mine && mine.boardId === card.boardId && mine.updatedAt > card.updatedAt ? mine : card;
+  })), [read, view.written]);
   const { cards, unfinishedCount, doneCount } = useMemo(() => {
     const unfinished = all.filter(card => card.status !== 'done');
     return { cards: view.showDone ? all : unfinished, unfinishedCount: unfinished.length, doneCount: all.length - unfinished.length };
@@ -313,8 +334,9 @@ export function useWorkboard(active = true): Workboard {
   const loading = connected && active && view.boardId !== NERVE_BOARD && view.cards === null && !error;
   return {
     scopeKey: store.scopeKey, available, waiting, loading, refreshing: available && active && !loading && view.refreshing,
-    error, boards: view.boards, cards, unfinishedCount, doneCount, progress: view.preview?.progress,
+    error, boards: view.boards, cards, all, unfinishedCount, doneCount, progress: view.preview?.progress,
     boardId: view.boardId, setBoardId: store.setBoardId,
     showDone: view.showDone, setShowDone: store.setShowDone, refresh: store.refresh,
+    canMove: connected && !!methods?.has(MOVE_CARD), canAssign: connected && !!methods?.has(UPDATE_CARD), change: store.change,
   };
 }

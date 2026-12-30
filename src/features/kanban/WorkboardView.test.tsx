@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentIdentityProvider } from '@/features/identity/agentIdentity';
 import { KanbanPanel } from './KanbanPanel';
 import { TasksTab } from './TasksTab';
-import { LIST_BOARDS, LIST_CARDS, type WorkboardCard } from './lib/workboard';
+import { GatewayRequestError } from '@/lib/gatewayRequestError';
+import { LIST_BOARDS, LIST_CARDS, MOVE_CARD, UPDATE_CARD, type WorkboardCard } from './lib/workboard';
 import { TestServer } from './testServer';
 import { makeTask } from './testTasks';
 
@@ -64,6 +65,24 @@ function holdLastPage(first: WorkboardCard) {
     })
     .mockReturnValueOnce(page.promise);
   return page;
+}
+
+/** The gateway keeps one card, the way it does: a change comes back as the whole card with a new time. */
+function takeChanges(answer?: (method: string) => Promise<unknown>) {
+  gateway.methods = new Set([LIST_BOARDS, LIST_CARDS, MOVE_CARD, UPDATE_CARD]);
+  const read = gateway.rpc.getMockImplementation()!;
+  const wrote = vi.fn();
+  gateway.rpc.mockImplementation(async (method, params) => {
+    if (method !== MOVE_CARD && method !== UPDATE_CARD) return read(method, params);
+    wrote(method, params);
+    if (answer) return answer(method);
+    const { id, status, patch } = params as { id: string; status?: WorkboardCard['status']; patch?: { agentId: string | null } };
+    const old = cards.find((item) => item.id === id)!;
+    const next = { ...old, ...(status && { status }), ...(patch && { agentId: patch.agentId ?? undefined }), updatedAt: old.updatedAt + 1 };
+    cards = cards.map((item) => (item === old ? next : item));
+    return { card: { ...next, metadata: { automation: { boardId: next.boardId } } } };
+  });
+  return { wrote, restore: () => gateway.rpc.mockImplementation(read) };
 }
 
 describe('OpenClaw Workboard', () => {
@@ -235,5 +254,77 @@ describe('OpenClaw Workboard', () => {
     expect(field).toHaveFocus();
     expect(field).toHaveValue('Keep this');
     await user.keyboard('{Escape}');
+  });
+
+  describe('with a gateway that takes changes', () => {
+    let gate: ReturnType<typeof takeChanges>;
+    const open = async (name: RegExp) => {
+      const user = userEvent.setup();
+      render(<KanbanPanel />);
+      await user.click(await screen.findByRole('button', { name }));
+      return user;
+    };
+    const field = (name: string) => screen.getByRole('combobox', { name });
+    afterEach(() => gate.restore());
+
+    it('moves a card and gives it another agent or none, on the page of the task', async () => {
+      gate = takeChanges();
+      const user = await open(/Inspect one/);
+      expect(screen.queryByText(/Read-only/)).toBeNull();
+      await user.selectOptions(field('Status'), 'Review');
+      expect(gate.wrote).toHaveBeenLastCalledWith(MOVE_CARD, { id: 'one', expectedUpdatedAt: 2, status: 'review' });
+      expect(field('Status')).toHaveDisplayValue('Review');
+      expect(field('Status')).toHaveFocus();
+      await user.selectOptions(field('Agent'), 'Ada');
+      expect(gate.wrote).toHaveBeenLastCalledWith(UPDATE_CARD, { id: 'one', expectedUpdatedAt: 3, patch: { agentId: 'ops' } });
+      expect(field('Agent')).toHaveDisplayValue('Ada');
+      await user.selectOptions(field('Agent'), 'Unassigned');
+      expect(gate.wrote).toHaveBeenLastCalledWith(UPDATE_CARD, expect.objectContaining({ patch: { agentId: null } }));
+      await user.keyboard('{Escape}');
+      expect(screen.getByRole('region', { name: 'Review' })).toHaveTextContent('Inspect one');
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('keeps the page of a task moved to Done, which the list no longer shows', async () => {
+      gate = takeChanges();
+      const user = await open(/Inspect one/);
+      await user.selectOptions(field('Status'), 'Done');
+      expect(field('Status')).toHaveDisplayValue('Done');
+      await user.keyboard('{Escape}');
+      expect(screen.queryByText('Inspect one')).toBeNull();
+      expect(source()).toHaveFocus();
+    });
+
+    it('puts the status back when the gateway refuses, and says why', async () => {
+      gate = takeChanges(async () => { throw new GatewayRequestError('card dependencies are not done.', 'workboard_error'); });
+      const user = await open(/Inspect two/);
+      await user.selectOptions(field('Status'), 'Ready');
+      expect(await screen.findByRole('alert')).toHaveTextContent('Inspect two: card dependencies are not done.');
+      expect(field('Status')).toHaveDisplayValue('Blocked');
+      await user.keyboard('{Escape}');
+      expect(screen.getByRole('alert')).toHaveTextContent('Inspect two');
+    });
+
+    it('shows the card as somebody else left it instead of writing over their change', async () => {
+      const theirs = { ...card('one', { status: 'review', updatedAt: 9 }), metadata: {} };
+      gate = takeChanges(async () => { throw new GatewayRequestError('card changed', 'workboard_conflict', { type: 'workboard_card_conflict', card: theirs }); });
+      const user = await open(/Inspect one/);
+      await user.selectOptions(field('Status'), 'Done');
+      expect(await screen.findByRole('alert')).toHaveTextContent('changed in the meantime');
+      expect(field('Status')).toHaveDisplayValue('Review');
+    });
+
+    it('takes one change at a time', async () => {
+      const answer = Promise.withResolvers<unknown>();
+      gate = takeChanges(() => answer.promise);
+      const user = await open(/Inspect one/);
+      await user.selectOptions(field('Status'), 'Review');
+      expect(screen.getByText('Saving…')).toBeVisible();
+      await user.selectOptions(field('Status'), 'Done');
+      expect(gate.wrote).toHaveBeenCalledOnce();
+      await act(async () => answer.reject(new Error('Timeout')));
+      expect(screen.getByRole('alert')).toHaveTextContent('The gateway did not answer.');
+      expect(field('Status')).toHaveDisplayValue('Running');
+    });
   });
 });

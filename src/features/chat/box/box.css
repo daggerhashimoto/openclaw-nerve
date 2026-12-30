@@ -325,7 +325,6 @@
     gap: calc(10 * var(--u));
     white-space: normal;
     overflow-wrap: anywhere;
-    font-weight: 500;
   }
   .box-model-line .box-model-icon,
   .tool .box-model-icon {

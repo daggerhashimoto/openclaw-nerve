@@ -8,6 +8,19 @@ function card(id: string, title: string, extra: Partial<WorkboardCard> = {}): Wo
 }
 
 describe('inferred Workboard dependencies', () => {
+  it('does not extend an ID operand into a later reference', () => {
+    const cards = [card('aaaaaaaa', 'A'), card('bbbbbbbb', 'B'), card('c', 'C', { notes: 'after aaaaaaaa; see bbbbbbbb.' })];
+    expect(inferDeps(cards)).toEqual([{ from: 'aaaaaaaa', to: 'c', reason: 'mention' }]);
+  });
+
+  it('matches short titles and requires a complete final word', () => {
+    const cards = [card('a', 'Database migration'), card('b', 'Ship the dependency graph'),
+      card('c', 'Ship the dependency graphical interface'), card('d', 'D', {
+        notes: 'After Database migration lands. After Ship the dependency graphical interface.',
+      })];
+    expect(inferDeps(cards).map((edge) => edge.from)).toEqual(['a', 'c']);
+  });
+
   it('chains numbered steps of one series', () => {
     const cards = [card('c1', 'Graph view: step 2 energy layout'), card('c0', 'Graph view: step 1 read links'), card('c2', 'Graph view: step 3 PR'), card('x', 'Other: step 1')];
     expect(inferDeps(cards).map(({ from, to }) => [from, to])).toEqual([['c0', 'c1'], ['c1', 'c2']]);

@@ -57,6 +57,19 @@ describe('workboard routes', () => {
     }, expect.any(Number));
   });
 
+  it('forwards a JSON cursor and rejects malformed cursors before RPC', async () => {
+    const app = await buildApp();
+    const after = { position: 2, createdAt: 123, id: 'a+b' };
+    gatewayRpcCallMock.mockResolvedValue({ cards: [] });
+    for (const invalid of ['bad', 'null', '[]']) {
+      expect((await app.request('/api/workboard/cards?after=' + invalid)).status).toBe(400);
+    }
+    expect(gatewayRpcCallMock).not.toHaveBeenCalled();
+    const res = await app.request('/api/workboard/cards?limit=1&after=' + encodeURIComponent(JSON.stringify(after)));
+    expect(res.status).toBe(200);
+    expect(gatewayRpcCallMock).toHaveBeenCalledWith('workboard.cards.list', { limit: 1, after }, expect.any(Number));
+  });
+
   it('rejects an unknown status with the allowed list', async () => {
     const app = await buildApp();
     const res = await app.request('/api/workboard/cards?status=nonsense');

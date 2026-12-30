@@ -4101,14 +4101,15 @@ List cards, newest first, with keyset paging.
 | `agentId` | `string` | Only cards owned by this agent |
 | `includeArchived` | `"true"` | Include archived cards |
 | `limit` | `number` | Page size, 1 to 200 |
+| `after` | `string` | URL-encoded JSON object from the previous page’s `nextCursor` |
 
-**Response (200):** `{ "ok": true, "cards": [...], "total": <number?>, "nextCursor": <object?>, "revision": <object?> }`. Pass `nextCursor` back as `after` (not yet exposed as a query param) for the next page; it is absent on the last page.
+**Response (200):** `{ "ok": true, "cards": [...], "total": <number?>, "nextCursor": <object?>, "revision": <object?> }`. Pass `nextCursor` back as `after` for the next page; it is absent on the last page.
 
 **Errors:**
 
 | Status | Body | Condition |
 |--------|------|-------------|
-| 400 | `{ "error": "invalid_request", "details": "...", "allowed": [...] }` | Unknown `status`, or `limit` out of range |
+| 400 | `{ "error": "invalid_request", "details": "...", "allowed": [...] }` | Invalid cursor, unknown `status`, or `limit` out of range |
 
 ### `GET /api/workboard/stats`
 

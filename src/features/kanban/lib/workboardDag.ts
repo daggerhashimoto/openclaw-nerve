@@ -35,7 +35,7 @@ export interface DagSize {
   rowGap: number;
 }
 
-export const dagSize: DagSize = { nodeWidth: 208, nodeHeight: 64, columnGap: 24, rowGap: 56 };
+export const dagSize: DagSize = { nodeWidth: 208, nodeHeight: 72, columnGap: 24, rowGap: 56 };
 
 interface CardLink {
   type?: unknown;
@@ -316,7 +316,30 @@ export function layoutDag(cards: readonly WorkboardCard[], size: DagSize = dagSi
     const offset = ((widest - row.length) * step) / 2;
     row.forEach((id, column) => start.set(id, { x: offset + column * step, y: index * (size.nodeHeight + size.rowGap) }));
   });
-  const pos = pack(ids, all, relax(ids, all, start, size, ids.length > 300 ? 120 : 260), size);
+  const relaxed = relax(ids, all, start, size, ids.length > 300 ? 120 : 260);
+  // Springs are soft constraints. Restore vertical clearance in topological order.
+  const placedByX = new Map<number, Point[]>();
+  const clearance = size.nodeHeight + size.rowGap / 2;
+  for (const row of rows) {
+    for (const id of row) {
+      const point = relaxed.get(id)!;
+      for (const parent of parents.get(id)!) {
+        point.y = Math.max(point.y, relaxed.get(parent)!.y + clearance);
+      }
+      // Lowering a child may put it on a sibling. Skip occupied intervals before
+      // placing its descendants, which will inherit the corrected position.
+      const column = Math.floor(point.x / size.nodeWidth);
+      const nearby = [column - 1, column, column + 1].flatMap((x) => placedByX.get(x) ?? []);
+      for (const other of nearby.sort((a, b) => a.y - b.y)) {
+        if (Math.abs(point.x - other.x) < size.nodeWidth && Math.abs(point.y - other.y) < size.nodeHeight) {
+          point.y = other.y + clearance;
+        }
+      }
+      if (!placedByX.has(column)) placedByX.set(column, []);
+      placedByX.get(column)!.push(point);
+    }
+  }
+  const pos = pack(ids, all, relaxed, size);
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const p of pos.values()) {
     minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);

@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkboardCard } from '../../../../server/lib/workboard-client';
-import { dagEdges, layoutDag, lineage } from './workboardDag';
+import { dagEdges, dagSize, layoutDag, lineage } from './workboardDag';
 
 function card(id: string, links: { type: string; targetCardId: string }[] = []): WorkboardCard {
   return { id, title: id, status: 'todo', metadata: { links } };
 }
 
 describe('Workboard DAG', () => {
+  it('keeps dependencies pointing down after relaxation of shortcut edges', () => {
+    const cards = [[], ['0'], ['1'], ['0', '1', '2'], ['3']].map((parents, i) => ({ ...card(String(i)), parents }));
+    const { nodes, edges } = layoutDag(cards);
+    const y = Object.fromEntries(nodes.map((node) => [node.card.id, node.y]));
+    for (const edge of edges) expect(y[edge.to]).toBeGreaterThan(y[edge.from] + dagSize.nodeHeight);
+  });
+
   it('reads parent, child and blocking links in one direction and skips loose ones', () => {
     const cards = [
       card('root', [{ type: 'child', targetCardId: 'a' }]),
@@ -32,7 +39,7 @@ describe('Workboard DAG', () => {
     expect(y.a).toBeGreaterThan(y.root);
     expect(y.join).toBeGreaterThan(y.a);
     expect(width).toBeGreaterThan(0);
-    expect(height).toBeGreaterThanOrEqual(Math.max(...nodes.map((node) => node.y)) + 64);
+    expect(height).toBeGreaterThanOrEqual(Math.max(...nodes.map((node) => node.y)) + dagSize.nodeHeight);
   });
 
   it('orders a row to follow its parents so sibling trees do not cross', () => {
@@ -71,7 +78,7 @@ describe('Workboard DAG', () => {
     for (const e of edges) expect(at.get(e.to)!.y).toBeGreaterThan(at.get(e.from)!.y);
     for (const p of nodes) for (const q of nodes) {
       if (p === q) continue;
-      expect(Math.abs(p.x - q.x) >= 208 || Math.abs(p.y - q.y) >= 64).toBe(true);
+      expect(Math.abs(p.x - q.x) >= dagSize.nodeWidth || Math.abs(p.y - q.y) >= dagSize.nodeHeight).toBe(true);
     }
     // Not one rigid row: a big fan spreads over more than one height.
     expect(new Set(nodes.filter((n) => n.card.id.startsWith('a') && n.card.id !== 'a').map((n) => n.y)).size).toBeGreaterThan(1);

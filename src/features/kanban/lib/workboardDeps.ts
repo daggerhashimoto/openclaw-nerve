@@ -32,12 +32,12 @@ function norm(text: string) {
   return text.toLowerCase().replace(/[^\p{L}\p{N}#/]+/gu, ' ').trim();
 }
 
-/** The nearest dependency phrase in the words just before a mention decides its direction. */
-function direction(before: string): 'after' | 'before' | undefined {
-  const a = [...before.matchAll(new RegExp(AFTER.source, 'gi'))].pop()?.index ?? -1;
-  const b = [...before.matchAll(new RegExp(BEFORE.source, 'gi'))].pop()?.index ?? -1;
-  if (a < 0 && b < 0) return undefined;
-  return b > a ? 'before' : 'after';
+const afterMention = new RegExp(AFTER.source + '\\s*(?:card\\s+)?$', 'i');
+const beforeMention = new RegExp(BEFORE.source + '\\s*(?:card\\s+)?$', 'i');
+
+function direction(before: string) {
+  if (afterMention.test(before)) return 'after';
+  if (beforeMention.test(before)) return 'before';
 }
 
 /**
@@ -89,8 +89,10 @@ export function inferDeps(cards: readonly WorkboardCard[]): InferredDep[] {
       for (const m of lower.matchAll(PHRASE)) {
         const way = BEFORE.test(m[0]) && !AFTER.test(m[0]) ? 'before' : 'after';
         const rest = lower.slice((m.index ?? 0) + m[0].length).replace(/^\s*(?:the\s+)?/, '');
-        for (const other of titled.get(rest.split(' ', 3).join(' ')) ?? []) {
-          if (other.card.id === card.id || !rest.startsWith(other.key)) continue;
+        const words = rest.split(' ', 3);
+        const candidates = words.flatMap((_, i) => titled.get(words.slice(0, i + 1).join(' ')) ?? []);
+        for (const other of candidates) {
+          if (other.card.id === card.id || (rest !== other.key && !rest.startsWith(other.key + ' '))) continue;
           if (way === 'before') add(card.id, other.card.id, 'title');
           else add(other.card.id, card.id, 'title');
         }

@@ -5,6 +5,7 @@ import { dagSize, layoutDag, lineage, type DagEdge } from './lib/workboardDag';
 type Agents = readonly { id: string; name: string }[];
 
 const pad = 12;
+const units = (value: number) => `calc(${value} * var(--u))`;
 
 function statusWord(status: string) {
   return status === 'todo' ? 'To do' : status[0].toUpperCase() + status.slice(1);
@@ -61,8 +62,8 @@ export function WorkboardDag({ cards, boardName, agents, suggested = [] }: { car
       event.currentTarget.querySelectorAll<HTMLElement>('.workboard-dag-title-preview').forEach((preview) => preview.hidePopover?.());
       setFocus(undefined);
     }}>
-      <div className="workboard-dag-canvas" style={{ width, height }}>
-        <svg className="workboard-dag-edges" width={width} height={height} aria-hidden="true">
+      <div className="workboard-dag-canvas" style={{ width: units(width), height: units(height) }}>
+        <svg className="workboard-dag-edges" width="100%" height="100%" viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
           <defs>
             <marker id="workboard-dag-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M 0 0 L 8 4 L 0 8 z" fill="context-stroke" />
@@ -91,7 +92,7 @@ export function WorkboardDag({ cards, boardName, agents, suggested = [] }: { car
           data-status={node.card.status}
           data-dim={lit && !lit.has(node.card.id) ? '' : undefined}
           aria-pressed={focus === node.card.id}
-          style={{ left: pad + node.x, top: pad + node.y, width: dagSize.nodeWidth, height: dagSize.nodeHeight }}
+          style={{ left: units(pad + node.x), top: units(pad + node.y), width: units(dagSize.nodeWidth), height: units(dagSize.nodeHeight) }}
           onClick={() => setFocus((current) => (current === node.card.id ? undefined : node.card.id))}
           onMouseEnter={(event) => showFullTitle(event.currentTarget)}
           onMouseLeave={(event) => { if (!event.currentTarget.matches(':focus-visible')) hideFullTitle(event.currentTarget); }}
@@ -99,7 +100,7 @@ export function WorkboardDag({ cards, boardName, agents, suggested = [] }: { car
           onBlur={(event) => { if (!event.currentTarget.matches(':hover')) hideFullTitle(event.currentTarget); }}
         >
           <span className="workboard-dag-title">{node.card.title}</span>
-          <span className="workboard-dag-meta"><span className="workboard-dag-dot" aria-hidden="true" />{statusWord(node.card.status)} · {owner(node.card.agentId)}</span>
+          <span className="workboard-dag-meta" title={owner(node.card.agentId)}><span className="workboard-dag-dot" aria-hidden="true" />{statusWord(node.card.status)} · <span className="workboard-dag-owner">{owner(node.card.agentId)}</span></span>
           <span className="workboard-dag-title-preview type-small" popover="manual" aria-hidden="true">{node.card.title}</span>
         </button>)}
       </div>

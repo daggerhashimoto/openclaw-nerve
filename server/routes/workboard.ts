@@ -105,6 +105,17 @@ app.get('/api/workboard/cards', rateLimitPolling, async (c) => {
       return c.json({ error: 'invalid_request', details: 'limit must be an integer between 1 and 200' }, 400);
     }
   }
+  let after: unknown;
+  if (query.after !== undefined) {
+    try {
+      after = JSON.parse(query.after);
+    } catch {
+      after = null;
+    }
+    if (!after || typeof after !== 'object' || Array.isArray(after)) {
+      return c.json({ error: 'invalid_request', details: 'after must be a JSON cursor object' }, 400);
+    }
+  }
   const status = query.status?.trim() || undefined;
   if (status && !(CARD_STATUSES as readonly string[]).includes(status)) {
     return c.json({ error: 'invalid_request', details: 'unknown status', allowed: CARD_STATUSES }, 400);
@@ -116,6 +127,7 @@ app.get('/api/workboard/cards', rateLimitPolling, async (c) => {
       agentId: query.agentId?.trim() || undefined,
       includeArchived: query.includeArchived === 'true' ? true : undefined,
       limit,
+      after,
     });
     return c.json({ ok: true, ...result });
   } catch (err) {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchGatewayRoute } from '@/lib/gatewayMethods';
 import { WorkboardSection } from './WorkboardSection';
@@ -8,6 +8,7 @@ const fetchRoute = vi.mocked(fetchGatewayRoute);
 const card = { id: 'card/1', title: 'Review deployment', status: 'todo', agentId: 'nexus' };
 
 beforeEach(() => {
+  localStorage.removeItem('nerve.workboard.triageDeps.applied');
   fetchRoute.mockReset();
   fetchRoute.mockImplementation(async (path) => Response.json({ ok: true, ...(
     path.endsWith('/boards') ? { boards: [{ id: 'ops', name: 'Operations' }, { id: 'team/2', name: 'Team Two' }] }
@@ -116,6 +117,34 @@ describe('Workboard in Tasks', () => {
     expect(screen.getByText('All cards on Operations are done.')).toBeInTheDocument();
     fireEvent.click(done);
     expect(screen.getByRole('combobox', { name: 'Status for ' + card.title })).toHaveValue('done');
+  });
+
+  it('serializes parent writes, preserves concurrent storage and retries failures on remount', async () => {
+    const key = 'nerve.workboard.triageDeps.applied';
+    const steps = ['a', 'b', 'c', 'd'].map((id, i) => ({ id, title: 'Plan: step ' + (i + 1), status: 'triage' }));
+    const writes: string[] = [];
+    const pending: ((response: Response) => void)[] = [];
+    fetchRoute.mockImplementation(async (path, init) => {
+      if (init?.method === 'PATCH') {
+        writes.push(path.split('/').pop()!);
+        return new Promise<Response>((resolve) => pending.push(resolve));
+      }
+      return Response.json({ ok: true, ...(path.endsWith('/boards') ? { boards: [{ id: 'ops' }] } : { cards: [card, ...steps] }) });
+    });
+    await open();
+    await waitFor(() => expect(writes).toEqual(['b']));
+    localStorage.setItem(key, JSON.stringify(['other>board']));
+    pending.shift()!(Response.json({ ok: true }));
+    await waitFor(() => expect(writes).toEqual(['b', 'c']));
+    pending.shift()!(Response.json({ ok: false }, { status: 503 }));
+    await waitFor(() => expect(writes).toEqual(['b', 'c', 'd']));
+    pending.shift()!(Response.json({ ok: true }));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(key)!)).toEqual(['other>board', 'a>b', 'c>d']));
+    cleanup();
+    await open();
+    await waitFor(() => expect(writes).toEqual(['b', 'c', 'd', 'c']));
+    pending.shift()!(Response.json({ ok: true }));
+    await waitFor(() => expect(localStorage.getItem(key)).toContain('b>c'));
   });
 
   it('keeps inferred triage parent writes when Done is hidden', async () => {

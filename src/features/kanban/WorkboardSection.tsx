@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { ChevronRight, List, Network, RotateCw } from 'lucide-react';
 import { WorkboardDag } from './WorkboardDag';
 import { inferDeps, triagePatches } from './lib/workboardDeps';
@@ -20,6 +20,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : 'Workboard request failed.';
+}
+
+const appliedKey = 'nerve.workboard.triageDeps.applied';
+
+function readApplied() {
+  try {
+    return new Set<string>(JSON.parse(localStorage.getItem(appliedKey) ?? '[]'));
+  } catch {
+    return new Set<string>();
+  }
 }
 
 type Agents = readonly { id: string; name: string }[];
@@ -75,28 +85,41 @@ function BoardCards({ boardId, boardName, agents, view, setView, showDone, setSh
   // Inferred dependencies: drawn dashed in the graph, and written as parents on cards still
   // in triage. Each pair is written once, so a link someone removes stays removed.
   const deps = useMemo(() => inferDeps(list?.cards ?? []), [list]);
+  // Recompute the next write against the latest list. Retry failures only on reopening.
+  const writing = useRef(false);
+  const attempted = useRef(new Set<string>());
+  const [completed, advance] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
-    if (!list) return;
-    const key = 'nerve.workboard.triageDeps.applied';
-    let applied: Set<string>;
-    try { applied = new Set(JSON.parse(localStorage.getItem(key) ?? '[]') as string[]); } catch { applied = new Set(); }
-    const patches = triagePatches(list.cards, deps, applied);
-    if (!patches.length) return;
+    if (!list || writing.current) return;
+    const skipped = readApplied();
+    for (const pair of attempted.current) skipped.add(pair);
+    const next = triagePatches(list.cards, deps, skipped)[0];
+    if (!next) return;
+    const { card, parents, added } = next;
+    const pairs = added.map((from) => from + '>' + card.id);
+    for (const pair of pairs) attempted.current.add(pair);
+    writing.current = true;
     void (async () => {
-      for (const { card, parents, added } of patches) {
+      try {
+        await request('cards/' + encodeURIComponent(card.id), {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parents }),
+        });
+        setList((previous) => previous && ({ ...previous, cards: previous.cards.map((row) => row.id === card.id ? { ...row, parents } : row) }));
+        const applied = readApplied();
+        for (const pair of pairs) applied.add(pair);
         try {
-          const result = await request<{ card?: WorkboardCard }>('cards/' + encodeURIComponent(card.id), {
-            method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parents }),
-          });
-          setList((previous) => previous && ({ ...previous, cards: previous.cards.map((row) => row.id === card.id ? { ...row, parents, ...result.card } : row) }));
-        } catch (error) {
-          setActionError(card.title + ': ' + message(error));
+          localStorage.setItem(appliedKey, JSON.stringify([...applied].slice(-2000)));
+        } catch {
+          // The in-memory set still protects this board when storage is unavailable.
         }
-        for (const from of added) applied.add(from + '>' + card.id);
-        localStorage.setItem(key, JSON.stringify([...applied].slice(-2000)));
+      } catch (error) {
+        setActionError(card.title + ': ' + message(error));
+      } finally {
+        writing.current = false;
+        advance();
       }
     })();
-  }, [list, deps]);
+  }, [list, deps, completed]);
 
   if (readError) return <Failure text={readError} retryWord="Retry cards" onRetry={() => { setReadError(''); retry(attempt + 1); }} />;
   if (!list) return <p role="status" className="workboard-note type-small text-muted-foreground">Loading cards…</p>;

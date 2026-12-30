@@ -62,4 +62,4 @@ with the shared `gateway_unsupported` body: reads with **200**, actions with
 
 ## Full reference
 
-See [docs/API.md](../../docs/API.md#workboard) for every field, limit and error body.
+See [Workboard API](references/api.md) for every field, limit and error body.

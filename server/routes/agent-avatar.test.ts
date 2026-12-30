@@ -46,13 +46,13 @@ describe('GET /api/agent-avatar', () => {
     return app.request(`/api/agent-avatar${query}`);
   }
 
-  it('serves a 40-agent roster to both desktop and browser behind the same IP', async () => {
+  it('serves a 40-agent roster to four tabs behind the same IP', async () => {
     client.address = '::1';
     fetchMock.mockImplementation(() => imageResponse());
     const app = new Hono().route('/', agentAvatarRoutes);
     for (let agent = 0; agent < 40; agent++) {
       const url = `/api/agent-avatar?path=/avatar/agent-${agent}`;
-      const responses = await Promise.all([app.request(url), app.request(url)]);
+      const responses = await Promise.all(Array.from({ length: 4 }, () => app.request(url)));
       for (const response of responses) {
         expect(response.status).toBe(200);
         expect(new Uint8Array(await response.arrayBuffer())).toEqual(AVATAR_BYTES);

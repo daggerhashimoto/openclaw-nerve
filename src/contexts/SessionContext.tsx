@@ -331,7 +331,7 @@ function newRosterConnection(subscribePending = false) {
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const { connectionState, connectionEpoch, viewerEpoch = 0, interventionAccess, rpc, subscribe, reportSessions, isPollDeferred, methods } = useGateway();
+  const { connectionState, connectionEpoch, canProxyAvatars = false, viewerEpoch = 0, interventionAccess, rpc, subscribe, reportSessions, isPollDeferred, methods } = useGateway();
   const { soundEnabled } = useSettings();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
@@ -655,7 +655,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     identityRetryAfter.current = 0;
   }, []);
   useEffect(() => {
-    if (connectionState !== 'disconnected') return;
+    if (connectionState !== 'disconnected' && connectionState !== 'connecting') return;
     resetIdentities(undefined);
     setRosterReady(null);
   }, [connectionState, resetIdentities]);
@@ -677,7 +677,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       try {
         const answer = await rpc('agents.list', {});
         const names = readAgentIdentityNames(answer);
-        const icons = readAgentIdentityIcons(answer);
+        const icons = readAgentIdentityIcons(answer, canProxyAvatars);
         if (!cancelled) {
           if (identityEpochRef.current !== connectionEpoch) {
             identityEpochRef.current = connectionEpoch;
@@ -705,7 +705,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
     })();
     return () => { cancelled = true; clearTimeout(fallback); };
-  }, [connectionState, connectionEpoch, identityRevision, resetIdentities, rpc]);
+  }, [connectionState, connectionEpoch, canProxyAvatars, identityRevision, resetIdentities, rpc]);
 
   // Token updates and a reordered sidebar should not abort and restart file
   // requests. A root id is one colon-delimited segment of the session key.
@@ -2022,6 +2022,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setRootIdentityNames(withoutAgent);
     setRootIdentityMisses(withoutAgent);
     setGatewayIdentityNames(withoutAgent);
+    setGatewayIdentityIcons(withoutAgent);
     delete identityAttemptedAtRef.current[agentId];
     setIdentityRevision((value) => value + 1);
     await refreshSessions();

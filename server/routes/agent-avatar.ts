@@ -14,7 +14,7 @@ import { Hono, type Context } from 'hono';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { config } from '../lib/config.js';
 import { canInjectGatewayToken } from '../lib/trust-utils.js';
-import { rateLimitPolling } from '../middleware/rate-limit.js';
+import { rateLimit } from '../middleware/rate-limit.js';
 
 const app = new Hono();
 
@@ -104,7 +104,8 @@ export function resolveAgentAvatarUrl(rawPath: string): string | null {
 }
 
 // A roster costs one request per agent, and desktop and browser share the same client IP.
-app.get('/api/agent-avatar', rateLimitPolling, async (c) => {
+const rateLimitAvatars = rateLimit({ maxRequests: 400, windowMs: 60_000 });
+app.get('/api/agent-avatar', rateLimitAvatars, async (c) => {
   const path = c.req.query('path') ?? '';
   const target = resolveAgentAvatarUrl(path);
   if (!target) return c.json({ ok: false, error: 'Not an agent avatar path' }, 400);

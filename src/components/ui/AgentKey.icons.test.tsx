@@ -23,7 +23,13 @@ describe('AgentKey identity icons', () => {
     renderKey({ name: 'Bruno', letters: 'B', agentId: 'bruno' });
     const key = screen.getByRole('img', { name: 'Bruno' });
     expect(key).toHaveAttribute('data-icon', 'image');
-    expect(key.querySelector('img')).toHaveAttribute('src', '/api/agent-avatar?path=%2Favatar%2Fbruno');
+    const image = key.querySelector('img')!;
+    expect(image).toHaveAttribute('src', '/api/agent-avatar?path=%2Favatar%2Fbruno');
+    expect(key).toHaveTextContent('B');
+    expect(image).not.toBeVisible();
+    fireEvent.load(image);
+    expect(image).toBeVisible();
+    expect(key).not.toHaveTextContent('B');
   });
 
   it('renders the emoji when there is no avatar', () => {

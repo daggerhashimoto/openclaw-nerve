@@ -85,10 +85,11 @@ export function readAvatarDataUrl(value: string): string | null {
   return Math.floor(payloadLength * 3 / 4) - padding <= AVATAR_MAX_BYTES ? value : null;
 }
 
-function readAvatarSource(value: unknown): string | null {
+function readAvatarSource(value: unknown, canProxy: boolean): string | null {
   if (typeof value !== 'string') return null;
   const source = value.trim();
   if (source.startsWith('data:')) return readAvatarDataUrl(source);
+  if (!canProxy) return null;
   const path = readAvatarPath(source);
   return path ? agentAvatarProxyUrl(path) : null;
 }
@@ -97,7 +98,7 @@ function readAvatarSource(value: unknown): string | null {
  * The icons an agents.list answer holds, by agent id. The answer is untrusted, so every field is
  * checked here: a value that fails its check is simply left out, and the key falls back to letters.
  */
-export function readAgentIdentityIcons(answer: unknown): Record<string, AgentIdentityIcon> {
+export function readAgentIdentityIcons(answer: unknown, canProxy = true): Record<string, AgentIdentityIcon> {
   const agents = (answer as { agents?: unknown } | null)?.agents;
   if (!Array.isArray(agents)) return {};
   const icons: Record<string, AgentIdentityIcon> = Object.create(null);
@@ -109,7 +110,7 @@ export function readAgentIdentityIcons(answer: unknown): Record<string, AgentIde
     if (!identity) continue;
     const text = (typeof identity.emoji === 'string' ? readTextAvatar(identity.emoji) : null)
       ?? (typeof identity.textAvatar === 'string' ? readTextAvatar(identity.textAvatar) : null);
-    const avatarUrl = readAvatarSource(identity.avatarUrl) ?? readAvatarSource(identity.avatar);
+    const avatarUrl = readAvatarSource(identity.avatarUrl, canProxy) ?? readAvatarSource(identity.avatar, canProxy);
     if (!text && !avatarUrl) continue;
     const icon: AgentIdentityIcon = {};
     if (text) icon.emoji = text;

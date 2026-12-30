@@ -29,7 +29,7 @@ interface KeyLook {
 }
 
 type IconFace =
-  | { kind: 'image'; url: string; onFail: () => void }
+  | { kind: 'image'; shown: string; url: string; onFail: () => void }
   | { kind: 'text'; emoji: string }
   | { kind: 'letters'; shown: string };
 
@@ -41,24 +41,31 @@ function useIconFace(shown: string, icon: AgentIdentityIcon | undefined): IconFa
   // What failed is remembered by its source: another source starts clean, with no effect to reset it.
   const [failedOf, setFailedOf] = useState<string | null>(null);
   const imageFailed = icon?.avatarUrl !== undefined && failedOf === icon.avatarUrl;
-  if (icon?.avatarUrl && !imageFailed) return { kind: 'image', url: icon.avatarUrl, onFail: () => setFailedOf(icon.avatarUrl!) };
+  if (icon?.avatarUrl && !imageFailed) return { kind: 'image', shown, url: icon.avatarUrl, onFail: () => setFailedOf(icon.avatarUrl!) };
   if (icon?.emoji) return { kind: 'text', emoji: icon.emoji };
   return { kind: 'letters', shown };
 }
 
-function KeyFace({ face }: { face: IconFace }) {
-  if (face.kind === 'image') {
-    return (
+function Avatar({ face }: { face: Extract<IconFace, { kind: 'image' }> }) {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <>
+      {!loaded && face.shown}
       <img
-        key={face.url}
+        style={{ visibility: loaded ? 'visible' : 'hidden' }}
+        onLoad={() => setLoaded(true)}
         className="agent-key-avatar"
         src={face.url}
         alt=""
         draggable={false}
         onError={face.onFail}
       />
-    );
-  }
+    </>
+  );
+}
+
+function KeyFace({ face }: { face: IconFace }) {
+  if (face.kind === 'image') return <Avatar key={face.url} face={face} />;
   if (face.kind === 'text') {
     return <span className="agent-key-emoji" aria-hidden="true">{face.emoji}</span>;
   }

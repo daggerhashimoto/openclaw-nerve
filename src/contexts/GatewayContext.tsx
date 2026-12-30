@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components -- hooks and helpers intentionally co-located with provider */
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
+import { isTrustedRelayTarget } from '@/features/auth/connectDefaults';
 import { useHangingLine } from '@/hooks/useHangingLine';
 import { useWebSocket, type RpcOptions } from '@/hooks/useWebSocket';
 import { gatewayLacks, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
@@ -15,6 +16,7 @@ interface GatewayContextValue {
    */
   connectionState: 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
   connectionEpoch: number;
+  canProxyAvatars?: boolean;
   /** Moves when what is kept of the gateway must go at once; a dropped line leaves it alone. See useWebSocket. */
   viewerEpoch?: number;
   /** When the gateway was last heard, while an accepted connection is gone or hangs; else null. See useWebSocket. */
@@ -170,8 +172,11 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     };
   }, [connectionState, statusAbsent, isPollDeferred]);
 
+  const [canProxyAvatars, setCanProxyAvatars] = useState(false);
+
   // Wrap connect to save config
   const connect = useCallback(async (url: string, token: string) => {
+    setCanProxyAvatars(!token && isTrustedRelayTarget(url));
     saveConfig(url, token);
     await wsConnect(url, token);
   }, [wsConnect]);
@@ -179,6 +184,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   const value = useMemo<GatewayContextValue>(() => ({
     connectionState,
     connectionEpoch,
+    canProxyAvatars,
     viewerEpoch,
     lostAt,
     heardAt,
@@ -199,7 +205,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     isVisibleRef,
     subscribe,
   }), [
-    connectionState, connectionEpoch, viewerEpoch, lostAt, heardAt, interventionAccess, nativeAttention, connect, disconnect, retryNow, rpc, connectError,
+    connectionState, connectionEpoch, canProxyAvatars, viewerEpoch, lostAt, heardAt, interventionAccess, nativeAttention, connect, disconnect, retryNow, rpc, connectError,
     reconnectAttempt, attachmentPolicy, methods, model, thinking, reportSessions, isPollDeferred, subscribe,
     // isVisibleRef is a stable ref — no need to track
   ]);

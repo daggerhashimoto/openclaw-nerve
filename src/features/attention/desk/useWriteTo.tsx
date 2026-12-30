@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { WordButton } from '@/components/ui/WordButton';
 import type { ReplyTarget } from '../today/buildDay';
 import type { Today } from '../today/useToday';
@@ -37,7 +38,7 @@ export function useWriteTo({ rowKey, target, today }: Partial<WriteToProps> & Pi
       />
     ),
     panel: reply && today.sentFrom[target.sessionKey] === rowKey && (
-      <ReplyPanel reply={reply} name={name} onDismiss={() => replies.store.dismiss(reply.sessionKey)} />
+      <ReplyPanel reply={reply} agentId={getSessionAgentId(reply.sessionKey) ?? undefined} name={name} onDismiss={() => replies.store.dismiss(reply.sessionKey)} />
     ),
   };
 }

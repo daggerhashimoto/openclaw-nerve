@@ -2,6 +2,8 @@
    Separate from the theme and key styles so keys keep their own shape and state. */
 
 .agent-key .agent-key-avatar {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   border-radius: inherit;
@@ -27,8 +29,8 @@
 }
 
 /* Opaque artwork keeps the active state's full-contrast border visible. */
-.agent-key[data-icon='image'] {
-  overflow: hidden;
+.agent-key[data-icon='image'] .agent-key-letters {
+  border-radius: inherit;
 }
 
 .agent-key[data-icon='image']:not([data-state='off']) {

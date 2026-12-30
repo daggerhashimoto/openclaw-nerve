@@ -41,20 +41,48 @@ describe('workboard routes', () => {
     expect(gatewayRpcCallMock).toHaveBeenCalledWith('workboard.boards.list', {}, expect.any(Number));
   });
 
-  it('lists cards with board, status, owner and paging filters', async () => {
-    gatewayRpcCallMock.mockResolvedValue({ cards: [{ id: 'c1', title: 'Card', status: 'todo' }], total: 1, nextCursor: { position: 1 } });
+  it('lists cards and applies status, owner and archived filters locally', async () => {
+    gatewayRpcCallMock.mockResolvedValue({ cards: [
+      { id: 'c1', title: 'Card', status: 'todo', agentId: 'nexus' },
+      { id: 'c2', title: 'Other owner', status: 'todo', agentId: 'tether' },
+      { id: 'c3', title: 'Archived', status: 'todo', agentId: 'nexus', archivedAt: 10 },
+    ], total: 3 });
     const app = await buildApp();
-    const res = await app.request('/api/workboard/cards?boardId=default&status=todo&agentId=nexus&limit=25&includeArchived=true');
+    const res = await app.request('/api/workboard/cards?boardId=default&status=todo&agentId=nexus');
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toEqual({
       ok: true,
-      cards: [{ id: 'c1', title: 'Card', status: 'todo' }],
-      total: 1,
-      nextCursor: { position: 1 },
+      cards: [{ id: 'c1', title: 'Card', status: 'todo', agentId: 'nexus' }],
     });
+    expect(gatewayRpcCallMock).toHaveBeenCalledWith('workboard.cards.list', { boardId: 'default' }, expect.any(Number));
+  });
+
+  it('bounds the page with limit and returns a resume cursor', async () => {
+    gatewayRpcCallMock.mockResolvedValue({ cards: [
+      { id: 'c1', title: 'One', status: 'todo', position: 1, createdAt: 100 },
+      { id: 'c2', title: 'Two', status: 'todo', position: 2, createdAt: 200 },
+    ] });
+    const app = await buildApp();
+    const res = await app.request('/api/workboard/cards?boardId=default&limit=1');
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({
+      ok: true,
+      cards: [{ id: 'c1', title: 'One', status: 'todo', position: 1, createdAt: 100 }],
+      nextCursor: { position: 1, createdAt: 100, id: 'c1' },
+    });
+  });
+
+  it('forwards after to the Gateway and rejects an invalid cursor', async () => {
+    gatewayRpcCallMock.mockResolvedValue({ cards: [] });
+    const app = await buildApp();
+    const cursor = encodeURIComponent(JSON.stringify({ position: 1, createdAt: 100, id: 'c1' }));
+    const res = await app.request('/api/workboard/cards?after=' + cursor);
+    expect(res.status).toBe(200);
     expect(gatewayRpcCallMock).toHaveBeenCalledWith('workboard.cards.list', {
-      boardId: 'default', status: 'todo', agentId: 'nexus', includeArchived: true, limit: 25,
+      after: { position: 1, createdAt: 100, id: 'c1' },
     }, expect.any(Number));
+    const bad = await app.request('/api/workboard/cards?after=not-json');
+    expect(bad.status).toBe(400);
   });
 
   it('rejects an unknown status with the allowed list', async () => {
@@ -124,6 +152,17 @@ describe('workboard routes', () => {
     });
     expect(res.status).toBe(200);
     expect(gatewayRpcCallMock).toHaveBeenCalledWith('workboard.cards.move', { id: 'c1', status: 'ready' }, expect.any(Number));
+  });
+
+  it('rejects a cross-board move instead of reporting a move that did not happen', async () => {
+    const app = await buildApp();
+    const res = await app.request('/api/workboard/cards/c1/move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'ready', boardId: 'other' }),
+    });
+    expect(res.status).toBe(400);
+    expect(gatewayRpcCallMock).not.toHaveBeenCalled();
   });
 
   it('reassigns a card by patching its owner', async () => {

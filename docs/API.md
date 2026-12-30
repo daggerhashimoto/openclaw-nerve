@@ -4090,7 +4090,9 @@ List the boards the Gateway knows.
 
 ### `GET /api/workboard/cards`
 
-List cards, newest first, with keyset paging.
+List cards, newest first, with keyset paging. The Gateway exposes only `boardId`
+and cursor paging, so Nerve applies `status`, `agentId`, `includeArchived` and
+`limit` locally across Gateway pages (up to 100 cards each).
 
 **Query parameters:**
 
@@ -4099,16 +4101,17 @@ List cards, newest first, with keyset paging.
 | `boardId` | `string` | Only this board |
 | `status` | `string` | Only this status (one of `triage`, `backlog`, `todo`, `scheduled`, `ready`, `running`, `review`, `blocked`, `done`) |
 | `agentId` | `string` | Only cards owned by this agent |
-| `includeArchived` | `"true"` | Include archived cards |
-| `limit` | `number` | Page size, 1 to 200 |
+| `includeArchived` | `"true"` | Include archived cards (default hides them) |
+| `limit` | `number` | Page size, 1 to 200 (default 100) |
+| `after` | `string` | URL-encoded JSON cursor `{"position":0,"createdAt":123,"id":"card-1"}`, from the previous page's `nextCursor` |
 
-**Response (200):** `{ "ok": true, "cards": [...], "total": <number?>, "nextCursor": <object?>, "revision": <object?> }`. Pass `nextCursor` back as `after` (not yet exposed as a query param) for the next page; it is absent on the last page.
+**Response (200):** `{ "ok": true, "cards": [...], "total": <number?>, "nextCursor": <object?>, "revision": <object?> }`. To fetch the next page, encode `nextCursor` as JSON and pass it as the `after` query parameter. `nextCursor` is absent on the last page. `total` is included only when it describes the returned result (the Gateway's own total with no local filters); filtered responses omit it.
 
 **Errors:**
 
 | Status | Body | Condition |
 |--------|------|-------------|
-| 400 | `{ "error": "invalid_request", "details": "...", "allowed": [...] }` | Unknown `status`, or `limit` out of range |
+| 400 | `{ "error": "invalid_request", "details": "...", "allowed": [...] }` | Unknown `status`, `limit` out of range, or invalid `after` cursor |
 
 ### `GET /api/workboard/stats`
 
@@ -4158,9 +4161,11 @@ Patch a card. Send only the fields to change.
 
 ### `POST /api/workboard/cards/:id/move`
 
-Move a card to a status, optionally on another board or at a position.
+Move a card to a status, optionally at a position on its current board.
 
-**Request body:** `{ "status": "ready", "boardId": "default", "position": 0 }` (`status` required).
+**Request body:** `{ "status": "ready", "position": 0 }` (`status` required). The
+Gateway's move method cannot change boards, so a `boardId` field is rejected
+with **400** rather than reporting a move that did not happen.
 
 **Response (200):** `{ "ok": true, "card": { ... } }`
 

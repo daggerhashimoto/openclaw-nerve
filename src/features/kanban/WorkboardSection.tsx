@@ -35,6 +35,7 @@ function BoardCards({ boardId, boardName, agents }: { boardId: string; boardName
   const [attempt, retry] = useState(0);
   const [pending, setPending] = useState<string>();
   const [actionError, setActionError] = useState('');
+  const [loadingMore, setLoadingMore] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -45,6 +46,21 @@ function BoardCards({ boardId, boardName, agents }: { boardId: string; boardName
     );
     return () => controller.abort();
   }, [boardId, attempt]);
+
+  async function loadMore() {
+    if (!list?.nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setActionError('');
+    try {
+      const query = new URLSearchParams({ boardId, limit: String(limit), after: JSON.stringify(list.nextCursor) });
+      const data = await request<WorkboardCardList>('cards?' + query);
+      setList((previous) => previous && ({ ...previous, ...data, cards: [...previous.cards, ...data.cards] }));
+    } catch (error) {
+      setActionError(message(error));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   async function change(card: WorkboardCard, action: 'reassign' | 'move', patch: Partial<Pick<WorkboardCard, 'agentId' | 'status'>>) {
     setPending(card.id);
@@ -65,7 +81,10 @@ function BoardCards({ boardId, boardName, agents }: { boardId: string; boardName
   if (!list) return <p role="status" className="workboard-note type-small text-muted-foreground">Loading cards…</p>;
   if (!list.cards.length) return <p className="workboard-note type-small text-muted-foreground">No cards on {boardName}.</p>;
   return <>
-    {(list.nextCursor || (list.total ?? 0) > list.cards.length) ? <p className="workboard-note type-small text-muted-foreground">Showing the first {list.cards.length} cards.</p> : null}
+    {(list.nextCursor || (list.total ?? 0) > list.cards.length) ? <p className="workboard-note type-small text-muted-foreground">
+      Showing the first {list.cards.length} cards.
+      {list.nextCursor && <WordButton tone="ink" className="workboard-more" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? 'Loading…' : 'Load more cards'}</WordButton>}
+    </p> : null}
     {actionError && <p role="alert" className="workboard-note type-small text-red-text">{actionError}</p>}
     <ul className="workboard-cards" aria-label={'Cards on ' + boardName}>
       {list.cards.map((card) => <li key={card.id} className="workboard-card" data-pending={pending === card.id ? '' : undefined}>

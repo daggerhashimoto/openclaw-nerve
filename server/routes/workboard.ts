@@ -6,11 +6,11 @@
  * set, reassign, move or comment on them without a second local store:
  *
  * GET    /api/workboard/boards            — List boards
- * GET    /api/workboard/cards             — List cards (board, status, owner, paging)
+ * GET    /api/workboard/cards             — List cards (board, status, owner, limit, cursor paging)
  * GET    /api/workboard/stats             — Card statistics
  * POST   /api/workboard/cards             — Create a card
  * PATCH  /api/workboard/cards/:id         — Patch a card (title, notes, priority, labels, owner)
- * POST   /api/workboard/cards/:id/move    — Move a card to a status (and board/position)
+ * POST   /api/workboard/cards/:id/move    — Move a card to a status (and position on its board)
  * POST   /api/workboard/cards/:id/reassign— Set the card's owner agent
  * POST   /api/workboard/cards/:id/comment — Add a comment
  *
@@ -32,6 +32,8 @@ import {
   reassignWorkboardCard,
   updateWorkboardCard,
   workboardStats,
+  type WorkboardCard,
+  type WorkboardCardCursor,
   WorkboardUnsupportedError,
 } from '../lib/workboard-client.js';
 
@@ -76,6 +78,43 @@ const moveSchema = z.object({
   position: z.number().int().min(0).optional(),
 });
 
+const cursorSchema = z.object({
+  position: z.number().finite(),
+  createdAt: z.number().finite(),
+  id: z.string().min(1),
+});
+
+const DEFAULT_CARD_LIMIT = 100;
+const MAX_CARD_LIMIT = 200;
+const MAX_CARD_PAGES = 50;
+
+/** Parse the `after` query param: a URL-encoded JSON Workboard cursor. */
+function parseCursor(raw: string | undefined): { cursor?: WorkboardCardCursor; error?: string } {
+  if (raw === undefined) return {};
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return { error: 'after must be a JSON-encoded cursor { position, createdAt, id }' };
+  }
+  const parsed = cursorSchema.safeParse(value);
+  if (!parsed.success) {
+    return { error: 'after must be a JSON-encoded cursor { position, createdAt, id }' };
+  }
+  return { cursor: parsed.data };
+}
+
+/** Filters the Gateway does not apply itself; Nerve filters its pages locally. */
+function matchesCard(
+  card: WorkboardCard,
+  filters: { status?: string; agentId?: string; includeArchived?: boolean },
+): boolean {
+  if (filters.status && card.status !== filters.status) return false;
+  if (filters.agentId && card.agentId !== filters.agentId) return false;
+  if (!filters.includeArchived && card.archivedAt) return false;
+  return true;
+}
+
 const reassignSchema = z.object({
   agentId: z.string().trim().min(1).nullable(),
 });
@@ -96,26 +135,58 @@ app.get('/api/workboard/boards', rateLimitPolling, async (c) => {
 app.get('/api/workboard/cards', rateLimitPolling, async (c) => {
   const query = c.req.query();
   const limitRaw = query.limit;
-  let limit: number | undefined;
+  let limit = DEFAULT_CARD_LIMIT;
   if (limitRaw !== undefined) {
     limit = Number(limitRaw);
-    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
-      return c.json({ error: 'invalid_request', details: 'limit must be an integer between 1 and 200' }, 400);
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_CARD_LIMIT) {
+      return c.json({ error: 'invalid_request', details: 'limit must be an integer between 1 and ' + MAX_CARD_LIMIT }, 400);
     }
   }
   const status = query.status?.trim() || undefined;
   if (status && !(CARD_STATUSES as readonly string[]).includes(status)) {
     return c.json({ error: 'invalid_request', details: 'unknown status', allowed: CARD_STATUSES }, 400);
   }
+  const agentId = query.agentId?.trim() || undefined;
+  const includeArchived = query.includeArchived === 'true' ? true : undefined;
+  const cursor = parseCursor(query.after);
+  if (cursor.error) {
+    return c.json({ error: 'invalid_request', details: cursor.error }, 400);
+  }
+  const filtered = Boolean(status || agentId || !includeArchived);
   try {
-    const result = await listWorkboardCards({
-      boardId: query.boardId?.trim() || undefined,
-      status,
-      agentId: query.agentId?.trim() || undefined,
-      includeArchived: query.includeArchived === 'true' ? true : undefined,
-      limit,
+    const boardId = query.boardId?.trim() || undefined;
+    const cards: WorkboardCard[] = [];
+    let revision: unknown;
+    let total: number | undefined;
+    let nextCursor: unknown;
+    let after = cursor.cursor;
+    for (let page = 0; page < MAX_CARD_PAGES && cards.length < limit; page += 1) {
+      const result = await listWorkboardCards({ boardId, after });
+      revision = result.revision ?? revision;
+      if (!filtered && result.total !== undefined) total = result.total;
+      const matching = result.cards.filter((card) => matchesCard(card, { status, agentId, includeArchived }));
+      const remaining = limit - cards.length;
+      if (matching.length > remaining) {
+        cards.push(...matching.slice(0, remaining));
+        const last = cards[cards.length - 1]!;
+        nextCursor = { position: last.position, createdAt: last.createdAt, id: last.id };
+        break;
+      }
+      cards.push(...matching);
+      if (cards.length >= limit) {
+        nextCursor = result.nextCursor;
+        break;
+      }
+      if (result.nextCursor === undefined) break;
+      after = result.nextCursor as WorkboardCardCursor;
+    }
+    return c.json({
+      ok: true,
+      cards,
+      ...(total === undefined ? {} : { total }),
+      ...(nextCursor === undefined ? {} : { nextCursor }),
+      ...(revision === undefined ? {} : { revision }),
     });
-    return c.json({ ok: true, ...result });
   } catch (err) {
     return unsupportedOrThrow(c, err, false);
   }
@@ -165,9 +236,11 @@ app.post('/api/workboard/cards/:id/move', rateLimitGeneral, async (c) => {
   if (!parsed.success) {
     return c.json({ error: 'invalid_request', details: parsed.error.issues.map((issue) => issue.message) }, 400);
   }
+  if (parsed.data.boardId !== undefined) {
+    return c.json({ error: 'invalid_request', details: 'boardId is not supported on move; cards stay on their current board' }, 400);
+  }
   try {
     const card = await moveWorkboardCard(id, parsed.data.status, {
-      boardId: parsed.data.boardId,
       position: parsed.data.position,
     });
     return c.json({ ok: true, card });

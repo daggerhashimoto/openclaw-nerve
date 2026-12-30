@@ -82,6 +82,13 @@ export interface WorkboardCardList {
   nextCursor?: unknown;
 }
 
+/** Keyset cursor accepted by `workboard.cards.list` as `after`. */
+export interface WorkboardCardCursor {
+  position: number;
+  createdAt: number;
+  id: string;
+}
+
 export interface WorkboardBoard {
   id: string;
   name?: string;
@@ -91,11 +98,7 @@ export interface WorkboardBoard {
 
 export interface ListCardsInput {
   boardId?: string;
-  status?: string;
-  agentId?: string;
-  includeArchived?: boolean;
-  limit?: number;
-  after?: unknown;
+  after?: WorkboardCardCursor;
 }
 
 export interface CreateCardInput {
@@ -154,14 +157,10 @@ function readCard(value: unknown): WorkboardCard | undefined {
   return undefined;
 }
 
-/** List cards, optionally scoped to one board or status. */
+/** List one page of cards, optionally scoped to one board or resumed after a cursor. */
 export async function listWorkboardCards(input: ListCardsInput = {}): Promise<WorkboardCardList> {
   const params: Record<string, unknown> = {};
   if (input.boardId) params.boardId = input.boardId;
-  if (input.status) params.status = input.status;
-  if (input.agentId) params.agentId = input.agentId;
-  if (input.includeArchived !== undefined) params.includeArchived = input.includeArchived;
-  if (input.limit !== undefined) params.limit = input.limit;
   if (input.after !== undefined) params.after = input.after;
 
   const result = asRecord(await callWorkboard(WORKBOARD_METHODS.listCards, params));
@@ -200,14 +199,13 @@ export async function reassignWorkboardCard(id: string, agentId: string | null):
   return updateWorkboardCard(id, { agentId });
 }
 
-/** Move a card to a status, optionally on another board or at a position. */
+/** Move a card to a status, optionally at a position on its current board. */
 export async function moveWorkboardCard(
   id: string,
   status: WorkboardCardStatus,
-  options: { boardId?: string; position?: number } = {},
+  options: { position?: number } = {},
 ): Promise<WorkboardCard | undefined> {
   const params: Record<string, unknown> = { id, status };
-  if (options.boardId) params.boardId = options.boardId;
   if (options.position !== undefined) params.position = options.position;
   return readCard(await callWorkboard(WORKBOARD_METHODS.moveCard, params));
 }

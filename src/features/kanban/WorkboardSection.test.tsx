@@ -61,4 +61,20 @@ describe('Workboard in Tasks', () => {
     expect(status).toHaveValue('todo');
     expect(status).toBeEnabled();
   });
+
+  it('loads the next page with the returned cursor and appends its cards', async () => {
+    fetchRoute.mockImplementation(async (path) => {
+      if (path.endsWith('/boards')) return Response.json({ ok: true, boards: [{ id: 'ops', name: 'Operations' }] });
+      if (path.includes('after=')) return Response.json({ ok: true, cards: [{ ...card, id: 'card/2', title: 'Next page card' }] });
+      return Response.json({ ok: true, cards: [card], nextCursor: { position: 0, createdAt: 1, id: 'card/1' } });
+    });
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Load more cards' }));
+    expect(await screen.findByText('Next page card')).toBeInTheDocument();
+    expect(screen.getByText(card.title)).toBeInTheDocument();
+    expect(fetchRoute).toHaveBeenCalledWith(
+      '/api/workboard/cards?boardId=ops&limit=200&after=%7B%22position%22%3A0%2C%22createdAt%22%3A1%2C%22id%22%3A%22card%2F1%22%7D',
+      undefined,
+    );
+  });
 });

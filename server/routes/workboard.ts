@@ -15,13 +15,17 @@
  * POST   /api/workboard/cards/:id/comment — Add a comment
  *
  * A Gateway without the plugin answers each route with the shared
- * `gateway_unsupported` body: 200 for reads, 501 for actions.
+ * `gateway_unsupported` body: 200 for reads, 501 for actions. A change the Gateway
+ * refuses answers `gateway_refused` with its reason, a fault inside the Gateway
+ * `gateway_error` (502) and no answer from it `gateway_unavailable` (504), so a
+ * caller can tell a refusal from an outage.
  * @module
  */
 
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { rateLimitGeneral, rateLimitPolling } from '../middleware/rate-limit.js';
+import { GatewayRpcResponseError, GatewayRpcTransportError } from '../lib/gateway-rpc.js';
 import { gatewayUnsupportedAction, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
 import {
   commentWorkboardCard,
@@ -44,10 +48,49 @@ const PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const;
 const cardStatus = z.enum(CARD_STATUSES);
 const priority = z.enum(PRIORITIES);
 
-/** Report "not available on this gateway" for a Workboard failure, else rethrow. */
-function unsupportedOrThrow(c: Parameters<typeof gatewayUnsupportedRead>[0], err: unknown, action: boolean) {
+/**
+ * The refusals a caller may read, each with its status. The plugin answers a refusal and a fault of
+ * its own store (a database error, a path) with the same `workboard_error` code, so only the words
+ * tell them apart: text that is not listed here goes to the log, never to the caller. A fault can
+ * carry its causes after " | ", which is why no pattern lets a "|" through.
+ * Checked on OpenClaw 2026.12.17.
+ */
+const REFUSALS: ReadonlyArray<readonly [RegExp, 403 | 404 | 409 | 422]> = [
+  [/^card not found: [^\n|]{1,200}$/, 404],
+  [/^card dependencies are not done\.$/, 409],
+  [/^card is scheduled for later\.$/, 409],
+  [/^card is claimed by [^\n|]{1,200}\.$/, 409],
+  [/^Ambiguous card id prefix: [^\n|]{1,200} \(at least 2 matches\)$/, 422],
+  [/^Sessions boards do not hold cards$/, 422],
+  [/^board id must match [^\s|]{1,60}$/, 422],
+  [/^(?:title|notes|labels|parents|comment body) (?:is required|must be \d+ characters or fewer(?: \(got \d+\))?)\.$/, 422],
+  [/^missing scope: [\w.:-]{1,60}$/, 403],
+];
+
+/** Added to a failed change whose outcome Nerve does not know: sending it again could make it twice. */
+const MAY_HAVE_CHANGED = ' The change may have gone through: check the card before you try again.';
+
+/**
+ * The answer for a failed Workboard call: not available on this gateway, refused, failed inside the
+ * gateway, or not answered. Anything else is a fault of Nerve's own and is rethrown.
+ */
+function workboardFailure(c: Context, err: unknown, action: boolean) {
   const missing = unsupportedRequirement(err);
   if (missing) return action ? gatewayUnsupportedAction(c, missing) : gatewayUnsupportedRead(c, missing);
+  const outcome = action ? MAY_HAVE_CHANGED : '';
+  if (err instanceof GatewayRpcResponseError) {
+    if (err.gatewayCode === 'workboard_conflict') {
+      return c.json({ ok: false, code: 'gateway_refused', error: 'The card changed while this request ran. Read it again and retry.' }, 409);
+    }
+    const refusal = REFUSALS.find(([words]) => words.test(err.message));
+    if (refusal) return c.json({ ok: false, code: 'gateway_refused', error: err.message }, refusal[1]);
+    console.error('[workboard] Gateway error:', err.message);
+    return c.json({ ok: false, code: 'gateway_error', error: `The gateway reported an error. The Nerve log has the details.${outcome}` }, 502);
+  }
+  if (err instanceof GatewayRpcTransportError) {
+    console.error('[workboard] No answer from the gateway:', err.message);
+    return c.json({ ok: false, code: 'gateway_unavailable', error: `The gateway did not answer.${outcome}` }, 504);
+  }
   throw err;
 }
 
@@ -127,7 +170,7 @@ app.get('/api/workboard/boards', rateLimitPolling, async (c) => {
     const boards = await listWorkboardBoards();
     return c.json({ ok: true, boards });
   } catch (err) {
-    return unsupportedOrThrow(c, err, false);
+    return workboardFailure(c, err, false);
   }
 });
 
@@ -192,7 +235,7 @@ app.get('/api/workboard/cards', rateLimitPolling, async (c) => {
       ...(revision === undefined ? {} : { revision }),
     });
   } catch (err) {
-    return unsupportedOrThrow(c, err, false);
+    return workboardFailure(c, err, false);
   }
 });
 
@@ -201,7 +244,7 @@ app.get('/api/workboard/stats', rateLimitGeneral, async (c) => {
     const stats = await workboardStats();
     return c.json({ ok: true, stats });
   } catch (err) {
-    return unsupportedOrThrow(c, err, false);
+    return workboardFailure(c, err, false);
   }
 });
 
@@ -214,7 +257,7 @@ app.post('/api/workboard/cards', rateLimitGeneral, async (c) => {
     const card = await createWorkboardCard(parsed.data);
     return c.json({ ok: true, card }, 201);
   } catch (err) {
-    return unsupportedOrThrow(c, err, true);
+    return workboardFailure(c, err, true);
   }
 });
 
@@ -229,7 +272,7 @@ app.patch('/api/workboard/cards/:id', rateLimitGeneral, async (c) => {
     const card = await updateWorkboardCard(id, parsed.data);
     return c.json({ ok: true, card });
   } catch (err) {
-    return unsupportedOrThrow(c, err, true);
+    return workboardFailure(c, err, true);
   }
 });
 
@@ -249,7 +292,7 @@ app.post('/api/workboard/cards/:id/move', rateLimitGeneral, async (c) => {
     });
     return c.json({ ok: true, card });
   } catch (err) {
-    return unsupportedOrThrow(c, err, true);
+    return workboardFailure(c, err, true);
   }
 });
 
@@ -264,7 +307,7 @@ app.post('/api/workboard/cards/:id/reassign', rateLimitGeneral, async (c) => {
     const card = await reassignWorkboardCard(id, parsed.data.agentId);
     return c.json({ ok: true, card });
   } catch (err) {
-    return unsupportedOrThrow(c, err, true);
+    return workboardFailure(c, err, true);
   }
 });
 
@@ -279,7 +322,7 @@ app.post('/api/workboard/cards/:id/comment', rateLimitGeneral, async (c) => {
     await commentWorkboardCard(id, parsed.data.body);
     return c.json({ ok: true });
   } catch (err) {
-    return unsupportedOrThrow(c, err, true);
+    return workboardFailure(c, err, true);
   }
 });
 

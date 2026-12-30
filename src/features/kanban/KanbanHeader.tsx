@@ -34,13 +34,16 @@ interface KanbanHeaderProps {
   taskTitles?: Record<string, string>;
   /** Opens the inbox with this proposal marked (set from outside the Tasks view). */
   highlightProposalId?: string | null;
+  /** Lanes or the dependency graph; the toggle shows only when this is given. */
+  graph?: boolean;
+  onGraphChange?: (graph: boolean) => void;
 }
 
 /** The strip above the lanes: search, the priority filter, what agents propose, and New task. */
 export const KanbanHeader = memo(function KanbanHeader({
   filters, onFiltersChange, onCreateTask, covered = false, creating = false,
   proposals = [], proposalError, proposalsLoading, onRetryProposals, onApproveProposal, onRejectProposal,
-  taskTitles, highlightProposalId,
+  taskTitles, highlightProposalId, graph, onGraphChange,
 }: KanbanHeaderProps) {
   const [searchValue, setSearchValue] = useState(filters.q);
   // Clear filters on the board empties filters.q from outside, and the field follows it
@@ -113,6 +116,7 @@ export const KanbanHeader = memo(function KanbanHeader({
             )}
           </MenuContent>
         </Menu>
+        {onGraphChange && <ToolButton pressed={Boolean(graph)} label="Show linked tasks as a graph" word="Graph" onClick={() => onGraphChange(!graph)} />}
         <Proposals
           proposals={proposals}
           loading={proposalsLoading}

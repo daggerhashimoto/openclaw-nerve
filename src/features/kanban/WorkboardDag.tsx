@@ -39,7 +39,7 @@ function hideFullTitle(node: HTMLButtonElement) {
 }
 
 /** Linked Workboard cards as a top-down dependency graph, laid out automatically. */
-export function WorkboardDag({ cards, boardName, agents, suggested = [] }: { cards: readonly WorkboardCard[]; boardName: string; agents: Agents; suggested?: readonly DagEdge[] }) {
+export function WorkboardDag({ cards, boardName, agents, suggested = [], onOpen }: { cards: readonly WorkboardCard[]; boardName: string; agents: Agents; suggested?: readonly DagEdge[]; onOpen?: (id: string) => void }) {
   const layout = useMemo(() => layoutDag(cards, dagSize, suggested), [cards, suggested]);
   const [focus, setFocus] = useState<string>();
   const lit = useMemo(() => (focus ? lineage(focus, [...layout.edges, ...layout.suggested]) : undefined), [focus, layout.edges, layout.suggested]);
@@ -98,6 +98,7 @@ export function WorkboardDag({ cards, boardName, agents, suggested = [] }: { car
           onMouseLeave={(event) => { if (!event.currentTarget.matches(':focus-visible')) hideFullTitle(event.currentTarget); }}
           onFocus={(event) => { if (event.currentTarget.matches(':focus-visible')) showFullTitle(event.currentTarget); }}
           onBlur={(event) => { if (!event.currentTarget.matches(':hover')) hideFullTitle(event.currentTarget); }}
+          onDoubleClick={onOpen && (() => onOpen(node.card.id))}
         >
           <span className="workboard-dag-title">{node.card.title}</span>
           <span className="workboard-dag-meta" title={owner(node.card.agentId)}><span className="workboard-dag-dot" aria-hidden="true" />{statusWord(node.card.status)} · <span className="workboard-dag-owner">{owner(node.card.agentId)}</span></span>

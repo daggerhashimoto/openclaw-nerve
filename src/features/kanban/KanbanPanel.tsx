@@ -14,6 +14,8 @@ import { KanbanBoard } from './KanbanBoard';
 import { WorkboardSection } from './WorkboardSection';
 import { KanbanHeader } from './KanbanHeader';
 import { NewTaskCard } from './NewTaskCard';
+import { WorkboardDag } from './WorkboardDag';
+import { localDagCards } from './lib/localDag';
 import { NO_FILTERS, type KanbanFilters } from './hooks/useKanban';
 import { useProposals } from './hooks/useProposals';
 import { useTaskBoard } from './hooks/useTaskBoard';
@@ -148,6 +150,8 @@ export function KanbanPanel({
   }, []);
   const taskTitles = useMemo(() => Object.fromEntries(rows.map((task) => [task.id, task.title])), [rows]);
   const load = usePanelLoad({ words: PANEL_WORDS.tasks, known: ready, error: ready ? null : error, retry: () => void fetchTasks() });
+  const [graph, setGraph] = useState(false);
+  const dagCards = useMemo(() => (graph ? localDagCards(rows) : []), [graph, rows]);
   const nothingMatches = ready && !loading && rows.length === 0 && filtered && !creating;
 
   return (
@@ -172,6 +176,8 @@ export function KanbanPanel({
           await retryProposals({ silent: true });
         }}
         taskTitles={taskTitles}
+        graph={graph}
+        onGraphChange={setGraph}
         highlightProposalId={initialProposalId}
       />
       <WorkboardSection agents={agents} />
@@ -187,7 +193,8 @@ export function KanbanPanel({
           <PanelLead title="No task matches" note="Nothing fits the search or the priority you set." action={<Button size="row" onClick={() => setFilters(NO_FILTERS)}>Clear filters</Button>} />
         </div>
       )}
-      {ready && !nothingMatches && (
+      {ready && graph && <div className="board-scroll"><WorkboardDag cards={dagCards} boardName="Nerve" agents={agents.map(({ id, name }) => ({ id, name: name ?? id }))} onOpen={(id) => setSelection({ id, reveal: true })} /></div>}
+      {ready && !graph && !nothingMatches && (
         <KanbanBoard
           board={board}
           onOpen={open}

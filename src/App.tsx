@@ -149,8 +149,7 @@ interface AppProps {
 
 interface PendingWorkspaceSwitch {
   targetLabel: string;
-  /** Set when the transition removes this agent: Discard then runs only after the removal succeeded. */
-  removingAgentId?: string;
+  discardAgentId: string;
   execute: () => Promise<void>;
   resolve: (didSwitch: boolean) => void;
   reject: (error: unknown) => void;
@@ -472,7 +471,7 @@ export default function App({ onLogout }: AppProps) {
     openFiles, activeTab, setActiveTab: selectTab,
     openFile: openTab, closeFile, updateContent, saveFile, reloadFile, resyncOpenFiles,
     handleFileChanged, ignorePathChange, dismissDiskChange, goOnFromDisk, remapOpenPaths, closeOpenPathsByPrefix,
-    hasDirtyFiles, hasAnyDirtyFiles = hasDirtyFiles, tabLimitDialog, saveAllDirtyFiles, discardAllDirtyFiles, discardDirtyFilesFor,
+    hasDirtyFiles, hasAnyDirtyFiles = hasDirtyFiles, tabLimitDialog, saveAllDirtyFiles, discardDirtyFilesFor,
   } = useOpenFiles(workspaceAgentId);
 
   // A link resolves asynchronously. Selecting another tab, a tree item or a newer
@@ -631,6 +630,7 @@ export default function App({ onLogout }: AppProps) {
   const [topBarHeight, setTopBarHeight] = useState<number | null>(null);
   const topBarContainerRef = useRef<HTMLDivElement>(null);
   const chatPanelRef = useRef<ChatPanelHandle>(null);
+  const focusOnAttach = useRef(false);
   const pendingAddToChatRef = useRef<Array<{
     path: string;
     kind: 'file' | 'directory';
@@ -640,6 +640,10 @@ export default function App({ onLogout }: AppProps) {
   }>>([]);
   const attachChatPanelRef = useCallback((handle: ChatPanelHandle | null) => {
     chatPanelRef.current = handle;
+    if (handle && focusOnAttach.current) {
+      focusOnAttach.current = false;
+      handle.focusInput();
+    }
     if (handle && pendingAddToChatRef.current.length > 0) {
       const queued = pendingAddToChatRef.current.splice(0);
       for (const item of queued) {
@@ -1213,7 +1217,7 @@ export default function App({ onLogout }: AppProps) {
     return new Promise<boolean>((resolve, reject) => {
       const nextSwitch: PendingWorkspaceSwitch = {
         targetLabel,
-        removingAgentId: options.removingAgentId,
+        discardAgentId: options.removingAgentId ?? workspaceAgentId,
         execute,
         resolve,
         reject,
@@ -1221,7 +1225,7 @@ export default function App({ onLogout }: AppProps) {
       pendingWorkspaceSwitchRef.current = nextSwitch;
       setPendingWorkspaceSwitch(nextSwitch);
     });
-  }, [currentSession, hasDirtyFiles]);
+  }, [currentSession, hasDirtyFiles, workspaceAgentId]);
 
   const handleCancelWorkspaceSwitch = useCallback(() => {
     if (workspaceSwitchActionRef.current || !pendingWorkspaceSwitchRef.current) return;
@@ -1278,12 +1282,11 @@ export default function App({ onLogout }: AppProps) {
     workspaceSwitchActionRef.current = 'discard';
     setWorkspaceSwitchAction('discard');
     setWorkspaceSwitchError(null);
-    // A removal can be refused; its agent's edits are dropped only once the gateway has accepted it.
-    if (!pendingSwitch.removingAgentId) discardAllDirtyFiles();
 
     try {
+      // Staging a note or removing an agent can fail. Keep the source edits until success.
       await pendingSwitch.execute();
-      if (pendingSwitch.removingAgentId) discardDirtyFilesFor(pendingSwitch.removingAgentId);
+      discardDirtyFilesFor(pendingSwitch.discardAgentId);
       if (pendingWorkspaceSwitchRef.current === pendingSwitch) {
         pendingWorkspaceSwitchRef.current = null;
       }
@@ -1301,7 +1304,7 @@ export default function App({ onLogout }: AppProps) {
       workspaceSwitchActionRef.current = null;
       setWorkspaceSwitchAction(null);
     }
-  }, [discardAllDirtyFiles, discardDirtyFilesFor]);
+  }, [discardDirtyFilesFor]);
 
   // A confirmed switch can finish saving before React commits the destination.
   // Select Chat only once useOpenFiles owns that workspace, preserving the old tab.
@@ -1355,10 +1358,16 @@ export default function App({ onLogout }: AppProps) {
     }
     return switched;
   }, [currentSession, switchSession, closePreview, viewMode, chooseViewMode]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (scratchpad.padOpen || viewMode !== 'chat' || activeTab !== 'chat' || noteChatFocus.current !== currentSession) return;
     noteChatFocus.current = null;
-    chatPanelRef.current?.focusInput();
+    if (chatPanelRef.current) {
+      chatPanelRef.current.focusInput();
+      return;
+    }
+    // Chat may still be loading. Cancel the handoff if we leave this chat first.
+    focusOnAttach.current = true;
+    return () => { focusOnAttach.current = false; };
   }, [activeTab, currentSession, scratchpad.padOpen, viewMode]);
 
   // Rows of the transcript keep this one, so it stays the same when the session list changes.

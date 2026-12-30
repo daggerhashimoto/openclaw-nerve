@@ -2,6 +2,8 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import { StrictMode, forwardRef, useImperativeHandle, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { resetSidePanelState, useSidePanelState } from '@/features/workspace/sidePanelState';
+import { clearComposerDrafts, composerDraftFor } from '@/features/chat/composerDrafts';
+import { createTestServer, makeNote } from '@/test/scratchpad-server';
 import App from './App';
 import { demoTiming } from './features/canvas/catalog';
 import { PreviewAction } from './features/canvas/PreviewAction';
@@ -119,11 +121,11 @@ const {
     current: { onReconnect?: () => void; onFileChanged?: (path: string, agentId: string) => void } | undefined;
   } = { current: undefined };
 
-  const chatPanelRefReady = { current: true };
+  const chatPanelRefReady = { current: true, focus: vi.fn(), activeTab: 'shared.md' };
   const lastAddToChatPromise: { current: Promise<void> | undefined } = { current: undefined };
   const useOpenFilesMock = vi.fn((agentId: string) => ({
     openFiles: [{ path: 'shared.md', name: 'shared.md', content: 'draft', savedContent: 'draft', dirty: dirtyStateByAgent[agentId] ?? false }],
-    activeTab: 'shared.md',
+    activeTab: chatPanelRefReady.activeTab,
     setActiveTab: setActiveFileTab,
     openFile: openFileSpy,
     closeFile: closeFileSpy,
@@ -512,7 +514,7 @@ vi.mock('@/features/chat/ChatPanel', () => ({
     messages?: readonly { questionSummary?: { id: string } }[];
   }, ref) => {
     useImperativeHandle(ref, () => (chatPanelRefReady.current ? {
-      focusInput: vi.fn(),
+      focusInput: chatPanelRefReady.focus,
       addWorkspacePath: addWorkspacePathSpy,
     } : null as unknown as { focusInput: () => void; addWorkspacePath: typeof addWorkspacePathSpy }));
 
@@ -1297,7 +1299,7 @@ describe('App workspace switch guard', () => {
     dirtyStateByAgent.alpha = true;
     dirtyStateByAgent.bravo = false;
     saveAllDirtyFilesByAgent.alpha.mockResolvedValue({ ok: true });
-    discardAllDirtyFilesByAgent.alpha.mockImplementation(() => {});
+    discardDirtyFilesFor.mockReset();
     sessionListSelects.seen.length = 0;
   });
 
@@ -1387,14 +1389,58 @@ describe('App workspace switch guard', () => {
     expect(sessionContext.setCurrentSession).not.toHaveBeenCalled();
   });
 
-  it('discards dirty files before switching when requested', async () => {
+  describe('staging a saved note', () => {
+    beforeEach(() => {
+      const server = createTestServer();
+      server.reset([makeNote({ text: 'A saved note' })]);
+      global.fetch = server.fetch;
+      chatPanelRefReady.activeTab = 'chat';
+      chatPanelRefReady.focus.mockClear();
+      mockViewport(false);
+    });
+
+    afterEach(() => {
+      chatPanelRefReady.activeTab = 'shared.md';
+      chatPanelRefReady.current = true;
+      clearComposerDrafts();
+    });
+
+    it('keeps source edits when the recipient has a slash draft', async () => {
+      composerDraftFor('agent:bravo:main').update({ text: '/help' });
+      render(<App />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Notes' }));
+      fireEvent.keyDown(await screen.findByRole('button', { name: 'Send to agent' }), { key: 'Enter' });
+      const recipients = await screen.findAllByRole('menuitemradio');
+      fireEvent.click(recipients[1]);
+      fireEvent.click(await screen.findByRole('button', { name: 'Discard and switch' }));
+      expect(await screen.findByText(/Finish what is in the chat composer/)).toBeInTheDocument();
+      expect(discardDirtyFilesFor).not.toHaveBeenCalled();
+      expect(discardAllDirtyFilesByAgent.alpha).not.toHaveBeenCalled();
+      expect(sessionContext.setCurrentSession).not.toHaveBeenCalled();
+    });
+
+    it('focuses once when Chat attaches after staging', async () => {
+      chatPanelRefReady.current = false;
+      const { rerender } = render(<App />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Notes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Attach as context' }));
+      await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Notes' })).toBeNull());
+      expect(composerDraftFor('agent:alpha:main').read().text).toContain('A saved note');
+      chatPanelRefReady.current = true;
+      rerender(<App />);
+      rerender(<App />);
+      expect(chatPanelRefReady.focus).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('discards the source workspace after switching when requested', async () => {
     render(<App />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Select Bravo' }));
     fireEvent.click(screen.getByRole('button', { name: 'Discard and switch' }));
 
     await waitFor(() => {
-      expect(discardAllDirtyFilesByAgent.alpha).toHaveBeenCalledTimes(1);
+      expect(discardDirtyFilesFor).toHaveBeenCalledExactlyOnceWith('alpha');
       expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main');
     });
   });
@@ -1518,7 +1564,7 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Discard and switch' }));
 
     await waitFor(() => {
-      expect(discardAllDirtyFilesByAgent.alpha).toHaveBeenCalledTimes(1);
+      expect(discardDirtyFilesFor).toHaveBeenCalledExactlyOnceWith('alpha');
       expect(sessionContext.spawnSession).toHaveBeenCalledWith({
         kind: 'root',
         agentName: 'Charlie',

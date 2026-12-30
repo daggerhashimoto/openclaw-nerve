@@ -131,6 +131,12 @@
     color: var(--color-muted-foreground);
     cursor: pointer;
   }
+  @media (pointer: coarse) {
+    .workboard-view {
+      min-width: 44px;
+      min-height: 44px;
+    }
+  }
   .workboard-view:hover {
     border-color: var(--color-edge);
     background-color: var(--color-hover);

@@ -45,6 +45,8 @@ export function WorkboardDag({ cards, boardName, agents, suggested = [] }: { car
   const at = useMemo(() => new Map(layout.nodes.map((node) => [node.card.id, node])), [layout.nodes]);
   const owner = (id: string | null | undefined) => (id ? agents.find((agent) => agent.id === id)?.name ?? id : 'Unassigned');
 
+  if (focus !== undefined && !at.has(focus)) setFocus(undefined);
+
   if (!layout.nodes.length) {
     return <p className="workboard-dag-caption type-small text-muted-foreground">No linked cards on {boardName}. Parent, child and blocking links show up here.</p>;
   }

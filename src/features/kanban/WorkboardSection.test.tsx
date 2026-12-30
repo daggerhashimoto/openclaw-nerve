@@ -86,6 +86,29 @@ describe('Workboard in Tasks', () => {
     expect(await screen.findByRole('button', { name: 'Done 0' })).toBeInTheDocument();
   });
 
+  it('clears selection when Done hides the selected card but another chain remains', async () => {
+    const cards = [
+      card,
+      { ...card, id: 'active', title: 'Active follow-up', parents: [card.id] },
+      { ...card, id: 'done', title: 'Published release', status: 'done', parents: [card.id] },
+    ];
+    fetchRoute.mockImplementation(async (path) => Response.json({ ok: true, ...(
+      path.endsWith('/boards') ? { boards: [{ id: 'ops', name: 'Operations' }] } : { cards }
+    ) }));
+    await open();
+    const done = screen.getByRole('button', { name: 'Done 1' });
+    fireEvent.click(done);
+    fireEvent.click(screen.getByRole('radio', { name: 'Graph' }));
+    fireEvent.click(screen.getByRole('button', { name: /Published release/ }));
+    const active = screen.getByRole('button', { name: /Active follow-up/ });
+    expect(active).toHaveAttribute('data-dim');
+    fireEvent.click(done);
+    expect(active).not.toHaveAttribute('data-dim');
+    expect(screen.getByRole('group', { name: /Card graph/ }).querySelector('[data-dim]')).toBeNull();
+    fireEvent.click(done);
+    expect(screen.getByRole('button', { name: /Published release/ })).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('updates the Done count after a card moves to Done', async () => {
     await open();
     fireEvent.change(screen.getByRole('combobox', { name: 'Status for ' + card.title }), { target: { value: 'done' } });

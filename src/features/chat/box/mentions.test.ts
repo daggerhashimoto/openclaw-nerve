@@ -1,11 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { applyMention, getMentionQuery } from './mentions';
+import { applyMention, getMentionQuery, mentionTokens } from './mentions';
 import { pillSegments } from './pills';
 
 const agents = new Set(['ada', 'main']);
 const pills = (text: string) => pillSegments(text, agents)
   .filter((segment) => segment.kind === 'pill')
   .map((segment) => segment.text);
+
+describe('references in text that is parsed already', () => {
+  const words = (text: string, parsed: boolean) => [...mentionTokens(text, { parsed })]
+    .map(({ start, end }) => text.slice(start, end)).filter((word) => word.length > 1);
+
+  it.each(['a ` then @ada', '~~~ @ada', '\\ @ada', '    @ada', '$$ and @ada'])('finds what no Markdown hides in %s', (text) => {
+    expect(words(text, true)).toEqual(['@ada']);
+  });
+
+  it('keeps the rules of the message box for what is still Markdown', () => {
+    expect(words('a ` then @ada`', false)).toEqual([]);
+    expect(words('$$ and $review', false)).toEqual([]);
+    expect(words('$$ and $review', true)).toEqual(['$review']);
+  });
+
+  it.each(['person@ada', 'https://example.test/(@ada)', '$5', '$PATH', '5$review'])('leaves %s alone', (text) => {
+    expect(words(text, true)).toEqual([]);
+  });
+});
 
 describe('composer references', () => {
   it.each([

@@ -17,6 +17,7 @@ import { FlowBlock } from './FlowBlock';
 import { parseFlowSpec } from './flowSpec';
 import { parseBeadLinkHref, type BeadLinkTarget } from '@/features/beads';
 import { DiffBlock } from '@/features/chat/DiffView';
+import { MENTION_BOUNDARY } from '@/features/chat/box/mentions';
 import { parsePatch } from '@/features/chat/patch';
 import { renderInlineChips } from './inlineChips';
 import { renderInlinePathReferences } from './inlineReferences';
@@ -287,6 +288,43 @@ function highlightText(text: string, query: string): React.ReactNode {
   );
 }
 
+type ParsedElement = React.ReactElement<{ children?: React.ReactNode; node?: { tagName?: string }; className?: string }>;
+
+/** Code, links and formulas are drawn as they are, with no paths, references or matches looked for in them. */
+function isLeftAlone({ type, props }: ParsedElement): boolean {
+  const tagName = typeof type === 'string' ? type : '';
+  const markdownTagName = props.node?.tagName ?? '';
+  if (tagName === 'code' || tagName === 'pre' || tagName === 'a' || markdownTagName === 'code' || markdownTagName === 'pre' || markdownTagName === 'a') {
+    return true;
+  }
+
+  // Skip KaTeX subtrees: their inner spans are pure presentation (math
+  // glyphs) and walking them for path-linkification / search-highlighting
+  // is both pointless and a real cost on every render of a message that
+  // contains equations.
+  const className = props.className ?? '';
+  return typeof className === 'string' && (className.includes('katex') || className === 'math');
+}
+
+/** Stands for code, a link, a formula, a picture or a chip: no reference begins right after one. */
+const NO_BOUNDARY = '\uFFFC';
+
+/** The character a node ends in, through any formatting around it, or nothing for a node without any. */
+function lastCharacter(node: React.ReactNode): string {
+  if (typeof node === 'string') return node.slice(-1);
+  if (Array.isArray(node)) {
+    for (let at = node.length - 1; at >= 0; at -= 1) {
+      const last = lastCharacter(node[at]);
+      if (last) return last;
+    }
+    return '';
+  }
+  if (!React.isValidElement(node)) return '';
+  if (node.type === 'br') return '\n';
+  const element = node as ParsedElement;
+  return isLeftAlone(element) || !element.props.children ? NO_BOUNDARY : lastCharacter(element.props.children);
+}
+
 function processChildren(
   children: React.ReactNode,
   options: {
@@ -296,17 +334,21 @@ function processChildren(
     onOpenWorkspacePath?: (path: string) => void | Promise<void>;
     references?: boolean;
   } = {},
+  /** The character before the children, where they go on within a line. */
+  before = '',
 ): React.ReactNode {
   const { searchQuery, pathLinkPrefixes, pathLinkAliases, onOpenWorkspacePath, references } = options;
   const renderWords = (text: string) => highlightText(text, searchQuery ?? '');
-  let afterElement = false;
+  let last = before;
 
   return React.Children.map(children, (child) => {
-    const glued = afterElement;
-    afterElement = React.isValidElement(child) && child.type !== 'br';
+    const previous = last;
+    last = lastCharacter(child) || previous;
     if (typeof child === 'string') {
       const renderPlainText = references
-        ? (text: string) => renderInlineChips(text, { renderText: renderWords, searchQuery, glued: glued && child.startsWith(text) })
+        ? (text: string, atStart?: boolean) => renderInlineChips(text, {
+            renderText: renderWords, searchQuery, glued: Boolean(atStart && previous) && !MENTION_BOUNDARY.test(previous),
+          })
         : renderWords;
       return renderInlinePathReferences(child, {
         prefixes: pathLinkPrefixes,
@@ -316,27 +358,10 @@ function processChildren(
       });
     }
 
-    if (React.isValidElement<{ children?: React.ReactNode; node?: { tagName?: string }; className?: string }>(child)) {
-      const tagName = typeof child.type === 'string' ? child.type : '';
-      const markdownTagName = child.props.node?.tagName ?? '';
-      if (tagName === 'code' || tagName === 'pre' || tagName === 'a' || markdownTagName === 'code' || markdownTagName === 'pre' || markdownTagName === 'a') {
-        return child;
-      }
-
-      // Skip KaTeX subtrees: their inner spans are pure presentation (math
-      // glyphs) and walking them for path-linkification / search-highlighting
-      // is both pointless and a real cost on every render of a message that
-      // contains equations.
-      const className = child.props.className ?? '';
-      if (typeof className === 'string' && (className.includes('katex') || className === 'math')) {
-        return child;
-      }
-
-      if (child.props.children) {
-        return React.cloneElement(child, {
-          children: processChildren(child.props.children, options),
-        });
-      }
+    if (React.isValidElement<ParsedElement['props']>(child) && !isLeftAlone(child) && child.props.children) {
+      return React.cloneElement(child, {
+        children: processChildren(child.props.children, options, previous),
+      });
     }
 
     return child;

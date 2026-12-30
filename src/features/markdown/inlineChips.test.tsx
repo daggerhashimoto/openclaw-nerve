@@ -36,6 +36,34 @@ describe('references in a message', () => {
     expect(container).toHaveTextContent('@ghost $unknown $5 $PATH me@designer');
   });
 
+  it('goes by the character before a reference, also when that one is formatted', () => {
+    expect(drawn('**(**@designer) and *[*$web-search]').chips()).toEqual(['@designer', '$web-search']);
+    expect(drawn('**Ask *(***@designer)').chips()).toEqual(['@designer']);
+    expect(drawn('**bold**@designer me**@designer** `(`@designer [(](https://x.com)@designer').chips()).toEqual([]);
+    expect(drawn('one\\\n@designer').chips()).toEqual(['@designer']);
+  });
+
+  it('tells a reference after a formatted word from the same one later in the text', () => {
+    const { chips } = drawn('**bold**@designer and @designer in /workspace/notes.md', {
+      pathLinkPrefixes: ['/workspace/'], onOpenWorkspacePath: vi.fn(),
+    });
+    expect(chips()).toEqual(['@designer']);
+  });
+
+  it('reads text that was parsed as words, not as Markdown once more', () => {
+    expect(drawn('A literal \\` before @designer and $web-search').chips()).toEqual(['@designer', '$web-search']);
+    expect(drawn('A path C:\\\\ (@designer) and \\~~~ @main').chips()).toEqual(['@designer', '@main']);
+    expect(drawn('Costs \\$\\$ a lot, so $web-search').chips()).toEqual(['$web-search']);
+    const wanted = known({ skills: new Map() });
+    drawn('A literal \\` before $web-search', { references: wanted });
+    expect(wanted.wantSkills).toHaveBeenCalled();
+  });
+
+  it('keeps prices, addresses, formulas and code plain beside a literal backtick', () => {
+    const { chips } = drawn('A \\` then $5, $PATH, me@designer, obsidian://x/(@designer), $plain$ and `@designer`\n\n    @designer');
+    expect(chips()).toEqual([]);
+  });
+
   it('draws no chip where nobody says who is known, or where a text did not ask for them', () => {
     expect(drawn('Ask @designer', { references: null }).chips()).toEqual([]);
     const { container } = render(<References.Provider value={known()}><MarkdownRenderer content="Ask @designer" /></References.Provider>);

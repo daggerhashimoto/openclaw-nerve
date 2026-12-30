@@ -138,12 +138,13 @@ export function renderInlinePathReferences(
     prefixes?: string[];
     aliases?: Record<string, string>;
     onOpenPath?: (path: string) => void | Promise<void>;
-    renderPlainText?: (text: string) => React.ReactNode;
+    /** `atStart` says that the piece is what the text begins with. */
+    renderPlainText?: (text: string, atStart?: boolean) => React.ReactNode;
   } = {},
 ): React.ReactNode {
   const { prefixes = [], aliases = {}, onOpenPath, renderPlainText = (value: string) => value } = options;
   if (!text || !onOpenPath || (prefixes.length === 0 && Object.keys(aliases).length === 0)) {
-    return renderPlainText(text);
+    return renderPlainText(text, true);
   }
 
   const tokens = text.split(/(\s+)/);
@@ -152,12 +153,12 @@ export function renderInlinePathReferences(
   const rendered = tokens.map((token, index) => {
     if (!token) return null;
     if (/^\s+$/.test(token)) {
-      return <React.Fragment key={`ws-${index}-${token}`}>{renderPlainText(token)}</React.Fragment>;
+      return <React.Fragment key={`ws-${index}-${token}`}>{renderPlainText(token, index === 0)}</React.Fragment>;
     }
 
     const pathSlice = findConfiguredPathSlice(token, prefixes, aliases);
     if (!pathSlice) {
-      return <React.Fragment key={`txt-${index}-${token}`}>{renderPlainText(token)}</React.Fragment>;
+      return <React.Fragment key={`txt-${index}-${token}`}>{renderPlainText(token, index === 0)}</React.Fragment>;
     }
 
     hasLink = true;
@@ -165,7 +166,7 @@ export function renderInlinePathReferences(
 
     return (
       <React.Fragment key={`path-${index}-${display}-${candidate}-${before}-${after}`}>
-        {before ? renderPlainText(before) : null}
+        {before ? renderPlainText(before, index === 0) : null}
         <a
           href={candidate}
           className="markdown-link"
@@ -183,5 +184,5 @@ export function renderInlinePathReferences(
     );
   });
 
-  return hasLink ? rendered : renderPlainText(text);
+  return hasLink ? rendered : renderPlainText(text, true);
 }

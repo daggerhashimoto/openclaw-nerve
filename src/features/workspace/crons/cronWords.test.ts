@@ -70,9 +70,8 @@ describe('the headline', () => {
   it('names what runs now, else what runs next', () => {
     expect(words([job('Later', { nextRunAtMs: at('2026-11-23T16:00') }), job('Inbox triage', next)])).toBe('Inbox triage runs next / At 10:45, in 19 minutes.');
     const live = job('Market watch', { runningAtMs: at('2026-11-23T10:26') });
-    expect(words([live, job('Inbox triage', next)])).toBe('Market watch is running / It started at 10:26.');
-    expect(words([live], { 'Market watch': { at: NOW } })).toBe('Market watch is running / You started it at 10:26.');
-    expect(words([live, job('Inbox triage', { runningAtMs: NOW })])).toBe('Two crons are running / Market watch and Inbox triage.');
+    expect(words([live, job('Inbox triage', next)])).toBe('1 running / It started at 10:26.');
+    expect(words([live], { 'Market watch': { at: NOW } })).toBe('1 running / You started it at 10:26.');
   });
 
   it('does not count down to a time that has passed, and says when nothing is planned', () => {

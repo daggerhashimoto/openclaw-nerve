@@ -15,20 +15,16 @@
     -->
     <style>
       @font-face {
-        font-family: 'iA Writer Quattro S';
-        src: url('/fonts/ia-writer-quattro/iAWriterQuattroS-Regular.woff2') format('woff2');
-        font-display: swap;
-      }
-      @font-face {
         font-family: 'IBM Plex Mono';
         src: url('/fonts/ibm-plex-mono/IBMPlexMono-Regular.woff2') format('woff2');
         font-display: swap;
       }
       :root,
+      :root[data-theme='dark'],
       :root[data-theme='dark'][data-world='workbench'] {
         color-scheme: dark;
         --background: #111318;
-        --heading: #F1F2F4;
+        --heading: #F2F3F5;
         --muted-foreground: #8F96A3;
         --primary: #1D4FE3;
         --primary-hover: #3462F2;
@@ -36,10 +32,11 @@
         --primary-foreground: #FFFFFF;
         --ring: rgba(122, 156, 255, 0.7);
       }
+      :root[data-theme='light'],
       :root[data-theme='light'][data-world='workbench'] {
         color-scheme: light;
-        --background: #F4F4F2;
-        --heading: #000000;
+        --background: #F4F4F3;
+        --heading: #101318;
         --muted-foreground: #5C636F;
         --primary: #1348DC;
         --primary-hover: #0640AC;
@@ -47,11 +44,95 @@
         --primary-foreground: #FFFFFF;
         --ring: rgba(9, 78, 206, 0.5);
       }
+      :root[data-theme='dark'][data-world='nord'] {
+        color-scheme: dark;
+        --background: #1B202B;
+        --heading: #ECEFF4;
+        --muted-foreground: #ACB9CF;
+      }
+      :root[data-theme='dark'][data-world='dracula'] {
+        color-scheme: dark;
+        --background: #191923;
+        --heading: #F8F8F2;
+        --muted-foreground: #B9B2D6;
+      }
+      :root[data-theme='dark'][data-world='catppuccin-mocha'] {
+        color-scheme: dark;
+        --background: #1E1E2E;
+        --heading: #F5E0DC;
+        --muted-foreground: #BAC2DE;
+      }
+      :root[data-theme='dark'][data-world='tokyo-night'] {
+        color-scheme: dark;
+        --background: #1A1B26;
+        --heading: #E0E7FF;
+        --muted-foreground: #A9B1D6;
+      }
+      :root[data-theme='light'][data-world='github-light'] {
+        color-scheme: light;
+        --background: #F6F8FA;
+        --heading: #1F2328;
+        --muted-foreground: #57606A;
+      }
+      :root[data-theme='light'][data-world='solarized-light'] {
+        color-scheme: light;
+        --background: #FDF6E3;
+        --heading: #002B36;
+        --muted-foreground: #50656B;
+      }
+      :root[data-theme='dark'][data-world='ayu-dark'] {
+        color-scheme: dark;
+        --background: #0B0E14;
+        --heading: #F2EDE4;
+        --muted-foreground: #96A3AF;
+      }
+      :root[data-theme='dark'][data-world='ayu-mirage'] {
+        color-scheme: dark;
+        --background: #191E2B;
+        --heading: #FFF1D6;
+        --muted-foreground: #ADB6C8;
+      }
+      :root[data-theme='light'][data-world='ayu-light'] {
+        color-scheme: light;
+        --background: #FAFAFA;
+        --heading: #202832;
+        --muted-foreground: #596572;
+      }
+      :root[data-theme='dark'][data-world='aura'] {
+        color-scheme: dark;
+        --background: #15141B;
+        --heading: #FAF6FF;
+        --muted-foreground: #B5A9D0;
+      }
+      :root[data-theme='dark'][data-world='gruvbox-dark'] {
+        color-scheme: dark;
+        --background: #1D2021;
+        --heading: #FBF1C7;
+        --muted-foreground: #BDAE93;
+      }
+      :root[data-theme='light'][data-world='gruvbox-light'] {
+        color-scheme: light;
+        --background: #FBF1C7;
+        --heading: #282828;
+        --muted-foreground: #665C54;
+      }
+      :root[data-theme='dark'][data-world='rose-pine'] {
+        color-scheme: dark;
+        --background: #191724;
+        --heading: #F6E5EB;
+        --muted-foreground: #B3AEC9;
+      }
+      :root[data-theme='dark'][data-world='one-dark'] {
+        color-scheme: dark;
+        --background: #191D24;
+        --heading: #F0F3F9;
+        --muted-foreground: #ABB2BF;
+      }
       :root[data-theme='dark'][data-world='night-light'] {
         color-scheme: dark;
-        --background: #06080E;
-        --heading: #F7F1E6;
-        --muted-foreground: #8C94A6;
+        --background: #0B0E14;
+        --heading: #EDF1F7;
+        --muted-foreground: #8B94A6;
         --primary: #1F5CE6;
         --primary-hover: #2C67EF;
         --primary-edge: #0B2E80;
@@ -60,9 +141,9 @@
       }
       :root[data-theme='light'][data-world='night-light'] {
         color-scheme: light;
-        --background: #F3F5F9;
-        --heading: #05070D;
-        --muted-foreground: #566072;
+        --background: #F2F4F8;
+        --heading: #0B111C;
+        --muted-foreground: #59636F;
         --primary: #1A56D2;
         --primary-hover: #1245AD;
         --primary-edge: #0C347F;
@@ -85,7 +166,7 @@
           max(1.0667rem, env(safe-area-inset-left, 0px));
         background: var(--background);
         color: var(--heading);
-        font-family: 'iA Writer Quattro S', 'Helvetica Neue', Arial, sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
         font-size: 0.9333rem;
         font-weight: 400;
         line-height: 1.3333rem;
@@ -104,9 +185,9 @@
       .mark svg { width: 1.4667rem; height: 1.4667rem; }
       h1 {
         margin: 1.8667rem 0 0;
-        font-family: 'IBM Plex Serif', Georgia, serif;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
         font-size: 1.7067rem;
-        font-weight: 400;
+        font-weight: 600;
         line-height: 2.1333rem;
       }
       p { margin: 0.2667rem 0 1.6rem; color: var(--muted-foreground); }
@@ -117,9 +198,8 @@
         min-height: 36px;
         padding: 0 0.6667rem;
         border: 1px solid var(--primary);
-        border-radius: 0.2667rem;
+        border-radius: 0.5333rem;
         background: var(--primary);
-        box-shadow: inset 0 -2px 0 0 var(--primary-edge);
         color: var(--primary-foreground);
         text-decoration: none;
       }

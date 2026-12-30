@@ -1,6 +1,7 @@
 /** Tests for the card of a chat this one started. */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AgentIdentityProvider } from '@/features/identity/agentIdentity';
 import type { ProgressCard } from '@/features/progress/cardModel';
 import { HandedChat } from './HandedChat';
 import { TranscriptEnvProvider } from './transcript/env';
@@ -19,7 +20,9 @@ const card = (...statuses: ('completed' | 'in_progress' | 'pending')[]) => ({
 function show(onOpen = vi.fn()) {
   render(
     <TranscriptEnvProvider value={{ agentName: 'Ada', describeParty: () => ({ name: 'Bo', listed: true }) as never }}>
-      <HandedChat sessionKey={KEY} title="Count the files" onOpen={onOpen} />
+      <AgentIdentityProvider value={{ forge: { emoji: '🔨' } }}>
+        <HandedChat sessionKey={KEY} agentId="main" title="Count the files" onOpen={onOpen} />
+      </AgentIdentityProvider>
     </TranscriptEnvProvider>,
   );
   return onOpen;
@@ -31,6 +34,7 @@ describe('HandedChat', () => {
   it('names the agent and the task, tells the step it is at, and opens the chat', () => {
     Object.assign(world, { busy: true, card: card('completed', 'in_progress', 'pending') });
     const onOpen = show();
+    expect(screen.getByText('🔨')).toBeInTheDocument();
     expect(screen.getByText('Count the files')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^Count the files, Bo works on it, .*Step 2/ }));
     expect(onOpen).toHaveBeenCalledWith(KEY);

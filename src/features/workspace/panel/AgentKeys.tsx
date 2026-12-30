@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { DndContext, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors } from '@dnd-kit/core';
 import { Ellipsis } from 'lucide-react';
 import { AgentKey, AgentKeyButton, KeyWordButton } from '@/components/ui/AgentKey';
-import { Menu, MenuChoice, MenuChoices, MenuContent, MenuTrigger } from '@/components/ui/Menu';
+import { Menu, MenuChoice, MenuChoices, MenuContent, MenuItem, MenuLabel, MenuRule, MenuTrigger } from '@/components/ui/Menu';
+import { useAgentOrder } from './agentOrder';
 import { keysThatFit } from './keysThatFit';
 
 export interface BarAgent {
@@ -9,6 +11,44 @@ export interface BarAgent {
   name: string;
   /** From useAgents(): over every agent there is, so an agent keeps its letters everywhere. */
   letters: string;
+}
+
+function MovableKey({ agent, picked, onPick, shift }: {
+  agent: BarAgent;
+  picked: boolean;
+  onPick: (id: string) => void;
+  shift: (step: number) => void;
+}) {
+  const { setNodeRef, listeners, transform } = useDraggable({ id: agent.id });
+  const { setNodeRef: drop, isOver } = useDroppable({ id: agent.id });
+  return (
+    <span ref={drop} className="flex">
+      <span
+        ref={setNodeRef}
+        className="relative flex"
+        style={transform ? { transform: `translateX(${transform.x}px)`, zIndex: 1 } : undefined}
+      >
+        <AgentKeyButton
+          {...listeners}
+          name={agent.name}
+          letters={agent.letters}
+          agentId={agent.id}
+          picked={picked}
+          title={`${agent.name} · Drag or use Alt + Left/Right to move`}
+          aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+          className={isOver && !transform ? 'touch-none ring-2 ring-ring' : 'touch-none'}
+          onDragStart={event => event.preventDefault()}
+          onClick={() => onPick(agent.id)}
+          onKeyDown={event => {
+            if (!event.altKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+            event.preventDefault();
+            event.stopPropagation();
+            shift(event.key === 'ArrowLeft' ? -1 : 1);
+          }}
+        />
+      </span>
+    </span>
+  );
 }
 
 interface AgentKeysProps {
@@ -59,35 +99,70 @@ export function AgentKeys({ agents, picked, onPick, all = false, label }: AgentK
     return () => observer.disconnect();
   }, []);
 
-  const shown = keysThatFit(agents.length, room, all);
-  const keys = agents.slice(0, shown);
-  const rest = agents.slice(shown);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const [dragging, setDragging] = useState(false);
+  const [arranging, setArranging] = useState(false);
+  const { ordered, move, manual, reset } = useAgentOrder(agents, dragging);
+  const shown = Math.min(ordered.length, keysThatFit(ordered.length + Number(manual), room, all));
+  const keys = ordered.slice(0, shown);
+  const rest = ordered.slice(shown);
   const hidden = rest.find((agent) => agent.id === picked);
 
   return (
     <div ref={group} role="group" aria-label={label} className="panel-keys">
       {all && <KeyWordButton picked={picked === null} aria-label="All agents" onClick={() => onPick(null)}>All</KeyWordButton>}
-      {keys.map((agent) => (
-        <AgentKeyButton key={agent.id} name={agent.name} letters={agent.letters} agentId={agent.id} picked={picked === agent.id} onClick={() => onPick(agent.id)} />
-      ))}
-      {rest.length > 0 && (
-        <Menu>
+      <DndContext
+        sensors={sensors}
+        collisionDetection={pointerWithin}
+        onDragStart={() => setDragging(true)}
+        onDragCancel={() => setDragging(false)}
+        onDragEnd={({ active, over }) => {
+          setDragging(false);
+          if (over) move(String(active.id), String(over.id));
+        }}
+      >
+        {keys.map((agent, index) => (
+          <MovableKey
+            key={agent.id} agent={agent} picked={picked === agent.id} onPick={onPick}
+            shift={step => {
+              const target = keys[index + step];
+              if (target) move(agent.id, target.id);
+            }}
+          />
+        ))}
+      </DndContext>
+      {(rest.length > 0 || manual) && (
+        <Menu onOpenChange={open => { if (!open) setArranging(false); }}>
           <MenuTrigger>
             {hidden
               ? <AgentKeyButton name={hidden.name} letters={hidden.letters} agentId={hidden.id} picked aria-label={`${hidden.name}, and more agents`} />
               : <KeyWordButton aria-label="More agents" title="More agents" className="panel-keys-more"><Ellipsis aria-hidden="true" /></KeyWordButton>}
           </MenuTrigger>
           <MenuContent>
-            <MenuChoices label={label} value={hidden?.id ?? ''} onValueChange={onPick}>
-              {rest.map((agent) => (
-                <MenuChoice key={agent.id} value={agent.id}>
-                  <span className="flex items-center gap-[0.6667rem]">
-                    <AgentKey size={22} name={agent.name} letters={agent.letters} agentId={agent.id} decorative />
-                    {agent.name}
-                  </span>
-                </MenuChoice>
-              ))}
-            </MenuChoices>
+            {arranging ? (
+              <>
+                <MenuLabel>Move to front</MenuLabel>
+                {ordered.slice(1).map(agent => (
+                  <MenuItem key={agent.id} onSelect={() => move(agent.id, ordered[0].id)}>{agent.name}</MenuItem>
+                ))}
+              </>
+            ) : (
+              <>
+                <MenuChoices label={label} value={hidden?.id ?? ''} onValueChange={onPick}>
+                  {rest.map((agent) => (
+                    <MenuChoice key={agent.id} value={agent.id}>
+                      <span className="flex items-center gap-[0.6667rem]">
+                        <AgentKey size={22} name={agent.name} letters={agent.letters} agentId={agent.id} decorative />
+                        {agent.name}
+                      </span>
+                    </MenuChoice>
+                  ))}
+                </MenuChoices>
+                {rest.length > 0 && ordered.length > 1 && <MenuRule />}
+                {ordered.length > 1 && <MenuItem onSelect={event => { event.preventDefault(); setArranging(true); }}>Move to front…</MenuItem>}
+                {manual && <MenuItem onSelect={reset}>Recent activity</MenuItem>}
+              </>
+            )}
           </MenuContent>
         </Menu>
       )}

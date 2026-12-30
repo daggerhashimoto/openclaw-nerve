@@ -147,9 +147,14 @@ it('only acknowledges the matching reply once its content enters the visible cha
   });
   const onRead = vi.fn();
   const view = render(<ChatPanel {...panel} replyMarker={marker} onReadReply={onRead} />);
-  await waitFor(() => expect(view.container.querySelector('[data-new-reply] .turn-body')).toHaveTextContent('Ready to test'), { timeout: 8000 });
+  // The lazy fallback has the same text, but the reply cannot be acknowledged until Markdown is ready.
+  const target = await waitFor(() => {
+    const body = view.container.querySelector('[data-new-reply] .turn-body')!;
+    expect(body).toHaveTextContent('Ready to test');
+    expect(body.querySelector('[data-loading-reply]')).toBeNull();
+    return body;
+  }, { timeout: 8000 });
   expect(screen.getByText('New since you left')).toBeVisible();
-  const target = view.container.querySelector('[data-new-reply] .turn-body')!;
   const box = (top: number) => ({ top, bottom: top + 40, height: 40, width: 240 }) as DOMRect;
   screen.getByRole('log').getBoundingClientRect = () => box(100);
   target.getBoundingClientRect = () => box(200);

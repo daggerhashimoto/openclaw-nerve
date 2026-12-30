@@ -8,9 +8,9 @@ import { NeedFrame } from './NeedFrame';
 import type { Press, RunFailure, TaskReview } from './needs';
 
 /** A press that can be refused, with the reason to show. */
-function usePress(press: Press | undefined) {
+function usePress(press: Press | undefined, previous?: string) {
   const [busy, setBusy] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(previous ? `Not sent: ${previous}` : null);
   const go = async () => {
     if (!press || busy) return;
     setBusy(true);
@@ -34,9 +34,19 @@ function useMinute(): number {
 }
 
 /** The last run failed: which and when, what happens next, another try, and a way to be done with it. */
-export function FailedNeed({ failure, onLeave }: { failure: RunFailure; onLeave: () => void }) {
+export function FailedNeed({ failure, disconnected = false, onLeave }: { failure: RunFailure; disconnected?: boolean; onLeave: () => void }) {
   const now = useMinute();
-  const { busy, refused, go } = usePress(failure.again?.press);
+  const { retry } = failure;
+  const press: Press | undefined = retry ? async () => {
+    const result = await retry.send();
+    if (result.ok) return null;
+    if ('missing' in result) {
+      return `Nothing was sent: ${result.missing.join(', ')} ${result.missing.length === 1 ? 'is' : 'are'} no longer available. Reattach the missing files in a new message.`;
+    }
+    return `Not sent: ${result.error}`;
+  } : failure.again?.press;
+  const { busy, refused, go } = usePress(disconnected ? undefined : press, retry?.refused);
+  const unavailable = disconnected ? 'Reconnect to retry.' : !retry ? 'This tab can’t verify the original message for this run.' : undefined;
   const title = failureTitle(failure, now);
   const note = failureNote(failure, now);
   const root = useRef<HTMLElement>(null);
@@ -47,8 +57,15 @@ export function FailedNeed({ failure, onLeave }: { failure: RunFailure; onLeave:
       state="error"
       title={title}
       aria-label={title}
-      data-stands={`failed ${failure.what} ${failure.at}`}
+      data-stands={`failed ${failure.key ?? `${failure.what} ${failure.at}`} ${disconnected ? 'offline' : ''}`}
       className="is-short"
+      aside={retry !== undefined && (
+        <Button
+          size="small" variant={unavailable ? 'outline' : 'main'} disabled={Boolean(unavailable)} busy={busy}
+          title={unavailable ?? 'Send the original message again, with its files. Your draft stays here.'}
+          aria-description={unavailable} onClick={go}
+        >Retry</Button>
+      )}
       beside={failure.dismiss && <ToolButton icon={X} label="Dismiss" title="Dismiss: this failure was seen" onClick={failure.dismiss} />}
     >
       {(note || refused || failure.see || failure.again) && (
@@ -59,7 +76,7 @@ export function FailedNeed({ failure, onLeave }: { failure: RunFailure; onLeave:
           </div>
           <div className="ok-buttons">
             {failure.see && <Button onClick={failure.see.press}>{failure.see.label}</Button>}
-            {failure.again && <Button variant="main" busy={busy} onClick={go}>{failure.again.label}</Button>}
+            {failure.again && <Button variant={disconnected ? 'outline' : 'main'} disabled={disconnected} aria-label="Run now" busy={busy} onClick={go}>{failure.again.label}</Button>}
           </div>
         </div>
       )}

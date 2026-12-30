@@ -3,39 +3,47 @@
  * and color, all at weight 400, so size, face and color carry the order. A color utility beside
  * the class wins (type-small text-red-text).
  *
+ * The UI and the headings are the system's own face (--font-heading); reading and controls follow
+ * it too (--font-sans), so a named face picked in Settings replaces one thing everywhere.
+ *
  * The brief's pixels are at a text size of 15, so 1rem is 15 of them.
  */
 @source inline("type-{display,heading,question,title,card,reading,text,small,mono}");
 @utility type-display {
-  font-family: var(--font-serif);
+  font-family: var(--font-heading);
+  font-weight: 600;
   font-size: calc(32rem / 15);
   line-height: calc(38rem / 15);
   letter-spacing: 0;
   color: var(--color-heading);
 }
 @utility type-heading {
-  font-family: var(--font-serif);
+  font-family: var(--font-heading);
+  font-weight: 600;
   font-size: calc(25.6rem / 15);
   line-height: calc(32rem / 15);
   letter-spacing: 0;
   color: var(--color-heading);
 }
 @utility type-question {
-  font-family: var(--font-serif);
+  font-family: var(--font-heading);
+  font-weight: 500;
   font-size: calc(21.6rem / 15);
   line-height: calc(30rem / 15);
-  letter-spacing: 0.005em;
+  letter-spacing: 0;
   color: var(--color-heading);
 }
 @utility type-title {
-  font-family: var(--font-serif);
+  font-family: var(--font-heading);
+  font-weight: 600;
   font-size: calc(18.4rem / 15);
   line-height: calc(24rem / 15);
   letter-spacing: 0;
   color: var(--color-heading);
 }
 @utility type-card {
-  font-family: var(--font-serif);
+  font-family: var(--font-heading);
+  font-weight: 500;
   font-size: 1rem;
   line-height: calc(22rem / 15);
   letter-spacing: 0;

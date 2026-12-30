@@ -142,7 +142,7 @@ export const MessageBox = memo(function MessageBox({
 
   const canStop = isGenerating && intervention?.canStop === true;
   const commands = showCommandPaletteButton ? onOpenCommandPalette : undefined;
-  const quietMain = wantsOk || (state === 'review') || (state === 'failed' && failure?.again !== undefined);
+  const quietMain = wantsOk || state === 'review' || (state === 'failed' && !disconnected && Boolean(failure?.again || failure?.retry));
 
   return (
     <div ref={foot} className="chat-foot" data-state={state}>
@@ -176,13 +176,14 @@ export const MessageBox = memo(function MessageBox({
           />
         ) : <FoldedQuestion control={control} agent={agent} onOpen={openQuestion} />)}
         {state === 'review' && review && <ReviewNeed key={review.id} review={review} />}
-        {state === 'failed' && failure && <FailedNeed key={`${failure.what} ${failure.at}`} failure={failure} onLeave={focusField} />}
+        {state === 'failed' && failure && <FailedNeed key={failure.key ?? `${failure.what} ${failure.at}`} failure={failure} disconnected={disconnected} onLeave={focusField} />}
         {intervention && <WaitingMessages value={intervention} />}
         <ModelNotes model={model} />
         <InputBar
           ref={attachBar}
           onSend={send}
           question={field}
+          predictionsDisabled={needsYou || Boolean(intervention?.rows.length || intervention?.more)}
           state={state === 'ok' && !denies ? (isGenerating ? 'working' : 'rest') : state}
           quietMain={quietMain}
           column={column}

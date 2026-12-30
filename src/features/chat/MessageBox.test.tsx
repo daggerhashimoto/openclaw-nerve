@@ -166,22 +166,62 @@ describe('what the box is for', () => {
 
   it('failed: says so with a red lamp, and has one filled button', async () => {
     const again = vi.fn(async () => null);
-    await show({ needs: { failure: { what: 'Inbox triage', at: Date.now() - 60_000, next: Date.now() + 60_000, again: { label: 'Run now', press: again } } } });
+    await show({ needs: { failure: { what: 'Inbox triage', at: Date.now() - 60_000, next: Date.now() + 60_000, again: { label: 'Run', press: again } } } });
     expect(lamp()).toHaveAttribute('data-state', 'error');
     expect(screen.getByRole('heading')).toHaveTextContent(/^Inbox triage failed /);
     expect(screen.getByText(/^It tries again by itself /)).toBeInTheDocument();
-    expect(filled()).toEqual(['Run now']);
+    expect(filled()).toEqual(['Run']);
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     fireEvent.click(button('Run now'));
     await waitFor(() => expect(again).toHaveBeenCalledOnce());
   });
 
   it('says why a run did not start, and keeps Send filled when there is nothing to press', async () => {
-    const { change } = await show({ needs: { failure: { what: 'Inbox triage', again: { label: 'Run now', press: async () => 'The run did not start.' } } } });
+    const { change } = await show({ needs: { failure: { what: 'Inbox triage', again: { label: 'Run', press: async () => 'The run did not start.' } } } });
     fireEvent.click(button('Run now'));
     expect(await screen.findByRole('alert')).toHaveTextContent('The run did not start.');
     change({ needs: { failure: { what: 'The last run', reason: 'The model was busy' } } });
     expect(screen.getByText('The model was busy.')).toBeInTheDocument();
     expect(filled()).toEqual(['Send']);
+  });
+
+  it('retries the service failure once from the heading, never the draft, and reports missing files', async () => {
+    const reason = 'The AI service needs a short break. Please try again in a few minutes.';
+    const { promise, resolve } = Promise.withResolvers<{ ok: false; missing: string[]; rest: boolean }>();
+    const send = vi.fn(() => promise);
+    const at = new Date().setHours(4, 39, 0, 0);
+    await show({ needs: { failure: { what: 'The last run', reason, at, retry: { sessionKey: CHAT, key: 'r1', send } } } });
+    write('My unsent draft');
+    expect(screen.getByRole('heading')).toHaveTextContent('The last run failed at 04:39');
+    expect(screen.getByText(reason)).toBeVisible();
+    expect(filled()).toEqual(['Retry']);
+    const retry = button('Retry');
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    expect(retry).toHaveAttribute('aria-busy', 'true');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith();
+    await act(async () => { resolve({ ok: false, missing: ['plan.pdf'], rest: true }); });
+    expect(screen.getByRole('alert')).toHaveTextContent('Nothing was sent: plan.pdf is no longer available.');
+    expect(field()).toHaveValue('My unsent draft');
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('keeps Retry unavailable without a verified turn or a connection, and removes it during a run', async () => {
+    const failure = { what: 'The last run', retry: null };
+    const { change } = await show({ needs: { failure } });
+    expect(button('Retry')).toBeDisabled();
+    expect(button('Retry')).toHaveAccessibleDescription(/verify the original message/);
+    expect(filled()).toEqual(['Send']);
+    const send = vi.fn(async () => ({ ok: true as const }));
+    const known = { ...failure, retry: { sessionKey: CHAT, key: 'r1', send } };
+    change({ needs: { failure: known, disconnected: true } });
+    expect(button('Retry')).toBeDisabled();
+    expect(button('Retry')).toHaveAccessibleDescription('Reconnect to retry.');
+    fireEvent.click(button('Retry'));
+    change({ needs: { failure: known }, isGenerating: true });
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('can be done with a failure, and gives the focus to the field', async () => {

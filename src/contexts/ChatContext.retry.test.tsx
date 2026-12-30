@@ -238,6 +238,62 @@ describe('a failing model provider', () => {
       kit.state.history = { messages: recorded };
     });
 
+    it.each(['replay', 'other run fails', 'unidentified run fails'])('recovers the exact failed prompt from a keyed terminal error: %s', async (next) => {
+      const kit = await setup();
+      await kit.send('Read the report');
+      const key = String(kit.sends()[0].idempotencyKey);
+      const messages = [
+        { role: 'user', content: 'Read the report', timestamp: Date.now(), idempotencyKey: `${key}:user`, __openclaw: { id: 'p1', seq: 1 } },
+        { role: 'assistant', content: FAILURE, stopReason: 'error', timestamp: Date.now(), __openclaw: { id: 'a1', seq: 2, runId: key, runTerminal: true } },
+      ];
+      await kit.set({ room: 'agent:ada:main' });
+      await kit.set({ history: { messages }, room: ROOM });
+      await kit.pass(400);
+      const offer = kit.get().failedTurn!;
+      expect(offer).toMatchObject({ sessionKey: ROOM, key });
+      if (next === 'replay') {
+        await kit.again();
+        expect(kit.sends()[1]).toMatchObject({ sessionKey: ROOM, message: 'Read the report' });
+      } else {
+        // The newer error has the same words and no prompt in the transcript.
+        const runId = next === 'other run fails' ? 'other' : undefined;
+        kit.emit({ type: 'event', event: 'chat', payload: { sessionKey: ROOM, runId, state: 'error', errorMessage: FAILURE } });
+        expect(kit.get().failedTurn).toBeNull();
+        expect((await offer.send()).ok).toBe(false);
+        expect(kit.sends()).toHaveLength(1);
+      }
+    });
+
+    it('consumes the offer only once when both Retry and Try again are pressed', async () => {
+      const kit = await setup();
+      await kit.fail(await kit.send('Read this', undefined, withFile()));
+      const offer = kit.get().failedTurn!;
+      await act(async () => {
+        const both = Promise.all([offer.send(), offer.send()]);
+        await vi.advanceTimersByTimeAsync(500);
+        expect((await both).filter(reply => reply.ok)).toHaveLength(1);
+      });
+      expect(kit.sends()).toHaveLength(2);
+    });
+
+    it('revokes a held retry on disconnect, session replacement, a switch or another failed run', async () => {
+      const kit = await setup();
+      await kit.fail(await kit.send('Read this'));
+      const offer = kit.get().failedTurn!;
+      await kit.set({ connectionState: 'reconnecting' });
+      expect((await offer.send()).ok).toBe(false);
+      await kit.set({ connectionState: 'connected', sessions: [{ key: ROOM, sessionId: 'new' }] });
+      expect(kit.get().failedTurn).toBeNull();
+      expect((await offer.send()).ok).toBe(false);
+      await kit.set({ room: 'agent:ada:main' });
+      expect((await offer.send()).ok).toBe(false);
+      await kit.set({ room: ROOM, sessions: [{ key: ROOM, sessionId: 's' }] });
+      await kit.fail(failingRun(ROOM, 'other'));
+      expect(kit.get().failedTurn).toBeNull();
+      expect((await offer.send()).ok).toBe(false);
+      expect(kit.sends()).toHaveLength(1);
+    });
+
     it('sends nothing when a run starts while the files are read', async () => {
       const kit = await setup();
       const run = await kit.send('Read this', undefined, withFile());

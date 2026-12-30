@@ -58,13 +58,13 @@ export function DeskHead({
     words = (
       <span data-testid="today-paragraph-shimmer">
         <span className="sr-only" role="status">Summarizing the day</span>
-        <SummaryShimmer widths={compact ? ['100%', '96%', '54%'] : ['100%', '61%']} />
+        <SummaryShimmer widths={['61%']} />
       </span>
     );
   }
   const at = !since && sentence.at !== undefined && sentence.text ? sentence.at : asOf;
   return (
-    <header className="desk-head paper-wash" data-plain={!shown || !words || undefined}>
+    <header className="desk-head" data-plain={!shown || !words || undefined}>
       <div className="desk-head-words">
         {shown && words ? (
           <>

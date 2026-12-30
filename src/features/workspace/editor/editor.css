@@ -106,7 +106,7 @@
     margin: calc(10 * var(--u)) 0 calc(14 * var(--u));
     padding: calc(7 * var(--u)) 0 calc(8 * var(--u));
     border: 1px solid var(--editor-line);
-    border-radius: calc(4 * var(--u));
+    border-radius: var(--r-md);
     background-color: var(--editor-ground);
   }
   .change-lines > p {

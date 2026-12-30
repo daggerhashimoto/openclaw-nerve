@@ -1,5 +1,5 @@
-import { memo, useMemo, useState } from 'react';
-import { Check, Copy, Pin } from 'lucide-react';
+import { memo, useContext, useMemo, useState } from 'react';
+import { Check, Copy, Pin, Quote, Reply } from 'lucide-react';
 import { AgentKey } from '@/components/ui/AgentKey';
 import { RuleNode } from '@/components/ui/Diamond';
 import { ToolButton } from '@/components/ui/ToolButton';
@@ -7,17 +7,19 @@ import type { SessionPlan } from '@/features/progress/SessionPlan';
 import type { PaneState } from '@/lib/paneState';
 import { formatClock, formatDay, formatDuration } from '@/lib/timeWords';
 import { RetryTurn, type FailedTurn } from '../components/RetryTurn';
+import { replyContext, selectedWords } from '../messageActions';
 import type { ChatMsg } from '../types';
 import { holdsQuery } from '../useMessageSearch';
+import { AgentAttribution } from './AgentAttribution';
 import { AskHead } from './AskHead';
 import { Answer, ArrivingAnswer } from './Answer';
 import { DividerLine } from './DividerLine';
-import { useTranscriptEnv } from './env';
+import { ComposeLocked, useTranscriptEnv } from './env';
 import { handedBy, type Handed } from './handed';
 import { LineRow } from './LineRow';
 import { PausedPlan } from './PlanSteps';
 import { restOnceDrawn } from './rest';
-import { reportsFailure, rowKey } from './rows';
+import { askOf, reportsFailure, rowKey } from './rows';
 import type { TranscriptRun, TranscriptWaits } from './run';
 import { stepsOf } from './steps';
 import { turnAsMarkdown, workKey, type Turn, type TurnPart } from './turns';
@@ -89,19 +91,10 @@ function cardsOf(parts: readonly TurnPart[]): (readonly Handed[])[] {
 
 /** Where a message came from that nobody asked for here. */
 function CameFrom({ row }: { row: ChatMsg }) {
-  const { describeParty, onOpenSession, sessionKey } = useTranscriptEnv();
   const { delivery } = row;
   if (!delivery || delivery.from === 'post') return null;
-  const party = delivery.sessionKey ? describeParty?.({ sessionKey: delivery.sessionKey, sessionLabel: delivery.name }) : undefined;
-  const words = party ? `From ${party.name}${party.chat ? `, ${party.chat}` : ''}` : delivery.name ? `From ${delivery.name}` : DELIVERED[delivery.from];
-  const from = delivery.sessionKey;
-  return (
-    <p className="turn-under">
-      {from && party?.listed && from !== sessionKey && onOpenSession
-        ? <button type="button" className="turn-from reach" onClick={() => onOpenSession(from)}>{words}</button>
-        : words}
-    </p>
-  );
+  const who = delivery.sessionKey ? { sessionKey: delivery.sessionKey, sessionLabel: delivery.name } : undefined;
+  return <AgentAttribution who={who} fallback={delivery.name ? `From ${delivery.name}` : DELIVERED[delivery.from]} />;
 }
 
 /** How the turn stands, for the key beside it. */
@@ -145,6 +138,7 @@ export const TurnView = memo(function TurnView({ turn, first, last, day, openedA
         {part.row === newFrom && before?.kind !== 'work' && <DividerLine label="New since you left" />}
         <Answer row={part.row} handed={handedTo[i]} searchQuery={queryFor(part.row)} />
         {part.row.delivery && <CameFrom row={part.row} />}
+        <MessageTools row={part.row} />
       </div>
     );
   });
@@ -158,7 +152,12 @@ export const TurnView = memo(function TurnView({ turn, first, last, day, openedA
           {ask?.pending && <span className="type-small">Sending</span>}
           {ask?.failed && !ask.unconfirmed && <span className="type-small text-red-text">Not sent</span>}
         </div>
-        {ask && <div className="turn-head" data-row-key={rowKey(ask)}><AskHead row={ask} searchQuery={queryFor(ask)} reveal={revealAt(ask)} /></div>}
+        {ask && (
+          <div className="turn-head" data-row-key={rowKey(ask)}>
+            <AskHead row={ask} searchQuery={queryFor(ask)} reveal={revealAt(ask)} />
+            <MessageTools row={ask} prompt />
+          </div>
+        )}
         {(hasReply || run) && <AgentKey className="turn-key" name={agentName} letters={agentLetters} agentId={agentId} state={stateOf(turn, last, run, waits)} />}
         {(parts.length > 0 || run || plan || failedTurn) && (
           <div className="turn-reply">
@@ -171,6 +170,37 @@ export const TurnView = memo(function TurnView({ turn, first, last, day, openedA
         {onPin && <TurnTools turn={turn} pinned={pinned} onPin={onPin} busy={Boolean(run)} />}
       </article>
     </>
+  );
+});
+
+const MessageTools = memo(function MessageTools({ row, prompt = false }: { row: ChatMsg; prompt?: boolean }) {
+  const { agentName, describeParty, onCompose } = useTranscriptEnv();
+  const composeLocked = useContext(ComposeLocked);
+  if (!onCompose || row.questionSummary || row.streaming || row.pending || row.isThinking) return null;
+  const ask = prompt ? askOf(row) : null;
+  const text = ask ? ask.text : row.rawText;
+  if (!text.trim()) return null;
+
+  const sender = () => {
+    if (row.agentMessage) return describeParty?.(row.agentMessage).name ?? row.agentMessage.sessionLabel ?? 'Another agent';
+    if (ask) return ask.cron ? ask.cron.name || 'Cron' : 'You';
+    const from = row.delivery;
+    if (!from || from.from === 'post') return agentName;
+    const party = from.sessionKey && describeParty?.({ sessionKey: from.sessionKey, sessionLabel: from.name });
+    return (party && party.name) || from.name || (from.from === 'cron' ? 'Cron' : from.from === 'subagent' ? 'Helper' : 'Another agent');
+  };
+  return (
+    <div className="turn-message-tools">
+      <ToolButton icon={Reply} label="Reply" disabled={composeLocked}
+        onClick={() => onCompose({ kind: 'reply', reply: replyContext(sender(), text) })} />
+      <ToolButton icon={Quote} label="Quote" disabled={composeLocked}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => {
+          const message = event.currentTarget.closest(prompt ? '.turn-head' : '.turn-answer');
+          const body = message?.querySelector(prompt ? '.turn-ask' : '.turn-body');
+          onCompose({ kind: 'quote', text: selectedWords(body ?? null) ?? text });
+        }} />
+    </div>
   );
 });
 

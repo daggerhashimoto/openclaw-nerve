@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RuleNode } from '@/components/ui/Diamond';
 import { Button } from '@/components/ui/button';
 import { Toast } from '@/components/ui/Toast';
@@ -13,6 +13,7 @@ import type { KanbanCardProps } from './KanbanCard';
 import { KanbanBoard } from './KanbanBoard';
 import { KanbanHeader } from './KanbanHeader';
 import { NewTaskCard } from './NewTaskCard';
+import { WorkboardView } from './WorkboardView';
 import { NO_FILTERS, type KanbanFilters } from './hooks/useKanban';
 import { useProposals } from './hooks/useProposals';
 import { useTaskBoard } from './hooks/useTaskBoard';
@@ -38,10 +39,32 @@ interface KanbanPanelProps {
   onCreateTaskRequestConsumed?: () => void;
 }
 
-/** The Tasks view: the strip, the lanes, and the page of a task over their right side. */
-export function KanbanPanel({
-  initialFilters, onOpenRun, initialTaskId, onInitialTaskConsumed, initialProposalId, onInitialProposalConsumed, createTaskRequest, onCreateTaskRequestConsumed,
-}: KanbanPanelProps = {}) {
+export function KanbanPanel(props: KanbanPanelProps = {}) {
+  // A command can arrive while Workboard is showing and the local board isn't mounted.
+  const [createEvent, setCreateEvent] = useState<Event | null>(null);
+  useEffect(() => {
+    window.addEventListener('nerve:open-create-task', setCreateEvent);
+    return () => window.removeEventListener('nerve:open-create-task', setCreateEvent);
+  }, []);
+  const request = createEvent ?? props.createTaskRequest;
+  return (
+    <WorkboardView localRequest={request ?? props.initialTaskId ?? props.initialProposalId}>
+      {(source) => (
+        <NerveBoard
+          {...props}
+          source={source}
+          createTaskRequest={request}
+          onCreateTaskRequestConsumed={createEvent ? () => setCreateEvent(null) : props.onCreateTaskRequestConsumed}
+        />
+      )}
+    </WorkboardView>
+  );
+}
+
+/** The local strip, lanes, and the page of a task over their right side. */
+function NerveBoard({
+  source, initialFilters, onOpenRun, initialTaskId, onInitialTaskConsumed, initialProposalId, onInitialProposalConsumed, createTaskRequest, onCreateTaskRequestConsumed,
+}: Omit<KanbanPanelProps, 'createTaskRequest'> & { source: ReactNode; createTaskRequest?: Event | number | null }) {
   const toast = useToast();
   const board = useTaskBoard({ initialFilters, tell: toast.show });
   const { rows, ready, loading, error, filters, setFilters, filtered, fetchTasks, agents, newIn, addTask } = board;
@@ -85,7 +108,7 @@ export function KanbanPanel({
     setSelection(null);
     setCreating(true);
   }, []);
-  const [seenCreate, setSeenCreate] = useState<number | null>(null);
+  const [seenCreate, setSeenCreate] = useState<Event | number | null>(null);
   if (createTaskRequest != null && createTaskRequest !== seenCreate) {
     setSeenCreate(createTaskRequest);
     startCreating();
@@ -93,10 +116,6 @@ export function KanbanPanel({
   useEffect(() => {
     if (seenCreate !== null && createTaskRequest === seenCreate) onCreateTaskRequestConsumed?.();
   }, [seenCreate, createTaskRequest, onCreateTaskRequestConsumed]);
-  useEffect(() => {
-    window.addEventListener('nerve:open-create-task', startCreating);
-    return () => window.removeEventListener('nerve:open-create-task', startCreating);
-  }, [startCreating]);
 
   /* The page takes the focus when it was opened by keyboard, and gives it back to its card */
   const byKeyboard = useRef(false);
@@ -152,6 +171,7 @@ export function KanbanPanel({
   return (
     <div ref={root} className="task-board" data-open={selectedId ? '' : undefined}>
       <KanbanHeader
+        source={source}
         filters={filters}
         onFiltersChange={setFilters}
         onCreateTask={openNewTask}

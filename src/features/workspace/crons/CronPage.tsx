@@ -103,7 +103,7 @@ export function CronPage({
           title={name}
           action={job.running
             ? job.runningAtMs !== undefined && <span className="type-mono text-live-text"><RowClock since={job.runningAtMs} /></span>
-            : <Button {...changes} variant={chatOffersRun ? 'outline' : 'main'} busy={starting} onClick={() => onRun(job.id)}>Run now</Button>}
+            : <Button {...changes} variant={chatOffersRun ? 'outline' : 'main'} aria-label="Run now" busy={starting} onClick={() => onRun(job.id)}>Run</Button>}
         >
           <span aria-live="polite">
             <span className={standing.state === 'error' ? 'text-red-text' : standing.state === 'live' ? 'text-live-text' : undefined}>{standing.first}</span> {standing.rest}

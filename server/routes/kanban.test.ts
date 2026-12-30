@@ -5926,12 +5926,113 @@ describe('kanban triage', () => {
     expect(body.applied.assignments).toHaveLength(1);
   });
 
+  describe('when a card is deleted and created again during a sweep', () => {
+    type Swept = {
+      plan: { assignments: unknown[]; duplicates: unknown[]; cleanups: unknown[] };
+      applied: { assignments: unknown[]; duplicates: unknown[]; cleanups: unknown[]; skipped: string[] };
+    };
+
+    /** Runs the sweep and replaces card `id` right before the sweep's first `call` for it. */
+    async function sweepReplacing(app: Hono, call: 'getTask' | 'updateTask', id: string) {
+      const { getKanbanStore } = await import('../lib/kanban-store.js');
+      const store = getKanbanStore();
+      const original = await store.getTask(id);
+      let replacement: KanbanTask | undefined;
+      const replaceOnce = async (called: string) => {
+        if (called !== id || replacement) return;
+        await store.deleteTask(id);
+        replacement = await store.createTask({
+          title: original.title, status: original.status, labels: original.labels, createdBy: 'operator',
+        });
+      };
+      if (call === 'getTask') {
+        const read = store.getTask.bind(store);
+        vi.spyOn(store, 'getTask').mockImplementation(async (...args) => {
+          await replaceOnce(args[0]);
+          return read(...args);
+        });
+      } else {
+        const write = store.updateTask.bind(store);
+        vi.spyOn(store, 'updateTask').mockImplementation(async (...args) => {
+          await replaceOnce(args[0]);
+          return write(...args);
+        });
+      }
+      const res = await app.request('/api/kanban/triage/sweep', json({ apply: true }));
+      expect(res.status).toBe(200);
+      const { plan, applied } = await res.json() as Swept;
+      expect(replacement).toMatchObject({ id, version: 1 });
+      expect(replacement!.creationId).not.toBe(original.creationId);
+      const list = await (await app.request('/api/kanban/tasks')).json() as { items: KanbanTask[] };
+      expect(list.items.find((t) => t.id === id)).toEqual(JSON.parse(JSON.stringify(replacement)));
+      return { plan, applied };
+    }
+
+    async function buildSweepApp(): Promise<Hono> {
+      const app = await buildApp();
+      await app.request('/api/kanban/config', jsonPut({ triage: { rules: [financeRule], autoAssignOnCreate: false } }));
+      return app;
+    }
+
+    // Before the read, the whole write is based on the new card; before the write, only its version is
+    describe.each(['getTask', 'updateTask'] as const)('before %s', (call) => {
+      it('does not assign the new card', async () => {
+        const app = await buildSweepApp();
+        const card = await createTask(app, { title: 'Pay the invoice', status: 'todo' });
+        const { plan, applied } = await sweepReplacing(app, call, card.id);
+        expect(plan.assignments).toHaveLength(1);
+        expect(applied).toMatchObject({ assignments: [], skipped: [card.id] });
+      });
+
+      it('does not label the new card as a duplicate', async () => {
+        const app = await buildSweepApp();
+        await createTask(app, { title: 'Same Thing', status: 'todo' });
+        const card = await createTask(app, { title: 'same thing', status: 'todo' });
+        const { plan, applied } = await sweepReplacing(app, call, card.id);
+        expect(plan.duplicates).toHaveLength(1);
+        expect(applied).toMatchObject({ duplicates: [], skipped: [card.id] });
+      });
+
+      it('does not clean up the labels of the new card', async () => {
+        const app = await buildSweepApp();
+        const card = await createTask(app, { title: 'Same Thing', status: 'todo', labels: ['triage:duplicate-of:gone'] });
+        const { plan, applied } = await sweepReplacing(app, call, card.id);
+        expect(plan.cleanups).toHaveLength(1);
+        expect(applied).toMatchObject({ cleanups: [], skipped: [card.id] });
+      });
+    });
+
+    it('does not name a new card as the original of a duplicate', async () => {
+      const app = await buildSweepApp();
+      // One moment for every card, so the new original still sorts before its duplicate
+      vi.spyOn(Date, 'now').mockReturnValue(1_716_710_400_000);
+      const original = await createTask(app, { title: 'Same Thing', status: 'todo' });
+      const card = await createTask(app, { title: 'same thing', status: 'todo' });
+      const { plan, applied } = await sweepReplacing(app, 'getTask', original.id);
+      expect(plan.duplicates).toHaveLength(1);
+      expect(applied).toMatchObject({ duplicates: [], skipped: [card.id] });
+    });
+
+    it('skips a card from before creation ids that was replaced', async () => {
+      const app = await buildSweepApp();
+      const card = await createTask(app, { title: 'Pay the invoice', status: 'todo' });
+      const storePath = path.join(tmpDir, 'tasks.json');
+      const raw = JSON.parse(await fs.promises.readFile(storePath, 'utf8')) as { tasks: KanbanTask[] };
+      delete raw.tasks[0].creationId;
+      await fs.promises.writeFile(storePath, JSON.stringify(raw));
+      const { applied } = await sweepReplacing(app, 'updateTask', card.id);
+      expect(applied).toMatchObject({ assignments: [], skipped: [card.id] });
+    });
+  });
+
   it('rejects invalid or unsafe regex patterns when saving config', async () => {
     const app = await buildApp();
     for (const triage of [
       { rules: [{ pattern: '[', assignee: 'agent:ledger' }] },
       { rules: [{ pattern: 'invoice', not: ['['], assignee: 'agent:ledger' }] },
       { rules: [{ pattern: '^(a+)+$', assignee: 'agent:ledger' }] },
+      { rules: [{ pattern: 'a+)', assignee: 'agent:ledger' }] },
+      { rules: [{ pattern: 'invoice', not: ['.*.*.*!'], assignee: 'agent:ledger' }] },
     ]) {
       const res = await app.request('/api/kanban/config', jsonPut({ triage }));
       expect(res.status).toBe(400);

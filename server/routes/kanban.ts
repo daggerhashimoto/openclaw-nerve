@@ -1068,7 +1068,7 @@ const triageRuleSchema = z.object({
   assignee: taskActorSchema.refine(isAssignable, { message: 'must be operator or an agent other than agent:main' }),
   why: z.string().max(300).optional(),
 }).refine((rule) => isValidTriagePatterns(rule.pattern, rule.not), {
-  message: 'pattern and not guards must be valid, bounded regular expressions',
+  message: 'pattern and not guards must be valid, bounded regular expressions: at most one open wildcard such as .*, or two after a leading ^',
 });
 
 const triageSchema = z.object({
@@ -1597,6 +1597,9 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
   // hasMore until every card has been seen before planning anything.
   const items = await readAllKanbanTasks(store);
   const plan = planSweep(items, effective);
+  // An id is free again once its card is deleted, and a new card starts at the
+  // same version, so every write below names the creation it was planned for.
+  const plannedCreations = new Map(items.map((item) => [item.id, item.creationId ?? null]));
 
   if (!parsed.data.apply) {
     return c.json({ plan, applied: null });
@@ -1639,6 +1642,7 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
         task.version,
         { assignee: assignment.to, labels, feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }] },
         TRIAGE_ACTOR,
+        { creationId: plannedCreations.get(assignment.id) },
       );
       applied.assignments.push({ id: assignment.id, to: assignment.to });
     } catch (err) {
@@ -1657,6 +1661,7 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
       }
       const stillDuplicate = !!twin &&
         twin.id !== task.id &&
+        (twin.creationId ?? null) === plannedCreations.get(twin.id) &&
         !isEnded(twin) &&
         normalizeTitle(twin.title) === normalizeTitle(task.title) &&
         (twin.createdAt < task.createdAt || (twin.createdAt === task.createdAt && twin.id.localeCompare(task.id) < 0));
@@ -1689,6 +1694,7 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
           feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }],
         },
         TRIAGE_ACTOR,
+        { creationId: plannedCreations.get(duplicate.id) },
       );
       applied.duplicates.push({ id: duplicate.id, of: duplicate.of });
     } catch (err) {
@@ -1744,6 +1750,7 @@ app.post('/api/kanban/triage/sweep', rateLimitGeneral, async (c) => {
           feedback: [...task.feedback, { at: Date.now(), by: TRIAGE_ACTOR, note }],
         },
         TRIAGE_ACTOR,
+        { creationId: plannedCreations.get(cleanup.id) },
       );
       applied.cleanups.push({ id: cleanup.id, removed: stale });
     } catch (err) {

@@ -1282,7 +1282,7 @@ export function processTurns(turns: ChatMessage[][], options: { sessionKey?: str
     const splitOptions = { ...options, questions: new QuestionHistory(options.sessionKey) };
     const chatMsgs: ChatMsg[] = turn
       .filter(filterMessage)
-      .flatMap((message) => withAgentMessage(withDelivered(withRunTerminal(withSendKey(withSourceIds(withCutShort(splitToolCallMessage(message, splitOptions), message), message), message), message), message), message));
+      .flatMap((message) => withAgentMessage(withDelivered(withRunTerminal(withPromptSource(withSendKey(withSourceIds(withCutShort(splitToolCallMessage(message, splitOptions), message), message), message), message), message), message), message));
     return tagIntermediateMessages(groupToolMessages(chatMsgs));
   });
 
@@ -1482,6 +1482,17 @@ function withSendKey(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
   const key = source.idempotencyKey ?? source.__openclaw?.idempotencyKey;
   if (source.role !== 'user' || !key) return parts;
   return parts.map((part) => (part.role === 'user' ? { ...part, idempotencyKey: key } : part));
+}
+
+/**
+ * A prompt that did not come from the operator's chat field: a channel's mirror or another
+ * system's send carries who sent it (`provenance`), and its words are not a chat's to send
+ * again (see sendAgainFromHistory).
+ */
+function withPromptSource(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
+  const kind = source.provenance?.kind;
+  if (source.role !== 'user' || !kind) return parts;
+  return parts.map((part) => (part.role === 'user' ? { ...part, fromElsewhere: kind } : part));
 }
 
 /**

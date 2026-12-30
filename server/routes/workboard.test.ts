@@ -79,6 +79,31 @@ describe('workboard routes', () => {
     await expect(second.json()).resolves.toEqual({ ok: true, cards: [cards[200]] });
   });
 
+  it('replays a page locally when the boundary card lacks sort fields', async () => {
+    const cards = ['a', 'b'].map((id) => ({ id, title: id, status: 'todo' }));
+    gatewayRpcCallMock.mockResolvedValue({ cards });
+    const app = await buildApp();
+    const first = await app.request('/api/workboard/cards?limit=1');
+    const { nextCursor } = await first.json();
+    const second = await app.request('/api/workboard/cards?limit=1&after=' + encodeURIComponent(JSON.stringify(nextCursor)));
+    expect(second.status).toBe(200);
+    await expect(second.json()).resolves.toEqual({ ok: true, cards: [cards[1]] });
+    expect(gatewayRpcCallMock).toHaveBeenLastCalledWith('workboard.cards.list', {}, expect.any(Number));
+  });
+
+  it('retains the Gateway page boundary when replaying a later page', async () => {
+    const cards = ['a', 'b', 'c'].map((id) => ({ id, title: id, status: 'todo' }));
+    const after = { id: 'a', position: 0, createdAt: 10 };
+    gatewayRpcCallMock.mockResolvedValueOnce({ cards: cards.slice(0, 1), nextCursor: after })
+      .mockResolvedValue({ cards: cards.slice(1) });
+    const app = await buildApp();
+    const first = await app.request('/api/workboard/cards?limit=2');
+    const { nextCursor } = await first.json();
+    const second = await app.request('/api/workboard/cards?limit=2&after=' + encodeURIComponent(JSON.stringify(nextCursor)));
+    await expect(second.json()).resolves.toEqual({ ok: true, cards: [cards[2]] });
+    expect(gatewayRpcCallMock).toHaveBeenLastCalledWith('workboard.cards.list', { after }, expect.any(Number));
+  });
+
   it('bounds the page with limit and returns a resume cursor', async () => {
     gatewayRpcCallMock.mockResolvedValue({ cards: [
       { id: 'c1', title: 'One', status: 'todo', position: 1, createdAt: 100 },

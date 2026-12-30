@@ -84,12 +84,15 @@ const cursorSchema = z.object({
   id: z.string().min(1),
 });
 
+// Replay the same Gateway page when a row lacks the fields needed for keyset paging.
+const replaySchema = z.object({ resumeId: z.string().min(1), pageAfter: cursorSchema.optional() });
+
 const DEFAULT_CARD_LIMIT = 100;
 const MAX_CARD_LIMIT = 200;
 const MAX_CARD_PAGES = 50;
 
 /** Parse the `after` query param: a URL-encoded JSON Workboard cursor. */
-function parseCursor(raw: string | undefined): { cursor?: WorkboardCardCursor; error?: string } {
+function parseCursor(raw: string | undefined): { cursor?: WorkboardCardCursor; resumeId?: string; error?: string } {
   if (raw === undefined) return {};
   let value: unknown;
   try {
@@ -97,6 +100,8 @@ function parseCursor(raw: string | undefined): { cursor?: WorkboardCardCursor; e
   } catch {
     return { error: 'after must be a JSON-encoded cursor { position, createdAt, id }' };
   }
+  const replay = replaySchema.safeParse(value);
+  if (replay.success) return { cursor: replay.data.pageAfter, resumeId: replay.data.resumeId };
   const parsed = cursorSchema.safeParse(value);
   if (!parsed.success) {
     return { error: 'after must be a JSON-encoded cursor { position, createdAt, id }' };
@@ -165,14 +170,15 @@ app.get('/api/workboard/cards', rateLimitPolling, async (c) => {
       revision = result.revision ?? revision;
       if (!filtered && result.total !== undefined) total = result.total;
       // Older Gateways ignore after and return the full board in display order.
-      const resumeId = after?.id;
+      const resumeId = (page === 0 ? cursor.resumeId : undefined) ?? after?.id;
       const start = resumeId ? result.cards.findIndex((card) => card.id === resumeId) + 1 : 0;
       const matching = result.cards.slice(start).filter((card) => matchesCard(card, { status, agentId, includeArchived }));
       const remaining = limit - cards.length;
       if (matching.length > remaining) {
         cards.push(...matching.slice(0, remaining));
         const last = cards[cards.length - 1]!;
-        nextCursor = { position: last.position, createdAt: last.createdAt, id: last.id };
+        const keyset = cursorSchema.safeParse({ position: last.position, createdAt: last.createdAt, id: last.id });
+        nextCursor = keyset.success ? keyset.data : { resumeId: last.id, pageAfter: after };
         break;
       }
       cards.push(...matching);

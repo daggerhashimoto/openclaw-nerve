@@ -29,7 +29,9 @@ function Failure({ text, retryWord, onRetry }: { text: string; retryWord: string
   </div>;
 }
 
-function BoardCards({ boardId, boardName, agents }: { boardId: string; boardName: string; agents: Agents }) {
+type BoardWrites = Map<string, Promise<void>>;
+
+function BoardCards({ boardId, boardName, agents, writes }: { boardId: string; boardName: string; agents: Agents; writes: BoardWrites }) {
   const [list, setList] = useState<WorkboardCardList>();
   const [readError, setReadError] = useState('');
   const [attempt, retry] = useState(0);
@@ -40,12 +42,21 @@ function BoardCards({ boardId, boardName, agents }: { boardId: string; boardName
   useEffect(() => {
     const controller = new AbortController();
     const query = new URLSearchParams({ boardId, limit: String(limit) });
-    request<WorkboardCardList>('cards?' + query, { signal: controller.signal }).then(
-      (data) => { if (!controller.signal.aborted) setList(data); },
-      (error) => { if (!controller.signal.aborted) setReadError(message(error)); },
-    );
+    async function readBoard() {
+      // A previous instance may still be saving this board after a switch.
+      const writing = writes.get(boardId);
+      if (writing) await writing;
+      if (controller.signal.aborted) return;
+      try {
+        const data = await request<WorkboardCardList>('cards?' + query, { signal: controller.signal });
+        if (!controller.signal.aborted) setList(data);
+      } catch (error) {
+        if (!controller.signal.aborted) setReadError(message(error));
+      }
+    }
+    void readBoard();
     return () => controller.abort();
-  }, [boardId, attempt]);
+  }, [boardId, attempt, writes]);
 
   async function loadMore() {
     if (!list?.nextCursor || loadingMore) return;
@@ -54,7 +65,14 @@ function BoardCards({ boardId, boardName, agents }: { boardId: string; boardName
     try {
       const query = new URLSearchParams({ boardId, limit: String(limit), after: JSON.stringify(list.nextCursor) });
       const data = await request<WorkboardCardList>('cards?' + query);
-      setList((previous) => previous && ({ ...data, cards: [...previous.cards, ...data.cards] }));
+      if (list.revision != null && data.revision != null && JSON.stringify(list.revision) !== JSON.stringify(data.revision)) {
+        setList(undefined);
+        retry((value) => value + 1);
+        return;
+      }
+      const rows = new Map(list.cards.map((row) => [row.id, row]));
+      for (const row of data.cards) rows.set(row.id, row);
+      setList({ ...data, cards: [...rows.values()] });
     } catch (error) {
       setActionError(message(error));
     } finally {
@@ -66,13 +84,16 @@ function BoardCards({ boardId, boardName, agents }: { boardId: string; boardName
     setPending(card.id);
     setActionError('');
     try {
-      const result = await request<{ card?: WorkboardCard }>('cards/' + encodeURIComponent(card.id) + '/' + action, {
+      const saving = request<{ card?: WorkboardCard }>('cards/' + encodeURIComponent(card.id) + '/' + action, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
       });
+      writes.set(boardId, saving.then(() => undefined, () => undefined));
+      const result = await saving;
       setList((previous) => previous && ({ ...previous, cards: previous.cards.map((row) => row.id === card.id ? { ...row, ...patch, ...result.card } : row) }));
     } catch (error) {
       setActionError(card.title + ': ' + message(error));
     } finally {
+      writes.delete(boardId);
       setPending(undefined);
     }
   }
@@ -83,19 +104,19 @@ function BoardCards({ boardId, boardName, agents }: { boardId: string; boardName
   return <>
     {(list.nextCursor || (list.total ?? 0) > list.cards.length) ? <p className="workboard-note type-small text-muted-foreground">
       Showing the first {list.cards.length} cards.
-      {Boolean(list.nextCursor) && <WordButton tone="ink" className="workboard-more" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? 'Loading…' : 'Load more cards'}</WordButton>}
+      {Boolean(list.nextCursor) && <WordButton tone="ink" className="workboard-more" disabled={loadingMore || pending !== undefined} onClick={() => void loadMore()}>{loadingMore ? 'Loading…' : 'Load more cards'}</WordButton>}
     </p> : null}
     {actionError && <p role="alert" className="workboard-note type-small text-red-text">{actionError}</p>}
     <ul className="workboard-cards" aria-label={'Cards on ' + boardName}>
       {list.cards.map((card) => <li key={card.id} className="workboard-card" data-pending={pending === card.id ? '' : undefined}>
         <p className="workboard-card-title type-text">{card.title}</p>
-        <label className="workboard-field"><span className="type-small text-muted-foreground">Owner</span><select className="select" aria-label={'Owner for ' + card.title} disabled={pending !== undefined} value={card.agentId ?? ''}
+        <label className="workboard-field"><span className="type-small text-muted-foreground">Owner</span><select className="select" aria-label={'Owner for ' + card.title} disabled={loadingMore || pending !== undefined} value={card.agentId ?? ''}
           onChange={(event) => void change(card, 'reassign', { agentId: event.target.value || null })}>
           <option value="">Unassigned</option>
           {card.agentId && !agents.some((agent) => agent.id === card.agentId) && <option value={card.agentId}>{card.agentId}</option>}
           {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
         </select></label>
-        <label className="workboard-field"><span className="type-small text-muted-foreground">Status</span><select className="select" aria-label={'Status for ' + card.title} disabled={pending !== undefined} value={card.status}
+        <label className="workboard-field"><span className="type-small text-muted-foreground">Status</span><select className="select" aria-label={'Status for ' + card.title} disabled={loadingMore || pending !== undefined} value={card.status}
           onChange={(event) => {
             const status = statuses.find((item) => item === event.target.value);
             if (status) void change(card, 'move', { status });
@@ -110,6 +131,7 @@ function BoardCards({ boardId, boardName, agents }: { boardId: string; boardName
 }
 
 function WorkboardList({ agents }: { agents: Agents }) {
+  const [writes] = useState<BoardWrites>(() => new Map());
   const [boards, setBoards] = useState<WorkboardBoard[]>();
   const [boardId, pick] = useState('');
   const [error, setError] = useState('');
@@ -130,7 +152,7 @@ function WorkboardList({ agents }: { agents: Agents }) {
     <label className="workboard-field workboard-board"><span className="type-small text-muted-foreground">Board</span><select className="select" aria-label="Workboard board" value={boardId} onChange={(event) => pick(event.target.value)}>
       {boards.map((board) => <option key={board.id} value={board.id}>{board.name || board.id}</option>)}
     </select></label>
-    {boardId && <BoardCards key={boardId} boardId={boardId} boardName={picked?.name || boardId} agents={agents} />}
+    {boardId && <BoardCards writes={writes} key={boardId} boardId={boardId} boardName={picked?.name || boardId} agents={agents} />}
   </>;
 }
 

@@ -40,7 +40,7 @@ and cursor paging, so Nerve applies `status`, `agentId`, `includeArchived` and
 | `agentId` | `string` | Only cards owned by this agent |
 | `includeArchived` | `"true"` | Include archived cards (default hides them) |
 | `limit` | `number` | Page size, 1 to 200 (default 100) |
-| `after` | `string` | URL-encoded JSON cursor `{"position":0,"createdAt":123,"id":"card-1"}`, from the previous page's `nextCursor` |
+| `after` | `string` | URL-encoded JSON from the previous page’s `nextCursor`. Pass it unchanged: cards without sort fields use a page replay cursor instead of a keyset cursor. |
 
 **Response (200):** `{ "ok": true, "cards": [...], "total": <number?>, "nextCursor": <object?>, "revision": <object?> }`. To fetch the next page, encode `nextCursor` as JSON and pass it as the `after` query parameter. `nextCursor` is absent on the last page. `total` is included only when it describes the returned result (the Gateway's own total with no local filters); filtered responses omit it.
 

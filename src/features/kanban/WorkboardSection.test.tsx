@@ -62,6 +62,42 @@ describe('Workboard in Tasks', () => {
     expect(status).toBeEnabled();
   });
 
+  it('waits for an outstanding move before rereading a revisited board', async () => {
+    await open();
+    let finish!: (response: Response) => void;
+    fetchRoute.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    fireEvent.change(screen.getByLabelText('Status for ' + card.title), { target: { value: 'review' } });
+    const board = screen.getByLabelText('Workboard board');
+    fireEvent.change(board, { target: { value: 'team/2' } });
+    await screen.findByText('Team handoff');
+    fireEvent.change(board, { target: { value: 'ops' } });
+    expect(fetchRoute.mock.calls.filter(([path]) => path.includes('boardId=ops'))).toHaveLength(1);
+    fetchRoute.mockResolvedValueOnce(Response.json({ ok: true, cards: [{ ...card, status: 'review' }] }));
+    finish(Response.json({ ok: true }));
+    expect(await screen.findByLabelText('Status for ' + card.title)).toHaveValue('review');
+  });
+
+  it('restarts from page one when revisions differ', async () => {
+    fetchRoute.mockResolvedValueOnce(Response.json({ ok: true, boards: [{ id: 'ops' }] }))
+      .mockResolvedValueOnce(Response.json({ ok: true, cards: [card], revision: 1, nextCursor: { id: 'x' } }))
+      .mockResolvedValueOnce(Response.json({ ok: true, cards: [card], revision: 2 }))
+      .mockResolvedValueOnce(Response.json({ ok: true, cards: [{ ...card, title: 'Refreshed' }], revision: 2 }));
+    await open();
+    fireEvent.click(screen.getByText('Load more cards'));
+    expect(await screen.findByText('Refreshed')).toBeInTheDocument();
+    expect(screen.queryByText(card.title)).not.toBeInTheDocument();
+  });
+
+  it('merges overlapping pages without revisions by card id', async () => {
+    fetchRoute.mockResolvedValueOnce(Response.json({ ok: true, boards: [{ id: 'ops' }] }))
+      .mockResolvedValueOnce(Response.json({ ok: true, cards: [card], nextCursor: { id: 'x' } }))
+      .mockResolvedValueOnce(Response.json({ ok: true, cards: [card, { ...card, id: 'b', title: 'Another' }] }));
+    await open();
+    fireEvent.click(screen.getByText('Load more cards'));
+    await screen.findByText('Another');
+    expect(screen.getAllByText(card.title)).toHaveLength(1);
+  });
+
   it('loads the next page with the returned cursor and appends its cards', async () => {
     fetchRoute.mockImplementation(async (path) => {
       if (path.endsWith('/boards')) return Response.json({ ok: true, boards: [{ id: 'ops', name: 'Operations' }] });

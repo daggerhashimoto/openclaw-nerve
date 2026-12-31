@@ -23,7 +23,7 @@ import { getCallRequestStore } from './lib/call-requests.js';
 import { checkNativePushAtBoot, getNativeDeviceStore } from './lib/native-push/index.js';
 import { resetSharedSampler } from './lib/system-resources/shared-sampler.js';
 import { closeAllSseConnections } from './routes/events.js';
-import { cleanupKanbanPollers, resumeKanbanRuns } from './routes/kanban.js';
+import { cleanupKanbanPollers, resumeKanbanRuns, startKanbanLaunchRetries } from './routes/kanban.js';
 
 // ── Startup banner + validation ──────────────────────────────────────
 
@@ -82,6 +82,7 @@ probeGateway();
 // this a task that was running at the restart stays in In Progress for good. Not awaited, and it
 // never rejects.
 void resumeKanbanRuns();
+startKanbanLaunchRetries();
 
 // ── HTTPS server (for secure context — microphone access, WSS proxy) ─
 

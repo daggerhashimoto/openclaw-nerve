@@ -55,6 +55,8 @@ import { listPollSessions } from '../lib/list-poll-sessions.js';
 import { pollDelayMs } from '../lib/gateway-poll.js';
 import { gatewayLacks, gatewayUnsupportedAction } from '../lib/gateway-support.js';
 import { withMutex } from '../lib/mutex.js';
+import { config } from '../lib/config.js';
+import { KanbanPreSendCreateError, LAUNCH_RETRY_ACTOR } from '../lib/kanban-launch-retry.js';
 import { parseKanbanMarkers, stripKanbanMarkers } from '../lib/parseMarkers.js';
 import {
   buildKanbanFallbackRunKey,
@@ -105,6 +107,7 @@ function parseGatewayResponse(result: unknown): Record<string, unknown> {
 
 const activePollTimers = new Set<ReturnType<typeof setTimeout>>();
 const activeBackgroundTasks = new Set<Promise<unknown>>();
+let stopLaunchRetries: (() => void) | undefined;
 
 function trackTimeout(fn: () => Promise<void>, ms: number): ReturnType<typeof setTimeout> {
   const id = setTimeout(() => {
@@ -125,6 +128,7 @@ function trackBackgroundTask<T>(task: Promise<T>): Promise<T> {
 
 /** Cancel all active poll timers and await pending async launch bookkeeping (call on shutdown). */
 export async function cleanupKanbanPollers(): Promise<void> {
+  stopLaunchRetries?.();
   for (const t of activePollTimers) clearTimeout(t);
   activePollTimers.clear();
   while (activeBackgroundTasks.size) {
@@ -165,6 +169,7 @@ interface KanbanFallbackRunIdentity {
   expectedChildLabel: string;
   knownSessionKeysBefore: string[];
   runId?: string;
+  launchUnconfirmed?: boolean;
 }
 
 interface PendingFallbackLaunch {
@@ -521,6 +526,7 @@ interface RunEnd {
   parentSessionKey?: string;
   messages?: Array<Record<string, unknown>>;
   error?: string;
+  preSendCreateFailure?: boolean;
 }
 
 async function readResult(end: RunEnd, recovery?: KanbanTask['run'], retrying = false): Promise<string> {
@@ -573,6 +579,7 @@ async function saveRunEnd(
   }
   const saved = await store.completeRun(task.id, sessionKey, result, error, {
     retryVersion, parentSessionKey, childSessionKey, runId: end.runId, proposals, onApplied: stopAgentIfRunEnded,
+    preSendCreateFailure: end.preSendCreateFailure,
   });
   if (parentSessionKey && childSessionKey) {
     await reportKanbanChildCompletionToParent({
@@ -733,12 +740,16 @@ function pollFallbackSessionCompletion(
 ): void {
   let attempts = 0;
   const resumed = resumedRunStartedAt !== undefined;
-  let observedRunStart = resumed;
+  let launchUnconfirmed = identity.launchUnconfirmed === true;
+  let observedRunStart = resumed && !launchUnconfirmed;
   const countRunAge = createRunAgeCounter(resumedRunStartedAt, intervalMs);
 
   const poll = async () => {
     attempts++;
     if (attempts > maxAttempts) {
+      // No acknowledgement is not a failure verdict. Leave the linked card in progress for
+      // operator inspection instead of releasing it for another launch or aborting the worker.
+      if (launchUnconfirmed) return;
       console.warn(`[kanban] Polling timed out for task ${taskId} (runKey: ${identity.correlationKey})`);
       await finishPolledRun(store, taskId, { sessionKey: identity.correlationKey, error: 'Run timed out (polling limit reached)' }, intervalMs);
       return;
@@ -784,6 +795,7 @@ function pollFallbackSessionCompletion(
             await store.attachRunIdentifiers(taskId, identity.correlationKey, {
               childSessionKey: spawnedSessionKey,
               runId: identity.runId,
+              launchUnconfirmed,
             });
           } catch (err) {
             console.warn(`[kanban] Failed to attach spawned child session for task ${taskId}:`, err);
@@ -801,7 +813,33 @@ function pollFallbackSessionCompletion(
       let session = sessions.find((candidate) => getSessionKey(candidate) === activeSessionKey);
       // The history that showed the run was over, for the completion below to use
       let finalMessages: Array<Record<string, unknown>> | undefined;
-      if (!session && resumed) {
+      if (launchUnconfirmed) {
+        const reportedIds = [session?.runId, session?.currentRunId, session?.latestRunId].filter(Boolean);
+        const showsRun = session && (sessionMentionsRunId(session, identity.runId)
+          || (!reportedIds.length && isBusySession(session))
+          || ((!identity.runId || !reportedIds.length) && unfinishedRunError(session, 'Session failed')));
+        if (!showsRun) {
+          // An idle, empty child (or absent row) does not establish acceptance. Only a final
+          // reply for this launch in its freshly created child can prove it already finished.
+          const messages = await readFallbackChildMessages(activeSessionKey);
+          const last = messages.at(-1);
+          const replyRunId = (last?.__openclaw as { runId?: unknown } | undefined)?.runId ?? last?.runId;
+          const conflictingRun = replyRunId && identity.runId
+            ? replyRunId !== identity.runId
+            : reportedIds.length > 0 && !reportedIds.some((id) => id === replyRunId);
+          if (!endsWithFinalReply(messages) || conflictingRun) {
+            attempts = countRunAge(attempts);
+            trackTimeout(poll, intervalMs);
+            return;
+          }
+          session = { sessionKey: activeSessionKey, status: 'done' };
+          finalMessages = messages;
+        }
+        // A terminal reply goes straight to finishPolledRun, which retains it across write retries.
+        if (!finalMessages && !await store.attachRunIdentifiers(taskId, identity.correlationKey, { launchUnconfirmed: false })) return;
+        launchUnconfirmed = false;
+        observedRunStart = true;
+      } else if (!session && resumed) {
         // The list is a window of recent sessions: a run that finished before it has left it, and
         // the pages above did not have the child. Only a history that ends with the run's final
         // reply says the run is over: anything else leaves the run going, and so does a read that
@@ -930,6 +968,7 @@ export async function resumeKanbanRuns(): Promise<number> {
           expectedChildLabel: run.sessionKey.replace(/^kanban-root:/, ''),
           knownSessionKeysBefore: [parentSessionKey],
           runId: run.runId,
+          launchUnconfirmed: run.launchUnconfirmed || (!childSessionKey && !run.runId),
         }, { resumedRunStartedAt: run.startedAt });
       } else {
         pollSessionCompletion(store, task.id, {
@@ -1996,8 +2035,54 @@ class DuplicateExecutionError extends Error {
   }
 }
 
+async function gatewayReadyForLaunchRetry(): Promise<boolean> {
+  const res = await fetch(new URL('/readyz', config.gatewayUrl), { signal: AbortSignal.timeout(3_000), redirect: 'error' });
+  return res.ok && (await res.json() as { ready?: boolean })?.ready === true && !await missingForRun();
+}
+
+export function makeKanbanLaunchRetryTick(since: number, ready = gatewayReadyForLaunchRetry, signal?: AbortSignal) {
+  const store = getKanbanStore();
+  let busy = false;
+  let cursor: string | undefined;
+  return async () => {
+    if (busy || signal?.aborted) return;
+    busy = true;
+    try {
+      const queue = await store.launchRetryQueue(since);
+      if (!queue.length || !await ready() || signal?.aborted) return;
+      const next = queue[(queue.findIndex(t => t.creationId === cursor) + 1) % queue.length];
+      cursor = next.creationId;
+      await startTaskRun(store, next.id, { version: next.version, creationId: next.creationId }, { since, signal });
+    } catch (err) {
+      if (!signal?.aborted && !(err instanceof VersionConflictError || err instanceof DuplicateExecutionError
+        || err instanceof InvalidTransitionError || err instanceof TaskNotFoundError)) {
+        console.warn('[kanban] Launch retry deferred:', err instanceof Error ? err.message : err);
+      }
+    } finally {
+      busy = false;
+    }
+  };
+}
+
+/** Opt-in, retry-only dispatcher. A persisted claim is not resumed as a retry after restart. */
+export function startKanbanLaunchRetries(): void {
+  const since = Number(process.env.NERVE_KANBAN_AUTO_SINCE);
+  if (stopLaunchRetries || !Number.isSafeInteger(since) || since <= 0) return;
+  const abort = new AbortController();
+  const tick = makeKanbanLaunchRetryTick(since, gatewayReadyForLaunchRetry, abort.signal);
+  const timer = setInterval(() => void trackBackgroundTask(tick()), 15_000).unref();
+  stopLaunchRetries = () => {
+    clearInterval(timer);
+    abort.abort();
+    stopLaunchRetries = undefined;
+  };
+}
+
 /** Starts the agent of a task that waits in Backlog or To do. The launch itself goes on in the background. */
-async function startTaskRun(store: ReturnType<typeof getKanbanStore>, id: string, seen: z.infer<typeof executeSchema>): Promise<KanbanTask> {
+async function startTaskRun(
+  store: ReturnType<typeof getKanbanStore>, id: string, seen: z.infer<typeof executeSchema>,
+  retry?: { since: number; signal?: AbortSignal },
+): Promise<KanbanTask> {
   const { task: started, fallbackLaunch } = await withMutex<StartedTask>(`kanban-execute:${id}`, async () => {
     const existing = await store.getTask(id);
     if (existing.status === 'in-progress') {
@@ -2055,8 +2140,9 @@ async function startTaskRun(store: ReturnType<typeof getKanbanStore>, id: string
         creationId: existing.creationId ?? null,
         model: persistedModel,
         thinking: persistedThinking,
+        launchRetry: retry ?? 'track-first-attempt',
       },
-      'operator',
+      retry ? LAUNCH_RETRY_ACTOR : 'operator',
     );
     // From the task the run starts on, so a note that landed while this request waited is in it
     const prompt = buildKanbanTaskPrompt(task);
@@ -2071,6 +2157,7 @@ async function startTaskRun(store: ReturnType<typeof getKanbanStore>, id: string
       childSessionKey?: string;
       knownSessionKeysBefore: string[];
       runId?: string;
+      launchUnconfirmed?: boolean;
     };
     try {
       launchResult = await launchKanbanFallbackSubagentViaRpc({
@@ -2079,6 +2166,18 @@ async function startTaskRun(store: ReturnType<typeof getKanbanStore>, id: string
         parentSessionKey: fallbackLaunch.parentSessionKey,
         model: fallbackLaunch.model,
         thinking: fallbackLaunch.thinking,
+        beforeSend: async (childSessionKey, runId) => {
+          retry?.signal?.throwIfAborted();
+          // Stop and restart must know the exact target even if the send acknowledgement is lost.
+          const current = await store.attachRunIdentifiers(id, fallbackLaunch.sessionKey, {
+            childSessionKey, runId, launchUnconfirmed: true,
+          });
+          retry?.signal?.throwIfAborted();
+          if (!current || current.status !== 'in-progress' || current.creationId !== started.creationId
+            || (retry && current.version !== started.version)) {
+            throw new Error('The task changed before its launch could send the task message.');
+          }
+        },
       });
 
       if (launchResult.sessionKey !== fallbackLaunch.sessionKey) {
@@ -2092,6 +2191,7 @@ async function startTaskRun(store: ReturnType<typeof getKanbanStore>, id: string
       await finishPolledRun(store, id, {
         sessionKey: fallbackLaunch.sessionKey,
         error: `Spawn failed: ${errorMessage}`,
+        preSendCreateFailure: err instanceof KanbanPreSendCreateError,
       }, 5_000);
       return;
     }
@@ -2103,6 +2203,7 @@ async function startTaskRun(store: ReturnType<typeof getKanbanStore>, id: string
         const attached = await store.attachRunIdentifiers(id, fallbackLaunch.sessionKey, {
           childSessionKey: launchResult.childSessionKey,
           runId: launchResult.runId,
+          launchUnconfirmed: launchResult.launchUnconfirmed === true,
         });
         runEnded = attached === null;
       }
@@ -2130,6 +2231,7 @@ async function startTaskRun(store: ReturnType<typeof getKanbanStore>, id: string
       expectedChildLabel: fallbackLaunch.label,
       knownSessionKeysBefore: launchResult.knownSessionKeysBefore,
       runId: launchResult.runId,
+      launchUnconfirmed: launchResult.launchUnconfirmed,
     });
   })());
 

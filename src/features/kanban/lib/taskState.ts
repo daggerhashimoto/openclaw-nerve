@@ -54,7 +54,10 @@ export function lightOf(state: TaskState): PaneState {
 
 /** What went wrong, in words. A stop that nobody confirmed also leaves a reason. */
 export function reasonOf(task: KanbanTask): string | null {
-  if (isFinished(task) || task.run?.status === 'running') return null;
+  if (isFinished(task)) return null;
+  if (task.run?.status === 'running') return task.run.launchUnconfirmed
+    ? 'The gateway did not confirm the start. Check the linked session before stopping or starting again.'
+    : null;
   if (task.run?.resultUnavailable) return 'The agent finished, but its answer could not be read.';
   return task.run?.error?.trim() || null;
 }

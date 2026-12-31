@@ -420,7 +420,7 @@ describe('gateway-rpc (persistent WebSocket)', () => {
       const drainPromise = mod.drainAndCloseGatewayRpc(500);
       await drainPromise;
       expect(mod.isGatewayRpcShuttingDown()).toBe(true);
-      await expect(mod.gatewayRpcCall('after.shutdown', {})).rejects.toThrow(/shutting down/i);
+      await expect(mod.gatewayRpcCall('after.shutdown', {})).rejects.toBeInstanceOf(mod.GatewayRpcNotSentError);
     });
   });
 

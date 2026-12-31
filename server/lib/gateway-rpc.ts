@@ -81,6 +81,11 @@ export class GatewayRpcTransportError extends Error {
   }
 }
 
+/** Only for failures before the request could reach the socket. */
+export class GatewayRpcNotSentError extends GatewayRpcTransportError {
+  override name = 'GatewayRpcNotSentError';
+}
+
 export class GatewayRpcClosedError extends GatewayRpcTransportError {
   constructor(message = 'Gateway RPC closed') {
     super(message);
@@ -602,14 +607,18 @@ export async function gatewayRpcCall(
   options: GatewayRpcOptions = {},
 ): Promise<unknown> {
   if (shuttingDown) {
-    throw new GatewayRpcClosedError('Gateway RPC is shutting down');
+    throw new GatewayRpcNotSentError('Gateway RPC is shutting down');
   }
   // Ensure connection exists
   ensureConnection();
 
   // Wait for connection if not yet connected
   if (!connected && connectPromise) {
-    await connectPromise;
+    try {
+      await connectPromise;
+    } catch (error) {
+      throw new GatewayRpcNotSentError(error instanceof Error ? error.message : 'Gateway connection failed');
+    }
   }
 
   // A method the gateway listed itself without would only be refused: refuse it here instead.
@@ -668,7 +677,7 @@ export async function gatewayRpcCall(
       pending.delete(reqId);
       clearTimeout(timer);
       notifyDrainWaiters();
-      reject(new GatewayRpcTransportError('Gateway connection not ready'));
+      reject(new GatewayRpcNotSentError('Gateway connection not ready'));
     }
   });
 }

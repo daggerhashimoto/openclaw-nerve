@@ -823,7 +823,9 @@ function pollFallbackSessionCompletion(
           const messages = await readFallbackChildMessages(activeSessionKey);
           const last = messages.at(-1);
           const replyRunId = (last?.__openclaw as { runId?: unknown } | undefined)?.runId ?? last?.runId;
-          const conflictingRun = replyRunId && identity.runId ? replyRunId !== identity.runId : reportedIds.length > 0;
+          const conflictingRun = replyRunId && identity.runId
+            ? replyRunId !== identity.runId
+            : reportedIds.length > 0 && !reportedIds.some((id) => id === replyRunId);
           if (!endsWithFinalReply(messages) || conflictingRun) {
             attempts = countRunAge(attempts);
             trackTimeout(poll, intervalMs);

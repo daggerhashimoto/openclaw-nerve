@@ -3060,6 +3060,30 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
       expect(await storedTask(task.id)).toMatchObject({ result: 'Recovered', run: { childSessionKey: CHILD } });
     });
 
+    it('checks the labeled child run IDs when a resumed claim has no saved run ID', async () => {
+      let label = '';
+      let replyId = 'unrelated';
+      const gatewayRpcMock = vi.fn(async (method: string) => {
+        if (method === 'sessions.list') return { sessions: [
+          { sessionKey: CHILD, label, agentState: 'idle', runId: 'older', latestRunId: 'accepted' },
+        ] };
+        if (method === 'sessions.get') return { messages: [
+          { role: 'assistant', content: 'Recovered', __openclaw: { runId: replyId, runTerminal: true } },
+        ] };
+        return {};
+      });
+      const app = await buildApp({ gatewayRpcMock });
+      const task = await strandRun(app, { assignee: 'agent:reviewer', ranForMs: MINUTE });
+      label = ownLabelOf(task);
+      await (await import('./kanban.js')).resumeKanbanRuns();
+      await pollOnce(3_000, () => expect(callsTo(gatewayRpcMock, 'sessions.get')).toBe(1));
+      expect(await storedTask(task.id)).toMatchObject({ status: 'in-progress', run: { launchUnconfirmed: true } });
+      replyId = 'accepted';
+      await pollOnce(5_000, async () => {
+        expect(await storedTask(task.id)).toMatchObject({ status: 'review', result: 'Recovered' });
+      });
+    });
+
     it('does not complete a claim stranded before send from an idle child alone', async () => {
       let label = '';
       const gatewayRpcMock = vi.fn(async (method: string) => {
@@ -5389,7 +5413,8 @@ describe('POST /api/kanban/tasks/:id/complete — run key integrity', () => {
     expect((await execute()).status).toBe(409);
 
     const store = (await import('../lib/kanban-store.js')).getKanbanStore();
-    const complete = vi.spyOn(store, 'completeRun').mockRejectedValueOnce(new Error('disk full'));
+    const complete = vi.spyOn(store, 'completeRun');
+    if (scenario === 'late reply') complete.mockRejectedValueOnce(new Error('disk full'));
     completed = true;
     await vi.advanceTimersByTimeAsync(5_000);
     if (scenario === 'late reply') {
@@ -5400,6 +5425,7 @@ describe('POST /api/kanban/tasks/:id/complete — run key integrity', () => {
         expect(await storedTaskById(app, task.id)).toMatchObject({ status: 'review', result: 'Late accepted result' });
       });
     } else {
+      expect(complete).not.toHaveBeenCalled();
       expect(await storedTaskById(app, task.id)).toMatchObject({ status: 'in-progress', run: { launchUnconfirmed: true } });
       expect(rpc.mock.calls.filter(([method]) => method === 'sessions.get')).toHaveLength(1);
       expect((await execute()).status).toBe(409);

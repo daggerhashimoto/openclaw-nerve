@@ -1400,6 +1400,7 @@ describe('App workspace switch guard', () => {
     });
 
     afterEach(() => {
+      previewLink.href = '';
       chatPanelRefReady.activeTab = 'shared.md';
       chatPanelRefReady.current = true;
       clearComposerDrafts();
@@ -1417,6 +1418,21 @@ describe('App workspace switch guard', () => {
       expect(discardDirtyFilesFor).not.toHaveBeenCalled();
       expect(discardAllDirtyFilesByAgent.alpha).not.toHaveBeenCalled();
       expect(sessionContext.setCurrentSession).not.toHaveBeenCalled();
+    });
+
+    it('keeps focus in the composer when attaching closes a preview', async () => {
+      previewLink.href = demoTiming.path;
+      render(<><App /><textarea aria-label="Test composer" /></>);
+      const composer = screen.getByLabelText('Test composer');
+      chatPanelRefReady.focus.mockImplementationOnce(() => composer.focus());
+      fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
+      expect(await screen.findByRole('region', { name: 'Canvas' })).toBeInTheDocument();
+      fireEvent.click(await screen.findByRole('button', { name: 'Notes' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Attach as context' }));
+      await waitFor(() => expect(chatPanelRefReady.focus).toHaveBeenCalledOnce());
+      await new Promise(requestAnimationFrame);
+      expect(screen.queryByRole('region', { name: 'Canvas', hidden: true })).toBeNull();
+      expect(composer).toHaveFocus();
     });
 
     it('focuses once when Chat attaches after staging', async () => {

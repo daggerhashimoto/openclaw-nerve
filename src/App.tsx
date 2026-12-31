@@ -1139,6 +1139,7 @@ export default function App({ onLogout }: AppProps) {
   const listsAgents = !panelOpen && (isCompactLayout ? compactPanelOpen : viewMode === 'chat' && !preview);
   const { only: shownOnly, showOnly: narrowAgents } = sidePanel;
   const closePreview = canvas.close;
+  const dismissPreview = canvas.dismiss;
   const showOnly = useCallback((kind: 'failed' | 'working') => {
     if (listsAgents || shownOnly !== kind) narrowAgents(kind);
     else sidePanel.openTab('agents');
@@ -1353,11 +1354,11 @@ export default function App({ onLogout }: AppProps) {
       noteChatFocus.current = room;
     });
     if (switched) {
-      closePreview();
+      dismissPreview();
       if (viewMode !== 'chat') chooseViewMode('chat');
     }
     return switched;
-  }, [currentSession, switchSession, closePreview, viewMode, chooseViewMode]);
+  }, [currentSession, switchSession, dismissPreview, viewMode, chooseViewMode]);
   useLayoutEffect(() => {
     if (scratchpad.padOpen || viewMode !== 'chat' || activeTab !== 'chat' || noteChatFocus.current !== currentSession) return;
     noteChatFocus.current = null;

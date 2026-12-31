@@ -291,7 +291,7 @@ export function isSafePattern(source: string): boolean {
 }
 
 /** True when every pattern in the rule compiles and passes the safety check. */
-export function isValidTriagePatterns(pattern: string, not?: readonly string[]): boolean {
+export function isValidTriagePatterns(pattern: unknown, not?: unknown): boolean {
   const ok = (src: unknown) => {
     // Config is operator data read back from disk: a wrong type is an invalid
     // rule, never an exception on the server event loop.
@@ -300,7 +300,7 @@ export function isValidTriagePatterns(pattern: string, not?: readonly string[]):
     try { new RegExp(src, 'i'); } catch { return false; }
     return true;
   };
-  return ok(pattern) && (Array.isArray(not) ? not : []).every(ok);
+  return ok(pattern) && (not == null || (Array.isArray(not) && not.every(ok)));
 }
 
 const regexCache = new Map<string, RegExp | null>();
@@ -336,8 +336,9 @@ export function rulesOf(value: unknown): TriageRule[] {
   if (!Array.isArray(value)) return [];
   return value.filter((rule): rule is TriageRule => {
     if (rule == null || typeof rule !== 'object' || Array.isArray(rule)) return false;
-    const { pattern, assignee } = rule as Partial<TriageRule>;
-    return typeof pattern === 'string' && typeof assignee === 'string';
+    const { pattern, assignee, not } = rule as Partial<TriageRule>;
+    return typeof pattern === 'string' && typeof assignee === 'string'
+      && (not == null || (Array.isArray(not) && not.every((guard) => typeof guard === 'string')));
   });
 }
 

@@ -400,6 +400,20 @@ describe('malformed triage config from disk', () => {
     expect(loaded[0]?.assignee).toBe('agent:ledger');
   });
 
+  it('skips malformed guards and still matches a later valid rule', () => {
+    const valid: TriageRule = { pattern: 'invoice', assignee: 'agent:ledger', not: ['void'] };
+    const storedRules = [
+      { pattern: 'invoice', assignee: 'agent:wrong', not: {} },
+      { pattern: 'invoice', assignee: 'agent:wrong', not: 'void' },
+      valid,
+    ];
+    const loaded = loadTriageRules({ triage: { rules: storedRules } });
+    expect(loaded).toEqual([valid]);
+    expect(matchRule(loaded, 'Pay the invoice')).toEqual(valid);
+    expect(matchRule(loaded, 'Void the invoice')).toBeUndefined();
+    expect(matchRule(storedRules as unknown as TriageRule[], 'Pay the invoice')).toEqual(valid);
+  });
+
   it('matches no rule when the list is not an array', () => {
     expect(matchRule({} as unknown as TriageRule[], 'Pay the invoice')).toBeUndefined();
     expect(matchRule(undefined as unknown as TriageRule[], 'Pay the invoice')).toBeUndefined();
@@ -434,10 +448,12 @@ describe('malformed triage config from disk', () => {
   });
 
   it('rejects a pattern or guard that is not the right type', () => {
-    expect(isValidTriagePatterns(undefined as unknown as string)).toBe(false);
-    expect(isValidTriagePatterns(7 as unknown as string)).toBe(false);
-    expect(isValidTriagePatterns('invoice', { 0: 'x' } as unknown as string[])).toBe(true);
-    expect(isValidTriagePatterns('invoice', [null] as unknown as string[])).toBe(false);
+    expect(isValidTriagePatterns(undefined)).toBe(false);
+    expect(isValidTriagePatterns(7)).toBe(false);
+    expect(isValidTriagePatterns('invoice', { 0: 'x' })).toBe(false);
+    expect(isValidTriagePatterns('invoice', 'void')).toBe(false);
+    expect(isValidTriagePatterns('invoice', [null])).toBe(false);
+    expect(isValidTriagePatterns('invoice', null)).toBe(true);
   });
 });
 

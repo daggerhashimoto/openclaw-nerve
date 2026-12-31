@@ -342,4 +342,24 @@
     max-height: min(42dvh, 24rem);
     overflow: auto;
   }
+  /* Act on the selected graph card: reassign, comment. */
+  .workboard-dag-panel {
+    position: absolute; z-index: 3; width: 260px; display: grid; gap: 8px; padding: 10px;
+    border: 1px solid var(--color-border); border-radius: 10px;
+    background: var(--color-popover, var(--color-background)); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  }
+  .workboard-dag-panel-head { display: flex; gap: 6px; align-items: start; font-weight: 600; }
+  .workboard-dag-panel-title { flex: 1; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .workboard-dag-panel-x { line-height: 1; padding: 0 4px; color: var(--color-muted-foreground); }
+  .workboard-dag-panel-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+  .workboard-dag-panel-row select { flex: 1; min-width: 0; }
+  .workboard-dag-panel select, .workboard-dag-panel textarea {
+    border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-background); padding: 4px 6px; color: inherit;
+  }
+  .workboard-dag-panel-form { display: grid; gap: 6px; }
+  .workboard-dag-panel textarea { resize: vertical; width: 100%; }
+  .workboard-dag-panel-send { margin-left: auto; padding: 3px 10px; border-radius: 6px; background: var(--color-primary); color: var(--color-primary-foreground); }
+  .workboard-dag-panel-send:disabled { opacity: 0.5; }
+  .workboard-dag-panel-link { color: var(--color-muted-foreground); text-decoration: underline; }
+  .workboard-dag-panel-said { color: var(--color-muted-foreground); }
 }

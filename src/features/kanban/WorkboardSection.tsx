@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { ChevronRight, List, Network, RotateCw } from 'lucide-react';
-import { WorkboardDag } from './WorkboardDag';
+import { WorkboardDag, type DagActions } from './WorkboardDag';
 import { hasParent } from './lib/workboardDag';
 import { inferDeps, triagePatches } from './lib/workboardDeps';
 import { WordButton } from '@/components/ui/WordButton';
@@ -87,6 +87,12 @@ function BoardCards({ boardId, boardName, agents, view, setView, showDone, setSh
   // in triage. Each pair is written once, so a link someone removes stays removed.
   const partial = !!list && (Boolean(list.nextCursor) || (list.total ?? 0) > list.cards.length);
   const deps = useMemo(() => inferDeps(list?.cards ?? []), [list]);
+  const dagActions: DagActions = {
+    reassign: async (id, agentId) => { const card = list?.cards.find((row) => row.id === id); if (card) await change(card, 'reassign', { agentId }); },
+    comment: async (id, body) => {
+      await request('cards/' + encodeURIComponent(id) + '/comment', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body }) });
+    },
+  };
   // Recompute the next write against the latest list. Retry failures only on reopening.
   const writing = useRef(false);
   const attempted = useRef(new Set<string>());
@@ -156,7 +162,7 @@ function BoardCards({ boardId, boardName, agents, view, setView, showDone, setSh
     {actionError && <p role="alert" className="workboard-note type-small text-red-text">{actionError}</p>}
     {!cards.length ? <p className="workboard-note type-small text-muted-foreground">
       {partial ? 'No matching cards in the loaded results.' : doneCount ? `All cards on ${boardName} are done.` : `No cards on ${boardName}.`}
-    </p> : view === 'graph' ? <WorkboardDag cards={cards} boardName={boardName} agents={agents} suggested={deps} /> : (
+    </p> : view === 'graph' ? <WorkboardDag cards={cards} boardName={boardName} agents={agents} suggested={deps} actions={dagActions} /> : (
     <ul className="workboard-cards" aria-label={'Cards on ' + boardName}>
       {cards.map((card) => <li key={card.id} className="workboard-card" data-pending={pending === card.id ? '' : undefined}>
         <p className="workboard-card-title type-text">{card.title}</p>

@@ -1,5 +1,5 @@
 import type { KanbanTask } from '../types';
-import type { WorkboardCard, WorkboardStatus } from './workboard';
+import type { WorkboardCard, WorkboardCardStatus as WorkboardStatus } from '../../../../server/lib/workboard-client';
 
 const STATUSES = new Set<WorkboardStatus>(['running', 'blocked', 'review', 'ready', 'todo', 'scheduled', 'triage', 'backlog', 'done']);
 

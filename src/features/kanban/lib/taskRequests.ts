@@ -2,7 +2,7 @@
  * The requests behind a task, one function each, without a word about the board around them. What
  * they are combined to is in moves.ts.
  */
-import type { KanbanTask, TaskPriority, TaskStatus } from '../types';
+import type { KanbanTask, TaskFeedback, TaskPriority, TaskStatus } from '../types';
 
 /** The neighbour a card is put beside, so cards that a filter hides keep their place. */
 export interface Anchor {
@@ -29,6 +29,7 @@ export interface UpdateTaskPayload {
   priority?: TaskPriority;
   labels?: string[];
   assignee?: string | null;
+  feedback?: TaskFeedback[];
   dueAt?: number | null;
   model?: string | null;
   result?: string | null;

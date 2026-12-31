@@ -351,7 +351,9 @@ export function layoutDag(cards: readonly WorkboardCard[], size: DagSize = dagSi
       placedByX.get(column)!.push(point);
     }
   }
-  const pos = pack(ids, all, relaxed, size);
+  const looseIds = loose.map((card) => card.id);
+  for (const id of looseIds) relaxed.set(id, { x: 0, y: 0 });
+  const pos = pack([...ids, ...looseIds], all, relaxed, size);
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const p of pos.values()) {
     minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);

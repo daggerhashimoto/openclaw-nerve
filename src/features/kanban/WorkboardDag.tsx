@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { WorkboardCard } from '../../../server/lib/workboard-client';
 import { dagSize, layoutDag, lineage, type DagEdge } from './lib/workboardDag';
 
@@ -6,6 +6,44 @@ type Agents = readonly { id: string; name: string }[];
 
 const pad = 12;
 const units = (value: number) => `calc(${value} * var(--u))`;
+
+
+/** What can be done to a card straight from the graph. Each returns once the change is saved. */
+export interface DagActions {
+  comment?: (id: string, body: string) => Promise<void>;
+  reassign?: (id: string, agentId: string | null) => Promise<void>;
+}
+
+/** Comment on the selected card or hand it to another agent, next to the card itself. */
+function DagPanel({ card, agents, actions, left, top, onOpen, onClose }: { card: WorkboardCard; agents: Agents; actions: DagActions; left: number; top: number; onOpen?: (id: string) => void; onClose: () => void }) {
+  const [body, setBody] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState('');
+  useEffect(() => { setBody(''); setSaid(''); }, [card.id]);
+  const run = async (what: string, work: () => Promise<void>) => {
+    setBusy(true); setSaid('');
+    try { await work(); setSaid(what); } catch (error) { setSaid('Not saved. ' + (error instanceof Error ? error.message : String(error))); } finally { setBusy(false); }
+  };
+  const known = !card.agentId || agents.some((agent) => agent.id === card.agentId);
+  return <div className="workboard-dag-panel" role="dialog" aria-label={'Act on ' + card.title} style={{ left: units(left), top: units(top) }} onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
+    <div className="workboard-dag-panel-head type-small"><span className="workboard-dag-panel-title">{card.title}</span><button type="button" className="workboard-dag-panel-x" aria-label="Close" onClick={onClose}>×</button></div>
+    {actions.reassign && <label className="workboard-dag-panel-row type-small">Agent
+      <select disabled={busy} value={card.agentId ?? ''} onChange={(event) => { const next = event.target.value || null; void run(next ? 'Assigned to ' + (agents.find((a) => a.id === next)?.name ?? next) : 'Unassigned', () => actions.reassign!(card.id, next)); }}>
+        <option value="">Unassigned</option>
+        {!known && <option value={card.agentId ?? ''}>{card.agentId}</option>}
+        {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+      </select>
+    </label>}
+    {actions.comment && <form className="workboard-dag-panel-form" onSubmit={(event) => { event.preventDefault(); const text = body.trim(); if (text) void run('Comment added', async () => { await actions.comment!(card.id, text); setBody(''); }); }}>
+      <textarea className="type-small" rows={3} placeholder="Comment" aria-label="Comment" value={body} disabled={busy} onChange={(event) => setBody(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) event.currentTarget.form?.requestSubmit(); }} />
+      <div className="workboard-dag-panel-row">
+        {onOpen && <button type="button" className="workboard-dag-panel-link type-small" onClick={() => onOpen(card.id)}>Open</button>}
+        <button type="submit" className="workboard-dag-panel-send type-small" disabled={busy || !body.trim()}>Comment</button>
+      </div>
+    </form>}
+    {said && <p className="workboard-dag-panel-said type-small" role="status">{said}</p>}
+  </div>;
+}
 
 function statusWord(status: string) {
   return status === 'todo' ? 'To do' : status[0].toUpperCase() + status.slice(1);
@@ -39,7 +77,7 @@ function hideFullTitle(node: HTMLButtonElement) {
 }
 
 /** Linked Workboard cards as a top-down dependency graph, laid out automatically. */
-export function WorkboardDag({ cards, boardName, agents, suggested = [], onOpen, loose = false }: { cards: readonly WorkboardCard[]; boardName: string; agents: Agents; suggested?: readonly DagEdge[]; onOpen?: (id: string) => void; loose?: boolean }) {
+export function WorkboardDag({ cards, boardName, agents, suggested = [], onOpen, loose = false, actions }: { actions?: DagActions; cards: readonly WorkboardCard[]; boardName: string; agents: Agents; suggested?: readonly DagEdge[]; onOpen?: (id: string) => void; loose?: boolean }) {
   const layout = useMemo(() => layoutDag(cards, dagSize, suggested, { loose }), [cards, suggested, loose]);
   const [focus, setFocus] = useState<string>();
   const lit = useMemo(() => (focus ? lineage(focus, [...layout.edges, ...layout.suggested]) : undefined), [focus, layout.edges, layout.suggested]);
@@ -104,6 +142,11 @@ export function WorkboardDag({ cards, boardName, agents, suggested = [], onOpen,
           <span className="workboard-dag-meta" title={owner(node.card.agentId)}><span className="workboard-dag-dot" aria-hidden="true" />{statusWord(node.card.status)} · <span className="workboard-dag-owner">{owner(node.card.agentId)}</span></span>
           <span className="workboard-dag-title-preview type-small" popover="manual" aria-hidden="true">{node.card.title}</span>
         </button>)}
+        {actions && focus && at.get(focus) && (() => {
+          const node = at.get(focus)!;
+          const left = Math.max(0, Math.min(pad + node.x, width - 260));
+          return <DagPanel card={node.card} agents={agents} actions={actions} onOpen={onOpen} onClose={() => setFocus(undefined)} left={left} top={pad + node.y + dagSize.nodeHeight + 6} />;
+        })()}
       </div>
     </div>
   </>;

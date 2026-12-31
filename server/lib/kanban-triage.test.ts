@@ -6,6 +6,7 @@ import {
   duplicateLabel,
   findDuplicateOf,
   isValidTriagePatterns,
+  loadTriageRules,
   matchRule,
   normalizeTitle,
   planSweep,
@@ -380,3 +381,63 @@ describe('actor form', () => {
     expect(actor.startsWith('agent:')).toBe(true);
   });
 });
+
+describe('malformed triage config from disk', () => {
+  // Boards are edited by hand and were written by older builds: a stored value
+  // of the wrong type must read as "no rules", never throw inside a request.
+  const wrongShapes: unknown[] = [{}, 'invoice', 42, [null], ['pattern'], [{ pattern: 1 }], [{ assignee: 'agent:ledger' }]];
+
+  it('loads no rules from a non-array rule list', () => {
+    for (const shape of wrongShapes) {
+      expect(loadTriageRules({ triage: { rules: shape } })).toEqual([]);
+    }
+    expect(loadTriageRules({ triage: { rules: { pattern: 'invoice' } } })).toEqual([]);
+  });
+
+  it('keeps the well-formed rules of a mixed list', () => {
+    const loaded = loadTriageRules({ triage: { rules: [null, { pattern: 'invoice', assignee: 'agent:ledger' }, 'x'] } });
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0]?.assignee).toBe('agent:ledger');
+  });
+
+  it('matches no rule when the list is not an array', () => {
+    expect(matchRule({} as unknown as TriageRule[], 'Pay the invoice')).toBeUndefined();
+    expect(matchRule(undefined as unknown as TriageRule[], 'Pay the invoice')).toBeUndefined();
+  });
+
+  it('plans an empty sweep instead of throwing', () => {
+    const board = [task({ title: 'Pay the invoice' }), task({ title: 'Book a calendar slot' })];
+    for (const shape of wrongShapes) {
+      const plan = planSweep(board, { rules: shape } as unknown as KanbanTriageConfig);
+      expect(plan.assignments).toEqual([]);
+      expect(plan.duplicates).toEqual([]);
+    }
+  });
+
+  it('decides nothing for one card instead of throwing', () => {
+    const card = task({ title: 'Pay the invoice' });
+    for (const shape of wrongShapes) {
+      expect(triageTask(card, [card], { rules: shape } as unknown as KanbanTriageConfig)).toEqual({});
+    }
+    expect(createTriageOf(card, { triage: { rules: 'invoice' } })).toBeUndefined();
+  });
+
+  it('falls back to the default sweep budget when the stored one is not a positive integer', () => {
+    const board = Array.from({ length: 30 }, (_, i) => task({ title: `Unassigned card ${i}` }));
+    const catchAll: TriageRule = { pattern: '.', assignee: 'agent:board-steward' };
+    for (const bad of ['25', 0, -3, 2.5, null]) {
+      const plan = planSweep(board, { rules: [catchAll], sweepMaxPerRun: bad } as unknown as KanbanTriageConfig);
+      expect(plan.assignments).toHaveLength(25);
+    }
+    const bounded = planSweep(board, { rules: [catchAll], sweepMaxPerRun: 4 });
+    expect(bounded.assignments).toHaveLength(4);
+  });
+
+  it('rejects a pattern or guard that is not the right type', () => {
+    expect(isValidTriagePatterns(undefined as unknown as string)).toBe(false);
+    expect(isValidTriagePatterns(7 as unknown as string)).toBe(false);
+    expect(isValidTriagePatterns('invoice', { 0: 'x' } as unknown as string[])).toBe(true);
+    expect(isValidTriagePatterns('invoice', [null] as unknown as string[])).toBe(false);
+  });
+});
+

@@ -292,12 +292,15 @@ export function isSafePattern(source: string): boolean {
 
 /** True when every pattern in the rule compiles and passes the safety check. */
 export function isValidTriagePatterns(pattern: string, not?: readonly string[]): boolean {
-  const ok = (src: string) => {
+  const ok = (src: unknown) => {
+    // Config is operator data read back from disk: a wrong type is an invalid
+    // rule, never an exception on the server event loop.
+    if (typeof src !== 'string') return false;
     if (!isSafePattern(src)) return false;
     try { new RegExp(src, 'i'); } catch { return false; }
     return true;
   };
-  return ok(pattern) && (not ?? []).every(ok);
+  return ok(pattern) && (Array.isArray(not) ? not : []).every(ok);
 }
 
 const regexCache = new Map<string, RegExp | null>();
@@ -325,10 +328,23 @@ function ruleMatches(rule: TriageRule, text: string): boolean {
   return true;
 }
 
+/**
+ * A board's rule list, whatever the stored config holds. Boards saved by hand or
+ * by an older build can carry a non-array here; it means no rules, not a crash.
+ */
+export function rulesOf(value: unknown): TriageRule[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((rule): rule is TriageRule => {
+    if (rule == null || typeof rule !== 'object' || Array.isArray(rule)) return false;
+    const { pattern, assignee } = rule as Partial<TriageRule>;
+    return typeof pattern === 'string' && typeof assignee === 'string';
+  });
+}
+
 /** First matching rule for a title, or undefined. */
 export function matchRule(rules: readonly TriageRule[], text: string): TriageRule | undefined {
   const inner = stripWrappers(text).slice(0, MAX_MATCH_TEXT);
-  return rules.find((rule) => ruleMatches(rule, inner));
+  return rulesOf(rules).find((rule) => ruleMatches(rule, inner));
 }
 
 export function isTriageable(task: KanbanTask): boolean {
@@ -402,8 +418,7 @@ export function findDuplicateOf(task: KanbanTask, all: readonly KanbanTask[]): {
 export function triageTask(task: KanbanTask, all: readonly KanbanTask[], config: KanbanTriageConfig): TriageDecision {
   const decision: TriageDecision = {};
   if (!task.assignee && !isAssignmentDismissed(task) && isTriageable(task) && task.run?.status !== 'running') {
-    const rules = config.rules ?? [];
-    const rule = matchRule(rules, task.title);
+    const rule = matchRule(rulesOf(config.rules), task.title);
     if (rule) {
       decision.assignee = rule.assignee;
       decision.rule = rule;
@@ -427,7 +442,10 @@ export function triageTask(task: KanbanTask, all: readonly KanbanTask[], config:
 export function planSweep(tasks: readonly KanbanTask[], config: KanbanTriageConfig): SweepPlan {
   const open = tasks.filter((t) => !isEnded(t));
   const plan: SweepPlan = { assignments: [], duplicates: [], cleanups: [], skippedRunning: 0 };
-  const max = config.sweepMaxPerRun ?? 25;
+  const configuredMax = config.sweepMaxPerRun;
+  const max = typeof configuredMax === 'number' && Number.isInteger(configuredMax) && configuredMax > 0
+    ? configuredMax
+    : 25;
   // Normalize each open title once and pick its canonical card up front so
   // planning stays linear in board size instead of rescanning every title per
   // card. Running cards remain canonical candidates (naming one is read-only).
@@ -450,7 +468,7 @@ export function planSweep(tasks: readonly KanbanTask[], config: KanbanTriageConf
     }
     let assignedThisSweep = false;
     if (!task.assignee && !isAssignmentDismissed(task) && isTriageable(task)) {
-      const rule = matchRule(config.rules ?? [], task.title);
+      const rule = matchRule(rulesOf(config.rules), task.title);
       // Never plan a write the 50-label schema cap will always reject: a full
       // card must not consume a sweep slot and starve the cards behind it.
       const hasRoom = task.labels.length < MAX_LABELS;
@@ -512,7 +530,7 @@ export function triageConfigOf(config: unknown): KanbanTriageConfig | undefined 
 export function loadTriageRules(config: unknown): TriageRule[] {
   const triage = triageConfigOf(config);
   const rules: TriageRule[] = [];
-  for (const rule of triage?.rules ?? []) {
+  for (const rule of rulesOf(triage?.rules)) {
     try {
       // Skip rules persisted before syntax/safety validation existed.
       if (!isValidTriagePatterns(rule.pattern, rule.not)) continue;

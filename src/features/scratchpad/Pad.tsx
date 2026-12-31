@@ -8,11 +8,12 @@ import { ToolButton } from '@/components/ui/ToolButton';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { isModalDialogOpen } from '@/lib/modalDialog';
+import type { NoteChatActionsProps } from './NoteChatActions';
 import { NoteRow } from './NoteRow';
 import { notesStore, useNotes } from './notesStore';
 import { padRows } from './padRows';
 
-interface PadProps {
+interface PadProps extends NoteChatActionsProps {
   /** The whole screen on a phone; beside the room, or over its right end, on anything wider. */
   placement: 'screen' | 'beside' | 'over';
   suspended: boolean;
@@ -58,7 +59,7 @@ interface PadViewProps extends PadProps {
   };
 }
 
-function PadScreen({ onClose, onNewNote, returnFocusRef, filters }: PadViewProps) {
+function PadScreen({ onClose, onNewNote, returnFocusRef, filters, ...chat }: PadViewProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -78,13 +79,13 @@ function PadScreen({ onClose, onNewNote, returnFocusRef, filters }: PadViewProps
           restoreFocus(returnFocusRef);
         }}
       >
-        <PadContents filters={filters} onClose={onClose} onNewNote={onNewNote} title={<DialogTitle className="type-card">Notes</DialogTitle>} />
+        <PadContents {...chat} filters={filters} onClose={onClose} onNewNote={onNewNote} title={<DialogTitle className="type-card">Notes</DialogTitle>} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function PadDock({ placement, callActive = false, onClose, onNewNote, returnFocusRef, filters }: PadViewProps) {
+function PadDock({ placement, callActive = false, onClose, onNewNote, returnFocusRef, filters, ...chat }: PadViewProps) {
   const panelRef = useRef<HTMLElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   useBackHandler(!callActive, onClose);
@@ -125,13 +126,13 @@ function PadDock({ placement, callActive = false, onClose, onNewNote, returnFocu
           rememberFocus(returnFocusRef, event.currentTarget, event.relatedTarget);
         }}
       >
-        <PadContents filters={filters} onClose={onClose} onNewNote={onNewNote} searchRef={searchRef} title={<h2 className="type-card">Notes</h2>} />
+        <PadContents {...chat} filters={filters} onClose={onClose} onNewNote={onNewNote} searchRef={searchRef} title={<h2 className="type-card">Notes</h2>} />
       </aside>
     </div>
   );
 }
 
-interface PadContentsProps {
+interface PadContentsProps extends NoteChatActionsProps {
   filters: PadViewProps['filters'];
   title: ReactNode;
   onClose: () => void;
@@ -139,7 +140,7 @@ interface PadContentsProps {
   searchRef?: RefObject<HTMLInputElement | null>;
 }
 
-function PadContents({ title, onClose, onNewNote, searchRef, filters }: PadContentsProps) {
+function PadContents({ title, onClose, onNewNote, searchRef, filters, recipients, onStageNote }: PadContentsProps) {
   const state = useNotes();
   const { archived, setArchived, query, setQuery } = filters;
   const rows = padRows(state, archived, query);
@@ -200,7 +201,7 @@ function PadContents({ title, onClose, onNewNote, searchRef, filters }: PadConte
         onBlur={() => { focused.current = null; }}
       >
         {rows.map((row) => (
-          <NoteRow key={row.id} row={row} edit={state.edits[row.id]} busy={Boolean(state.busy[row.id])} problem={state.problems[row.id]} />
+          <NoteRow key={row.id} row={row} edit={state.edits[row.id]} busy={Boolean(state.busy[row.id])} problem={state.problems[row.id]} recipients={recipients} onStageNote={state.status === 'ready' ? onStageNote : undefined} />
         ))}
         <PadMessage state={state.status} empty={rows.length === 0} archived={archived} searching={query.trim() !== ''} />
       </ul>

@@ -21,10 +21,11 @@ export function useCanvas(room: string, sessionId: string | undefined, inChat: b
   const open = useCallback((button: HTMLButtonElement, path?: string) => {
     setSelection({ room, sessionId, button, path, agentId });
   }, [room, sessionId, agentId]);
+  const dismiss = useCallback(() => setSelection(null), []);
   const close = useCallback(() => {
-    setSelection(null);
+    dismiss();
     requestAnimationFrame(() => selection?.button.focus({ preventScroll: true }));
-  }, [selection]);
+  }, [dismiss, selection]);
 
   if (selection && (!inChat || interrupted || selection.room !== room ||
     (sessionId && selection.sessionId && sessionId !== selection.sessionId))) {
@@ -37,5 +38,5 @@ export function useCanvas(room: string, sessionId: string | undefined, inChat: b
     setSelection({ ...selection, agentId });
   }
   useBackHandler(!!selection, close);
-  return { open, close, path: selection?.path, agentId: selection?.agentId ?? '', visible: !!selection, width, setWidth };
+  return { open, close, dismiss, path: selection?.path, agentId: selection?.agentId ?? '', visible: !!selection, width, setWidth };
 }

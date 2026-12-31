@@ -397,6 +397,18 @@ export function composerDraftFor(room: string) {
   return draft;
 }
 
+/** Stage an artifact as ordinary chat text without replacing the room's draft or its files. */
+export function appendComposerContext(room: string, block: string) {
+  const draft = composerDraftFor(room);
+  const { text, answering, recordings, unknown, outgoing, sending } = draft.read();
+  if (answering !== undefined || recordings?.size || unknown || outgoing || sending || text.trimStart().startsWith('/')) {
+    throw new Error('Finish what is in the chat composer before adding the note.');
+  }
+  const next = text ? `${text}\n\n${block}` : block;
+  if (next.length > MAX_TEXT) throw new Error('There is not enough room in the chat draft for this note.');
+  draft.update({ text: next });
+}
+
 /** The message of this chat that is on its way goes out under this key, so that a reload can ask history for it. */
 export function noteSendKey(room: string, sendKey: string) {
   rooms.get(room)?.nameOutgoing(sendKey);

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { WordButton } from '@/components/ui/WordButton';
 import { LengthNote } from './LengthNote';
 import { NoteField } from './NoteField';
+import { NoteChatActions, type NoteChatActionsProps } from './NoteChatActions';
 import { editConflicts, notesStore } from './notesStore';
 import { noteTime, type PadRow } from './padRows';
 import { NOTE_TEXT_MAX, type Note, type NoteEdit } from './types';
@@ -12,18 +13,18 @@ import { NOTE_TEXT_MAX, type Note, type NoteEdit } from './types';
 const LONG_NOTE_LINES = 8;
 const LONG_NOTE_CHARS = 480;
 
-interface NoteRowProps {
+interface NoteRowProps extends NoteChatActionsProps {
   row: PadRow;
   edit?: NoteEdit;
   busy: boolean;
   problem?: string;
 }
 
-export function NoteRow({ row, edit, busy, problem }: NoteRowProps) {
+export function NoteRow({ row, edit, busy, problem, ...chat }: NoteRowProps) {
   return (
     <li data-note-row={row.id} className="scratchpad-row">
       {edit ? <EditNote id={row.id} note={row.note} edit={edit} busy={busy} />
-        : row.note ? <ReadNote note={row.note} busy={busy} />
+        : row.note ? <ReadNote note={row.note} busy={busy} {...chat} />
         : row.unsent ? <UnsentNote unsent={row.unsent} />
         : null}
       {problem && <p role="alert" className="type-small pt-[0.2667rem] text-red-text">{problem}</p>}
@@ -48,7 +49,7 @@ function NoteText({ text }: { text: string }) {
   );
 }
 
-function ReadNote({ note, busy }: { note: Note; busy: boolean }) {
+function ReadNote({ note, busy, ...chat }: { note: Note; busy: boolean } & NoteChatActionsProps) {
   const [deleteVersion, setDeleteVersion] = useState<number | null>(null);
   const archived = note.archivedAt !== null;
   const confirmDelete = async () => {
@@ -59,6 +60,7 @@ function ReadNote({ note, busy }: { note: Note; busy: boolean }) {
   return (
     <>
       <NoteText text={note.text} />
+      {!archived && note.text.trim() && <NoteChatActions noteId={note.id} {...chat} />}
       <div className="scratchpad-row-foot">
         <span className="scratchpad-row-meta type-small">
           <time dateTime={new Date(note.createdAt).toISOString()} className="type-mono">{noteTime(note.createdAt)}</time>

@@ -31,9 +31,11 @@ export function MenuTrigger({ children, disabled }: { children: ReactNode; disab
   return <DropdownMenu.Trigger asChild disabled={disabled}>{children}</DropdownMenu.Trigger>;
 }
 
-export function MenuContent({ className, align = 'start', side = 'bottom', ...props }: ComponentProps<typeof DropdownMenu.Content>) {
+export function MenuContent({ className, align = 'start', side = 'bottom', portalContainer, ...props }: ComponentProps<typeof DropdownMenu.Content> & {
+  portalContainer?: HTMLElement | null;
+}) {
   return (
-    <DropdownMenu.Portal>
+    <DropdownMenu.Portal container={portalContainer}>
       <DropdownMenu.Content
         data-owns-escape=""
         className={cn('menu surface-float', className)}

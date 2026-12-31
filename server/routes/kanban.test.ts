@@ -3060,6 +3060,26 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
       expect(await storedTask(task.id)).toMatchObject({ result: 'Recovered', run: { childSessionKey: CHILD } });
     });
 
+    it.each([
+      { status: 'failed', error: 'Child failed' },
+      { status: 'killed', error: 'Agent run was stopped' },
+    ])('ends a resumed claim without a saved run ID when its labeled child is $status', async ({ status, error }) => {
+      let label = '';
+      const gatewayRpcMock = vi.fn(async (method: string) => {
+        if (method === 'sessions.list') return { sessions: [
+          { sessionKey: CHILD, label, status, runId: 'child-run', error: 'Child failed' },
+        ] };
+        return { messages: [] };
+      });
+      const app = await buildApp({ gatewayRpcMock });
+      const task = await strandRun(app, { assignee: 'agent:reviewer', ranForMs: MINUTE });
+      label = ownLabelOf(task);
+      await (await import('./kanban.js')).resumeKanbanRuns();
+      await pollOnce(3_000, async () => {
+        expect(await storedTask(task.id)).toMatchObject({ status: 'todo', run: { status: 'error', error } });
+      });
+    });
+
     it('checks the labeled child run IDs when a resumed claim has no saved run ID', async () => {
       let label = '';
       let replyId = 'unrelated';

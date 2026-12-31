@@ -816,7 +816,8 @@ function pollFallbackSessionCompletion(
       if (launchUnconfirmed) {
         const reportedIds = [session?.runId, session?.currentRunId, session?.latestRunId].filter(Boolean);
         const showsRun = session && (sessionMentionsRunId(session, identity.runId)
-          || (!reportedIds.length && (isBusySession(session) || unfinishedRunError(session, 'Session failed'))));
+          || (!reportedIds.length && isBusySession(session))
+          || ((!identity.runId || !reportedIds.length) && unfinishedRunError(session, 'Session failed')));
         if (!showsRun) {
           // An idle, empty child (or absent row) does not establish acceptance. Only a final
           // reply for this launch in its freshly created child can prove it already finished.

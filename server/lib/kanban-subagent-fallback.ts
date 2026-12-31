@@ -14,7 +14,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { kanbanRootAgentId, resolveKanbanAssigneeRootSessionKey } from './kanban-assignee.js';
-import { GatewayRpcTransportError, gatewayRpcCall } from './gateway-rpc.js';
+import { GatewayRpcNotSentError, GatewayRpcTransportError, gatewayRpcCall } from './gateway-rpc.js';
 import { KanbanPreSendCreateError } from './kanban-launch-retry.js';
 
 export interface KanbanFallbackLaunchResult {
@@ -73,7 +73,7 @@ export async function launchKanbanFallbackSubagentViaRpc(params: {
   parentSessionKey: string;
   model?: string;
   thinking?: string;
-  beforeSend?: () => Promise<void>;
+  beforeSend?: (childSessionKey: string, runId: string) => Promise<void>;
 }): Promise<KanbanFallbackLaunchResult> {
   const sessionKey = buildKanbanFallbackRunKey(params.label);
   const childSessionKey = buildChildSessionKey(params.parentSessionKey);
@@ -115,8 +115,10 @@ export async function launchKanbanFallbackSubagentViaRpc(params: {
   };
   // Both OpenClaw and the Hermes sidecar use the send idempotency key as the run ID.
   const idempotencyKey = `kanban-subagent:${resolvedChildSessionKey}`;
-  if (params.beforeSend) await params.beforeSend();
+  let sending = false;
   try {
+    await params.beforeSend?.(resolvedChildSessionKey, idempotencyKey);
+    sending = true;
     const sendResponse = await gatewayRpcCall('sessions.send', {
       key: resolvedChildSessionKey,
       message: params.task,
@@ -125,14 +127,16 @@ export async function launchKanbanFallbackSubagentViaRpc(params: {
     }) as { runId?: string };
     return { ...launch, runId: sendResponse.runId };
   } catch (error) {
-    if (error instanceof GatewayRpcTransportError) {
+    if (sending && error instanceof GatewayRpcTransportError && !(error instanceof GatewayRpcNotSentError)) {
       // The gateway may already have accepted the task. Keep its link and let the board
       // reconcile through reads; neither a retry nor destructive rollback is safe here.
       return { ...launch, runId: idempotencyKey, launchUnconfirmed: true };
     }
     // Explicit rejection still rolls back the child. Hermes refuses to delete a busy session.
     try {
-      await gatewayRpcCall('chat.abort', { sessionKey: resolvedChildSessionKey }, 5_000);
+      if (sending && !(error instanceof GatewayRpcNotSentError)) {
+        await gatewayRpcCall('chat.abort', { sessionKey: resolvedChildSessionKey }, 5_000);
+      }
     } catch {
       // There may be no run to stop; the delete below is still tried.
     }

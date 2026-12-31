@@ -151,7 +151,7 @@ describe('launchKanbanFallbackSubagentViaRpc', () => {
   it.each([
     ['an RPC timeout', new gatewayRpc.GatewayRpcTransportError('Gateway RPC timeout after 10000ms calling sessions.send')],
     ['a dropped socket', new gatewayRpc.GatewayRpcTransportError('Gateway connection closed')],
-    ['shutdown', new gatewayRpc.GatewayRpcClosedError('Gateway RPC closed')],
+    ['shutdown after writing', new gatewayRpc.GatewayRpcClosedError('Gateway RPC closed')],
   ])('keeps the exact child linked without aborting or resending after %s', async (_label, sendError) => {
     vi.spyOn(gatewayRpc, 'gatewayRpcCall').mockImplementation(async (method, params) => {
       calls.push({ method, params });
@@ -172,6 +172,28 @@ describe('launchKanbanFallbackSubagentViaRpc', () => {
       runId: calls[1].params.idempotencyKey,
       launchUnconfirmed: true,
     });
+  });
+
+  it.each(['callback', 'shutdown'])('deletes only the created child on pre-send refusal: %s', async (stage) => {
+    const refusal = stage === 'callback'
+      ? new gatewayRpc.GatewayRpcTransportError('cancelled')
+      : new gatewayRpc.GatewayRpcNotSentError('shutting down');
+    vi.spyOn(gatewayRpc, 'gatewayRpcCall').mockImplementation(async (method, params) => {
+      calls.push({ method, params });
+      if (method === 'sessions.create') return { key: params.key, sessionId: 'physical-child' };
+      if (method === 'sessions.send') throw refusal;
+      return {};
+    });
+    await expect(launchKanbanFallbackSubagentViaRpc({
+      label: 'test-kanban-run', task: 'Execute kanban task', parentSessionKey: 'agent:reviewer:main',
+      beforeSend: async () => {
+        if (stage === 'callback') throw refusal;
+      },
+    })).rejects.toBe(refusal);
+    expect(calls.map(call => call.method)).toEqual(stage === 'callback'
+      ? ['sessions.create', 'sessions.delete']
+      : ['sessions.create', 'sessions.send', 'sessions.delete']);
+    expect(calls.at(-1)?.params).toMatchObject({ key: calls[0].params.key, expectedSessionId: 'physical-child' });
   });
 
   it.each([true, false])('only sends after a create timeout if the exact child is found (%s)', async (found) => {

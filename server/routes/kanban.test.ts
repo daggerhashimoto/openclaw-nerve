@@ -121,6 +121,8 @@ async function buildApp(options: { invokeGatewayToolMock?: GatewayToolMock; gate
   storeModule.setKanbanStore(store);
 
   const mod = await import('./kanban.js');
+  // importOriginal registers a live probe independently of gatewayRpcCall.
+  (await import('../lib/gateway-support.js')).setGatewayMethodProbe(null);
   const app = new Hono();
   app.route('/', mod.default);
   return app;
@@ -3058,6 +3060,23 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
       expect(await storedTask(task.id)).toMatchObject({ result: 'Recovered', run: { childSessionKey: CHILD } });
     });
 
+    it('does not complete a claim stranded before send from an idle child alone', async () => {
+      let label = '';
+      const gatewayRpcMock = vi.fn(async (method: string) => {
+        if (method === 'sessions.list') return { sessions: [{ sessionKey: CHILD, label, agentState: 'idle' }] };
+        return { messages: [] };
+      });
+      const app = await buildApp({ gatewayRpcMock });
+      const task = await strandRun(app, { assignee: 'agent:reviewer', ranForMs: MINUTE });
+      label = ownLabelOf(task);
+      await (await import('./kanban.js')).resumeKanbanRuns();
+      await pollOnce(3_000, () => expect(callsTo(gatewayRpcMock, 'sessions.get')).toBe(1));
+      expect(await storedTask(task.id)).toMatchObject({ status: 'in-progress', run: {
+        childSessionKey: CHILD, launchUnconfirmed: true,
+      } });
+      expect(callsTo(gatewayRpcMock, 'sessions.send')).toBe(0);
+    });
+
     it('looks on later pages of the list for the run\'s own child', async () => {
       let ownLabel = '';
       const gatewayRpcMock = vi.fn(async (method: string, params?: Record<string, unknown>) => {
@@ -5306,6 +5325,23 @@ describe('POST /api/kanban/tasks/:id/complete — run key integrity', () => {
     expect(rpc.mock.calls.filter(([method]) => method === 'sessions.send')).toHaveLength(0);
   });
 
+  it('never dispatches a child whose Stop identifiers cannot be saved', async () => {
+    vi.doUnmock('../lib/kanban-subagent-fallback.js');
+    const rpc = vi.fn(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'sessions.list') return { sessions: [{ key: 'agent:reviewer:main' }] };
+      if (method === 'sessions.create') return { key: params.key, sessionId: 'physical-child' };
+      return {};
+    });
+    const app = await buildApp({ gatewayRpcMock: rpc });
+    const task = await createTask(app, { status: 'todo', assignee: 'agent:reviewer' });
+    const { getKanbanStore } = await import('../lib/kanban-store.js');
+    vi.spyOn(getKanbanStore(), 'attachRunIdentifiers').mockRejectedValueOnce(new Error('disk full'));
+    expect((await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).status).toBe(200);
+    await (await import('./kanban.js')).cleanupKanbanPollers();
+    expect(await storedTaskById(app, task.id)).toMatchObject({ status: 'todo', run: { status: 'error' } });
+    expect(rpc.mock.calls.map(([method]) => method)).toEqual(['sessions.list', 'sessions.create', 'sessions.delete']);
+  });
+
   it.each(['late reply', 'polling limit'] as const)('reconciles an ambiguous send after restart through %s without relaunching', async (scenario) => {
     vi.useFakeTimers();
     vi.doUnmock('../lib/kanban-subagent-fallback.js');
@@ -5352,9 +5388,14 @@ describe('POST /api/kanban/tasks/:id/complete — run key integrity', () => {
     expect(await storedTaskById(app, task.id)).toMatchObject({ status: 'in-progress', run: { launchUnconfirmed: true } });
     expect((await execute()).status).toBe(409);
 
+    const store = (await import('../lib/kanban-store.js')).getKanbanStore();
+    const complete = vi.spyOn(store, 'completeRun').mockRejectedValueOnce(new Error('disk full'));
     completed = true;
     await vi.advanceTimersByTimeAsync(5_000);
     if (scenario === 'late reply') {
+      await waitInRealTime(() => expect(complete).toHaveBeenCalledTimes(1));
+      completed = false;
+      await vi.advanceTimersByTimeAsync(5_000);
       await waitInRealTime(async () => {
         expect(await storedTaskById(app, task.id)).toMatchObject({ status: 'review', result: 'Late accepted result' });
       });

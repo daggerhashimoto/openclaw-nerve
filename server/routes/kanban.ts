@@ -795,6 +795,7 @@ function pollFallbackSessionCompletion(
             await store.attachRunIdentifiers(taskId, identity.correlationKey, {
               childSessionKey: spawnedSessionKey,
               runId: identity.runId,
+              launchUnconfirmed,
             });
           } catch (err) {
             console.warn(`[kanban] Failed to attach spawned child session for task ${taskId}:`, err);
@@ -822,7 +823,8 @@ function pollFallbackSessionCompletion(
           const messages = await readFallbackChildMessages(activeSessionKey);
           const last = messages.at(-1);
           const replyRunId = (last?.__openclaw as { runId?: unknown } | undefined)?.runId ?? last?.runId;
-          if (!endsWithFinalReply(messages) || (replyRunId ? replyRunId !== identity.runId : reportedIds.length > 0)) {
+          const conflictingRun = replyRunId && identity.runId ? replyRunId !== identity.runId : reportedIds.length > 0;
+          if (!endsWithFinalReply(messages) || conflictingRun) {
             attempts = countRunAge(attempts);
             trackTimeout(poll, intervalMs);
             return;
@@ -830,7 +832,8 @@ function pollFallbackSessionCompletion(
           session = { sessionKey: activeSessionKey, status: 'done' };
           finalMessages = messages;
         }
-        if (!await store.attachRunIdentifiers(taskId, identity.correlationKey, { launchUnconfirmed: false })) return;
+        // A terminal reply goes straight to finishPolledRun, which retains it across write retries.
+        if (!finalMessages && !await store.attachRunIdentifiers(taskId, identity.correlationKey, { launchUnconfirmed: false })) return;
         launchUnconfirmed = false;
         observedRunStart = true;
       } else if (!session && resumed) {
@@ -962,7 +965,7 @@ export async function resumeKanbanRuns(): Promise<number> {
           expectedChildLabel: run.sessionKey.replace(/^kanban-root:/, ''),
           knownSessionKeysBefore: [parentSessionKey],
           runId: run.runId,
-          launchUnconfirmed: run.launchUnconfirmed,
+          launchUnconfirmed: run.launchUnconfirmed || (!childSessionKey && !run.runId),
         }, { resumedRunStartedAt: run.startedAt });
       } else {
         pollSessionCompletion(store, task.id, {
@@ -2160,15 +2163,18 @@ async function startTaskRun(
         parentSessionKey: fallbackLaunch.parentSessionKey,
         model: fallbackLaunch.model,
         thinking: fallbackLaunch.thinking,
-        ...(retry ? { beforeSend: async () => {
-          retry.signal?.throwIfAborted();
-          const current = await store.getTask(id);
-          if (current.version !== started.version || current.creationId !== started.creationId
-            || current.status !== 'in-progress' || current.run?.status !== 'running'
-            || current.run.sessionKey !== fallbackLaunch.sessionKey) {
-            throw new Error('The task changed before its automatic retry could send the task message.');
+        beforeSend: async (childSessionKey, runId) => {
+          retry?.signal?.throwIfAborted();
+          // Stop and restart must know the exact target even if the send acknowledgement is lost.
+          const current = await store.attachRunIdentifiers(id, fallbackLaunch.sessionKey, {
+            childSessionKey, runId, launchUnconfirmed: true,
+          });
+          retry?.signal?.throwIfAborted();
+          if (!current || current.status !== 'in-progress' || current.creationId !== started.creationId
+            || (retry && current.version !== started.version)) {
+            throw new Error('The task changed before its launch could send the task message.');
           }
-        } } : {}),
+        },
       });
 
       if (launchResult.sessionKey !== fallbackLaunch.sessionKey) {
@@ -2194,7 +2200,7 @@ async function startTaskRun(
         const attached = await store.attachRunIdentifiers(id, fallbackLaunch.sessionKey, {
           childSessionKey: launchResult.childSessionKey,
           runId: launchResult.runId,
-          ...(launchResult.launchUnconfirmed ? { launchUnconfirmed: true } : {}),
+          launchUnconfirmed: launchResult.launchUnconfirmed === true,
         });
         runEnded = attached === null;
       }

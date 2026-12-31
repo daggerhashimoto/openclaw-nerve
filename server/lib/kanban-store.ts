@@ -1512,6 +1512,7 @@ export class KanbanStore {
         };
       }
 
+      delete task.run.launchUnconfirmed;
       if (error) {
         // Error path: mark run as error, move back to todo
         task.run.status = 'error';

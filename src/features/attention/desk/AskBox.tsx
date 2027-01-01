@@ -83,7 +83,7 @@ export const AskBox = memo(function AskBox({
   const key = target && (
     <>
       <AgentKey size={22} decorative name={name ?? 'Agent'} letters={person(target.agentId)?.letters} agentId={target.agentId} />
-      <span className="type-card">{name ?? 'Agent'}</span>
+      <span className="type-card" title={name}>{name ?? 'Agent'}</span>
     </>
   );
   return (
@@ -239,8 +239,8 @@ function RecipientPicker({ label, children, selected, targets, onPick }: Recipie
                 onClick={() => pick(sessionKey)}
               >
                 <AgentKey size={22} name={recipient} letters={person(agentId)?.letters} agentId={agentId} decorative />
-                <span className="truncate">{recipient}</span>
-                {id && <span className="menu-item-side type-small truncate">{id}</span>}
+                <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{recipient}</span>
+                {id && <span className="menu-item-side type-small max-w-[35%] truncate">{id}</span>}
               </button>
             );
           })}

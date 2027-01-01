@@ -219,6 +219,7 @@ describe('where every message goes', () => {
   });
 
   it('draws a day above the first turn of each day only', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 4, 20, 12) });
     show([ask('a', { timestamp: new Date(2026, 4, 19, 9) }), ask('b', { timestamp: new Date(2026, 4, 19, 10) }), ask('c', { timestamp: new Date(2026, 4, 20, 9) })]);
     expect(screen.getAllByRole('separator').map((line) => line.textContent)).toEqual(['Tuesday 19 May', 'Wednesday 20 May']);
   });

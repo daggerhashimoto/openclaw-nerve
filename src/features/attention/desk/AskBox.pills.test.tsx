@@ -60,8 +60,12 @@ describe('Desk composer references', () => {
     fireEvent.keyDown(trigger, { key: 'Enter' });
     const picker = screen.getByRole('listbox', { name: 'Who gets it' });
     const selected = within(picker).getByRole('option', { name: first.name, selected: true });
-    expect(within(selected).getByText(first.name)).toBeVisible();
-    expect(within(within(picker).getByRole('option', { name: second.name })).getByText(second.name)).toBeVisible();
+    const other = within(picker).getByRole('option', { name: second.name });
+    for (const label of [within(selected).getByText(first.name), within(other).getByText(second.name)]) {
+      expect(label).toBeVisible();
+      expect(label).toHaveClass('whitespace-normal', '[overflow-wrap:anywhere]');
+      expect(label).not.toHaveClass('truncate');
+    }
     expect(select).not.toHaveBeenCalled();
     const search = screen.getByRole('combobox', { name: 'Search agents' });
     fireEvent.keyDown(search, { key: 'ArrowDown' });

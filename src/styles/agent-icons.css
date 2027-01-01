@@ -26,9 +26,23 @@
   font-size: calc(22 * var(--u));
 }
 
-/* Opaque artwork keeps the active state's full-contrast border visible. */
+/* Opaque artwork keeps the active state's full-contrast border visible.
+   A picture key is square: with only min-width set, the image's natural width
+   widened the key into a stretched oval. */
 .agent-key[data-icon='image'] {
   overflow: hidden;
+  width: calc(28 * var(--u));
+  min-width: calc(28 * var(--u));
+}
+
+.agent-key[data-icon='image'][data-size='22'] {
+  width: calc(22 * var(--u));
+  min-width: calc(22 * var(--u));
+}
+
+.agent-key[data-icon='image'][data-size='36'] {
+  width: calc(36 * var(--u));
+  min-width: calc(36 * var(--u));
 }
 
 .agent-key[data-icon='image']:not([data-state='off']) {

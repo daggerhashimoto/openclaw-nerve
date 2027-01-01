@@ -681,13 +681,19 @@
     justify-self: start;
     gap: calc(6 * var(--u));
     min-width: 0;
-    max-width: min(100%, calc(200 * var(--u)));
+    max-width: min(100%, calc(260 * var(--u)));
     padding: 0 calc(6 * var(--u)) 0 calc(2 * var(--u));
-    white-space: normal;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
+  }
+  /* The agent key is a wide chip; never let it squeeze the name into a column of letters */
+  .desk-ask-who > :not(.type-card) {
+    flex: none;
   }
   .desk-ask-who > .type-card {
     min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .tool.desk-ask-who,
   .tool.desk-ask-who:hover {

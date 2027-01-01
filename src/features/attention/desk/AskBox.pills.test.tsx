@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createInlineReplies } from '../useInlineReplies';
 import { AskBox } from './AskBox';
@@ -22,12 +22,16 @@ const config = { store, connected: true, connecting: false };
 const target = { sessionKey: 'agent:ada:main', agentId: 'ada', name: 'Ada' };
 const select = vi.fn();
 
-function Composer({ secret = false, replying = false }: { secret?: boolean; replying?: boolean }) {
+function Composer({ secret = false, replying = false, recipients = [target] }: {
+  secret?: boolean;
+  replying?: boolean;
+  recipients?: readonly typeof target[];
+}) {
   const [draft, setDraft] = useState('');
   const latest = useRef('');
   return (
     <AskBox
-      active target={target} targets={[target]} onSelectTarget={select}
+      active target={recipients[0]} targets={recipients} onSelectTarget={select}
       ownerMissing={false} questionChanged={false} privateDraft={false} questionBusy={false}
       replying={replying} secret={secret} draft={draft} loading={false} main
       onDraftChange={(text) => { latest.current = text; setDraft(text); }}
@@ -45,6 +49,30 @@ function type(text: string, caret = text.length) {
 
 describe('Desk composer references', () => {
   beforeEach(() => { send.mockClear(); select.mockClear(); });
+
+  it('discloses full recipient names with the same long prefix without changing the draft destination', () => {
+    const prefix = 'The exceptionally long desktop automation agent for ';
+    const first = { ...target, name: prefix + 'planning' };
+    const second = { sessionKey: 'agent:bo:main', agentId: 'bo', name: prefix + 'reviews' };
+    render(<Composer recipients={[first, second]} />);
+    const trigger = screen.getByRole('button', { name: `Ask ${first.name}, change agent` });
+    expect(within(trigger).getByTitle(first.name)).toHaveTextContent(first.name);
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const picker = screen.getByRole('listbox', { name: 'Who gets it' });
+    const selected = within(picker).getByRole('option', { name: first.name, selected: true });
+    const other = within(picker).getByRole('option', { name: second.name });
+    for (const label of [within(selected).getByText(first.name), within(other).getByText(second.name)]) {
+      expect(label).toBeVisible();
+      expect(label).toHaveClass('whitespace-normal', '[overflow-wrap:anywhere]');
+      expect(label).not.toHaveClass('truncate');
+    }
+    expect(select).not.toHaveBeenCalled();
+    const search = screen.getByRole('combobox', { name: 'Search agents' });
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(select).toHaveBeenCalledExactlyOnceWith(second.sessionKey);
+    expect(send).not.toHaveBeenCalled();
+  });
 
   it('completes an agent outside the destination list, preserving punctuation, caret and recipient', async () => {
     render(<Composer />);

@@ -4,7 +4,7 @@
  * subagent is a notification strip, and a reply with nothing in it is no bubble.
  * (The transcript shapes are described in loadHistory.claudeCli.test.ts.)
  */
-import { describe, it, expect, vi, beforeAll } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { forwardRef } from 'react';
 import type { ChatMessage } from '@/types';
@@ -167,7 +167,10 @@ describe('a reply with nothing in it', () => {
     const nov30 = new Date(2026, 10, 30, 12, 0);
     const days = () => screen.getAllByRole('separator').map((line) => line.textContent);
 
+    afterEach(() => vi.useRealTimers());
+
     it('opens no day on its own: a hidden reply of a later day leaves no line with nothing under it', () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: nov30 });
       render(panel([said('user-1', 'user', nov29), blank({ timestamp: nov30 }), said('user-2', 'user', new Date(2026, 10, 29, 13, 0))]));
 
       expect(days()).toEqual(['Sunday 29 November']);

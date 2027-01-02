@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { canonicalizeKanbanAssignee, InvalidKanbanAssigneeError } from './kanban-assignee.js';
+import { canonicalizeKanbanAssignee, InvalidKanbanAssigneeError, kanbanRootAgentId } from './kanban-assignee.js';
 import { createMutex } from './mutex.js';
 import { createTriageOf, TRIAGE_ACTOR } from './kanban-triage.js';
 import type { KanbanTriageConfig, TriageLabelRecord } from './kanban-triage.js';
@@ -466,6 +466,7 @@ interface AuditEntry {
   detail?: string;
   proposalId?: string;
   proposedBy?: string;
+  runAgentId?: string;
 }
 
 // ── Store class ──────────────────────────────────────────────────────
@@ -1509,8 +1510,9 @@ export class KanbanStore {
       }
       await this.writeRaw(data);
       for (const [before, after] of applied) options.onApplied?.(before, after);
+      const runAgentId = task.run.parentSessionKey ? kanbanRootAgentId(task.run.parentSessionKey) : undefined;
       for (const proposal of created) {
-        await this.audit({ ts: now, action: 'proposal_create', proposalId: proposal.id, proposedBy: proposal.proposedBy, detail: `type=${proposal.type}` });
+        await this.audit({ ts: now, action: 'proposal_create', proposalId: proposal.id, proposedBy: proposal.proposedBy, runAgentId, detail: `type=${proposal.type}` });
       }
       await this.audit({
         ts: now,

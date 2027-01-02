@@ -1158,6 +1158,27 @@ describe('abortTask', () => {
 // ── Complete run ─────────────────────────────────────────────────────
 
 describe('completeRun', () => {
+  it('audits the executing agent separately from the proposal author', async () => {
+    const task = await createSampleTask({ status: 'todo' });
+    const executed = await store.executeTask(task.id);
+    const parentSessionKey = 'agent:reviewer:main';
+    const childSessionKey = 'agent:reviewer:subagent:stable-child';
+    await store.completeRun(task.id, executed.run!.sessionKey, 'Done', undefined, {
+      parentSessionKey,
+      childSessionKey,
+      proposals: [{
+        type: 'create', payload: { title: 'Follow up' }, proposedBy: 'operator',
+        sourceSessionKey: childSessionKey,
+      }],
+    });
+
+    const auditPath = path.join(path.dirname(filePath), 'audit.log');
+    const lines = (await fs.promises.readFile(auditPath, 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
+    expect(lines.find((l) => l.action === 'proposal_create')).toMatchObject({
+      proposedBy: 'operator', runAgentId: 'reviewer',
+    });
+  });
+
   it('completes successfully: moves to review with result', async () => {
     const task = await createSampleTask({ status: 'todo' });
     const executed = await store.executeTask(task.id);

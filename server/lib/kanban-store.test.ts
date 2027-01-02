@@ -1372,6 +1372,19 @@ describe('createProposal', () => {
     });
     expect(proposal.sourceSessionKey).toBe('sess-abc');
   });
+
+  it('records proposedBy and proposal id in the audit event', async () => {
+    const proposal = await store.createProposal({
+      type: 'create',
+      payload: { title: 'Attributable' },
+      proposedBy: 'agent:codex',
+    });
+    const auditPath = path.join(path.dirname(filePath), 'audit.log');
+    const lines = (await fs.promises.readFile(auditPath, 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
+    const entry = lines.filter((l) => l.action === 'proposal_create').at(-1);
+    expect(entry.proposedBy).toBe('agent:codex');
+    expect(entry.proposalId).toBe(proposal.id);
+  });
 });
 
 describe('approveProposal', () => {
